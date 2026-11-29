@@ -16,6 +16,7 @@ import { MaintenanceExtrasService } from '../maintenance/maintenance-extras.serv
 import { OutboxService } from '../outbox/outbox.service.js';
 import { TaxService } from '../tax/tax.service.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
+import { GroupsService } from '../reservations/groups.js';
 import { mapDbError } from '../common/db-errors.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
@@ -42,6 +43,7 @@ export class NightAuditService {
     @Inject(HousekeepingService) private readonly hk: HousekeepingService,
     @Inject(MaintenanceExtrasService) private readonly maint: MaintenanceExtrasService,
     @Inject(ReservationsService) private readonly res: ReservationsService,
+    @Inject(GroupsService) private readonly groups: GroupsService,
     @Inject(InventoryService) private readonly inv: InventoryService,
     @Inject(TaxService) private readonly tax: TaxService,
     @Inject(AuditService) private readonly audit: AuditService,
@@ -198,7 +200,7 @@ export class NightAuditService {
       }
       return { reservations: due.length, lines };
     }
-    if (key === 'OPTIONS') return this.res.expireOptions(propertyId);
+    if (key === 'OPTIONS') { const o = await this.res.expireOptions(propertyId); const g = await this.groups.releaseDue(propertyId, bd); return g.groups ? { ...o, groupsReleased: g.groups, groupRoomNightsReleased: g.roomNights } : o; }
     if (key === 'ROOM_CHARGES') {
       const lines = await this.tdb.tx((trx) => trx.selectFrom('reservation_room').select(['id', 'reservation_id']).where('property_id', '=', propertyId).where('status', '=', 'CHECKED_IN').where('arrival', '<=', bd).orderBy('id').execute());
       let nights = 0, total = 0n;

@@ -1,0 +1,72 @@
+import { useState } from 'react';
+import { api } from '../api/client.js';
+import { useT } from '../i18n/index.js';
+import { useAction } from '../lib/action.js';
+import { useAuth, useLive } from '../state.js';
+import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { NewBooking } from './NewBooking.js';
+
+interface GroupRow { id: string; code: string; name: string; contactName: string; cutoffDate: string; status: 'OPEN' | 'CANCELLED'; arrival: string | null; departure: string | null; roomNightsHeld: number; roomNightsPickedUp: number; roomNightsWaiting: number; roomNightsReleased: number; pickupPct: number }
+interface Block { id: string; roomTypeId: string; roomType: string; arrival: string; departure: string; rooms: number; nights: number; pickedNights: number; waitingNights: number; releasedAt: string | null }
+interface Detail { id: string; code: string; name: string; contactName: string; contactPhone: string | null; contactEmail: string | null; cutoffDate: string; status: 'OPEN' | 'CANCELLED'; notes: string | null; blocks: Block[]; summary: Omit<GroupRow, 'id' | 'code' | 'name' | 'contactName' | 'cutoffDate' | 'status' | 'arrival' | 'departure'>; reservations: Array<{ id: string; confirmationNo: string; status: string; guest: string; rooms: number }> }
+interface RoomType { id: string; code: string; name: string; status: string }
+
+/** Group bookings: a party holds a block of rooms until a cutoff date; each booking for the group takes a room out of the block. */
+export function Groups() {
+  const { t } = useT(); const { property, can } = useAuth(); const base = `/v1/properties/${property!.id}`; const bd = property!.businessDate;
+  const list = useLive<{ items: GroupRow[] }>(`${base}/groups`, 30_000); const types = useLive<{ items: RoomType[] }>(`${base}/room-types`, 300_000);
+  const { busy, problem, run } = useAction(); const [open, setOpen] = useState<string | null>(null); const [adding, setAdding] = useState(false);
+  const [f, setF] = useState({ name: '', contactName: '', contactPhone: '', cutoffDate: '', roomTypeId: '', arrival: '', departure: '', rooms: '5' });
+  if (!list.data) return <Spinner />;
+  const make = can('reservation.create');
+  return (
+    <section className="stack">
+      <div className="row between"><h2>{t('grp.title')}</h2>{make && <button className="primary" onClick={() => setAdding(true)}>{t('grp.new')}</button>}</div>
+      <p className="muted">{t('grp.help')}</p>
+      {list.data.items.length === 0 ? <Empty text={t('grp.none')} /> : (
+        <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('grp.code')}</th><th scope="col">{t('grp.name')}</th><th scope="col">{t('grp.dates')}</th><th scope="col">{t('grp.cutoff')}</th><th scope="col">{t('grp.pickup')}</th><th scope="col"><span className="sr-only">{t('fin.actions')}</span></th></tr></thead>
+          <tbody>{list.data.items.map((g) => <tr key={g.id}><th scope="row" dir="ltr">{g.code}</th><td>{g.name}<br /><span className="muted small">{g.contactName}</span></td><td dir="ltr">{g.arrival} → {g.departure}</td><td dir="ltr">{g.cutoffDate}</td>
+            <td>{g.status === 'CANCELLED' ? <Badge tone="neutral">{t('grp.cancelled')}</Badge> : <>{g.roomNightsPickedUp} / {g.roomNightsHeld} ({g.pickupPct}%)</>}</td><td><button className="link" onClick={() => setOpen(g.id)}>{t('grp.open')}</button></td></tr>)}</tbody></table></div>)}
+      {adding && (
+        <Sheet title={t('grp.new')} onClose={() => setAdding(false)}>
+          <form className="stack" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('POST', `${base}/groups`, { name: f.name, contactName: f.contactName, ...(f.contactPhone ? { contactPhone: f.contactPhone } : {}), cutoffDate: f.cutoffDate, blocks: [{ roomTypeId: f.roomTypeId, arrival: f.arrival, departure: f.departure, rooms: Number(f.rooms) }] }))) { setAdding(false); list.reload(); } }}>
+            <div className="grid2"><label>{t('grp.name')}<input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={120} /></label><label>{t('grp.contact')}<input value={f.contactName} onChange={(e) => setF({ ...f, contactName: e.target.value })} maxLength={120} /></label></div>
+            <div className="grid2"><label>{t('grp.phone')}<input value={f.contactPhone} onChange={(e) => setF({ ...f, contactPhone: e.target.value })} maxLength={30} dir="ltr" inputMode="tel" /></label><label>{t('grp.cutoff')}<input type="date" min={bd} value={f.cutoffDate} onChange={(e) => setF({ ...f, cutoffDate: e.target.value })} dir="ltr" /></label></div>
+            <p className="muted small">{t('grp.cutoffHelp')}</p>
+            <div className="grid2"><label>{t('grp.roomType')}<select value={f.roomTypeId} onChange={(e) => setF({ ...f, roomTypeId: e.target.value })}><option value="">—</option>{(types.data?.items ?? []).filter((x) => x.status === 'ACTIVE').map((x) => <option key={x.id} value={x.id}>{x.code} {x.name}</option>)}</select></label><label>{t('grp.rooms')}<input inputMode="numeric" value={f.rooms} onChange={(e) => setF({ ...f, rooms: e.target.value.replace(/\D/g, '').slice(0, 3) })} dir="ltr" /></label></div>
+            <div className="grid2"><label>{t('grp.arrival')}<input type="date" min={bd} value={f.arrival} onChange={(e) => setF({ ...f, arrival: e.target.value })} dir="ltr" /></label><label>{t('grp.departure')}<input type="date" min={f.arrival || bd} value={f.departure} onChange={(e) => setF({ ...f, departure: e.target.value })} dir="ltr" /></label></div>
+            <ErrorLine code={problem?.code} detail={problem?.detail} />
+            <div className="actions"><button type="button" onClick={() => setAdding(false)}>{t('common.cancel')}</button><button className="primary" type="submit" disabled={busy || f.name.trim().length < 2 || f.contactName.trim().length < 2 || !f.cutoffDate || !f.roomTypeId || !f.arrival || !f.departure || !Number(f.rooms)}>{t('grp.create')}</button></div>
+          </form>
+        </Sheet>)}
+      {open && <GroupSheet id={open} base={base} bd={bd} onClose={() => { setOpen(null); list.reload(); }} />}
+    </section>
+  );
+}
+
+function GroupSheet({ id, base, bd, onClose }: { id: string; base: string; bd: string; onClose: () => void }) {
+  const { t } = useT(); const { can } = useAuth(); const { busy, problem, run } = useAction(); const d = useLive<Detail>(`${base}/groups/${id}`, 30_000);
+  const [booking, setBooking] = useState<Block | null>(null); const [msg, setMsg] = useState<string | null>(null);
+  if (!d.data) return <Sheet title="…" onClose={onClose}><Spinner /></Sheet>;
+  const g = d.data; const live = g.status === 'OPEN';
+  return (
+    <>
+      <Sheet title={`${g.code} · ${g.name}`} onClose={onClose}>
+        <p className="muted small">{g.contactName}{g.contactPhone ? ` · ${g.contactPhone}` : ''} · {t('grp.cutoff')}: <span dir="ltr">{g.cutoffDate}</span></p>
+        <p><strong>{t('grp.pickup')}:</strong> {g.summary.roomNightsPickedUp} / {g.summary.roomNightsHeld} {t('grp.roomNights')} ({g.summary.pickupPct}%) · {t('grp.waiting')}: {g.summary.roomNightsWaiting} · {t('grp.released')}: {g.summary.roomNightsReleased}</p>
+        {msg && <p className="okbox" role="status">{msg}</p>}
+        <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('grp.roomType')}</th><th scope="col">{t('grp.dates')}</th><th scope="col">{t('grp.rooms')}</th><th scope="col">{t('grp.pickup')}</th><th scope="col"><span className="sr-only">{t('fin.actions')}</span></th></tr></thead>
+          <tbody>{g.blocks.map((b) => <tr key={b.id}><td>{b.roomType}</td><td dir="ltr">{b.arrival} → {b.departure}</td><td dir="ltr">{b.rooms}</td><td>{b.pickedNights} / {b.rooms * b.nights}{b.releasedAt ? ` · ${t('grp.released')}` : ''}</td>
+            <td>{live && !b.releasedAt && can('reservation.create') && b.waitingNights > 0 && <button className="link" onClick={() => setBooking(b)}>{t('grp.bookRoom')}</button>}</td></tr>)}</tbody></table></div>
+        <h3>{t('grp.bookings')}</h3>
+        {g.reservations.length === 0 ? <p className="muted">{t('grp.noBookings')}</p> : <ul>{g.reservations.map((r) => <li key={r.id}><span dir="ltr">{r.confirmationNo}</span> · {r.guest} · {r.rooms} · {r.status}</li>)}</ul>}
+        <ErrorLine code={problem?.code} detail={problem?.detail} />
+        {live && <div className="actions">
+          {can('reservation.modify') && <button disabled={busy || g.summary.roomNightsWaiting === 0} onClick={async () => { const r = await run(() => api<{ releasedRoomNights: number }>('POST', `${base}/groups/${id}/release`)); if (r) { setMsg(t('grp.releasedMsg', { n: r.releasedRoomNights })); d.reload(); } }}>{t('grp.release')}</button>}
+          {can('reservation.cancel') && <button disabled={busy} onClick={async () => { if (await run(() => api('POST', `${base}/groups/${id}/cancel`))) onClose(); }}>{t('grp.cancel')}</button>}
+        </div>}
+      </Sheet>
+      {booking && <NewBooking groupId={id} initial={{ arrival: booking.arrival < bd ? bd : booking.arrival, roomTypeId: booking.roomTypeId }} businessDate={bd} onClose={() => { setBooking(null); d.reload(); }} onOpenReservation={() => { setBooking(null); d.reload(); }} />}
+    </>
+  );
+}

@@ -200,3 +200,11 @@ Demo data: the Sunset demo property's seed data is clearly the demo; reports sho
 - Anyone who may prepare finance entries for the branch can ask (`finance.prepare`); deciding needs `finance.approve` for that branch and **never the requester** (no self-approval limit applies here). Rejection needs a reason.
 - "Record bill" creates an ordinary draft supplier bill (so the usual second-person approval still applies) and links it. The bill may differ from the approved amount; the excess is shown as "over by" rather than blocked, because suppliers do over-bill and the bill itself still goes through approval.
 - Not enforced: a bill cannot be raised without a request. Requests are a record of prior approval, not a hard purchasing gate.
+
+## Group bookings
+
+- `reservation_group` (GRP-0001…, per property) with a contact, optional company and a **cutoff date**; `group_block` holds N rooms of a type over a date range; `group_block_night` tracks held/taken per night, so a guest who stays fewer nights than the block uses only those nights. `reservation.group_id` links each booking.
+- A block takes rooms out of general sale through the existing `inventory_day.blocked` counter. Booking for the group (`POST groups/:id/reservations`, same body and Idempotency-Key as a normal booking) moves one room from `blocked` to `reserved` in the same transaction as the booking; if the booking fails nothing moves. Dates outside the block, or a full block, are refused (`GROUP_BLOCK_EMPTY`) — the front desk then books it as a normal reservation.
+- Unused rooms go back on sale when the cutoff day closes (night audit's OPTIONS step) or by "Release unused rooms now". A cancelled group frees its block; it cannot be cancelled while live bookings remain.
+- The inventory check now also compares `blocked` with the unused group rooms (`BLOCK_MISMATCH`).
+- Not built: a master bill for the whole group, a rooming list import, and returning a cancelled group booking's room to the block (it goes to general stock). Pickup is shown per group (room-nights held / taken / still held / given back); the group-blocks report across the property can be built on the same tables.
