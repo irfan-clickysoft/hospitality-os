@@ -96,6 +96,10 @@ await page.getByText('Balanced').first().waitFor({ timeout: 5000 }); check('the 
 await page.getByRole('button', { name: 'Save as draft' }).click();
 await page.getByRole('button', { name: 'Send for approval' }).click();
 await page.getByRole('button', { name: 'Approve and post' }).waitFor({ timeout: 10000 }); check('it is waiting for approval', true);
+await page.getByRole('heading', { name: 'Papers' }).waitFor({ timeout: 10000 }); check('the voucher shows its Papers section', true);
+{ const { writeFileSync } = await import('node:fs'); writeFileSync('/tmp/claude-0/e2e-invoice.pdf', '%PDF-1.4\n% test invoice\n%%EOF\n'); }
+await page.locator('input[type=file]').setInputFiles('/tmp/claude-0/e2e-invoice.pdf');
+check('the invoice copy is kept and linked', await page.getByRole('link', { name: 'e2e-invoice.pdf' }).waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
 await page.getByRole('button', { name: 'Approve and post' }).click();
 await page.getByText(/someone else has to approve it/).first().waitFor({ timeout: 10000 }); check('the person who prepared it cannot approve it', true);
 await page.screenshot({ path: '/tmp/finance-voucher.png' });

@@ -43,6 +43,7 @@ export function FinVouchers() {
           <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('fin.account')}</th><th scope="col">{t('fin.branch')}</th><th scope="col">{t('fin.debit')}</th><th scope="col">{t('fin.credit')}</th></tr></thead>
             <tbody>{open.lines.map((l) => <tr key={l.lineNo}><th scope="row"><span dir="ltr">{l.account}</span> {l.accountName}</th><td>{l.branch}</td><td dir="ltr">{l.debit === '0.00' ? '' : fmt(l.debit)}</td><td dir="ltr">{l.credit === '0.00' ? '' : fmt(l.credit)}</td></tr>)}</tbody>
             <tfoot><tr><th scope="row" colSpan={2}>{t('fin.total')}</th><td dir="ltr">{fmt(open.total)}</td><td dir="ltr">{fmt(open.total)}</td></tr></tfoot></table></div>
+          <FinFiles kind="vouchers" id={open.id} />
           <ErrorLine code={problem?.code} detail={problem?.detail} />
           <div className="actions">
             {['DRAFT', 'REJECTED'].includes(open.status) && open.preparedById === me && prep && <><button onClick={() => setEditing(open)}>{t('fin.edit')}</button><button className="primary" disabled={busy} onClick={() => void act('submit')}>{t('fin.submit')}</button><button disabled={busy} onClick={() => void act('cancel')}>{t('fin.cancel')}</button></>}
@@ -627,7 +628,7 @@ export function FinSuppliers() {
 
 function SupplierSheet({ supplier, onClose }: { supplier: Supp; onClose: () => void }) {
   const { t } = useT(); const { property, can } = useAuth(); const withStepUp = useStepUp(); const { busy, problem, run } = useAction();
-  const [bills, setBills] = useState<SBill[] | null>(null); const [ledger, setLedger] = useState<{ rows: Array<{ date: string; voucherNo: string; narration: string; billed: string; paid: string; balance: string }>; closing: string } | null>(null); const [form, setForm] = useState<'bill' | 'pay' | null>(null); const [shown, setShown] = useState<{ iban: string | null; accountNumber: string | null } | null>(null);
+  const [paperFor, setPaperFor] = useState<SBill | null>(null); const [bills, setBills] = useState<SBill[] | null>(null); const [ledger, setLedger] = useState<{ rows: Array<{ date: string; voucherNo: string; narration: string; billed: string; paid: string; balance: string }>; closing: string } | null>(null); const [form, setForm] = useState<'bill' | 'pay' | null>(null); const [shown, setShown] = useState<{ iban: string | null; accountNumber: string | null } | null>(null);
   const bd = property!.businessDate;
   const load = async () => { setBills((await api<{ items: SBill[] }>('GET', `/v1/finance/supplier-bills?supplierId=${supplier.id}`)).items); setLedger(await api('GET', `/v1/finance/reports/supplier-ledger?supplierId=${supplier.id}&from=${bd.slice(0, 4)}-01-01&to=${bd}`)); };
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
@@ -641,10 +642,11 @@ function SupplierSheet({ supplier, onClose }: { supplier: Supp; onClose: () => v
       </div>
       <h3>{t('fin.bills')}</h3>
       {!bills ? <Spinner /> : <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('fin.billNo')}</th><th scope="col">{t('fin.branch')}</th><th scope="col">{t('fin.dueDate')}</th><th scope="col">{t('fin.total')}</th><th scope="col">{t('fin.outstanding')}</th><th scope="col">{t('fin.status')}</th></tr></thead>
-        <tbody>{bills.length === 0 && <tr><td colSpan={6} className="muted">{t('fin.none')}</td></tr>}{bills.map((b) => <tr key={b.id}><th scope="row">{b.billNo}</th><td>{b.branch}</td><td dir="ltr">{b.dueDate}{b.overdueDays > 0 && <Badge tone="urgent">{t('fin.days', { n: b.overdueDays })}</Badge>}</td><td dir="ltr">{fmt(b.total)}</td><td dir="ltr">{fmt(b.outstanding)}</td><td><Badge tone={SB_TONE[b.status] ?? 'neutral'}>{t(`fin.sb.${b.status}` as never)}</Badge></td></tr>)}</tbody></table></div>}
+        <tbody>{bills.length === 0 && <tr><td colSpan={6} className="muted">{t('fin.none')}</td></tr>}{bills.map((b) => <tr key={b.id}><th scope="row">{b.billNo} <button className="link" onClick={() => setPaperFor(b)}>{t('fin.papers')}</button></th><td>{b.branch}</td><td dir="ltr">{b.dueDate}{b.overdueDays > 0 && <Badge tone="urgent">{t('fin.days', { n: b.overdueDays })}</Badge>}</td><td dir="ltr">{fmt(b.total)}</td><td dir="ltr">{fmt(b.outstanding)}</td><td><Badge tone={SB_TONE[b.status] ?? 'neutral'}>{t(`fin.sb.${b.status}` as never)}</Badge></td></tr>)}</tbody></table></div>}
       <h3>{t('fin.supplierLedger')}</h3>
       {ledger && <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('fin.date')}</th><th scope="col">{t('fin.no')}</th><th scope="col">{t('fin.narration')}</th><th scope="col">{t('fin.billed')}</th><th scope="col">{t('fin.paidCol')}</th><th scope="col">{t('fin.balance')}</th></tr></thead>
         <tbody>{ledger.rows.length === 0 && <tr><td colSpan={6} className="muted">{t('fin.none')}</td></tr>}{ledger.rows.map((r, i) => <tr key={i}><td dir="ltr">{r.date}</td><td dir="ltr">{r.voucherNo}</td><td>{r.narration}</td><td dir="ltr">{r.billed === '0.00' ? '' : fmt(r.billed)}</td><td dir="ltr">{r.paid === '0.00' ? '' : fmt(r.paid)}</td><td dir="ltr">{fmt(r.balance)}</td></tr>)}</tbody></table></div>}
+      {paperFor && <Sheet title={`${paperFor.billNo} · ${t('fin.papers')}`} onClose={() => setPaperFor(null)}><FinFiles kind="vouchers" id={paperFor.voucherId} /></Sheet>}
       {form === 'bill' && <BillForm supplier={supplier} onClose={() => setForm(null)} onSaved={() => { setForm(null); void load(); }} />}
       {form === 'pay' && bills && <PayForm supplier={supplier} bills={bills.filter((b) => Number(b.available) > 0)} onClose={() => setForm(null)} onSaved={() => { setForm(null); void load(); }} />}
     </Sheet>
@@ -848,7 +850,7 @@ export function FinRequests() {
   const { t } = useT(); const { property, can, me: auth } = useAuth(); const { busy, problem, run } = useAction(); const branches = useBranches();
   const me = auth?.user.id; const prep = can('finance.prepare'); const appr = can('finance.approve');
   const [rows, setRows] = useState<EReq[] | null>(null); const [sups, setSups] = useState<Supp[]>([]); const [accts, setAccts] = useState<Account[]>([]); const [filter, setFilter] = useState('');
-  const [reject, setReject] = useState<{ r: EReq; note: string } | null>(null); const [bill, setBill] = useState<{ r: EReq; supplierId: string; billNo: string; billDate: string; amount: string } | null>(null);
+  const [papers, setPapers] = useState<EReq | null>(null); const [reject, setReject] = useState<{ r: EReq; note: string } | null>(null); const [bill, setBill] = useState<{ r: EReq; supplierId: string; billNo: string; billDate: string; amount: string } | null>(null);
   const [f, setF] = useState({ branchId: property!.id, title: '', reason: '', account: '', supplierId: '', amount: '' });
   const load = async () => setRows((await api<{ items: EReq[] }>('GET', `/v1/finance/requests${filter ? `?status=${filter}` : ''}`)).items);
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [filter]);
@@ -866,7 +868,7 @@ export function FinRequests() {
           <td>{t(`fin.rq.${r.status}` as never)}</td>
           <td>{r.status === 'PENDING' && appr && r.requestedBy !== me && <><button className="link" disabled={busy} onClick={async () => { if (await run(() => api('POST', `/v1/finance/requests/${r.id}/decide`, { approve: true }))) void load(); }}>{t('fin.approveRequest')}</button> <button className="link" onClick={() => setReject({ r, note: '' })}>{t('fin.reject')}</button> </>}
             {r.status === 'APPROVED' && prep && <button className="link" onClick={() => setBill({ r, supplierId: r.supplierId ?? '', billNo: '', billDate: property!.businessDate, amount: r.amount })}>{t('fin.recordBill')}</button>}
-            {(r.status === 'PENDING' || r.status === 'APPROVED') && prep && <> <button className="link" disabled={busy} onClick={async () => { if (await run(() => api('POST', `/v1/finance/requests/${r.id}/cancel`))) void load(); }}>{t('common.cancel')}</button></>}</td></tr>)}</tbody></table></div>
+            <> <button className="link" onClick={() => setPapers(r)}>{t('fin.papers')}</button></>{(r.status === 'PENDING' || r.status === 'APPROVED') && prep && <> <button className="link" disabled={busy} onClick={async () => { if (await run(() => api('POST', `/v1/finance/requests/${r.id}/cancel`))) void load(); }}>{t('common.cancel')}</button></>}</td></tr>)}</tbody></table></div>
       {prep && (
         <form className="card inner stack" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('POST', '/v1/finance/requests', { branchId: f.branchId, title: f.title, reason: f.reason, account: f.account, amount: f.amount, ...(f.supplierId ? { supplierId: f.supplierId } : {}) }))) { setF({ ...f, title: '', reason: '', amount: '' }); void load(); } }}>
           <h3>{t('fin.newRequest')}</h3>
@@ -876,6 +878,7 @@ export function FinRequests() {
           <label>{t('fin.suppliers')} ({t('fin.ifKnown')})<select value={f.supplierId} onChange={(e) => setF({ ...f, supplierId: e.target.value })}><option value="">—</option>{sups.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
           <div className="actions"><button className="primary" type="submit" disabled={busy || f.title.trim().length < 3 || f.reason.trim().length < 3 || !f.account || !f.amount}>{t('fin.sendRequest')}</button></div>
         </form>)}
+      {papers && <Sheet title={`${papers.number} · ${t('fin.papers')}`} onClose={() => setPapers(null)}><FinFiles kind="requests" id={papers.id} /></Sheet>}
       {reject && (
         <Sheet title={`${reject.r.number} · ${t('fin.reject')}`} onClose={() => setReject(null)}>
           <label>{t('fin.rejectWhy')}<textarea value={reject.note} onChange={(e) => setReject({ ...reject, note: e.target.value })} maxLength={500} rows={3} /></label>
@@ -892,5 +895,26 @@ export function FinRequests() {
           <div className="actions"><button onClick={() => setBill(null)}>{t('common.cancel')}</button><button className="primary" disabled={busy || !bill.supplierId || !bill.billNo.trim() || !bill.amount} onClick={async () => { if (await run(() => api('POST', `/v1/finance/requests/${bill.r.id}/bill`, { supplierId: bill.supplierId, billNo: bill.billNo, billDate: bill.billDate, amount: bill.amount }))) { setBill(null); void load(); } }}>{t('fin.recordBill')}</button></div>
         </Sheet>)}
     </section>
+  );
+}
+
+interface FFile { id: string; name: string; contentType: string; sizeBytes: number }
+const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+/** Copies of invoices and receipts kept with an entry. Open in a new tab; add a PDF or picture; take away only while the entry is still being prepared. */
+export function FinFiles({ kind, id }: { kind: 'vouchers' | 'requests'; id: string }) {
+  const { t } = useT(); const { can } = useAuth(); const { busy, problem, run } = useAction(); const base = `/v1/finance/${kind}/${id}/files`;
+  const [d, setD] = useState<{ items: FFile[]; locked: boolean } | null>(null);
+  const load = () => api<{ items: FFile[]; locked: boolean }>('GET', base).then(setD).catch(() => setD({ items: [], locked: true }));
+  useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [id]);
+  if (!d) return <Spinner />;
+  const prep = can('finance.prepare');
+  return (
+    <div className="stack">
+      <h3>{t('fin.papers')}</h3>
+      {d.items.length === 0 ? <p className="muted small">{t('fin.noPapers')}</p> : <ul>{d.items.map((f) => <li key={f.id}><a href={`${base}/${f.id}`} target="_blank" rel="noreferrer">{f.name}</a> <span className="muted small">({kb(f.sizeBytes)})</span> {prep && !d.locked && <button className="link" disabled={busy} onClick={async () => { if (await run(() => api('DELETE', `${base}/${f.id}`))) void load(); }}>{t('fin.removePaper')}</button>}</li>)}</ul>}
+      {prep && <label>{t('fin.addPaper')}<input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" disabled={busy} onChange={async (e) => { const file = e.target.files?.[0]; e.target.value = ''; if (!file) return; const fd = new FormData(); fd.append('file', file); if (await run(() => api('POST', base, fd))) void load(); }} /></label>}
+      <p className="muted small">{t('fin.paperHelp')}</p>
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+    </div>
   );
 }
