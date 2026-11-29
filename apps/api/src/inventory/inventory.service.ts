@@ -97,7 +97,11 @@ export class InventoryService {
     await this.adjust(trx, a, 'held', -1);
   }
 
-  private async adjust(trx: Trx, a: { propertyId: string; roomTypeId: string; arrival: string; departure: string; rooms?: number }, col: 'reserved' | 'held', dir: 1 | -1): Promise<void> {
+  /** Group blocks: take `rooms` units out of sale for every night (fails if any night cannot spare them), and give them back. */
+  async block(trx: Trx, a: { propertyId: string; roomTypeId: string; arrival: string; departure: string; rooms?: number }): Promise<void> { await this.adjust(trx, a, 'blocked', +1); }
+  async unblock(trx: Trx, a: { propertyId: string; roomTypeId: string; arrival: string; departure: string; rooms?: number }): Promise<void> { await this.adjust(trx, a, 'blocked', -1); }
+
+  private async adjust(trx: Trx, a: { propertyId: string; roomTypeId: string; arrival: string; departure: string; rooms?: number }, col: 'reserved' | 'held' | 'blocked', dir: 1 | -1): Promise<void> {
     const rooms = a.rooms ?? 1;
     if (!Number.isInteger(rooms) || rooms < 1 || rooms > 100) throw new RangeError('rooms must be an integer between 1 and 100');
     const nights = nightsOf(a.arrival, a.departure);
@@ -234,6 +238,16 @@ export class InventoryService {
         FROM inventory_day i WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId}
       ) x WHERE have <> want ORDER BY d LIMIT 100`.execute(trx);
     for (const r of blocks.rows) issues.push({ kind: 'BLOCK_MISMATCH', roomTypeId: r.room_type_id, date: r.d, detail: `${r.kind}: counter=${r.have}, blocks=${r.want}` });
+
+    const grp = await sql<{ room_type_id: string; d: string; have: number; want: number }>`
+      SELECT i.room_type_id, i.business_date::text AS d, i.blocked AS have,
+        (SELECT coalesce(sum(n.rooms - n.picked), 0)::int FROM group_block_night n JOIN group_block b ON b.tenant_id = n.tenant_id AND b.id = n.block_id
+           WHERE b.tenant_id = i.tenant_id AND b.property_id = i.property_id AND b.room_type_id = i.room_type_id AND b.released_at IS NULL AND n.business_date = i.business_date) AS want
+      FROM inventory_day i WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId}
+      AND i.blocked <> (SELECT coalesce(sum(n.rooms - n.picked), 0)::int FROM group_block_night n JOIN group_block b ON b.tenant_id = n.tenant_id AND b.id = n.block_id
+           WHERE b.tenant_id = i.tenant_id AND b.property_id = i.property_id AND b.room_type_id = i.room_type_id AND b.released_at IS NULL AND n.business_date = i.business_date)
+      ORDER BY i.business_date LIMIT 100`.execute(trx);
+    for (const r of grp.rows) issues.push({ kind: 'BLOCK_MISMATCH', roomTypeId: r.room_type_id, date: r.d, detail: `group blocks: counter=${r.have}, unused block rooms=${r.want}` });
 
     const gaps = await sql<{ room_type_id: string; missing: number }>`
       SELECT room_type_id, ((max(business_date) - min(business_date)) + 1 - count(*))::int AS missing
