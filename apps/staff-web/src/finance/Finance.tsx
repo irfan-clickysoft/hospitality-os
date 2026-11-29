@@ -840,3 +840,57 @@ export function FinRecurring() {
     </section>
   );
 }
+
+interface EReq { id: string; number: string; branchId: string; branch: string; title: string; reason: string; account: string; supplierId: string | null; supplier: string | null; amount: string; status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'BILLED'; requestedBy: string; note: string | null; billNo: string | null; billed: string | null; overBy: string | null }
+
+/** Ask before you buy: a request is decided by someone other than the person who made it, then the real bill is recorded against it. */
+export function FinRequests() {
+  const { t } = useT(); const { property, can, me: auth } = useAuth(); const { busy, problem, run } = useAction(); const branches = useBranches();
+  const me = auth?.user.id; const prep = can('finance.prepare'); const appr = can('finance.approve');
+  const [rows, setRows] = useState<EReq[] | null>(null); const [sups, setSups] = useState<Supp[]>([]); const [accts, setAccts] = useState<Account[]>([]); const [filter, setFilter] = useState('');
+  const [reject, setReject] = useState<{ r: EReq; note: string } | null>(null); const [bill, setBill] = useState<{ r: EReq; supplierId: string; billNo: string; billDate: string; amount: string } | null>(null);
+  const [f, setF] = useState({ branchId: property!.id, title: '', reason: '', account: '', supplierId: '', amount: '' });
+  const load = async () => setRows((await api<{ items: EReq[] }>('GET', `/v1/finance/requests${filter ? `?status=${filter}` : ''}`)).items);
+  useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [filter]);
+  useEffect(() => { void api<{ items: Supp[] }>('GET', '/v1/finance/suppliers').then((r) => setSups(r.items.filter((s) => s.status === 'ACTIVE'))); void api<{ items: Account[] }>('GET', '/v1/finance/accounts').then((r) => setAccts(r.items.filter((a) => !a.isGroup && a.active && a.type === 'EXPENSE'))); }, []);
+  if (!rows) return <Spinner />;
+  return (
+    <section className="stack">
+      <h2>{t('fin.requests')}</h2><p className="muted">{t('fin.requestsHelp')}</p>
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+      <label>{t('fin.status')}<select value={filter} onChange={(e) => setFilter(e.target.value)}><option value="">{t('fin.allStatuses')}</option>{['PENDING', 'APPROVED', 'BILLED', 'REJECTED', 'CANCELLED'].map((s) => <option key={s} value={s}>{t(`fin.rq.${s}` as never)}</option>)}</select></label>
+      <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('fin.number')}</th><th scope="col">{t('fin.requestTitle')}</th><th scope="col">{t('fin.branch')}</th><th scope="col">{t('fin.amount')}</th><th scope="col">{t('fin.status')}</th><th scope="col"><span className="sr-only">{t('fin.actions')}</span></th></tr></thead>
+        <tbody>{rows.length === 0 && <tr><td colSpan={6} className="muted">{t('fin.none')}</td></tr>}{rows.map((r) => <tr key={r.id}><th scope="row" dir="ltr">{r.number}</th>
+          <td>{r.title}<br /><span className="muted small">{r.reason}{r.note ? ` — ${r.note}` : ''}</span></td><td>{r.branch}</td>
+          <td dir="ltr">{fmt(r.amount)}{r.billed && <><br /><span className="muted small">{t('fin.billedAmount')}: {fmt(r.billed)} ({r.billNo})</span></>}{r.overBy && <><br /><span className="warn small">{t('fin.overBy', { n: fmt(r.overBy) })}</span></>}</td>
+          <td>{t(`fin.rq.${r.status}` as never)}</td>
+          <td>{r.status === 'PENDING' && appr && r.requestedBy !== me && <><button className="link" disabled={busy} onClick={async () => { if (await run(() => api('POST', `/v1/finance/requests/${r.id}/decide`, { approve: true }))) void load(); }}>{t('fin.approveRequest')}</button> <button className="link" onClick={() => setReject({ r, note: '' })}>{t('fin.reject')}</button> </>}
+            {r.status === 'APPROVED' && prep && <button className="link" onClick={() => setBill({ r, supplierId: r.supplierId ?? '', billNo: '', billDate: property!.businessDate, amount: r.amount })}>{t('fin.recordBill')}</button>}
+            {(r.status === 'PENDING' || r.status === 'APPROVED') && prep && <> <button className="link" disabled={busy} onClick={async () => { if (await run(() => api('POST', `/v1/finance/requests/${r.id}/cancel`))) void load(); }}>{t('common.cancel')}</button></>}</td></tr>)}</tbody></table></div>
+      {prep && (
+        <form className="card inner stack" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('POST', '/v1/finance/requests', { branchId: f.branchId, title: f.title, reason: f.reason, account: f.account, amount: f.amount, ...(f.supplierId ? { supplierId: f.supplierId } : {}) }))) { setF({ ...f, title: '', reason: '', amount: '' }); void load(); } }}>
+          <h3>{t('fin.newRequest')}</h3>
+          <div className="grid2"><label>{t('fin.requestTitle')}<input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} maxLength={160} /></label><label>{t('fin.branch')}<select value={f.branchId} onChange={(e) => setF({ ...f, branchId: e.target.value })}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label></div>
+          <label>{t('fin.requestReason')}<textarea value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} maxLength={1000} rows={2} /></label>
+          <div className="grid2"><label>{t('fin.expenseFor')}<select value={f.account} onChange={(e) => setF({ ...f, account: e.target.value })}><option value="">—</option>{accts.map((a) => <option key={a.code} value={a.code}>{a.code} {a.name}</option>)}</select></label><label>{t('fin.amount')}<input inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: clean(e.target.value) })} dir="ltr" /></label></div>
+          <label>{t('fin.suppliers')} ({t('fin.ifKnown')})<select value={f.supplierId} onChange={(e) => setF({ ...f, supplierId: e.target.value })}><option value="">—</option>{sups.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+          <div className="actions"><button className="primary" type="submit" disabled={busy || f.title.trim().length < 3 || f.reason.trim().length < 3 || !f.account || !f.amount}>{t('fin.sendRequest')}</button></div>
+        </form>)}
+      {reject && (
+        <Sheet title={`${reject.r.number} · ${t('fin.reject')}`} onClose={() => setReject(null)}>
+          <label>{t('fin.rejectWhy')}<textarea value={reject.note} onChange={(e) => setReject({ ...reject, note: e.target.value })} maxLength={500} rows={3} /></label>
+          <ErrorLine code={problem?.code} detail={problem?.detail} />
+          <div className="actions"><button onClick={() => setReject(null)}>{t('common.cancel')}</button><button className="primary" disabled={busy || reject.note.trim().length < 3} onClick={async () => { if (await run(() => api('POST', `/v1/finance/requests/${reject.r.id}/decide`, { approve: false, note: reject.note }))) { setReject(null); void load(); } }}>{t('fin.reject')}</button></div>
+        </Sheet>)}
+      {bill && (
+        <Sheet title={`${bill.r.number} · ${t('fin.recordBill')}`} onClose={() => setBill(null)}>
+          <p className="muted small">{t('fin.recordBillHelp', { n: fmt(bill.r.amount) })}</p>
+          <label>{t('fin.suppliers')}<select value={bill.supplierId} onChange={(e) => setBill({ ...bill, supplierId: e.target.value })}><option value="">—</option>{sups.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+          <div className="grid2"><label>{t('fin.billNo')}<input value={bill.billNo} onChange={(e) => setBill({ ...bill, billNo: e.target.value })} maxLength={60} dir="ltr" /></label><label>{t('fin.billDate')}<input type="date" value={bill.billDate} onChange={(e) => setBill({ ...bill, billDate: e.target.value })} dir="ltr" /></label></div>
+          <label>{t('fin.amount')}<input inputMode="decimal" value={bill.amount} onChange={(e) => setBill({ ...bill, amount: clean(e.target.value) })} dir="ltr" /></label>
+          <ErrorLine code={problem?.code} detail={problem?.detail} />
+          <div className="actions"><button onClick={() => setBill(null)}>{t('common.cancel')}</button><button className="primary" disabled={busy || !bill.supplierId || !bill.billNo.trim() || !bill.amount} onClick={async () => { if (await run(() => api('POST', `/v1/finance/requests/${bill.r.id}/bill`, { supplierId: bill.supplierId, billNo: bill.billNo, billDate: bill.billDate, amount: bill.amount }))) { setBill(null); void load(); } }}>{t('fin.recordBill')}</button></div>
+        </Sheet>)}
+    </section>
+  );
+}

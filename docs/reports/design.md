@@ -193,3 +193,10 @@ Demo data: the Sunset demo property's seed data is clearly the demo; reports sho
 - Preparing a period creates an ordinary draft supplier bill (`CODE-YYYY-MM`) through `SuppliersService.addBill`, so account-kind checks, branch scope and maker–checker approval all apply unchanged. Nothing posts until a second person approves.
 - A different amount for one month can be given at preparation time; the template stays as is.
 - Preparation is by button (single or "prepare all due"), not scheduled — a scheduler would need a system actor for the audit trail.
+
+## Finance step 12 — expense requests
+
+- `expense_request` (numbered ER-0001…, per company): branch, what/why, expense account, optional supplier, amount; status PENDING → APPROVED/REJECTED, or CANCELLED; APPROVED → BILLED when the real bill is recorded.
+- Anyone who may prepare finance entries for the branch can ask (`finance.prepare`); deciding needs `finance.approve` for that branch and **never the requester** (no self-approval limit applies here). Rejection needs a reason.
+- "Record bill" creates an ordinary draft supplier bill (so the usual second-person approval still applies) and links it. The bill may differ from the approved amount; the excess is shown as "over by" rather than blocked, because suppliers do over-bill and the bill itself still goes through approval.
+- Not enforced: a bill cannot be raised without a request. Requests are a record of prior approval, not a hard purchasing gate.
