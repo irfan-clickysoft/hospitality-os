@@ -139,7 +139,7 @@ Database changes are applied automatically when the system starts.
 bash scripts/backup-prod.sh
 ```
 
-Run it by hand or nightly from cron (`0 2 * * *  cd /srv/hos && bash scripts/backup-prod.sh`). It keeps 30 days of dumps in `backups/`. **A backup on the same server is not enough**: copy the files to another machine or to cloud storage.
+Run it by hand or nightly from cron (`0 2 * * *  cd /srv/hos && bash scripts/backup-prod.sh`). It keeps 30 days of dumps in `backups/`, together with a `hos-files-…tar.gz` of the uploaded files (invoice copies, room photos, documents), which live in the `hos_files` volume. **A backup on the same server is not enough**: copy the files to another machine or to cloud storage.
 
 ### Restoring
 
@@ -152,6 +152,8 @@ $C exec -T db psql -U postgres -c "DROP DATABASE hos" -c "CREATE DATABASE hos OW
 for e in btree_gist pgcrypto pg_trgm citext; do $C exec -T db psql -U postgres -d hos -c "CREATE EXTENSION IF NOT EXISTS $e"; done
 $C exec -T db pg_restore -U postgres -d hos --exit-on-error < backups/hos-YYYYMMDD-HHMMSS.dump
 $C start api
+# the uploaded files (only if you are restoring them too):
+$C exec -T api tar -C /data -xzf - < backups/hos-files-YYYYMMDD-HHMMSS.tar.gz
 ```
 
 ## Going from a test copy to the real business

@@ -1,0 +1,103 @@
+import { BadRequestException, Controller, Delete, Get, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Req, Res, StreamableFile } from '@nestjs/common';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { Transaction } from 'kysely';
+import type { DB } from '@hos/db';
+import { AuditService } from '../audit/audit.service.js';
+import { RequirePermission } from '../authz/decorators.js';
+import { TenantDb } from '../db/tenant-db.js';
+import { MediaService } from '../media/media.service.js';
+import { currentTenant } from '../tenancy/tenant-context.js';
+import { FinanceScope } from './scope.js';
+
+type Trx = Transaction<DB>;
+const ANY = { anyScope: true } as const;
+const err = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
+const MAX_PER_OWNER = 10;
+type Owner = 'VOUCHER' | 'REQUEST';
+
+/** Copies of invoices and receipts kept with a voucher (a bill, a payment, any entry) or an expense request. Stored on the server's private disk folder and opened only through a route that checks the branch. */
+@Injectable()
+export class AttachmentsService {
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(MediaService) private readonly media: MediaService, @Inject(FinanceScope) private readonly scope: FinanceScope) {}
+
+  /** The branches an owner touches, and whether it is finished (a posted voucher, a billed request) — which stops papers being taken away. */
+  private async ownerInfo(trx: Trx, type: Owner, id: string): Promise<{ branches: Array<string | null>; locked: boolean }> {
+    if (type === 'VOUCHER') {
+      const v = await trx.selectFrom('voucher').select(['id', 'status']).where('id', '=', id).executeTakeFirst(); if (!v) throw err(404, 'NOT_FOUND', 'No such voucher');
+      const lines = await trx.selectFrom('voucher_line').select('property_id').where('voucher_id', '=', id).execute();
+      return { branches: lines.map((l) => l.property_id), locked: v.status === 'POSTED' };
+    }
+    const r = await trx.selectFrom('expense_request').select(['property_id', 'status']).where('id', '=', id).executeTakeFirst(); if (!r) throw err(404, 'NOT_FOUND', 'No such request');
+    return { branches: [r.property_id], locked: r.status === 'BILLED' || r.status === 'REJECTED' || r.status === 'CANCELLED' };
+  }
+  private async mayView(info: { branches: Array<string | null> }) { const sc = await this.scope.of('finance.view'); return sc.all || info.branches.every((b) => this.scope.allows(sc, b)); }
+  private dto(a: { id: string; original_name: string; content_type: string; size_bytes: string | number | bigint; uploaded_by: string; uploaded_at: Date | string }) {
+    return { id: a.id, name: a.original_name, contentType: a.content_type, sizeBytes: Number(a.size_bytes), uploadedBy: a.uploaded_by, uploadedAt: a.uploaded_at };
+  }
+  async list(type: Owner, id: string) {
+    return this.tdb.tx(async (trx) => {
+      const info = await this.ownerInfo(trx, type, id); if (!(await this.mayView(info))) throw err(403, 'BRANCH_NOT_ALLOWED', 'You do not have this permission for that branch.');
+      const rows = await trx.selectFrom('finance_attachment').selectAll().where('owner_type', '=', type).where('owner_id', '=', id).where('removed_at', 'is', null).orderBy('uploaded_at').execute();
+      return { items: rows.map((r) => this.dto(r)), locked: info.locked };
+    });
+  }
+  async add(userId: string, type: Owner, id: string, name: string, data: Buffer) {
+    const stored = await this.media.storePrivate(data);
+    try {
+      return await this.tdb.tx(async (trx) => {
+        const info = await this.ownerInfo(trx, type, id); await this.scope.assert('finance.prepare', info.branches);
+        const n = Number((await trx.selectFrom('finance_attachment').select((e) => e.fn.countAll().as('n')).where('owner_type', '=', type).where('owner_id', '=', id).where('removed_at', 'is', null).executeTakeFirst())?.n ?? 0);
+        if (n >= MAX_PER_OWNER) throw err(409, 'ATTACHMENT_LIMIT', `At most ${MAX_PER_OWNER} files can be kept with one entry`);
+        const r = await trx.insertInto('finance_attachment').values({ tenant_id: currentTenant().tenantId, owner_type: type, owner_id: id, file_name: stored.fileName, original_name: name.slice(0, 200) || 'file', content_type: stored.contentType, size_bytes: String(stored.size), uploaded_by: userId } as never).returning('id').executeTakeFirstOrThrow();
+        await this.audit.record(trx, { action: 'finance.attachment.add', resourceType: type === 'VOUCHER' ? 'voucher' : 'expense_request', resourceId: id, after: { attachmentId: r.id, name, size: stored.size } });
+        return { id: r.id };
+      });
+    } catch (e) { await this.media.removePrivate(stored.fileName); throw e; }
+  }
+  async open(type: Owner, id: string, attId: string) {
+    const a = await this.tdb.tx(async (trx) => {
+      const info = await this.ownerInfo(trx, type, id); if (!(await this.mayView(info))) throw err(403, 'BRANCH_NOT_ALLOWED', 'You do not have this permission for that branch.');
+      const row = await trx.selectFrom('finance_attachment').select(['file_name', 'original_name']).where('id', '=', attId).where('owner_type', '=', type).where('owner_id', '=', id).where('removed_at', 'is', null).executeTakeFirst();
+      if (!row) throw err(404, 'NOT_FOUND', 'No such file'); return row;
+    });
+    return { ...(await this.media.openPrivate(a.file_name)), name: a.original_name };
+  }
+  /** A paper can be taken away only while the entry is still being prepared; once it is posted (or billed) it stays as evidence. */
+  async remove(userId: string, type: Owner, id: string, attId: string) {
+    const gone = await this.tdb.tx(async (trx) => {
+      const info = await this.ownerInfo(trx, type, id); await this.scope.assert('finance.prepare', info.branches);
+      if (info.locked) throw err(409, 'ATTACHMENT_LOCKED', 'This entry is finished, so its papers stay as evidence');
+      const row = await trx.selectFrom('finance_attachment').select(['file_name']).where('id', '=', attId).where('owner_type', '=', type).where('owner_id', '=', id).where('removed_at', 'is', null).executeTakeFirst(); if (!row) throw err(404, 'NOT_FOUND', 'No such file');
+      await trx.updateTable('finance_attachment').set({ removed_at: new Date().toISOString(), removed_by: userId } as never).where('id', '=', attId).execute();
+      await this.audit.record(trx, { action: 'finance.attachment.remove', resourceType: type === 'VOUCHER' ? 'voucher' : 'expense_request', resourceId: id, after: { attachmentId: attId } });
+      return row.file_name;
+    });
+    await this.media.removePrivate(gone);
+    return { removed: true };
+  }
+}
+
+const file = async (req: FastifyRequest) => {
+  if (!req.isMultipart()) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Send the file as an upload' });
+  const part = await req.file(); if (!part) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'No file was sent' });
+  return { name: part.filename, data: await part.toBuffer() };
+};
+const uuid = () => new ParseUUIDPipe();
+
+@Controller('v1/finance')
+export class AttachmentsController {
+  constructor(@Inject(AttachmentsService) private readonly svc: AttachmentsService) {}
+  private me() { return currentTenant().actorId!; }
+  private async send(f: Awaited<ReturnType<AttachmentsService['open']>>, reply: FastifyReply) {
+    reply.header('Content-Type', f.type).header('Content-Disposition', `inline; filename="${f.name.replace(/[^A-Za-z0-9._-]/g, '_')}"`).header('Cache-Control', 'private, no-store').header('X-Content-Type-Options', 'nosniff');
+    return new StreamableFile(f.stream());
+  }
+  @Get('vouchers/:id/files') @RequirePermission('finance.view', ANY) listV(@Param('id', uuid()) id: string) { return this.svc.list('VOUCHER', id); }
+  @Post('vouchers/:id/files') @RequirePermission('finance.prepare', ANY) async addV(@Param('id', uuid()) id: string, @Req() req: FastifyRequest) { const f = await file(req); return this.svc.add(this.me(), 'VOUCHER', id, f.name, f.data); }
+  @Get('vouchers/:id/files/:fid') @RequirePermission('finance.view', ANY) async getV(@Param('id', uuid()) id: string, @Param('fid', uuid()) fid: string, @Res({ passthrough: true }) reply: FastifyReply) { return this.send(await this.svc.open('VOUCHER', id, fid), reply); }
+  @Delete('vouchers/:id/files/:fid') @HttpCode(200) @RequirePermission('finance.prepare', ANY) delV(@Param('id', uuid()) id: string, @Param('fid', uuid()) fid: string) { return this.svc.remove(this.me(), 'VOUCHER', id, fid); }
+  @Get('requests/:id/files') @RequirePermission('finance.view', ANY) listR(@Param('id', uuid()) id: string) { return this.svc.list('REQUEST', id); }
+  @Post('requests/:id/files') @RequirePermission('finance.prepare', ANY) async addR(@Param('id', uuid()) id: string, @Req() req: FastifyRequest) { const f = await file(req); return this.svc.add(this.me(), 'REQUEST', id, f.name, f.data); }
+  @Get('requests/:id/files/:fid') @RequirePermission('finance.view', ANY) async getR(@Param('id', uuid()) id: string, @Param('fid', uuid()) fid: string, @Res({ passthrough: true }) reply: FastifyReply) { return this.send(await this.svc.open('REQUEST', id, fid), reply); }
+  @Delete('requests/:id/files/:fid') @HttpCode(200) @RequirePermission('finance.prepare', ANY) delR(@Param('id', uuid()) id: string, @Param('fid', uuid()) fid: string) { return this.svc.remove(this.me(), 'REQUEST', id, fid); }
+}

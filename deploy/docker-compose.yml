@@ -33,6 +33,7 @@ services:
     restart: unless-stopped
     depends_on:
       db-init: { condition: service_completed_successfully }
+    volumes: ["hos_files:/data/files"]         # uploaded papers and pictures (invoice copies, room photos, documents): they must survive a rebuild
     environment:
       NODE_ENV: production
       PORT: "3000"
@@ -65,5 +66,6 @@ services:
 
 volumes:
   hos_pgdata:
+  hos_files:
   caddy_data:
   caddy_config:

@@ -17,7 +17,7 @@ RUN pnpm --filter "@hos/api..." run build && pnpm --filter @hos/staff-web run bu
 
 # ───────────────────────── api ─────────────────────────
 FROM base AS api
-ENV NODE_ENV=production PORT=3000
+ENV NODE_ENV=production PORT=3000 MEDIA_DIR=/data/files
 WORKDIR /app
 # production dependencies only: install from the manifests and the lockfile, then add the compiled code
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
@@ -35,7 +35,7 @@ COPY --from=build /repo/packages/db/migrations packages/db/migrations
 COPY --from=build /repo/packages/domain-types/dist packages/domain-types/dist
 COPY --from=build /repo/packages/rates/dist packages/rates/dist
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh && chown -R node:node /app
+RUN chmod +x /usr/local/bin/entrypoint.sh && chown -R node:node /app && mkdir -p /data/files && chown node:node /data/files
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=5 \
