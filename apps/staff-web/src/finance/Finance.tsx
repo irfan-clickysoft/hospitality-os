@@ -918,3 +918,60 @@ export function FinFiles({ kind, id }: { kind: 'vouchers' | 'requests'; id: stri
     </div>
   );
 }
+
+interface CRate { source: string; current: { pct: number; settlement: 'WE_PAY' | 'THEY_DEDUCT'; base: 'ROOM' | 'ROOM_EXTRAS'; from: string } | null; history: Array<{ from: string; pct: number; settlement: string; base: string }> }
+interface CAcc { id: string; confirmationNo: string; guest: string; source: string; settlement: 'WE_PAY' | 'THEY_DEDUCT'; base: string; pct: number; amount: string; arrival: string; checkout: string; status: 'ACCRUED' | 'SETTLED'; reason: string | null }
+const COMMISSIONABLE = ['OTA_BOOKING_COM', 'OTA_OTHER', 'TRAVEL_AGENT', 'CORPORATE', 'CRS', 'OTHER'];
+
+/** What online travel agents and agents earn: the rate for each source (it changes over time), the commission on every completed stay, and clearing it — paid against their invoice, or kept by them out of what they pay us. */
+export function FinCommissions() {
+  const { t } = useT(); const { property, can } = useAuth(); const withStepUp = useStepUp(); const { busy, problem, run } = useAction(); const branches = useBranches();
+  const [pid, setPid] = useState(property!.id); const base = `/v1/properties/${pid}/commission`;
+  const [rates, setRates] = useState<CRate[] | null>(null); const [acc, setAcc] = useState<{ items: CAcc[]; totalOwed: string; totalSettled: string; bySource: Array<{ source: string; owed: string; settled: string }> } | null>(null);
+  const [status, setStatus] = useState<'ACCRUED' | 'SETTLED' | ''>('ACCRUED'); const [month, setMonth] = useState(''); const [sel, setSel] = useState<Record<string, boolean>>({}); const [msg, setMsg] = useState<string | null>(null);
+  const [rf, setRf] = useState({ source: 'OTA_BOOKING_COM', pct: '', from: property!.businessDate, settlement: 'WE_PAY', base: 'ROOM' });
+  const [settling, setSettling] = useState<{ how: 'PAID' | 'DEDUCTED'; ids: string[]; accrued: string } | null>(null); const [sf, setSf] = useState({ method: 'BANK_TRANSFER', actual: '', reference: '' });
+  const load = async () => { setRates((await api<{ items: CRate[] }>('GET', `${base}/rates`)).items); setAcc(await api('GET', `${base}/accruals?${new URLSearchParams({ ...(status ? { status } : {}), ...(month ? { month } : {}) })}`)); setSel({}); };
+  useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [pid, status, month]);
+  if (!rates || !acc) return <Spinner />;
+  const picked = acc.items.filter((x) => sel[x.id] && x.status === 'ACCRUED'); const kinds = new Set(picked.map((x) => x.settlement));
+  const total = picked.reduce((s, x) => s + Math.round(Number(x.amount) * 100), 0) / 100;
+  return (
+    <section className="stack">
+      <div className="row between"><h2>{t('cm.otaTitle')}</h2>{branches.length > 1 && <label>{t('fin.branch')}<select value={pid} onChange={(e) => setPid(e.target.value)}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}</div>
+      <p className="muted">{t('cm.otaHelp')}</p>
+      <ErrorLine code={problem?.code} detail={problem?.detail} />{msg && <p className="okbox" role="status">{msg}</p>}
+      <h3>{t('cm.rates')}</h3>
+      <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('cm.otaSource')}</th><th scope="col">{t('cm.rate')}</th><th scope="col">{t('cm.settledBy')}</th><th scope="col">{t('cm.history')}</th></tr></thead>
+        <tbody>{rates.filter((r) => COMMISSIONABLE.includes(r.source) && (r.current || r.history.length > 0)).length === 0 && <tr><td colSpan={4} className="muted">{t('fin.none')}</td></tr>}
+          {rates.filter((r) => COMMISSIONABLE.includes(r.source) && r.history.length > 0).map((r) => <tr key={r.source}><th scope="row">{t(`src.${r.source}` as never)}</th><td dir="ltr">{r.current ? `${r.current.pct}%` : '—'}</td><td>{r.current ? t(`cm.st.${r.current.settlement}` as never) : '—'}</td><td className="small" dir="ltr">{r.history.map((h) => `${h.from}: ${h.pct}%`).join(' · ')}</td></tr>)}</tbody></table></div>
+      {can('rate.manage') && (
+        <form className="card inner stack" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('PUT', `${base}/rates/${rf.source}`, { pct: Number(rf.pct), effectiveFrom: rf.from, settlement: rf.settlement, base: rf.base }))) { setRf({ ...rf, pct: '' }); void load(); } }}>
+          <h4>{t('cm.setRate')}</h4>
+          <div className="grid2"><label>{t('cm.otaSource')}<select value={rf.source} onChange={(e) => setRf({ ...rf, source: e.target.value })}>{COMMISSIONABLE.map((s) => <option key={s} value={s}>{t(`src.${s}` as never)}</option>)}</select></label><label>{t('cm.rate')} (%)<input inputMode="decimal" value={rf.pct} onChange={(e) => setRf({ ...rf, pct: clean(e.target.value) })} dir="ltr" /></label></div>
+          <div className="grid2"><label>{t('cm.from')}<input type="date" value={rf.from} onChange={(e) => setRf({ ...rf, from: e.target.value })} dir="ltr" /></label><label>{t('cm.settledBy')}<select value={rf.settlement} onChange={(e) => setRf({ ...rf, settlement: e.target.value })}><option value="WE_PAY">{t('cm.st.WE_PAY')}</option><option value="THEY_DEDUCT">{t('cm.st.THEY_DEDUCT')}</option></select></label></div>
+          <label>{t('cm.base')}<select value={rf.base} onChange={(e) => setRf({ ...rf, base: e.target.value })}><option value="ROOM">{t('cm.base.ROOM')}</option><option value="ROOM_EXTRAS">{t('cm.base.ROOM_EXTRAS')}</option></select></label>
+          <p className="muted small">{t('cm.rateHelp')}</p>
+          <div className="actions"><button className="primary" type="submit" disabled={busy || !rf.pct || Number(rf.pct) > 100}>{t('cm.saveRate')}</button></div>
+        </form>)}
+      <h3>{t('cm.stays')}</h3>
+      <p><strong>{t('cm.owed')}:</strong> <span dir="ltr">{fmt(acc.totalOwed)}</span> · {acc.bySource.filter((s) => s.owed !== '0.00').map((s) => `${t(`src.${s.source}` as never)}: ${fmt(s.owed)}`).join(' · ')}</p>
+      <div className="row"><label>{t('fin.status')}<select value={status} onChange={(e) => setStatus(e.target.value as never)}><option value="ACCRUED">{t('cm.owedOnly')}</option><option value="SETTLED">{t('cm.settledOnly')}</option><option value="">{t('fin.all')}</option></select></label><label>{t('fin.month')}<input type="month" value={month} onChange={(e) => setMonth(e.target.value)} dir="ltr" /></label>
+        {can('finance.prepare') && <button disabled={busy} onClick={async () => { setMsg(null); const r = await run(() => api<{ accrued: number; total: string }>('POST', `${base}/accrue`)); if (r) { setMsg(t('cm.accrued', { n: r.accrued, total: fmt(r.total) })); void load(); } }}>{t('cm.accrueNow')}</button>}</div>
+      <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col"><span className="sr-only">{t('cm.pick')}</span></th><th scope="col">{t('cm.stay')}</th><th scope="col">{t('cm.otaSource')}</th><th scope="col">{t('cm.checkout')}</th><th scope="col">{t('cm.base')}</th><th scope="col">{t('cm.rate')}</th><th scope="col">{t('fin.amount')}</th></tr></thead>
+        <tbody>{acc.items.length === 0 && <tr><td colSpan={7} className="muted">{t('cm.none')}</td></tr>}{acc.items.map((x) => <tr key={x.id}><td>{x.status === 'ACCRUED' && can('finance.approve') && <input type="checkbox" aria-label={x.confirmationNo} checked={!!sel[x.id]} onChange={(e) => setSel({ ...sel, [x.id]: e.target.checked })} />}</td><th scope="row">{x.guest} <span className="muted small" dir="ltr">{x.confirmationNo}</span></th><td>{t(`src.${x.source}` as never)}</td><td dir="ltr">{x.checkout}</td><td dir="ltr">{fmt(x.base)}</td><td dir="ltr">{x.pct}%</td><td dir="ltr">{fmt(x.amount)}{x.reason && <span className="muted small"> ({x.reason})</span>}{x.status === 'SETTLED' && <Badge tone="clean">{t('cm.settledBadge')}</Badge>}</td></tr>)}</tbody></table></div>
+      {picked.length > 0 && <div className="actions"><span>{picked.length} · <span dir="ltr">{fmt(total.toFixed(2))}</span></span>
+        {kinds.size > 1 ? <span className="warnbox">{t('cm.mixed')}</span> : kinds.has('WE_PAY') ? <button className="primary" onClick={() => { setSf({ method: 'BANK_TRANSFER', actual: total.toFixed(2), reference: '' }); setSettling({ how: 'PAID', ids: picked.map((x) => x.id), accrued: total.toFixed(2) }); }}>{t('cm.markPaid')}</button>
+          : <button className="primary" onClick={() => { setSf({ ...sf, reference: '' }); setSettling({ how: 'DEDUCTED', ids: picked.map((x) => x.id), accrued: total.toFixed(2) }); }}>{t('cm.markKept')}</button>}</div>}
+      {settling && (
+        <Sheet title={settling.how === 'PAID' ? t('cm.markPaid') : t('cm.markKept')} onClose={() => setSettling(null)}>
+          <p className="muted small">{settling.how === 'PAID' ? t('cm.paidHelp', { n: fmt(settling.accrued) }) : t('cm.keptHelp', { n: fmt(settling.accrued) })}</p>
+          {settling.how === 'PAID' && <><label>{t('cm.method')}<select value={sf.method} onChange={(e) => setSf({ ...sf, method: e.target.value })}>{['BANK_TRANSFER', 'CARD_SLIP', 'WALLET', 'CASH'].map((m) => <option key={m} value={m}>{t(`pay.m.${m}` as never)}</option>)}</select></label>
+            <label>{t('cm.invoiceAmount')}<input inputMode="decimal" value={sf.actual} onChange={(e) => setSf({ ...sf, actual: clean(e.target.value) })} dir="ltr" /></label></>}
+          <label>{t('cm.reference')}<input value={sf.reference} onChange={(e) => setSf({ ...sf, reference: e.target.value })} maxLength={80} dir="ltr" /></label>
+          <ErrorLine code={problem?.code} detail={problem?.detail} />
+          <div className="actions"><button onClick={() => setSettling(null)}>{t('common.cancel')}</button><button className="primary" disabled={busy || sf.reference.trim().length < 2 || (settling.how === 'PAID' && !sf.actual)} onClick={async () => { const body = { ids: settling.ids, how: settling.how, reference: sf.reference.trim(), ...(settling.how === 'PAID' ? { method: sf.method, actual: sf.actual } : {}) }; const r = await run(() => withStepUp(() => api<{ stays: number; difference: string }>('POST', `${base}/settle`, body))); if (r) { setSettling(null); setMsg(t('cm.settled', { n: r.stays })); void load(); } }}>{t('cm.confirm')}</button></div>
+        </Sheet>)}
+    </section>
+  );
+}
