@@ -18,13 +18,14 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-11-20
 export const DEFAULT_MAP: Record<string, { code: string; label: string }> = {
   GUEST_LEDGER: { code: '1250', label: 'What in-house guests owe (guest ledger)' }, ADVANCE: { code: '2100', label: 'Money guests paid before it was earned (advances)' },
   CASH: { code: '1010', label: 'Cash received' }, PETTY: { code: '1040', label: 'Petty cash' }, SHORTOVER: { code: '5210', label: 'Cash shortages and excesses' }, CARD: { code: '2130', label: 'Card payments (until the bank settles)' }, WALLET: { code: '2130', label: 'Wallet payments (until settled)' }, BANK_TRANSFER: { code: '1800', label: 'Bank transfers to an account not yet mapped' },
+  COMMISSION_EXPENSE: { code: '5120', label: 'Commission to online travel agents and agents (expense)' }, COMMISSION_PAYABLE: { code: '2020', label: 'Commission owed to online travel agents and agents' },
   SECURITY_DEPOSIT: { code: '2110', label: 'Security deposits held for guests (to be handed back)' },
   AR: { code: '1200', label: 'Billed to a company (receivable)' }, OTA: { code: '1210', label: 'Billed to an online travel agent (receivable)' }, TAX: { code: '2140', label: 'Tax charged to guests' }, WHT: { code: '1310', label: 'Tax withheld by a company paying us' },
   'REV:ROOM': { code: '4010', label: 'Room charges' }, 'REV:ROOM_EXTRAS': { code: '4030', label: 'Extra person, bed, meals' }, 'REV:FNB': { code: '4060', label: 'Food and beverage' }, 'REV:FNB_DIGITAL': { code: '4060', label: 'Food and beverage (paid digitally)' },
   'REV:LAUNDRY': { code: '4040', label: 'Laundry' }, 'REV:TRANSPORT_OWNED': { code: '4070', label: 'Transport (our vehicle)' }, 'REV:TRANSPORT_THIRDPARTY': { code: '4070', label: 'Transport (hired)' }, 'REV:MINIBAR': { code: '4080', label: 'Minibar' },
   'REV:MISC': { code: '4080', label: 'Miscellaneous' }, 'REV:HALL': { code: '4080', label: 'Conference room hire' }, 'REV:CANCEL_FEE': { code: '4090', label: 'Late cancellation fees' }, 'REV:NOSHOW_FEE': { code: '4090', label: 'No-show fees' }, 'REV:DEFAULT': { code: '4080', label: 'Any other charge' },
 };
-const KEY = /^(GUEST_LEDGER|ADVANCE|SECURITY_DEPOSIT|CASH|PETTY|SHORTOVER|CARD|WALLET|BANK_TRANSFER|AR|OTA|TAX|WHT|REV:[A-Z_]+|PAYACC:[0-9a-f-]{36})$/;
+const KEY = /^(GUEST_LEDGER|ADVANCE|SECURITY_DEPOSIT|COMMISSION_EXPENSE|COMMISSION_PAYABLE|CASH|PETTY|SHORTOVER|CARD|WALLET|BANK_TRANSFER|AR|OTA|TAX|WHT|REV:[A-Z_]+|PAYACC:[0-9a-f-]{36})$/;
 const Enable = z.object({ from: date }).strict();
 const MapIn = z.object({ account: z.string().regex(/^[0-9]{4,8}$/).nullable() }).strict();
 const RangeQ = z.object({ from: date, to: date });
@@ -36,6 +37,7 @@ interface PRow { id: string; property_id: string; folio_id: string; posting_type
 export class PmsPostingService {
   constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(FinanceService) private readonly fin: FinanceService) {}
 
+  async enabledFrom(trx: Trx): Promise<string | null> { return this.from(trx); }
   private async from(trx: Trx): Promise<string | null> { return (await trx.selectFrom('gl_settings').select('pms_posting_from').executeTakeFirst())?.pms_posting_from ?? null; }
   private async exception(trx: Trx, module: string, eventId: string, propertyId: string | null, reason: string) {
     await sql`INSERT INTO finance_exception (tenant_id, property_id, source_module, source_event_id, reason) VALUES (${currentTenant().tenantId}, ${propertyId}, ${module}, ${eventId}, ${reason.slice(0, 400)})
@@ -51,8 +53,8 @@ export class PmsPostingService {
   }
   private async account(trx: Trx, key: string): Promise<string> {
     let r = await trx.selectFrom('gl_posting_map').select('account_id').where('key', '=', key).executeTakeFirst();
-    if (!r && key === 'SECURITY_DEPOSIT') {              // added after some businesses switched posting on: fill its standard account the first time it is needed
-      const a = await trx.selectFrom('gl_account').select('id').where('code', '=', DEFAULT_MAP.SECURITY_DEPOSIT!.code).where('is_group', '=', false).where('active', '=', true).executeTakeFirst();
+    if (!r && (key === 'SECURITY_DEPOSIT' || key === 'COMMISSION_EXPENSE' || key === 'COMMISSION_PAYABLE')) {              // added after some businesses switched posting on: fill its standard account the first time it is needed
+      const a = await trx.selectFrom('gl_account').select('id').where('code', '=', DEFAULT_MAP[key]!.code).where('is_group', '=', false).where('active', '=', true).executeTakeFirst();
       if (a) { await sql`INSERT INTO gl_posting_map (tenant_id, key, account_id) VALUES (${currentTenant().tenantId}, ${key}, ${a.id}) ON CONFLICT DO NOTHING`.execute(trx); r = { account_id: a.id }; }
     }
     if (!r) throw err(409, 'NOT_MAPPED', `No ledger account is set for “${DEFAULT_MAP[key]?.label ?? key}”. Set it under Finance → PMS posting.`);
@@ -113,6 +115,31 @@ export class PmsPostingService {
       await this.fin.postSystem(trx, { type: 'PMS', date: e.date, narration: e.description, module: 'PMS_SEC_DEPOSIT', eventId: e.eventId, lines: [
         { accountId: money, propertyId: e.propertyId, debit: inn ? e.amount : 0n, credit: inn ? 0n : e.amount, description: e.description, reference: e.reference },
         { accountId: held, propertyId: e.propertyId, debit: inn ? 0n : e.amount, credit: inn ? e.amount : 0n, description: e.description, reference: e.reference }] });
+    });
+  }
+
+  /** Commission earned by an OTA or agent on a completed stay: an expense, and something we owe (or they will keep). */
+  async onCommissionAccrual(trx: Trx, e: { propertyId: string; eventId: string; amount: bigint; date: string; description: string; reference: string | null }): Promise<void> {
+    await this.guarded(trx, 'PMS_COMMISSION', e.eventId, e.propertyId, async () => {
+      await this.fin.postSystem(trx, { type: 'PMS', date: e.date, narration: e.description, module: 'PMS_COMMISSION', eventId: e.eventId, lines: [
+        { accountId: await this.account(trx, 'COMMISSION_EXPENSE'), propertyId: e.propertyId, debit: e.amount > 0n ? e.amount : 0n, credit: e.amount < 0n ? -e.amount : 0n, description: e.description, reference: e.reference },     // a negative amount corrects an earlier one
+        { accountId: await this.account(trx, 'COMMISSION_PAYABLE'), propertyId: e.propertyId, debit: e.amount < 0n ? -e.amount : 0n, credit: e.amount > 0n ? e.amount : 0n, description: e.description, reference: e.reference }] });
+    });
+  }
+  /** The commission is cleared: we paid it (the invoice may differ from what we accrued — the difference is expense or saving), or the OTA kept it out of what it paid us (clearing the receivable). */
+  async onCommissionSettlement(trx: Trx, e: { propertyId: string; eventId: string; how: 'PAID' | 'DEDUCTED'; accrued: bigint; actual: bigint; date: string; method: string | null; paymentAccountId: string | null; reference: string | null; description: string }): Promise<void> {
+    await this.guarded(trx, 'PMS_COMMISSION_SETTLE', e.eventId, e.propertyId, async () => {
+      const l = (accountId: string, debit: bigint, credit: bigint) => ({ accountId, propertyId: e.propertyId, debit, credit, description: e.description, reference: e.reference });
+      const lines = [l(await this.account(trx, 'COMMISSION_PAYABLE'), e.accrued, 0n)];
+      if (e.how === 'DEDUCTED') lines.push(l(await this.account(trx, 'OTA'), 0n, e.accrued));
+      else {
+        const m = e.method ?? 'BANK_TRANSFER';
+        const key = e.paymentAccountId && (await trx.selectFrom('gl_posting_map').select('key').where('key', '=', `PAYACC:${e.paymentAccountId}`).executeTakeFirst()) ? `PAYACC:${e.paymentAccountId}` : m === 'CASH' ? 'CASH' : m === 'CARD_SLIP' ? 'CARD' : m === 'WALLET' ? 'WALLET' : 'BANK_TRANSFER';
+        if (e.actual > 0n) lines.push(l(await this.account(trx, key), 0n, e.actual));
+        const diff = e.actual - e.accrued;                                  // the invoice was more (expense) or less (saving) than we accrued
+        if (diff > 0n) lines.push(l(await this.account(trx, 'COMMISSION_EXPENSE'), diff, 0n)); else if (diff < 0n) lines.push(l(await this.account(trx, 'COMMISSION_EXPENSE'), 0n, -diff));
+      }
+      await this.fin.postSystem(trx, { type: 'PMS', date: e.date, narration: e.description, module: 'PMS_COMMISSION_SETTLE', eventId: e.eventId, lines });
     });
   }
 
