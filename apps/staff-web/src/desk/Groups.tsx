@@ -5,6 +5,7 @@ import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { NewBooking } from './NewBooking.js';
+import { PaymentSheet } from './PaymentSheet.js';
 
 interface GroupRow { id: string; code: string; name: string; contactName: string; cutoffDate: string; status: 'OPEN' | 'CANCELLED'; arrival: string | null; departure: string | null; roomNightsHeld: number; roomNightsPickedUp: number; roomNightsWaiting: number; roomNightsReleased: number; pickupPct: number }
 interface Block { id: string; roomTypeId: string; roomType: string; arrival: string; departure: string; rooms: number; nights: number; pickedNights: number; waitingNights: number; releasedAt: string | null }
@@ -58,6 +59,7 @@ function GroupSheet({ id, base, bd, onClose }: { id: string; base: string; bd: s
         <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('grp.roomType')}</th><th scope="col">{t('grp.dates')}</th><th scope="col">{t('grp.rooms')}</th><th scope="col">{t('grp.pickup')}</th><th scope="col"><span className="sr-only">{t('fin.actions')}</span></th></tr></thead>
           <tbody>{g.blocks.map((b) => <tr key={b.id}><td>{b.roomType}</td><td dir="ltr">{b.arrival} → {b.departure}</td><td dir="ltr">{b.rooms}</td><td>{b.pickedNights} / {b.rooms * b.nights}{b.releasedAt ? ` · ${t('grp.released')}` : ''}</td>
             <td>{live && !b.releasedAt && can('reservation.create') && b.waitingNights > 0 && <button className="link" onClick={() => setBooking(b)}>{t('grp.bookRoom')}</button>}</td></tr>)}</tbody></table></div>
+        <GroupBill groupId={id} base={base} onChange={() => { d.reload(); }} />
         <h3>{t('grp.bookings')}</h3>
         {g.reservations.length === 0 ? <p className="muted">{t('grp.noBookings')}</p> : <ul>{g.reservations.map((r) => <li key={r.id}><span dir="ltr">{r.confirmationNo}</span> · {r.guest} · {r.rooms} · {r.status}</li>)}</ul>}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
@@ -68,5 +70,32 @@ function GroupSheet({ id, base, bd, onClose }: { id: string; base: string; bd: s
       </Sheet>
       {booking && <NewBooking groupId={id} initial={{ arrival: booking.arrival < bd ? bd : booking.arrival, roomTypeId: booking.roomTypeId }} businessDate={bd} onClose={() => { setBooking(null); d.reload(); }} onOpenReservation={() => { setBooking(null); d.reload(); }} />}
     </>
+  );
+}
+
+interface Bill { group: { id: string; code: string; name: string; status: string }; folio: { id: string; folioNo: string; status: string; balance: string; moved: string } | null;
+  members: Array<{ reservationId: string; confirmationNo: string; guest: string; status: string; owes: string }>; transfers: Array<{ id: string; confirmationNo: string; guest: string; amount: string; reversed: boolean }>; payments: Array<{ id: string; receiptNo: string | null; kind: string; method: string; status: string; amount: string }> }
+
+/** One bill for the whole group: move each guest's bill onto it, and the group pays it once. */
+function GroupBill({ groupId, base, onChange }: { groupId: string; base: string; onChange: () => void }) {
+  const { t } = useT(); const { can } = useAuth(); const { busy, problem, run } = useAction(); const b = useLive<Bill>(`${base}/groups/${groupId}/bill`, 20_000);
+  const [paying, setPaying] = useState(false); const [msg, setMsg] = useState<string | null>(null);
+  if (!b.data) return <Spinner />;
+  const d = b.data; const post = can('folio.post'); const open = d.folio?.status === 'OPEN'; const done = () => { b.reload(); onChange(); };
+  return (
+    <section className="stack" aria-label={t('gb.title')}>
+      <h3>{t('gb.title')}</h3><p className="muted small">{t('gb.help')}</p>
+      {msg && <p className="okbox" role="status">{msg}</p>}
+      {!d.folio ? (post && d.group.status === 'OPEN' ? <div className="actions"><button disabled={busy} onClick={async () => { if (await run(() => api('POST', `${base}/groups/${groupId}/bill`))) done(); }}>{t('gb.open')}</button></div> : <p className="muted">{t('gb.none')}</p>) : (<>
+        <p><strong dir="ltr">{d.folio.folioNo}</strong> · <Badge tone={open ? 'warn' : 'neutral'}>{open ? t('gb.st.OPEN') : t('gb.st.CLOSED')}</Badge> · {t('gb.balance')}: <strong dir="ltr">{d.folio.balance}</strong></p>
+        <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('sd.guest')}</th><th scope="col">{t('gb.owes')}</th><th scope="col"><span className="sr-only">{t('fin.actions')}</span></th></tr></thead>
+          <tbody>{d.members.map((m) => <tr key={m.reservationId}><th scope="row">{m.guest} <span className="muted small" dir="ltr">{m.confirmationNo}</span></th><td dir="ltr">{m.owes}</td><td>{post && open && Number(m.owes) > 0 && <button className="link" disabled={busy} onClick={async () => { setMsg(null); if (await run(() => api('POST', `${base}/groups/${groupId}/bill/transfers`, { reservationId: m.reservationId }))) done(); }}>{t('gb.move')}</button>}</td></tr>)}</tbody></table></div>
+        {d.transfers.length > 0 && <ul>{d.transfers.map((x) => <li key={x.id} className={x.reversed ? 'muted' : ''}>{x.guest} <span dir="ltr">({x.confirmationNo})</span> · <span dir="ltr">{x.amount}</span>{x.reversed ? ` · ${t('gb.takenBack')}` : post && open && <> <button className="link" disabled={busy} onClick={async () => { const r = window.prompt(t('gb.undoWhy')); if (r && r.trim().length >= 3 && await run(() => api('POST', `${base}/groups/${groupId}/bill/transfers/${x.id}/undo`, { reason: r.trim() }))) done(); }}>{t('gb.undo')}</button></>}</li>)}</ul>}
+        {d.payments.length > 0 && <><h4>{t('gb.payments')}</h4><ul>{d.payments.map((p) => <li key={p.id}><span dir="ltr">{p.receiptNo ?? ''}</span> · {t(`pay.m.${p.method}` as never)} · <span dir="ltr">{p.amount}</span></li>)}</ul></>}
+        <ErrorLine code={problem?.code} detail={problem?.detail} />
+        {open && <div className="actions">{can('payment.take') && <button className="primary" onClick={() => setPaying(true)}>{t('gb.takePayment')}</button>}{post && <button disabled={busy || Number(d.folio.balance) !== 0} title={Number(d.folio.balance) !== 0 ? t('gb.closeNeedsZero') : undefined} onClick={async () => { if (await run(() => api('POST', `${base}/folios/${d.folio!.id}/close`, {}))) done(); }}>{t('gb.close')}</button>}</div>}
+        {paying && <PaymentSheet folioId={d.folio.id} balance={{ amount: d.folio.balance, currency: '' }} onDone={() => { done(); }} onClose={() => setPaying(false)} />}
+      </>)}
+    </section>
   );
 }

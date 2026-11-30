@@ -77,6 +77,8 @@ await page.getByRole('button', { name: 'Create group' }).click();
 check('the group is created and listed', await page.getByRole('cell', { name: /Test wedding party/ }).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
 await page.getByRole('button', { name: 'Open' }).first().click();
 check('its block shows nothing taken yet', await page.getByText(/0 \/ 4/).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
+await page.getByRole('button', { name: 'Open the group bill' }).click();
+check('the group bill opens', await page.getByRole('button', { name: 'Take payment for the group' }).waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
 await page.screenshot({ path: '/tmp/claude-0/group.png' });
 await page.keyboard.press('Escape');
 await page.evaluate(() => { window.location.hash = '/reservations?tab=deposits'; });

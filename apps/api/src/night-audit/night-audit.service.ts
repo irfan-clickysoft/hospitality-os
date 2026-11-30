@@ -265,7 +265,7 @@ export class NightAuditService {
       SELECT p.txn_code, l.room_type_id, r.source, count(*)::int AS n, sum(p.amount_minor)::text AS amount
       FROM folio_posting p LEFT JOIN reservation_room l ON l.tenant_id = p.tenant_id AND l.id = p.reservation_room_id
         LEFT JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id LEFT JOIN reservation r ON r.tenant_id = f.tenant_id AND r.id = f.reservation_id
-      WHERE p.tenant_id = ${t} AND p.property_id = ${propertyId} AND p.business_date = ${bd}::date AND p.payment_id IS NULL AND p.txn_code NOT IN ('TAX','AR_TRANSFER','OTA_TRANSFER') AND p.posting_type IN ('CHARGE','DISCOUNT','REVERSAL','ADJUSTMENT')
+      WHERE p.tenant_id = ${t} AND p.property_id = ${propertyId} AND p.business_date = ${bd}::date AND p.payment_id IS NULL AND p.txn_code NOT IN ('TAX','AR_TRANSFER','OTA_TRANSFER','GROUP_TRANSFER','GROUP_TRANSFER_IN','GROUP_TRANSFER_OUT','GROUP_TRANSFER_BACK') AND p.posting_type IN ('CHARGE','DISCOUNT','REVERSAL','ADJUSTMENT')
       GROUP BY p.txn_code, l.room_type_id, r.source ORDER BY p.txn_code`.execute(trx);
     let room = 0n, fees = 0n, other = 0n;
     for (const r of rev.rows) { const a = BigInt(r.amount); if (['ROOM', 'ROOM_EXTRAS', 'ROOM_DISCOUNT'].includes(r.txn_code)) room += a; else if (r.txn_code === 'CANCEL_FEE' || r.txn_code === 'NOSHOW_FEE') fees += a; else other += a; }

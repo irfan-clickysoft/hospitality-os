@@ -98,11 +98,14 @@ export class PmsPostingService {
     const d2100 = pos(-(before + a)) - pos(-before);                            // growth in what we hold for guests in advance
     let counter: string;
     if (type === 'TAX') counter = 'TAX';
+    else if (txn.startsWith('GROUP_TRANSFER')) counter = 'GUEST_LEDGER';            // a guest's bill moved onto the group bill (or back): it stays inside the guest ledger
     else if (type === 'PAYMENT' || type === 'DEPOSIT_RECEIVED' || type === 'REFUND') counter = txn === 'AR_TRANSFER' ? 'AR' : txn === 'OTA_TRANSFER' ? 'OTA' : txn === 'DEPOSIT_APPLIED' ? 'SECURITY_DEPOSIT' : await this.moneyKey(trx, paymentId);
     else counter = await this.revenueKey(trx, txn, parentId);
     const want: Array<[string, bigint]> = [['GUEST_LEDGER', d1250], ['ADVANCE', -d2100], [counter, -a]];   // debit-positive
     const lines: Array<{ accountId: string; propertyId: string | null; debit: bigint; credit: bigint; description: string | null; reference: string | null }> = [];
-    for (const [key, v] of want) { if (v === 0n) continue; lines.push({ accountId: await this.account(trx, key), propertyId: p.property_id, debit: v > 0n ? v : 0n, credit: v < 0n ? -v : 0n, description: p.description, reference: f.folio_no }); }
+    const merged = new Map<string, bigint>(); for (const [key, v] of want) merged.set(key, (merged.get(key) ?? 0n) + v);          // the same account twice becomes one line
+    if ([...merged.values()].every((v) => v === 0n)) return;
+    for (const [key, v] of merged) { if (v === 0n) continue; lines.push({ accountId: await this.account(trx, key), propertyId: p.property_id, debit: v > 0n ? v : 0n, credit: v < 0n ? -v : 0n, description: p.description, reference: f.folio_no }); }
     await this.fin.postSystem(trx, { type: 'PMS', date: p.business_date, narration: `${f.folio_no}: ${p.description ?? txn}`, module: 'PMS_FOLIO', eventId: p.id, lines });
   }
 
