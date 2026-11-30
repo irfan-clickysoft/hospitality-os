@@ -79,6 +79,8 @@ await page.getByRole('button', { name: 'Open' }).first().click();
 check('its block shows nothing taken yet', await page.getByText(/0 \/ 4/).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
 await page.getByRole('button', { name: 'Open the group bill' }).click();
 check('the group bill opens', await page.getByRole('button', { name: 'Take payment for the group' }).waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
+check('the group invoices section shows', await page.getByRole('heading', { name: 'Tax invoices to the group' }).waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
+check('there is a statement link', await page.getByRole('link', { name: 'Print group statement' }).waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
 await page.screenshot({ path: '/tmp/claude-0/group.png' });
 await page.keyboard.press('Escape');
 await page.evaluate(() => { window.location.hash = '/reservations?tab=deposits'; });
