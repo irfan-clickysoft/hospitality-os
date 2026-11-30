@@ -69,7 +69,7 @@ export class InvoiceService {
     const { propertyId, p, folio, userId, i } = a;
       const rows = await sql<{ id: string; posting_type: string; txn_code: string; description: string | null; quantity: string; unit_price_minor: string | null; amount_minor: string; business_date: string; parent_posting_id: string | null; tax_code: string | null; tax_rate_bp: number | null; taxable_minor: string | null }>`
         SELECT p.id, p.posting_type, p.txn_code, p.description, p.quantity::text, p.unit_price_minor::text, p.amount_minor::text, p.business_date::text, p.parent_posting_id, p.tax_code, p.tax_rate_bp, p.taxable_minor::text
-        FROM folio_posting p WHERE p.tenant_id = ${currentTenant().tenantId} AND p.folio_id = ${folio.id} AND p.posting_type IN ('CHARGE','DISCOUNT','TAX','ADJUSTMENT')
+        FROM folio_posting p WHERE p.tenant_id = ${currentTenant().tenantId} AND p.folio_id = ${folio.id} AND p.posting_type IN ('CHARGE','DISCOUNT','TAX','ADJUSTMENT') AND p.txn_code NOT LIKE 'GROUP_TRANSFER%'      -- moves between bills are not items to invoice
           AND NOT EXISTS (SELECT 1 FROM folio_posting r WHERE r.tenant_id = p.tenant_id AND r.reverses_posting_id = p.id)
           AND NOT EXISTS (SELECT 1 FROM invoice_posting ip JOIN invoice i ON i.tenant_id = ip.tenant_id AND i.id = ip.invoice_id AND i.doc_type = 'TAX_INVOICE'
                           WHERE ip.tenant_id = p.tenant_id AND ip.posting_id = p.id AND NOT EXISTS (SELECT 1 FROM invoice c WHERE c.tenant_id = i.tenant_id AND c.credits_invoice_id = i.id))
