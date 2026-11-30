@@ -9,6 +9,7 @@ import { StepUpSlot, useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive, useWork } from '../state.js';
 import { CompanyBillings } from '../desk/BillToCompany.js';
 import { PaymentSheet } from '../desk/PaymentSheet.js';
+import { SecurityDeposits } from '../desk/SecurityDeposits.js';
 import { PaymentFixSheet } from '../desk/ReservationParts.js';
 import type { Amount, ReservationDetail } from '../desk/types.js';
 import { Banner, Field, InlineConfirm, StatusBadge } from '../ui/ds.js';
@@ -143,6 +144,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
       </>)}
 
       {!closedBy && ln.status === 'CHECKED_IN' && <TimingFeeBox kind="LATE_CHECKOUT" reservationId={res.id} lineId={ln.id} onState={setFeeBlocked} onDecided={() => { mine.current = true; stay.refresh(); folio.reload?.(); }} />}
+      <SecurityDeposits reservationId={res.id} onChange={() => { mine.current = true; stay.refresh(); folio.reload?.(); }} />
       <StepUpSlot />
       <div className="actionbar" role="region" aria-label={t('co.title')}>
         <div className="ab-msg" role="status" aria-live="polite">

@@ -18,12 +18,13 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-11-20
 export const DEFAULT_MAP: Record<string, { code: string; label: string }> = {
   GUEST_LEDGER: { code: '1250', label: 'What in-house guests owe (guest ledger)' }, ADVANCE: { code: '2100', label: 'Money guests paid before it was earned (advances)' },
   CASH: { code: '1010', label: 'Cash received' }, PETTY: { code: '1040', label: 'Petty cash' }, SHORTOVER: { code: '5210', label: 'Cash shortages and excesses' }, CARD: { code: '2130', label: 'Card payments (until the bank settles)' }, WALLET: { code: '2130', label: 'Wallet payments (until settled)' }, BANK_TRANSFER: { code: '1800', label: 'Bank transfers to an account not yet mapped' },
+  SECURITY_DEPOSIT: { code: '2110', label: 'Security deposits held for guests (to be handed back)' },
   AR: { code: '1200', label: 'Billed to a company (receivable)' }, OTA: { code: '1210', label: 'Billed to an online travel agent (receivable)' }, TAX: { code: '2140', label: 'Tax charged to guests' }, WHT: { code: '1310', label: 'Tax withheld by a company paying us' },
   'REV:ROOM': { code: '4010', label: 'Room charges' }, 'REV:ROOM_EXTRAS': { code: '4030', label: 'Extra person, bed, meals' }, 'REV:FNB': { code: '4060', label: 'Food and beverage' }, 'REV:FNB_DIGITAL': { code: '4060', label: 'Food and beverage (paid digitally)' },
   'REV:LAUNDRY': { code: '4040', label: 'Laundry' }, 'REV:TRANSPORT_OWNED': { code: '4070', label: 'Transport (our vehicle)' }, 'REV:TRANSPORT_THIRDPARTY': { code: '4070', label: 'Transport (hired)' }, 'REV:MINIBAR': { code: '4080', label: 'Minibar' },
   'REV:MISC': { code: '4080', label: 'Miscellaneous' }, 'REV:HALL': { code: '4080', label: 'Conference room hire' }, 'REV:CANCEL_FEE': { code: '4090', label: 'Late cancellation fees' }, 'REV:NOSHOW_FEE': { code: '4090', label: 'No-show fees' }, 'REV:DEFAULT': { code: '4080', label: 'Any other charge' },
 };
-const KEY = /^(GUEST_LEDGER|ADVANCE|CASH|PETTY|SHORTOVER|CARD|WALLET|BANK_TRANSFER|AR|OTA|TAX|WHT|REV:[A-Z_]+|PAYACC:[0-9a-f-]{36})$/;
+const KEY = /^(GUEST_LEDGER|ADVANCE|SECURITY_DEPOSIT|CASH|PETTY|SHORTOVER|CARD|WALLET|BANK_TRANSFER|AR|OTA|TAX|WHT|REV:[A-Z_]+|PAYACC:[0-9a-f-]{36})$/;
 const Enable = z.object({ from: date }).strict();
 const MapIn = z.object({ account: z.string().regex(/^[0-9]{4,8}$/).nullable() }).strict();
 const RangeQ = z.object({ from: date, to: date });
@@ -49,7 +50,11 @@ export class PmsPostingService {
     }
   }
   private async account(trx: Trx, key: string): Promise<string> {
-    const r = await trx.selectFrom('gl_posting_map').select('account_id').where('key', '=', key).executeTakeFirst();
+    let r = await trx.selectFrom('gl_posting_map').select('account_id').where('key', '=', key).executeTakeFirst();
+    if (!r && key === 'SECURITY_DEPOSIT') {              // added after some businesses switched posting on: fill its standard account the first time it is needed
+      const a = await trx.selectFrom('gl_account').select('id').where('code', '=', DEFAULT_MAP.SECURITY_DEPOSIT!.code).where('is_group', '=', false).where('active', '=', true).executeTakeFirst();
+      if (a) { await sql`INSERT INTO gl_posting_map (tenant_id, key, account_id) VALUES (${currentTenant().tenantId}, ${key}, ${a.id}) ON CONFLICT DO NOTHING`.execute(trx); r = { account_id: a.id }; }
+    }
     if (!r) throw err(409, 'NOT_MAPPED', `No ledger account is set for “${DEFAULT_MAP[key]?.label ?? key}”. Set it under Finance → PMS posting.`);
     return r.account_id;
   }
@@ -91,12 +96,24 @@ export class PmsPostingService {
     const d2100 = pos(-(before + a)) - pos(-before);                            // growth in what we hold for guests in advance
     let counter: string;
     if (type === 'TAX') counter = 'TAX';
-    else if (type === 'PAYMENT' || type === 'DEPOSIT_RECEIVED' || type === 'REFUND') counter = txn === 'AR_TRANSFER' ? 'AR' : txn === 'OTA_TRANSFER' ? 'OTA' : await this.moneyKey(trx, paymentId);
+    else if (type === 'PAYMENT' || type === 'DEPOSIT_RECEIVED' || type === 'REFUND') counter = txn === 'AR_TRANSFER' ? 'AR' : txn === 'OTA_TRANSFER' ? 'OTA' : txn === 'DEPOSIT_APPLIED' ? 'SECURITY_DEPOSIT' : await this.moneyKey(trx, paymentId);
     else counter = await this.revenueKey(trx, txn, parentId);
     const want: Array<[string, bigint]> = [['GUEST_LEDGER', d1250], ['ADVANCE', -d2100], [counter, -a]];   // debit-positive
     const lines: Array<{ accountId: string; propertyId: string | null; debit: bigint; credit: bigint; description: string | null; reference: string | null }> = [];
     for (const [key, v] of want) { if (v === 0n) continue; lines.push({ accountId: await this.account(trx, key), propertyId: p.property_id, debit: v > 0n ? v : 0n, credit: v < 0n ? -v : 0n, description: p.description, reference: f.folio_no }); }
     await this.fin.postSystem(trx, { type: 'PMS', date: p.business_date, narration: `${f.folio_no}: ${p.description ?? txn}`, module: 'PMS_FOLIO', eventId: p.id, lines });
+  }
+
+  /** A security deposit taken from, or handed back to, a guest: money in or out against the deposits-held liability. */
+  async onSecurityDeposit(trx: Trx, e: { propertyId: string; eventId: string; direction: 'IN' | 'OUT'; amount: bigint; date: string; method: string; paymentAccountId: string | null; reference: string | null; description: string }): Promise<void> {
+    const from = await this.from(trx); if (!from || e.date < from) return;
+    await this.guarded(trx, 'PMS_SEC_DEPOSIT', e.eventId, e.propertyId, async () => {
+      const key = e.paymentAccountId && (await trx.selectFrom('gl_posting_map').select('key').where('key', '=', `PAYACC:${e.paymentAccountId}`).executeTakeFirst()) ? `PAYACC:${e.paymentAccountId}` : e.method === 'CASH' ? 'CASH' : e.method === 'CARD_SLIP' ? 'CARD' : e.method === 'WALLET' ? 'WALLET' : 'BANK_TRANSFER';
+      const money = await this.account(trx, key), held = await this.account(trx, 'SECURITY_DEPOSIT'); const inn = e.direction === 'IN';
+      await this.fin.postSystem(trx, { type: 'PMS', date: e.date, narration: e.description, module: 'PMS_SEC_DEPOSIT', eventId: e.eventId, lines: [
+        { accountId: money, propertyId: e.propertyId, debit: inn ? e.amount : 0n, credit: inn ? 0n : e.amount, description: e.description, reference: e.reference },
+        { accountId: held, propertyId: e.propertyId, debit: inn ? 0n : e.amount, credit: inn ? e.amount : 0n, description: e.description, reference: e.reference }] });
+    });
   }
 
   /** A company's payment of what it was billed (verified): money in, receivable cleared, any tax it withheld shown separately. */

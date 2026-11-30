@@ -18,6 +18,7 @@ export const SECTIONS: Section[] = [
   { id: 'reservations', path: '/reservations', label: 'nav.reservations', icon: 'reservations', show: any('reservation.view', 'cashier.operate', 'company.view', 'ota.claim', 'space.view'), primary: true, tabs: [
     { id: 'bookings', label: 'nav.bookings', show: any('reservation.view'), Page: L(() => import('../pages/ReservationsList.js'), 'ReservationsList') },
     { id: 'groups', label: 'grp.nav', show: any('reservation.view'), Page: L(() => import('../desk/Groups.js'), 'Groups') },
+    { id: 'deposits', label: 'sd.nav', show: any('folio.view'), Page: L(() => import('../desk/SecurityDeposits.js'), 'SecurityDepositsTab') },
     { id: 'cashier', label: 'nav.cashier', show: any('cashier.operate'), Page: L(() => import('../desk/Cashier.js'), 'Cashier') },
     { id: 'companies', label: 'nav.companies', show: any('company.view'), Page: L(() => import('../desk/Companies.js'), 'Companies') },
     { id: 'ota', label: 'nav.ota', show: any('ota.claim'), Page: L(() => import('../desk/OtaClaims.js'), 'OtaTab') },
