@@ -65,11 +65,12 @@ export class InvoiceService {
 
   /** Turns the open items on a bill into a numbered tax invoice. Shared by a stay's bill and a conference-room hire's own bill. */
   private async issueOnFolio(trx: Trx, a: { propertyId: string; p: { id: string; name: string; currency: string; business_date: string; legal_entity_id: string }; folio: { id: string; folio_no: string; balance_minor: string }; userId: string; i: z.infer<typeof S.IssueInvoice>;
-    reservationId: string | null; defaultBillTo: object; buildReference: () => Promise<object>; auditRef: string }) {
+    reservationId: string | null; defaultBillTo: object; buildReference: () => Promise<object>; auditRef: string; only?: { postingIds: string[]; label: Map<string, string> } }) {
     const { propertyId, p, folio, userId, i } = a;
       const rows = await sql<{ id: string; posting_type: string; txn_code: string; description: string | null; quantity: string; unit_price_minor: string | null; amount_minor: string; business_date: string; parent_posting_id: string | null; tax_code: string | null; tax_rate_bp: number | null; taxable_minor: string | null }>`
         SELECT p.id, p.posting_type, p.txn_code, p.description, p.quantity::text, p.unit_price_minor::text, p.amount_minor::text, p.business_date::text, p.parent_posting_id, p.tax_code, p.tax_rate_bp, p.taxable_minor::text
-        FROM folio_posting p WHERE p.tenant_id = ${currentTenant().tenantId} AND p.folio_id = ${folio.id} AND p.posting_type IN ('CHARGE','DISCOUNT','TAX','ADJUSTMENT') AND p.txn_code NOT LIKE 'GROUP_TRANSFER%'      -- moves between bills are not items to invoice
+        FROM folio_posting p WHERE p.tenant_id = ${currentTenant().tenantId} AND ${a.only ? sql`p.id = ANY(${a.only.postingIds}::uuid[])` : sql`p.folio_id = ${folio.id}`} AND p.posting_type IN ('CHARGE','DISCOUNT','TAX','ADJUSTMENT') AND p.txn_code NOT LIKE 'GROUP_TRANSFER%'      -- moves between bills are not items to invoice
+          ${a.only ? sql`` : sql`AND NOT EXISTS (SELECT 1 FROM group_transfer_line gl JOIN group_transfer gt ON gt.tenant_id = gl.tenant_id AND gt.id = gl.transfer_id AND gt.reversed_at IS NULL WHERE gl.tenant_id = p.tenant_id AND gl.posting_id = p.id)`}      -- charges the group is paying are on the group's invoice, not the guest's
           AND NOT EXISTS (SELECT 1 FROM folio_posting r WHERE r.tenant_id = p.tenant_id AND r.reverses_posting_id = p.id)
           AND NOT EXISTS (SELECT 1 FROM invoice_posting ip JOIN invoice i ON i.tenant_id = ip.tenant_id AND i.id = ip.invoice_id AND i.doc_type = 'TAX_INVOICE'
                           WHERE ip.tenant_id = p.tenant_id AND ip.posting_id = p.id AND NOT EXISTS (SELECT 1 FROM invoice c WHERE c.tenant_id = i.tenant_id AND c.credits_invoice_id = i.id))
@@ -83,7 +84,7 @@ export class InvoiceService {
       for (const r of rows.rows) {
         if (r.posting_type === 'TAX' && r.parent_posting_id && ids.has(r.parent_posting_id)) continue;           // shown on its charge's line
         const taxes = r.posting_type === 'TAX' ? [r] : (taxByParent.get(r.id) ?? []);
-        lines.push({ postingId: r.id, date: r.business_date, description: r.posting_type === 'TAX' ? `${r.description ?? 'Tax'} (on an item invoiced earlier)` : r.description ?? r.txn_code, txnCode: r.txn_code, quantity: Number(r.quantity),
+        lines.push({ postingId: r.id, date: r.business_date, description: `${a.only?.label.get(r.id) ? a.only.label.get(r.id) + ' — ' : ''}${r.posting_type === 'TAX' ? `${r.description ?? 'Tax'} (on an item invoiced earlier)` : r.description ?? r.txn_code}`, txnCode: r.txn_code, quantity: Number(r.quantity),
           unitMinor: r.unit_price_minor, netMinor: r.posting_type === 'TAX' ? '0' : r.amount_minor, taxMinor: taxes.reduce((a, t) => a + BigInt(t.amount_minor), 0n).toString(),
           taxes: taxes.map((t) => ({ code: t.tax_code ?? 'TAX', rateBp: t.tax_rate_bp ?? 0, taxableMinor: t.taxable_minor ?? '0', taxMinor: t.amount_minor })) });
       }
@@ -115,6 +116,16 @@ export class InvoiceService {
       await this.outbox.publish(trx, { aggregateType: 'invoice', aggregateId: inv.id, eventType: 'InvoiceIssued', propertyId, businessDate: p.business_date, payload: { invoiceId: inv.id, number: n.number, reservationId: a.reservationId, totalMinor: (net + tax).toString(), currency: p.currency } });
       const warnings = [!le.ntn && 'ISSUER_NTN_MISSING', !le.strn && 'ISSUER_STRN_MISSING'].filter(Boolean);
       return { ...(await this.viewIn(trx, inv.id)), warnings };
+  }
+
+  /** One tax invoice for a group, itemising the charges (with their tax) that its guests' bills moved onto the group bill. Made out to whoever pays for the group. */
+  async issueForGroup(propertyId: string, a: { folioId: string; postingIds: string[]; label: Map<string, string>; i: z.infer<typeof S.IssueInvoice>; defaultBillTo: object; reference: object; auditRef: string }, userId: string) {
+    return this.tdb.tx(async (trx) => {
+      const p = await trx.selectFrom('property').select(['id', 'code', 'name', 'currency', 'business_date', 'legal_entity_id']).where('id', '=', propertyId).executeTakeFirst();
+      if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Property not found' });
+      const folio = await trx.selectFrom('folio').selectAll().where('id', '=', a.folioId).forUpdate().executeTakeFirstOrThrow();
+      return this.issueOnFolio(trx, { propertyId, p, folio, userId, i: a.i, reservationId: null, defaultBillTo: a.defaultBillTo, buildReference: async () => a.reference, auditRef: a.auditRef, only: { postingIds: a.postingIds, label: a.label } });
+    });
   }
 
   async issueForHire(propertyId: string, bookingId: string, userId: string, i: z.infer<typeof S.IssueInvoice>) {
