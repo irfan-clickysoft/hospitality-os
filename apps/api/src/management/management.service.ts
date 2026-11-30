@@ -57,7 +57,7 @@ export class ManagementService {
         SELECT r.company_id, c.name, sum(p.amount_minor)::text AS amt FROM folio_posting p JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id JOIN reservation r ON r.tenant_id = f.tenant_id AND r.id = f.reservation_id
         LEFT JOIN company c ON c.tenant_id = r.tenant_id AND c.id = r.company_id
         WHERE p.tenant_id = ${t} AND p.property_id = ANY(${ids}::uuid[]) AND p.business_date BETWEEN ${from}::date AND ${to}::date AND r.company_id IS NOT NULL AND p.payment_id IS NULL
-          AND p.txn_code NOT IN ('TAX','AR_TRANSFER','OTA_TRANSFER') AND p.posting_type IN ('CHARGE','DISCOUNT','REVERSAL','ADJUSTMENT') GROUP BY r.company_id, c.name HAVING sum(p.amount_minor) <> 0 ORDER BY sum(p.amount_minor) DESC LIMIT 10`.execute(trx);
+          AND p.txn_code NOT IN ('TAX','AR_TRANSFER','OTA_TRANSFER','GROUP_TRANSFER','GROUP_TRANSFER_IN','GROUP_TRANSFER_OUT','GROUP_TRANSFER_BACK') AND p.posting_type IN ('CHARGE','DISCOUNT','REVERSAL','ADJUSTMENT') GROUP BY r.company_id, c.name HAVING sum(p.amount_minor) <> 0 ORDER BY sum(p.amount_minor) DESC LIMIT 10`.execute(trx);
       const cash = await sql<{ property_id: string; open_n: number; review_n: number; variance: string }>`
         SELECT property_id, (count(*) FILTER (WHERE status = 'OPEN'))::int AS open_n, (count(*) FILTER (WHERE status = 'CLOSED'))::int AS review_n,
           coalesce(sum(variance_minor) FILTER (WHERE status IN ('CLOSED','REVIEWED') AND opened_business_date BETWEEN ${from}::date AND ${to}::date),0)::text AS variance
