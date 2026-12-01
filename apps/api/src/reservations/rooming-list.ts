@@ -1,0 +1,150 @@
+import { BadRequestException, Body, Controller, Headers, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
+import type { Transaction } from 'kysely';
+import { z } from 'zod';
+import type { DB } from '@hos/db';
+import { addDays, nightsOf } from '@hos/domain-types';
+import { AuditService } from '../audit/audit.service.js';
+import { RequirePermission } from '../authz/decorators.js';
+import { parse } from '../common/validate.js';
+import { TenantDb } from '../db/tenant-db.js';
+import { normalizePhone } from '../guests/phone.js';
+import { GuestsService } from '../guests/guests.service.js';
+import { IdempotencyService, hashRequest } from '../idempotency/idempotency.service.js';
+import { nationalityCode } from '../imports/nationality.js';
+import { RatesService } from '../rates/rates.service.js';
+import { currentTenant } from '../tenancy/tenant-context.js';
+import { GroupsService } from './groups.js';
+
+type Trx = Transaction<DB>;
+const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
+const P = { scope: (req: any) => ({ propertyId: req.params.propertyId }) };
+const uuid = () => new ParseUUIDPipe();
+const me = () => currentTenant().actorId!;
+const MAX_ROWS = 200;
+const cell = z.union([z.string(), z.number()]).nullish().transform((v) => (v === null || v === undefined ? '' : String(v).trim()));
+const Row = z.object({ fullName: cell, phone: cell, email: cell, nationality: cell, roomType: cell, arrival: cell, departure: cell, adults: cell, children: cell, notes: cell });
+const RoomingImport = z.object({ rows: z.array(Row).min(1).max(MAX_ROWS) });
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** Excel strips the leading zero of 0300-1234567. */
+const cleanPhone = (raw: string) => { const d = raw.replace(/[^\d+]/g, ''); return /^3\d{9}$/.test(d) ? `0${d}` : raw; };
+/** 2026-11-12, or 12/11/2026 and 12-11-2026 (day first, as spreadsheets in Pakistan write it). */
+function isoDate(raw: string): string | null {
+  let y: number, m: number, d: number; let x = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(raw);
+  if (x) { y = +x[1]!; m = +x[2]!; d = +x[3]!; } else { x = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(raw); if (!x) return null; d = +x[1]!; m = +x[2]!; y = +x[3]!; }
+  const dt = new Date(Date.UTC(y, m - 1, d)); if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+interface Clean { fullName: string; phone: string | null; norm: string | null; email: string | null; nationality: string | null; roomTypeId: string; roomTypeCode: string; arrival: string; departure: string; adults: number; children: number; notes: string | null }
+interface Res_ { row: number; status: 'OK' | 'INVALID'; errors: string[]; guest?: 'NEW' | 'EXISTING'; existing?: { id: string; name: string }; clean?: Clean }
+
+/** Fills a group from a rooming list (a sheet of the guests, with room type and dates): checks every row against the group's block, then books each guest from the block in one go — or books nobody. */
+@Injectable()
+export class RoomingListService {
+  constructor(
+    @Inject(TenantDb) private readonly tdb: TenantDb, @Inject(GroupsService) private readonly groups: GroupsService, @Inject(RatesService) private readonly rates: RatesService, @Inject(GuestsService) private readonly guests: GuestsService,
+    @Inject(IdempotencyService) private readonly idem: IdempotencyService, @Inject(AuditService) private readonly audit: AuditService,
+  ) {}
+
+  private async classify(trx: Trx, propertyId: string, groupId: string, rows: z.infer<typeof RoomingImport>['rows']): Promise<{ out: Res_[]; group: { company: string | null } }> {
+    const g = await trx.selectFrom('reservation_group').selectAll().where('id', '=', groupId).where('property_id', '=', propertyId).executeTakeFirst(); if (!g) throw fail(404, 'NOT_FOUND', 'No such group');
+    if (g.status !== 'OPEN') throw fail(409, 'GROUP_CLOSED', 'This group is cancelled');
+    const types = await trx.selectFrom('room_type').select(['id', 'code']).where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').execute();
+    const blocks = await trx.selectFrom('group_block').selectAll().where('group_id', '=', groupId).where('released_at', 'is', null).orderBy('arrival').orderBy('id').execute();
+    const nightRows = blocks.length ? await trx.selectFrom('group_block_night').select(['block_id', 'business_date', 'rooms', 'picked']).where('block_id', 'in', blocks.map((b) => b.id)).execute() : [];
+    const sim = blocks.map((b) => ({ id: b.id, typeId: b.room_type_id, arrival: String(b.arrival).slice(0, 10), departure: String(b.departure).slice(0, 10), left: new Map(nightRows.filter((n) => n.block_id === b.id).map((n) => [String(n.business_date).slice(0, 10), n.rooms - n.picked])) }));
+    const norms = new Set<string>(), emails = new Set<string>();
+    const parsed = rows.map((r, i) => {
+      const errors: string[] = []; const name = r.fullName.replace(/\s+/g, ' ');
+      if (name.length < 2) errors.push('NAME_REQUIRED'); else if (name.length > 160) errors.push('NAME_TOO_LONG');
+      const phoneRaw = r.phone ? cleanPhone(r.phone) : ''; const norm = phoneRaw ? normalizePhone(phoneRaw) : null; if (phoneRaw && !norm) errors.push('PHONE_INVALID');
+      const email = r.email.toLowerCase(); if (email && (!EMAIL.test(email) || email.length > 254)) errors.push('EMAIL_INVALID');
+      const nat = nationalityCode(r.nationality); if (nat === null) errors.push('NATIONALITY_UNKNOWN');
+      const typeIds = [...new Set(blocks.map((b) => b.room_type_id))];
+      let type = r.roomType ? types.find((t) => t.code.toLowerCase() === r.roomType.toLowerCase()) : typeIds.length === 1 ? types.find((t) => t.id === typeIds[0]) : undefined;
+      if (!type) errors.push(r.roomType ? 'ROOM_TYPE_UNKNOWN' : 'ROOM_TYPE_REQUIRED');
+      const mine = type ? sim.filter((b) => b.typeId === type!.id) : [];
+      let arrival = r.arrival ? isoDate(r.arrival) : mine.length === 1 ? mine[0]!.arrival : null; let departure = r.departure ? isoDate(r.departure) : mine.length === 1 ? mine[0]!.departure : null;
+      if (type) { if (!arrival) errors.push(r.arrival ? 'DATE_INVALID' : 'DATES_REQUIRED'); if (!departure) errors.push(r.departure ? 'DATE_INVALID' : 'DATES_REQUIRED'); }
+      if (arrival && departure && departure <= arrival) errors.push('DEPARTURE_BEFORE_ARRIVAL');
+      const adults = r.adults ? Number(r.adults) : 2; const children = r.children ? Number(r.children) : 0;
+      if (!Number.isInteger(adults) || adults < 1 || adults > 20) errors.push('ADULTS_INVALID'); if (!Number.isInteger(children) || children < 0 || children > 20) errors.push('CHILDREN_INVALID');
+      if (r.notes.length > 2000) errors.push('NOTES_TOO_LONG');
+      if (norm) norms.add(norm); if (email) emails.add(email);
+      return { i, errors: [...new Set(errors)], name, phone: phoneRaw || null, norm, email: email || null, nat: nat ?? null, type, arrival, departure, adults, children, notes: r.notes || null };
+    });
+    const existing = norms.size || emails.size ? await trx.selectFrom('guest').select(['id', 'full_name', 'phone_norm', 'email']).where((eb) => eb.or([...(norms.size ? [eb('phone_norm', 'in', [...norms])] : []), ...(emails.size ? [eb('email', 'in', [...emails])] : [])])).execute() : [];
+    const out: Res_[] = []; const seen = new Set<string>();
+    for (const p of parsed) {
+      const errors = [...p.errors];
+      if (!errors.length && p.type && p.arrival && p.departure) {                                  // take a room from the block the way booking will: the first block that covers every night with a room left
+        const nights = nightsOf(p.arrival, p.departure); const mine = sim.filter((b) => b.typeId === p.type!.id);
+        const hit = mine.find((b) => nights.every((d) => (b.left.get(d) ?? 0) >= 1));
+        if (hit) for (const d of nights) hit.left.set(d, hit.left.get(d)! - 1);
+        else errors.push(!mine.length ? 'ROOM_TYPE_NOT_IN_BLOCK' : mine.some((b) => nights.every((d) => b.left.has(d))) ? 'BLOCK_FULL' : 'DATES_OUTSIDE_BLOCK');
+      }
+      if (errors.length) { out.push({ row: p.i + 1, status: 'INVALID', errors }); continue; }
+      const ex = existing.find((x) => (p.norm && x.phone_norm === p.norm) || (p.email && x.email === p.email));
+      const dupKey = p.norm ?? p.email ?? ''; const again = !!dupKey && seen.has(dupKey); if (dupKey) seen.add(dupKey);
+      out.push({ row: p.i + 1, status: 'OK', errors: [], guest: ex || again ? 'EXISTING' : 'NEW', ...(ex ? { existing: { id: ex.id, name: ex.full_name } } : {}),
+        clean: { fullName: p.name, phone: p.phone, norm: p.norm, email: p.email, nationality: p.nat, roomTypeId: p.type!.id, roomTypeCode: p.type!.code, arrival: p.arrival!, departure: p.departure!, adults: p.adults, children: p.children, notes: p.notes } });
+    }
+    return { out, group: { company: g.company_id } };
+  }
+  private summary(rs: Res_[]) {
+    const ok = rs.filter((r) => r.status === 'OK'); const nights = ok.reduce((s, r) => s + nightsOf(r.clean!.arrival, r.clean!.departure).length, 0);
+    return { total: rs.length, ok: ok.length, invalid: rs.length - ok.length, newGuests: ok.filter((r) => r.guest === 'NEW').length, existingGuests: ok.filter((r) => r.guest === 'EXISTING').length, roomNights: nights };
+  }
+  async preview(propertyId: string, groupId: string, i: z.infer<typeof RoomingImport>) {
+    return this.tdb.tx(async (trx) => { const { out } = await this.classify(trx, propertyId, groupId, i.rows); return { summary: this.summary(out), rows: out.map(({ clean, ...r }) => (void clean, r)) }; });
+  }
+
+  async commit(propertyId: string, groupId: string, userId: string, key: string, i: z.infer<typeof RoomingImport>) {
+    const hash = hashRequest('POST', `/v1/properties/${propertyId}/groups/${groupId}/rooming-list`, i);
+    if (!/^[A-Za-z0-9._:-]{8,200}$/.test(key)) throw fail(400, 'INVALID_IDEMPOTENCY_KEY', 'Idempotency-Key must be 8-200 URL-safe characters');
+    const done = await this.tdb.tx((trx) => trx.selectFrom('idempotency_key').select(['request_hash', 'status_code', 'response']).where('key', '=', key).executeTakeFirst());      // a retry of a finished import answers from what it did
+    if (done && done.request_hash === hash && done.status_code !== null) return { ...(done.response as object), replayed: true };
+    // 1. every row must pass the checks and have a price: nobody is booked if any row fails
+    const first = await this.tdb.tx((trx) => this.classify(trx, propertyId, groupId, i.rows));
+    const bad = first.out.filter((r) => r.status === 'INVALID'); if (bad.length) throw fail(422, 'ROOMING_LIST_HAS_ERRORS', `${bad.length} row(s) need fixing before anyone can be booked`, { rows: first.out.map(({ clean, ...r }) => (void clean, r)) });
+    const tokens = new Map<number, string>(); const noRate: Res_[] = [];
+    for (const r of first.out) {
+      const c = r.clean!; const q = await this.rates.quote(propertyId, userId, { arrival: c.arrival, departure: c.departure, adults: c.adults, children: c.children, extraBeds: 0, channel: 'PHONE', residency: 'RESIDENT', roomTypeId: c.roomTypeId, groupId, discountPct: 0, nightDiscounts: [], includeUnavailable: false } as never);
+      const opt = (q.options as Array<{ quoteToken: string | null }>).find((o) => o.quoteToken); if (opt) tokens.set(r.row, opt.quoteToken!); else noRate.push({ row: r.row, status: 'INVALID', errors: ['NO_RATE_AVAILABLE'] });
+    }
+    if (noRate.length) throw fail(422, 'ROOMING_LIST_HAS_ERRORS', `${noRate.length} row(s) have no rate that can be booked for their dates`, { rows: noRate });
+    // 2. one transaction: check again, create the guests, book every room from the block
+    return this.tdb.tx(async (trx) => {
+      const r = await this.idem.run(trx, key, hash, async () => ({ statusCode: 201, body: await this.commitIn(trx, propertyId, groupId, userId, i, tokens) }));
+      return { ...r.body, replayed: r.replayed };
+    });
+  }
+  private async commitIn(trx: Trx, propertyId: string, groupId: string, userId: string, i: z.infer<typeof RoomingImport>, tokens: Map<number, string>) {
+    const { out } = await this.classify(trx, propertyId, groupId, i.rows);                  // never trust the earlier check: classify again, inside this transaction
+    if (out.some((r) => r.status === 'INVALID')) throw fail(409, 'ROOMING_LIST_CHANGED', 'The group changed while the list was being read. Check the list again.', { rows: out.map(({ clean, ...r }) => (void clean, r)) });
+    const guestOf = new Map<string, string>(); const booked: Array<{ row: number; guest: string; reservationId: string; confirmationNo: string }> = [];
+    for (const r of out) {
+      const c = r.clean!; const key = c.norm ?? c.email ?? `row${r.row}`;
+      let guestId = r.existing?.id ?? guestOf.get(key);
+      if (!guestId) { const g = await this.guests.createIn(trx, { fullName: c.fullName, phone: c.phone, email: c.email, nationality: c.nationality, vip: false, notes: null, allowDuplicate: true }); guestId = g.id as string; guestOf.set(key, guestId); }
+      const token = tokens.get(r.row); if (!token) throw fail(409, 'ROOMING_LIST_CHANGED', 'Prices changed while the list was being read. Check the list again.');
+      const res = await this.groups.bookIn(trx, propertyId, userId, groupId, { guestId, source: 'PHONE', lines: [{ quoteToken: token }], ...(c.notes ? { specialRequests: c.notes } : {}) } as never) as { id: string; confirmationNo?: string };
+      booked.push({ row: r.row, guest: c.fullName, reservationId: res.id, confirmationNo: res.confirmationNo ?? '' });
+    }
+    const summary = this.summary(out);
+    await this.audit.record(trx, { action: 'group.rooming_list', resourceType: 'reservation_group', resourceId: groupId, propertyId, after: { ...summary }, note: `${booked.length} bookings from a rooming list` });
+    return { summary, booked };
+  }
+}
+
+@Controller('v1/properties/:propertyId/groups/:id/rooming-list')
+export class RoomingListController {
+  constructor(@Inject(RoomingListService) private readonly svc: RoomingListService) {}
+  @Post('preview') @RequirePermission('reservation.create', P) @HttpCode(200)
+  preview(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Body() b: unknown) { return this.svc.preview(pid, id, parse(RoomingImport, b)); }
+  @Post() @RequirePermission('reservation.create', P)
+  async commit(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Headers('idempotency-key') key: string | undefined, @Body() b: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
+    if (!key) throw new BadRequestException({ code: 'IDEMPOTENCY_KEY_REQUIRED', message: 'Send an Idempotency-Key header (8–200 characters) with every import' });
+    const r = await this.svc.commit(pid, id, me(), key, parse(RoomingImport, b)) as { replayed?: boolean }; reply.status(r.replayed ? 200 : 201); return r;
+  }
+}

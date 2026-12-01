@@ -363,11 +363,19 @@ export class RatesService {
         trx.selectFrom('room_type').selectAll().where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').orderBy('sort_order').orderBy('code').execute(),
         this.inv.getAvailability(trx, propertyId, i.arrival, i.departure),
       ]);
+      // a group's block holds rooms out of sale; for a guest of that group those rooms are available
+      const held = i.groupId ? new Map<string, Map<string, number>>() : null;
+      if (held) {
+        const g = await sql<{ rt: string; d: string; left: number }>`SELECT b.room_type_id AS rt, n.business_date::text AS d, sum(n.rooms - n.picked)::int AS left FROM group_block b JOIN reservation_group gr ON gr.tenant_id = b.tenant_id AND gr.id = b.group_id
+          JOIN group_block_night n ON n.tenant_id = b.tenant_id AND n.block_id = b.id WHERE b.tenant_id = ${currentTenant().tenantId} AND b.group_id = ${i.groupId} AND b.property_id = ${propertyId} AND b.released_at IS NULL AND gr.status = 'OPEN'
+          AND n.business_date >= ${i.arrival}::date AND n.business_date < ${i.departure}::date GROUP BY 1, 2`.execute(trx);
+        for (const r of g.rows) { const m = held.get(r.rt) ?? new Map<string, number>(); m.set(r.d, r.left); held.set(r.rt, m); }
+      }
       const options: Array<{ sortKey: bigint; roomOrder: number; [k: string]: unknown }> = [];
       for (const t of types) {
         if (i.roomTypeId && t.id !== i.roomTypeId) continue;
         const nights = avail.find((a) => a.roomTypeId === t.id)?.nights ?? [];
-        const rooms = nights.length === nightsOf(i.arrival, i.departure).length ? Math.min(...nights.map((n) => n.available)) : 0;
+        const rooms = nights.length === nightsOf(i.arrival, i.departure).length ? Math.min(...nights.map((n) => n.available + (held?.get(t.id)?.get(n.date) ?? 0))) : 0;
         if (rooms < 1) await trx.insertInto('quote_denial').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, user_id: userId, searched_on: p.business_date, arrival: i.arrival, departure: i.departure, room_type_id: t.id, adults: i.adults, children: i.children, channel: i.channel ?? null } as never).onConflict((oc) => oc.doNothing()).execute();      // sold out for what was asked: demand turned away
         const limits: RoomTypeLimits = { maxAdults: t.max_adults, maxChildren: t.max_children, maxOccupancy: t.max_occupancy, baseOccupancy: t.base_occupancy };
         for (const pr of planRows) {

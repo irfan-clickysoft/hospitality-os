@@ -6,6 +6,8 @@ import { useAuth, useLive } from '../state.js';
 import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { NewBooking } from './NewBooking.js';
 import { PaymentSheet } from './PaymentSheet.js';
+import { newKey } from '../lib/format.js';
+import { FIELDS, parseTable, tableToRows, templateCsv } from '../lib/table.js';
 
 interface GroupRow { id: string; code: string; name: string; contactName: string; cutoffDate: string; status: 'OPEN' | 'CANCELLED'; arrival: string | null; departure: string | null; roomNightsHeld: number; roomNightsPickedUp: number; roomNightsWaiting: number; roomNightsReleased: number; pickupPct: number }
 interface Block { id: string; roomTypeId: string; roomType: string; arrival: string; departure: string; rooms: number; nights: number; pickedNights: number; waitingNights: number; releasedAt: string | null }
@@ -47,7 +49,7 @@ export function Groups() {
 
 function GroupSheet({ id, base, bd, onClose }: { id: string; base: string; bd: string; onClose: () => void }) {
   const { t } = useT(); const { can } = useAuth(); const { busy, problem, run } = useAction(); const d = useLive<Detail>(`${base}/groups/${id}`, 30_000);
-  const [booking, setBooking] = useState<Block | null>(null); const [msg, setMsg] = useState<string | null>(null);
+  const [rooming, setRooming] = useState(false); const [booking, setBooking] = useState<Block | null>(null); const [msg, setMsg] = useState<string | null>(null);
   if (!d.data) return <Sheet title="…" onClose={onClose}><Spinner /></Sheet>;
   const g = d.data; const live = g.status === 'OPEN';
   return (
@@ -64,10 +66,12 @@ function GroupSheet({ id, base, bd, onClose }: { id: string; base: string; bd: s
         {g.reservations.length === 0 ? <p className="muted">{t('grp.noBookings')}</p> : <ul>{g.reservations.map((r) => <li key={r.id}><span dir="ltr">{r.confirmationNo}</span> · {r.guest} · {r.rooms} · {r.status}</li>)}</ul>}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         {live && <div className="actions">
+          {can('reservation.create') && <button onClick={() => setRooming(true)}>{t('rl.open')}</button>}
           {can('reservation.modify') && <button disabled={busy || g.summary.roomNightsWaiting === 0} onClick={async () => { const r = await run(() => api<{ releasedRoomNights: number }>('POST', `${base}/groups/${id}/release`)); if (r) { setMsg(t('grp.releasedMsg', { n: r.releasedRoomNights })); d.reload(); } }}>{t('grp.release')}</button>}
           {can('reservation.cancel') && <button disabled={busy} onClick={async () => { if (await run(() => api('POST', `${base}/groups/${id}/cancel`))) onClose(); }}>{t('grp.cancel')}</button>}
         </div>}
       </Sheet>
+      {rooming && <RoomingList groupId={id} base={base} onClose={() => setRooming(false)} onDone={() => d.reload()} />}
       {booking && <NewBooking groupId={id} initial={{ arrival: booking.arrival < bd ? bd : booking.arrival, roomTypeId: booking.roomTypeId }} businessDate={bd} onClose={() => { setBooking(null); d.reload(); }} onOpenReservation={() => { setBooking(null); d.reload(); }} />}
     </>
   );
@@ -109,5 +113,35 @@ function GroupBill({ groupId, base, onChange }: { groupId: string; base: string;
         {paying && <PaymentSheet folioId={d.folio.id} balance={{ amount: d.folio.balance, currency: '' }} onDone={() => { done(); }} onClose={() => setPaying(false)} />}
       </>)}
     </section>
+  );
+}
+
+interface RlRow { row: number; status: 'OK' | 'INVALID'; errors: string[]; guest?: 'NEW' | 'EXISTING'; existing?: { id: string; name: string } }
+interface RlResult { summary: { total: number; ok: number; invalid: number; newGuests: number; existingGuests: number; roomNights: number }; rows: RlRow[]; booked?: Array<{ row: number; guest: string; confirmationNo: string }> }
+
+/** Fill the group from a rooming list: paste the sheet (or open a CSV), see what each row will do against the block, then book everyone at once — or nobody. */
+function RoomingList({ groupId, base, onClose, onDone }: { groupId: string; base: string; onClose: () => void; onDone: () => void }) {
+  const { t } = useT(); const { busy, problem, run, clear } = useAction(); const [text, setText] = useState(''); const [preview, setPreview] = useState<RlResult | null>(null); const [done, setDone] = useState<RlResult | null>(null); const key = useState(newKey)[0];
+  const parsed = tableToRows('rooming', parseTable(text)); const reset = () => { setPreview(null); setDone(null); clear(); };
+  const check = async () => { const r = await run(() => api<RlResult>('POST', `${base}/groups/${groupId}/rooming-list/preview`, { rows: parsed.rows })); if (r) setPreview(r); };
+  const commit = async () => { const r = await run(() => api<RlResult>('POST', `${base}/groups/${groupId}/rooming-list`, { rows: parsed.rows }, { 'idempotency-key': key })); if (r) { setDone(r); setPreview(null); onDone(); } };
+  const label = (e: string) => t(`rl.e.${e}` as never) === `rl.e.${e}` ? e : t(`rl.e.${e}` as never);
+  const res = done ?? preview;
+  return (
+    <Sheet title={t('rl.title')} onClose={onClose} wide>
+      <p className="muted small">{t('rl.help')}</p><p className="muted small" dir="ltr">{FIELDS.rooming.join(' · ')}</p>
+      <div className="row"><input type="file" accept=".csv,.tsv,.txt,text/csv" aria-label={t('imp.file')} onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.text().then((x) => { setText(x); reset(); }); }} />
+        <a className="button" href={`data:text/csv;charset=utf-8,${encodeURIComponent(templateCsv('rooming'))}`} download="rooming-list-template.csv">{t('imp.template')}</a></div>
+      <textarea rows={8} value={text} dir="ltr" placeholder={t('imp.paste')} onChange={(e) => { setText(e.target.value); reset(); }} style={{ width: '100%', fontFamily: 'monospace' }} />
+      {text.trim() && <p className="muted small">{t('imp.read', { n: parsed.rows.length })}</p>}
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+      <div className="actions"><button disabled={busy || parsed.rows.length === 0} onClick={check}>{t('imp.check')}</button>{preview && !done && <button className="primary" disabled={busy || preview.summary.invalid > 0} onClick={commit}>{t('rl.book', { n: preview.summary.ok })}</button>}</div>
+      {res && (<div className="card stack small">
+        {done ? <strong className="ok">✓ {t('rl.done', { n: done.booked?.length ?? 0 })}</strong> : <strong>{preview!.summary.invalid > 0 ? t('rl.fix', { n: preview!.summary.invalid }) : t('rl.ready', { n: preview!.summary.ok, nights: preview!.summary.roomNights })}</strong>}
+        {!done && <p className="muted">{t('rl.guests', { a: res.summary.newGuests, b: res.summary.existingGuests })}</p>}
+        <ul className="plain">{(done ? [] : res.rows.filter((r) => r.status === 'INVALID')).slice(0, 100).map((r) => <li key={r.row} className="row between"><span>{t('imp.row', { n: r.row })}</span><span className="muted">{r.errors.map(label).join(' · ')}</span></li>)}</ul>
+        {done?.booked && <ul>{done.booked.map((b) => <li key={b.row}>{b.guest} <span dir="ltr" className="muted">{b.confirmationNo}</span></li>)}</ul>}
+      </div>)}
+    </Sheet>
   );
 }

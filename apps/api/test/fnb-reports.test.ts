@@ -90,7 +90,7 @@ describe('food and beverage and stock reports', () => {
     await ok(call('POST', R(k.w, `fnb/orders/${o.id}/deliver`), O));
     await ok(call('POST', R(k.w, `stock-items/${k.chicken.id}/movements`), O, { kind: 'WASTE', qty: 0.2, unit: 'kg', note: 'Dropped tray' }));
     await ok(call('POST', R(k.w, `stock-items/${k.chicken.id}/movements`), O, { kind: 'ADJUST', counted: 3000, note: 'Stock take' }));
-    const q = '?from=2026-11-01&to=2026-11-30';
+    const q = '?from=2026-11-01&to=2027-06-30';
     const s = await ok(call('GET', R(k.w, `insights/fnb-sales${q}`), O)); expect(s.rows[0]).toMatchObject({ what: 'Terrace', n: 1, amt: '370000', aov: '370000', open: 1 });
     const it = await ok(call('GET', R(k.w, `insights/fnb-items${q}`), O)); expect(it.rows[0]).toMatchObject({ what: 'Chicken Karahi', qty: 2, amt: '370000', share: 100 });
     const ct = await ok(call('GET', R(k.w, `insights/fnb-items${q}&group=category`), O)); expect(ct.rows[0].what).toBe('Mains');
