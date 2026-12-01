@@ -7,6 +7,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { TenantDb } from '../db/tenant-db.js';
+import { CLOCK, type ClockLike } from '../common/clock.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { BankingService } from './banking.js';
 import { FinanceService } from './finance.js';
@@ -31,7 +32,7 @@ const monthsBetween = (a: string, b: string) => (Number(b.slice(0, 4)) - Number(
 /** The register of equipment, furniture and vehicles the hotels own, the monthly depreciation of each, and what happens when one is sold or scrapped. Buying an asset is recorded as usual (a bill or a payment to the asset account); registering it here is what lets it wear out. */
 @Injectable()
 export class AssetsService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(FinanceService) private readonly fin: FinanceService, @Inject(BankingService) private readonly bank: BankingService, @Inject(FinanceScope) private readonly scope: FinanceScope) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(FinanceService) private readonly fin: FinanceService, @Inject(BankingService) private readonly bank: BankingService, @Inject(FinanceScope) private readonly scope: FinanceScope, @Inject(CLOCK) private readonly clock: ClockLike) {}
 
   private async cur(trx: Trx) { return (await this.fin.settings(trx)).base_currency; }
   private async account(trx: Trx, code: string, create?: { name: string; type: string; parent: string }) {
@@ -104,7 +105,7 @@ export class AssetsService {
   /** Prepares one voucher for the month: every asset's charge, by branch, debiting depreciation expense and crediting accumulated depreciation. A second person approves it. */
   async run(userId: string, m: string) {
     const plan = await this.tdb.tx(async (trx) => {
-      const cur = await this.cur(trx); const today = (await trx.selectFrom('property').select('business_date').orderBy('business_date', 'desc').limit(1).executeTakeFirst())?.business_date ?? new Date().toISOString().slice(0, 10);
+      const cur = await this.cur(trx); const today = (await trx.selectFrom('property').select('business_date').orderBy('business_date', 'desc').limit(1).executeTakeFirst())?.business_date ?? new Date(this.clock.now()).toISOString().slice(0, 10);
       if (m > today.slice(0, 7)) throw err(409, 'FUTURE_MONTH', 'That month has not started yet.');
       if (await trx.selectFrom('depreciation_run').select('id').where('month', '=', `${m}-01`).where('voided', '=', false).executeTakeFirst()) throw err(409, 'RUN_EXISTS', `Depreciation for ${m} is already prepared. Cancel its voucher to prepare it again.`);
       await this.account(trx, '5180'); await this.account(trx, '1590');

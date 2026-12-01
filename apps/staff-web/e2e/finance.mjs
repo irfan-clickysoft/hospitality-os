@@ -82,6 +82,12 @@ check('the group bill opens', await page.getByRole('button', { name: 'Take payme
 check('the group invoices section shows', await page.getByRole('heading', { name: 'Tax invoices to the group' }).waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
 check('there is a one-invoice button', await page.getByRole('button', { name: 'Issue one invoice for the group' }).waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
 check('there is a statement link', await page.getByRole('link', { name: 'Print group statement' }).waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
+await page.getByRole('button', { name: 'Import a rooming list' }).click();
+await page.getByRole('heading', { name: 'Rooming list' }).waitFor({ timeout: 15000 }); check('the rooming list opens', true);
+await page.locator('textarea').last().fill('Test Guest One\nTest Guest Two');
+await page.getByRole('button', { name: 'Check', exact: true }).click();
+check('the rooming list is checked against the block', await page.getByText(/Ready: 2 guests/).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
+await page.keyboard.press('Escape');
 await page.screenshot({ path: '/tmp/claude-0/group.png' });
 await page.keyboard.press('Escape');
 await page.evaluate(() => { window.location.hash = '/reservations?tab=deposits'; });

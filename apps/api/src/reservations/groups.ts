@@ -113,7 +113,7 @@ export class GroupsService {
       return { ...r.body, replayed: r.replayed };
     });
   }
-  private async bookIn(trx: Trx, propertyId: string, userId: string, id: string, i: z.infer<typeof S.CreateReservation>) {
+  async bookIn(trx: Trx, propertyId: string, userId: string, id: string, i: z.infer<typeof S.CreateReservation>) {
     const g = await this.one(trx, propertyId, id); if (g.status !== 'OPEN') throw err(409, 'GROUP_CLOSED', 'This group is cancelled');
     const now = this.clock.now();
     for (const l of i.lines) {

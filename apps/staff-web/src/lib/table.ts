@@ -17,15 +17,22 @@ export function parseTable(text: string): string[][] {
   return rows.map((r) => r.map((v) => v.trim())).filter((r) => r.some((v) => v !== ''));
 }
 
-export type Kind = 'guests' | 'companies';
+export type Kind = 'guests' | 'companies' | 'rooming';
 export const FIELDS: Record<Kind, string[]> = {
   guests: ['fullName', 'phone', 'email', 'nationality', 'vip', 'notes'],
+  rooming: ['fullName', 'phone', 'email', 'nationality', 'roomType', 'arrival', 'departure', 'adults', 'children', 'notes'],
   companies: ['name', 'ntn', 'strn', 'address', 'contactName', 'contactPhone', 'contactEmail', 'creditLimit', 'termsDays', 'notes'],
 };
 const SYNONYMS: Record<Kind, Record<string, string[]>> = {
   guests: {
     fullName: ['name', 'full name', 'fullname', 'guest', 'guest name', 'customer', 'customer name'], phone: ['phone', 'mobile', 'mobile no', 'mobile number', 'phone number', 'contact', 'contact no', 'cell', 'whatsapp'],
     email: ['email', 'e-mail', 'email address', 'mail'], nationality: ['nationality', 'country', 'citizenship'], vip: ['vip', 'important'], notes: ['notes', 'note', 'remarks', 'comments'],
+  },
+  rooming: {
+    fullName: ['name', 'full name', 'fullname', 'guest', 'guest name', 'customer', 'customer name'], phone: ['phone', 'mobile', 'mobile no', 'mobile number', 'phone number', 'contact', 'contact no', 'cell', 'whatsapp'],
+    email: ['email', 'e-mail', 'email address', 'mail'], nationality: ['nationality', 'country', 'citizenship'], roomType: ['room type', 'roomtype', 'room', 'type', 'category', 'room category'],
+    arrival: ['arrival', 'arrival date', 'check in', 'check-in', 'checkin', 'from'], departure: ['departure', 'departure date', 'check out', 'check-out', 'checkout', 'to'],
+    adults: ['adults', 'adult', 'pax', 'persons', 'no of adults', 'guests'], children: ['children', 'child', 'kids'], notes: ['notes', 'note', 'remarks', 'comments', 'special requests', 'requests'],
   },
   companies: {
     name: ['name', 'company', 'company name', 'organisation', 'organization', 'client', 'customer'], ntn: ['ntn', 'national tax number'], strn: ['strn', 'sales tax', 'sales tax no', 'gst', 'sales tax registration'],

@@ -24,7 +24,7 @@ describe('fixed assets and depreciation', () => {
   it('registers assets, depreciates them monthly through an approved voucher, disposes of them and keeps the register equal to the books', async () => {
     at('2026-11-10', '10:00');
     const OM = as(T.tenantId, T.ownerUserId, { mfa: true });
-    const mkProp = async () => (await call('POST', '/v1/properties', O, { legalEntityId: T.legalEntityId, code: `FA${++n}`, name: `Branch ${n}` })).json().id as string;
+    const mkProp = async () => { const id = (await call('POST', '/v1/properties', O, { legalEntityId: T.legalEntityId, code: `FA${++n}`, name: `Branch ${n}` })).json().id as string; await adminDb.updateTable('property').set({ business_date: '2026-11-10' }).where('id', '=', id).execute(); return id; };      // a new property starts on today's real date; pin it so the test does not depend on when it runs
     const p1 = await mkProp(), p2 = await mkProp();
     const mk = async (role: string, scope: 'TENANT' | 'PROPERTY' = 'TENANT', pid: string | null = null) => { const id = await addUser(T.tenantId, `${role}${++n}@assets.test`); await assignRole(T.tenantId, id, role, scope, pid); return { id, h: as(T.tenantId, id), hm: as(T.tenantId, id, { mfa: true }) }; };
     const prep = await mk('accountant'), ba = await mk('branch_accountant', 'PROPERTY', p1);
