@@ -90,6 +90,8 @@ export const en = {
   'src.WHATSAPP': 'WhatsApp',
   'src.WEBSITE': 'Website',
   'src.OTA_BOOKING_COM': 'Booking.com',
+  'src.OTA_AIRBNB': 'Airbnb',
+  'src.OTA_AGODA': 'Agoda',
   'src.OTA_OTHER': 'Other OTA',
   'src.CORPORATE': 'Corporate',
   'src.TRAVEL_AGENT': 'Travel agent',

@@ -94,7 +94,7 @@ export const mix: PDef = {
   },
 };
 
-const SRC: Record<string, string> = { WALK_IN: 'Walk-in', PHONE: 'Phone', WHATSAPP: 'WhatsApp', WEBSITE: 'Website', OTA_BOOKING_COM: 'Booking.com', OTA_OTHER: 'Other OTA', CORPORATE: 'Corporate', TRAVEL_AGENT: 'Travel agent', CRS: 'Reservation system', OTHER: 'Other' };
+const SRC: Record<string, string> = { WALK_IN: 'Walk-in', PHONE: 'Phone', WHATSAPP: 'WhatsApp', WEBSITE: 'Website', OTA_BOOKING_COM: 'Booking.com', OTA_AIRBNB: 'Airbnb', OTA_AGODA: 'Agoda', OTA_OTHER: 'Other OTA', CORPORATE: 'Corporate', TRAVEL_AGENT: 'Travel agent', CRS: 'Reservation system', OTHER: 'Other' };
 export const channels: PDef = {
   id: 'portfolio-channels', name: 'Cross-property channel and corporate performance', kind: 'analytical', range: 'month',
   params: [{ key: 'group', label: 'Show', default: 'source', options: [{ value: 'source', label: 'Booking source' }, { value: 'company', label: 'Company' }] }],

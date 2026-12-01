@@ -92,6 +92,8 @@ export const ur: Record<Key, string> = {
   'src.WHATSAPP': 'واٹس ایپ',
   'src.WEBSITE': 'ویب سائٹ',
   'src.OTA_BOOKING_COM': 'Booking.com',
+  'src.OTA_AIRBNB': 'ایئر بی این بی',
+  'src.OTA_AGODA': 'اگودا',
   'src.OTA_OTHER': 'دوسرا OTA',
   'src.CORPORATE': 'کارپوریٹ',
   'src.TRAVEL_AGENT': 'ٹریول ایجنٹ',

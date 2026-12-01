@@ -10,7 +10,7 @@ interface Year { currency: string; year: number; items: Item[] }
 const clean = (v: string) => v.replace(/[^\d.]/g, '');
 
 interface Com { source: string; pct: number; set: boolean }
-const SRC_LABEL: Record<string, string> = { WALK_IN: 'Walk-in', PHONE: 'Phone', WHATSAPP: 'WhatsApp', WEBSITE: 'Website', OTA_BOOKING_COM: 'Booking.com', OTA_OTHER: 'Other online travel agent', CORPORATE: 'Corporate', TRAVEL_AGENT: 'Travel agent', CRS: 'Reservation system', OTHER: 'Other' };
+const SRC_LABEL: Record<string, string> = { WALK_IN: 'Walk-in', PHONE: 'Phone', WHATSAPP: 'WhatsApp', WEBSITE: 'Website', OTA_BOOKING_COM: 'Booking.com', OTA_AIRBNB: 'Airbnb', OTA_AGODA: 'Agoda', OTA_OTHER: 'Other online travel agent', CORPORATE: 'Corporate', TRAVEL_AGENT: 'Travel agent', CRS: 'Reservation system', OTHER: 'Other' };
 
 /** The share of room revenue each booking source keeps. The commission and net revenue report uses it. */
 function Commissions() {

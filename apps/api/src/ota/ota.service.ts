@@ -60,7 +60,7 @@ export class OtaService {
     const p = await this.folios.property(trx, propertyId);
     const res = await trx.selectFrom('reservation as r').innerJoin('guest as g', 'g.id', 'r.guest_id').select(['r.id', 'r.source', 'r.external_ref', 'r.confirmation_no', 'r.penalty_minor', 'g.full_name']).where('r.id', '=', reservationId).where('r.property_id', '=', propertyId).executeTakeFirst();
     if (!res) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Reservation not found' });
-    if (res.source !== 'OTA_BOOKING_COM' && res.source !== 'OTA_OTHER') throw fail(422, 'NOT_AN_OTA_BOOKING', 'Only a booking that came from an OTA can be claimed from the OTA');
+    if (!['OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER'].includes(res.source)) throw fail(422, 'NOT_AN_OTA_BOOKING', 'Only a booking that came from an OTA can be claimed from the OTA');
     const folio = await this.folios.ensureGuestFolio(trx, propertyId, reservationId);
     const f = await this.folios.folioRow(trx, propertyId, folio.id, true);
     if (f.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed');
@@ -71,7 +71,7 @@ export class OtaService {
     if (amount <= 0n) throw fail(422, 'AMOUNT_INVALID', 'The amount must be more than zero');
     if (amount > balance) throw fail(422, 'AMOUNT_TOO_LARGE', 'That is more than the bill', { balance: fmt(balance, f.currency) });
     const postingId = await this.folios.post(trx, { folioId: f.id, propertyId, currency: f.currency, type: 'PAYMENT', txnCode: 'OTA_TRANSFER', amount: -amount, businessDate: p.business_date, sourceType: 'OTA',
-      description: `Claimed from ${res.source === 'OTA_BOOKING_COM' ? 'Booking.com' : 'the OTA'}`, note: i.note ?? undefined, userId });
+      description: `Claimed from ${({ OTA_BOOKING_COM: 'Booking.com', OTA_AIRBNB: 'Airbnb', OTA_AGODA: 'Agoda' } as Record<string, string>)[res.source] ?? 'the OTA'}`, note: i.note ?? undefined, userId });
     const rec = await trx.insertInto('ota_receivable').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, reservation_id: reservationId, folio_id: f.id, posting_id: postingId, source: res.source, ota_ref: res.external_ref,
       confirmation_no: res.confirmation_no, guest_name: res.full_name, kind: i.kind, amount_minor: amount.toString(), currency: f.currency, incurred_on: p.business_date, note: i.note ?? null, created_by: userId } as never).returningAll().executeTakeFirstOrThrow();
     await this.event(trx, rec.id, 'CREATE', p.business_date, userId, { amount, note: i.note });
