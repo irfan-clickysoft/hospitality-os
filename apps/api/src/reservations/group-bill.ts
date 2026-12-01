@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -17,7 +17,8 @@ const fail = (status: number, code: string, message: string) => new HttpExceptio
 const P = { scope: (req: any) => ({ propertyId: req.params.propertyId }) };
 const uuid = () => new ParseUUIDPipe();
 const me = () => currentTenant().actorId!;
-const Move = z.object({ reservationId: z.string().uuid(), amount: money.optional() }).strict();
+const Move = z.object({ reservationId: z.string().uuid(), amount: money.optional(), postingIds: z.array(z.string().uuid()).min(1).max(200).optional() }).strict().refine((v) => !(v.amount && v.postingIds), 'Move an amount or chosen charges, not both');
+const ItemsQ = z.object({ reservationId: z.string().uuid() });
 const Undo = z.object({ reason: z.string().trim().min(3).max(300) }).strict();
 const code = (seq: number) => `GRP-${String(seq).padStart(4, '0')}`;
 
@@ -68,6 +69,30 @@ export class GroupBillService {
     });
   }
 
+  /** The charges on a guest's own bill that can still be put on the group bill, each with its tax and discounts: not taken back, not already moved, not on an invoice. */
+  private async movable(trx: Trx, folioId: string) {
+    const t = currentTenant().tenantId;
+    const rows = (await sql<{ id: string; parent: string | null; type: string; txn: string; description: string | null; amount: string; date: string; taken: boolean; moved: boolean; invoiced: boolean }>`
+      SELECT p.id, p.parent_posting_id AS parent, p.posting_type AS type, p.txn_code AS txn, p.description, p.amount_minor::text AS amount, p.business_date::text AS date,
+        EXISTS (SELECT 1 FROM folio_posting r WHERE r.tenant_id = p.tenant_id AND r.reverses_posting_id = p.id) AS taken,
+        EXISTS (SELECT 1 FROM group_transfer_line l JOIN group_transfer g ON g.tenant_id = l.tenant_id AND g.id = l.transfer_id WHERE l.tenant_id = p.tenant_id AND l.posting_id = p.id AND g.reversed_at IS NULL) AS moved,
+        EXISTS (SELECT 1 FROM invoice_posting ip JOIN invoice i ON i.tenant_id = ip.tenant_id AND i.id = ip.invoice_id AND i.doc_type = 'TAX_INVOICE' WHERE ip.tenant_id = p.tenant_id AND ip.posting_id = p.id
+                AND NOT EXISTS (SELECT 1 FROM invoice c WHERE c.tenant_id = i.tenant_id AND c.credits_invoice_id = i.id)) AS invoiced
+      FROM folio_posting p WHERE p.tenant_id = ${t} AND p.folio_id = ${folioId} AND p.posting_type IN ('CHARGE','DISCOUNT','TAX') ORDER BY p.business_date, p.seq`.execute(trx)).rows;
+    const kids = new Map<string, typeof rows>(); for (const r of rows) if (r.parent) kids.set(r.parent, [...(kids.get(r.parent) ?? []), r]);
+    const nodes = (r: (typeof rows)[number]): typeof rows => [r, ...(kids.get(r.id) ?? []).flatMap((c) => nodes(c))];
+    return rows.filter((r) => !r.parent && r.type !== 'TAX').map((r) => { const all = nodes(r); return { root: r, ids: all.map((x) => x.id), total: all.reduce((a, x) => a + BigInt(x.amount), 0n), net: BigInt(r.amount), free: !all.some((x) => x.taken || x.moved || x.invoiced), moved: all.some((x) => x.moved), invoiced: all.some((x) => x.invoiced) }; });
+  }
+  async items(propertyId: string, groupId: string, reservationId: string) {
+    return this.tdb.tx(async (trx) => {
+      await this.group(trx, propertyId, groupId); const cur = (await this.folios.property(trx, propertyId)).currency;
+      const res = await trx.selectFrom('reservation').select(['id', 'group_id']).where('id', '=', reservationId).where('property_id', '=', propertyId).executeTakeFirst(); if (!res || res.group_id !== groupId) throw fail(404, 'NOT_FOUND', 'That booking is not part of this group');
+      const f = await trx.selectFrom('folio').select('id').where('reservation_id', '=', reservationId).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').executeTakeFirst();
+      const m = f ? await this.movable(trx, f.id) : [];
+      return { items: m.filter((x) => x.free || x.moved || x.invoiced).map((x) => ({ id: x.root.id, date: x.root.date, description: x.root.description ?? x.root.txn, total: fmt(x.total, cur).amount, status: x.invoiced ? 'INVOICED' : x.moved ? 'MOVED' : 'FREE' })) };
+    });
+  }
+
   /** Moves a guest's bill (all of what they owe, or part of it) onto the group bill. */
   async move(propertyId: string, groupId: string, userId: string, i: z.infer<typeof Move>) {
     return this.tdb.tx(async (trx) => {
@@ -77,12 +102,22 @@ export class GroupBillService {
       const gf = await this.folios.ensureGuestFolio(trx, propertyId, res.id);
       const master = await this.folios.folioRow(trx, propertyId, mf.id, true); const guest = await this.folios.folioRow(trx, propertyId, gf.id, true);
       if (master.status !== 'OPEN') throw fail(409, 'GROUP_BILL_CLOSED', 'The group bill is closed'); if (guest.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This guest’s bill is closed');
-      const owes = BigInt(guest.balance_minor); if (owes <= 0n) throw fail(409, 'NOTHING_TO_MOVE', 'This guest owes nothing on their bill');
-      const amount = i.amount ? Money.parse(i.amount, p.currency).minor : owes; if (amount <= 0n) throw fail(422, 'AMOUNT_INVALID', 'The amount must be more than zero'); if (amount > owes) throw fail(409, 'MOVE_EXCEEDS_OWED', 'The guest owes less than that');
+      let chosen: string[] = [], amount: bigint;
+      if (i.postingIds) {                                        // chosen charges: the amount is exactly what they (with their tax and discounts) come to
+        const m = await this.movable(trx, gf.id); const want = new Set(i.postingIds); const picked = m.filter((x) => want.has(x.root.id));
+        if (picked.length !== want.size) throw fail(404, 'NOT_FOUND', 'One of those charges is not on this guest’s bill');
+        if (picked.some((x) => x.invoiced)) throw fail(409, 'MOVE_LINE_INVOICED', 'One of those charges is already on an invoice'); if (picked.some((x) => !x.free)) throw fail(409, 'MOVE_LINE_TAKEN', 'One of those charges was already moved, or has been reversed');
+        chosen = picked.flatMap((x) => x.ids); amount = picked.reduce((a, x) => a + x.total, 0n); if (amount <= 0n) throw fail(422, 'AMOUNT_INVALID', 'Those charges add up to nothing');
+      } else {
+        const owes = BigInt(guest.balance_minor); if (owes <= 0n) throw fail(409, 'NOTHING_TO_MOVE', 'This guest owes nothing on their bill');
+        amount = i.amount ? Money.parse(i.amount, p.currency).minor : owes; if (amount <= 0n) throw fail(422, 'AMOUNT_INVALID', 'The amount must be more than zero'); if (amount > owes) throw fail(409, 'MOVE_EXCEEDS_OWED', 'The guest owes less than that');
+      }
       const tid = (await sql<{ id: string }>`SELECT gen_random_uuid()::text AS id`.execute(trx)).rows[0]!.id;
       const out = await this.folios.post(trx, { folioId: gf.id, propertyId, currency: p.currency, type: 'PAYMENT', txnCode: 'GROUP_TRANSFER', amount: -amount, businessDate: p.business_date, sourceType: 'GROUP_TRANSFER', sourceRef: tid, idempotencyKey: `grp:${tid}:out`, description: `Moved to the group bill ${code(g.seq)}`, userId });
       const inn = await this.folios.post(trx, { folioId: mf.id, propertyId, currency: p.currency, type: 'ADJUSTMENT', txnCode: 'GROUP_TRANSFER_IN', amount, businessDate: p.business_date, sourceType: 'GROUP_TRANSFER', sourceRef: tid, idempotencyKey: `grp:${tid}:in`, description: `From ${res.confirmation_no}`, userId });
       await trx.insertInto('group_transfer').values({ tenant_id: currentTenant().tenantId, id: tid, property_id: propertyId, group_id: groupId, reservation_id: res.id, from_folio_id: gf.id, to_folio_id: mf.id, amount_minor: amount.toString(), from_posting_id: out, to_posting_id: inn, created_by: userId } as never).execute();
+      if (chosen.length) { const rootOf = new Map<string, string>(); const m = await this.movable(trx, gf.id); for (const x of m) for (const id of x.ids) rootOf.set(id, x.root.id);
+        await trx.insertInto('group_transfer_line').values(chosen.map((id) => ({ tenant_id: currentTenant().tenantId, transfer_id: tid, posting_id: id, root_id: rootOf.get(id) ?? id })) as never).execute(); }
       await this.audit.record(trx, { action: 'group.bill.move', resourceType: 'reservation_group', resourceId: groupId, propertyId, after: { reservationId: res.id, amount: amount.toString() } });
       return { id: tid, groupBalance: fmt((await this.folios.folioRow(trx, propertyId, mf.id)).balance_minor, p.currency).amount, guestBalance: fmt((await this.folios.folioRow(trx, propertyId, gf.id)).balance_minor, p.currency).amount };
     });
@@ -95,6 +130,9 @@ export class GroupBillService {
       if (t.reversed_at) throw fail(409, 'TRANSFER_REVERSED', 'This move was already taken back');
       const master = await this.folios.folioRow(trx, propertyId, t.to_folio_id, true); const guest = await this.folios.folioRow(trx, propertyId, t.from_folio_id, true); const amount = BigInt(t.amount_minor);
       if (master.status !== 'OPEN') throw fail(409, 'GROUP_BILL_CLOSED', 'The group bill is closed'); if (guest.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This guest’s bill is closed');
+      const onInvoice = await sql<{ n: number }>`SELECT count(*)::int AS n FROM group_transfer_line l JOIN invoice_posting ip ON ip.tenant_id = l.tenant_id AND ip.posting_id = l.posting_id JOIN invoice i ON i.tenant_id = ip.tenant_id AND i.id = ip.invoice_id AND i.doc_type = 'TAX_INVOICE'
+        WHERE l.tenant_id = ${currentTenant().tenantId} AND l.transfer_id = ${transferId} AND NOT EXISTS (SELECT 1 FROM invoice c WHERE c.tenant_id = i.tenant_id AND c.credits_invoice_id = i.id)`.execute(trx);
+      if (onInvoice.rows[0]!.n > 0) throw fail(409, 'TRANSFER_INVOICED', 'These charges are on a tax invoice. Credit the invoice first if they must be taken back');
       if (BigInt(master.balance_minor) < amount) throw fail(409, 'GROUP_BILL_PAID', 'The group has already paid some of this; it cannot be taken back');
       await this.folios.post(trx, { folioId: master.id, propertyId, currency: p.currency, type: 'ADJUSTMENT', txnCode: 'GROUP_TRANSFER_OUT', amount: -amount, businessDate: p.business_date, sourceType: 'GROUP_TRANSFER', sourceRef: transferId, idempotencyKey: `grp:${transferId}:undo-out`, description: `Taken back: ${reason}`, userId });
       await this.folios.post(trx, { folioId: guest.id, propertyId, currency: p.currency, type: 'ADJUSTMENT', txnCode: 'GROUP_TRANSFER_BACK', amount, businessDate: p.business_date, sourceType: 'GROUP_TRANSFER', sourceRef: transferId, idempotencyKey: `grp:${transferId}:undo-back`, description: `Taken back from the group bill: ${reason}`, userId });
@@ -108,15 +146,40 @@ export class GroupBillService {
   /** The tax invoices made out to the group's payer for its guests' stays, with what each one totals. */
   async invoiceList(propertyId: string, groupId: string) {
     return this.tdb.tx(async (trx) => {
-      await this.group(trx, propertyId, groupId);
+      const grp = await this.group(trx, propertyId, groupId); const code0 = code(grp.seq);
       const rows = await sql<{ id: string; number: string; doc: string; total: string; cur: string; conf: string; guest: string; issue: string; credited: boolean }>`
         SELECT i.id, i.number, i.doc_type AS doc, i.total_minor::text AS total, i.currency AS cur, r.confirmation_no AS conf, g.full_name AS guest, i.issue_date::text AS issue,
           EXISTS (SELECT 1 FROM invoice c WHERE c.tenant_id = i.tenant_id AND c.credits_invoice_id = i.id) AS credited
         FROM invoice i JOIN reservation r ON r.tenant_id = i.tenant_id AND r.id = i.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
-        WHERE i.tenant_id = ${currentTenant().tenantId} AND r.group_id = ${groupId} ORDER BY i.issued_at, i.number`.execute(trx);
+        WHERE i.tenant_id = ${currentTenant().tenantId} AND r.group_id = ${groupId}
+        UNION ALL
+        SELECT i.id, i.number, i.doc_type, i.total_minor::text, i.currency, ${code0} AS conf, 'Whole group' AS guest, i.issue_date::text, EXISTS (SELECT 1 FROM invoice c WHERE c.tenant_id = i.tenant_id AND c.credits_invoice_id = i.id)
+        FROM invoice i JOIN folio f ON f.tenant_id = i.tenant_id AND f.id = i.folio_id WHERE i.tenant_id = ${currentTenant().tenantId} AND f.group_id = ${groupId} AND i.reservation_id IS NULL AND i.doc_type = 'TAX_INVOICE' ORDER BY 8, 2`.execute(trx);
       const live = rows.rows.filter((x) => x.doc === 'TAX_INVOICE' && !x.credited);
       return { items: rows.rows.map((x) => ({ id: x.id, number: x.number, docType: x.doc, confirmationNo: x.conf, guest: x.guest, issueDate: x.issue, total: fmt(x.total, x.cur).amount, credited: x.credited })), invoicedTotal: fmt(live.reduce((a, x) => a + BigInt(x.total), 0n), rows.rows[0]?.cur ?? 'PKR').amount };
     });
+  }
+  /** One tax invoice for the whole group: every charge (with its tax) that the guests' bills moved onto the group bill by choosing it, itemised by guest and made out to whoever pays for the group. Guests who have not left yet are left for a later invoice. */
+  async issueOne(propertyId: string, groupId: string, userId: string) {
+    const prep = await this.tdb.tx(async (trx) => {
+      const g = await this.group(trx, propertyId, groupId); const mf = await this.master(trx, groupId); if (!mf) throw fail(409, 'NO_GROUP_BILL', 'Open the group bill and move charges onto it first');
+      const lines = await sql<{ posting_id: string; guest: string; conf: string; rid: string; live: boolean; invoiced: boolean; taken: boolean }>`
+        SELECT l.posting_id, gu.full_name AS guest, r.confirmation_no AS conf, r.id AS rid,
+          EXISTS (SELECT 1 FROM reservation_room x WHERE x.tenant_id = r.tenant_id AND x.reservation_id = r.id AND x.status IN ('CHECKED_IN','CONFIRMED','OPTION')) AS live,
+          EXISTS (SELECT 1 FROM invoice_posting ip JOIN invoice i ON i.tenant_id = ip.tenant_id AND i.id = ip.invoice_id AND i.doc_type = 'TAX_INVOICE' WHERE ip.tenant_id = l.tenant_id AND ip.posting_id = l.posting_id AND NOT EXISTS (SELECT 1 FROM invoice c WHERE c.tenant_id = i.tenant_id AND c.credits_invoice_id = i.id)) AS invoiced,
+          EXISTS (SELECT 1 FROM folio_posting rv WHERE rv.tenant_id = l.tenant_id AND rv.reverses_posting_id = l.posting_id) AS taken
+        FROM group_transfer_line l JOIN group_transfer t ON t.tenant_id = l.tenant_id AND t.id = l.transfer_id AND t.reversed_at IS NULL AND t.group_id = ${groupId}
+        JOIN reservation r ON r.tenant_id = t.tenant_id AND r.id = t.reservation_id JOIN guest gu ON gu.tenant_id = r.tenant_id AND gu.id = r.guest_id WHERE l.tenant_id = ${currentTenant().tenantId}`.execute(trx);
+      const todo = lines.rows.filter((x) => !x.invoiced && !x.taken); if (!todo.length) throw fail(422, 'NOTHING_TO_INVOICE', 'No charges have been moved onto the group bill, or all of them are already invoiced');
+      const ready = todo.filter((x) => !x.live); const waiting = [...new Set(todo.filter((x) => x.live).map((x) => x.conf))];
+      if (!ready.length) throw fail(409, 'STAY_NOT_FINISHED', `The guests whose charges were moved have not all left yet (${waiting.join(', ')})`);
+      const co = g.company_id ? await trx.selectFrom('company').select(['id']).where('id', '=', g.company_id).executeTakeFirst() : null;
+      return { g, mf, ready, waiting, billTo: co ? { companyId: co.id } : { billTo: { name: `${g.contact_name} (${g.name})`.slice(0, 160) } } };
+    });
+    const label = new Map<string, string>(prep.ready.map((x) => [x.posting_id, `${x.guest} (${x.conf})`]));
+    const guests = new Set(prep.ready.map((x) => x.rid)).size;
+    const inv = await this.invoices.issueForGroup(propertyId, { folioId: prep.mf.id, postingIds: prep.ready.map((x) => x.posting_id), label, i: prep.billTo, defaultBillTo: { name: prep.g.contact_name }, reference: { groupCode: code(prep.g.seq), groupName: prep.g.name, folioNo: prep.mf.folio_no, guests }, auditRef: code(prep.g.seq) }, userId);
+    return { number: inv.number, total: inv.total.amount, guests, waiting: prep.waiting };
   }
   /** Issues a tax invoice for every guest whose stay is finished, all made out to whoever pays for the group (its company, or the group's contact). Guests with nothing left to invoice, or still in the house, are skipped and listed. */
   async issueAll(propertyId: string, groupId: string, userId: string) {
@@ -159,6 +222,8 @@ export class GroupBillController {
     reply.header('content-type', 'text/html; charset=utf-8').header('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'").header('x-content-type-options', 'nosniff').send(await this.svc.statementHtml(pid, id));
   }
   @Get('invoices') @RequirePermission('folio.view', P) invoices(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string) { return this.svc.invoiceList(pid, id); }
+  @Post('invoice') @RequirePermission('invoice.issue', P) issueOne(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string) { return this.svc.issueOne(pid, id, me()); }
+  @Get('items') @RequirePermission('folio.view', P) items(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Query() q: unknown) { return this.svc.items(pid, id, parse(ItemsQ, q).reservationId); }
   @Post('invoices') @RequirePermission('invoice.issue', P) issue(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string) { return this.svc.issueAll(pid, id, me()); }
   @Post('transfers') @RequirePermission('folio.post', P) move(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Body() b: unknown) { return this.svc.move(pid, id, me(), parse(Move, b)); }
   @Post('transfers/:transferId/undo') @RequirePermission('folio.post', P) undo(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('transferId', uuid()) tid: string, @Body() b: unknown) { return this.svc.undo(pid, id, tid, me(), parse(Undo, b).reason); }
