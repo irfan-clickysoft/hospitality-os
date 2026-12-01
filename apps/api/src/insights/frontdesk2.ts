@@ -5,7 +5,7 @@ import { dec, local, pctOf } from './util.js';
 const ROOM = sql.raw(`(SELECT rm.number FROM room_assignment a JOIN room rm ON rm.id = a.room_id WHERE a.assignment_ref = l.id AND a.status IN ('IN_HOUSE','ASSIGNED') ORDER BY a.created_at DESC LIMIT 1)`);
 /** The last room the line had, even after the guest left. */
 const ROOM_EVER = sql.raw(`(SELECT rm.number FROM room_assignment a JOIN room rm ON rm.id = a.room_id WHERE a.assignment_ref = l.id ORDER BY a.created_at DESC LIMIT 1)`);
-const SRC: Record<string, string> = { WALK_IN: 'Walk-in', PHONE: 'Phone', WHATSAPP: 'WhatsApp', WEBSITE: 'Website', OTA_BOOKING_COM: 'Booking.com', OTA_OTHER: 'Other OTA', CORPORATE: 'Corporate', TRAVEL_AGENT: 'Travel agent', CRS: 'Reservation system', OTHER: 'Other' };
+const SRC: Record<string, string> = { WALK_IN: 'Walk-in', PHONE: 'Phone', WHATSAPP: 'WhatsApp', WEBSITE: 'Website', OTA_BOOKING_COM: 'Booking.com', OTA_AIRBNB: 'Airbnb', OTA_AGODA: 'Agoda', OTA_OTHER: 'Other OTA', CORPORATE: 'Corporate', TRAVEL_AGENT: 'Travel agent', CRS: 'Reservation system', OTHER: 'Other' };
 const dayDiff = (a: string, b: string) => Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000);
 
 export const inHouse: Def = {

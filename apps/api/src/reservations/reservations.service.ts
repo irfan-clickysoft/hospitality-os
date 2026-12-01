@@ -304,10 +304,15 @@ export class ReservationsService {
       const m: Record<string, unknown> = { version: sql`version + 1` };
       if (i.notesInternal !== undefined) m.notes_internal = i.notesInternal; if (i.notesGuest !== undefined) m.notes_guest = i.notesGuest;
       if (i.specialRequests !== undefined) m.special_requests = i.specialRequests; if (i.expectedArrival !== undefined) m.expected_arrival = i.expectedArrival || null; if (i.externalRef !== undefined) m.external_ref = i.externalRef; if (i.marketSegment !== undefined) m.market_segment = i.marketSegment;
+      if (i.source !== undefined && i.source !== res.source) {           // correcting where a booking came from (an old "Other OTA" that was really Airbnb): not once money or commission rests on it
+        const used = await sql<{ n: number }>`SELECT ((SELECT count(*) FROM commission_accrual WHERE tenant_id = ${currentTenant().tenantId} AND reservation_id = ${id}) + (SELECT count(*) FROM ota_receivable WHERE tenant_id = ${currentTenant().tenantId} AND reservation_id = ${id}))::int AS n`.execute(trx);
+        if (used.rows[0]!.n > 0) throw new HttpException({ code: 'SOURCE_LOCKED', message: 'Commission has already been worked out for this stay, or an OTA fee has been claimed, so its source can no longer be changed' }, 409);
+        m.source = i.source;
+      }
       const after = await trx.updateTable('reservation').set(m as never).where('id', '=', id).where('version', '=', i.version).returning('id').executeTakeFirst();
       if (!after) throw stale();
       await this.history(trx, propertyId, id, { action: 'UPDATE_DETAILS', details: { fields: Object.keys(i).filter((k) => k !== 'version') } });
-      await this.audit.record(trx, { action: 'reservation.update', resourceType: 'reservation', resourceId: id, propertyId, before: { notesInternal: res.notes_internal, externalRef: res.external_ref }, after: i });
+      await this.audit.record(trx, { action: 'reservation.update', resourceType: 'reservation', resourceId: id, propertyId, before: { notesInternal: res.notes_internal, externalRef: res.external_ref, source: res.source }, after: i });
       return this.detail(trx, propertyId, id);
     });
   }

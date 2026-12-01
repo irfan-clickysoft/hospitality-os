@@ -921,7 +921,7 @@ export function FinFiles({ kind, id }: { kind: 'vouchers' | 'requests'; id: stri
 
 interface CRate { source: string; current: { pct: number; settlement: 'WE_PAY' | 'THEY_DEDUCT'; base: 'ROOM' | 'ROOM_EXTRAS'; from: string } | null; history: Array<{ from: string; pct: number; settlement: string; base: string }> }
 interface CAcc { id: string; confirmationNo: string; guest: string; source: string; settlement: 'WE_PAY' | 'THEY_DEDUCT'; base: string; pct: number; amount: string; arrival: string; checkout: string; status: 'ACCRUED' | 'SETTLED'; reason: string | null }
-const COMMISSIONABLE = ['OTA_BOOKING_COM', 'OTA_OTHER', 'TRAVEL_AGENT', 'CORPORATE', 'CRS', 'OTHER'];
+const COMMISSIONABLE = ['OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'TRAVEL_AGENT', 'CORPORATE', 'CRS', 'OTHER'];
 
 /** What online travel agents and agents earn: the rate for each source (it changes over time), the commission on every completed stay, and clearing it — paid against their invoice, or kept by them out of what they pay us. */
 export function FinCommissions() {

@@ -6,7 +6,7 @@ import { CreateGuest } from '../guests/schemas.js';
 
 /** A time of day, 24-hour, as in the property's own clock. */
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 14:30');
-export const SOURCES = ['WALK_IN', 'PHONE', 'WHATSAPP', 'WEBSITE', 'OTA_BOOKING_COM', 'OTA_OTHER', 'CORPORATE', 'TRAVEL_AGENT', 'CRS', 'OTHER'] as const;
+export const SOURCES = ['WALK_IN', 'PHONE', 'WHATSAPP', 'WEBSITE', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'CORPORATE', 'TRAVEL_AGENT', 'CRS', 'OTHER'] as const;
 const text = (n: number) => z.string().max(n).nullish();
 
 export const MAX_HOLD_DAYS = 30;
@@ -29,7 +29,7 @@ export const CreateReservation = z.object({
   notesInternal: text(2000), notesGuest: text(2000), specialRequests: text(2000), expectedArrival: hhmm.optional(),
 }).refine((v) => (v.guestId ? 1 : 0) + (v.guest ? 1 : 0) === 1, { message: 'provide either guestId or guest' });
 
-export const UpdateReservation = z.object({ expectedArrival: z.union([hhmm, z.literal(''), z.null()]).optional(), notesInternal: text(2000), notesGuest: text(2000), specialRequests: text(2000), externalRef: text(80), marketSegment: text(40), version: z.number().int() });
+export const UpdateReservation = z.object({ source: z.enum(SOURCES).optional(), expectedArrival: z.union([hhmm, z.literal(''), z.null()]).optional(), notesInternal: text(2000), notesGuest: text(2000), specialRequests: text(2000), externalRef: text(80), marketSegment: text(40), version: z.number().int() });
 export const ModifyLine = z.object({
   arrival: businessDate.optional(), departure: businessDate.optional(), roomTypeId: uuid.optional(),
   adults: z.number().int().min(1).max(20).optional(), children: z.number().int().min(0).max(20).optional(), extraBeds: z.number().int().min(0).max(5).optional(),

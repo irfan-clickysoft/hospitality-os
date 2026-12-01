@@ -97,6 +97,8 @@ await page.evaluate(() => { window.location.hash = '/finance?tab=commissions'; }
 await page.getByRole('heading', { name: 'OTA and agent commission' }).waitFor({ timeout: 15000 }); check('the OTA commission tab opens', true);
 await page.getByLabel('Rate (%)').fill('10'); await page.getByRole('button', { name: 'Save rate' }).click();
 check('the rate is saved and shown', await page.getByRole('cell', { name: '10%', exact: true }).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
+await page.locator('select').filter({ has: page.locator('option', { hasText: 'Airbnb' }) }).first().selectOption({ label: 'Airbnb' }); await page.getByLabel('Rate (%)').fill('15'); await page.getByRole('button', { name: 'Save rate' }).click();
+check('Airbnb has its own rate', await page.getByRole('rowheader', { name: 'Airbnb', exact: true }).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
 await page.evaluate(() => { window.location.hash = '/finance?tab=requests'; });
 await page.getByRole('heading', { name: 'Expense requests' }).waitFor({ timeout: 15000 }); check('the Expense requests tab opens', true);
 await page.evaluate(() => { window.location.hash = '/finance?tab=recurring'; });
