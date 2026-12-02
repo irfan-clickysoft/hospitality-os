@@ -69,4 +69,24 @@ describe('rooming list import', () => {
     const full = await call('POST', u(w, `groups/${grp.id}/rooming-list`), O, { rows: [{ fullName: 'Late Guest' }] }, key()); expect(full.statusCode).toBe(422); expect(full.json().rows[0].errors).toEqual(['BLOCK_FULL']);
     expect((await adminDb.selectFrom('inventory_day').select(['blocked', 'reserved']).where('property_id', '=', w.pid).where('business_date', '=', '2026-12-12').executeTakeFirstOrThrow())).toMatchObject({ blocked: 0, reserved: 4 });
   });
+  it('assigns the room numbers named on the list when they are free, and refuses rows whose room is unknown, wrong, out of order, taken or repeated', async () => {
+    const w = await hotel(); at('2026-11-02', '10:00'); await adminDb.updateTable('property').set({ business_date: '2026-11-02' }).where('id', '=', w.pid).execute();
+    const grp = await ok(call('POST', u(w, 'groups'), O, { name: 'Room numbers party', contactName: 'Asad Malik', cutoffDate: '2026-11-10', blocks: [{ roomTypeId: w.rt, arrival: '2026-12-12', departure: '2026-12-14', rooms: 4 }] }), 201);
+    const room = (num: string) => adminDb.selectFrom('room').select('id').where('property_id', '=', w.pid).where('number', '=', num).executeTakeFirstOrThrow().then((r) => r.id);
+    // 103 is out of order for the dates; 104 already belongs to another stay
+    await adminDb.insertInto('room_block').values({ tenant_id: T.tenantId, property_id: w.pid, room_id: await room('103'), block_type: 'OUT_OF_ORDER', start_date: '2026-12-13', end_date: '2026-12-15', reason: 'Leak' } as never).execute();
+    await adminDb.insertInto('room_assignment').values({ tenant_id: T.tenantId, property_id: w.pid, room_id: await room('104'), assignment_ref: '11111111-1111-4111-8111-111111111111', stay_range: '[2026-12-11,2026-12-13)', status: 'ASSIGNED' } as never).execute();
+    const rows = [{ fullName: 'Ali Raza', phone: '0300 2223334', room: '101' }, { fullName: 'Sara Khan', phone: '0301 3334445', room: '102' },                      // good: the room type comes from the room
+      { fullName: 'Wrong Number', room: '999' }, { fullName: 'Same Room', room: '101' }, { fullName: 'Out Of Order', room: '103' }, { fullName: 'Taken Room', room: '104' }];
+    const pv = await ok(call('POST', u(w, `groups/${grp.id}/rooming-list/preview`), O, { rows }), 200);
+    expect(pv.summary).toMatchObject({ total: 6, ok: 2, invalid: 4, roomsAssigned: 2 }); expect(pv.rows.slice(2).map((r: any) => r.errors[0])).toEqual(['ROOM_UNKNOWN', 'ROOM_DUPLICATE_IN_FILE', 'ROOM_BLOCKED', 'ROOM_NOT_FREE']);
+    const wrong = await ok(call('POST', u(w, `groups/${grp.id}/rooming-list/preview`), O, { rows: [{ fullName: 'Wrong Type', room: '101', roomType: 'XYZ' }] }), 200); expect(wrong.rows[0].errors).toContain('ROOM_TYPE_UNKNOWN');
+    // the clean rows (two with rooms, one without) are booked and the rooms assigned
+    const done = await ok(call('POST', u(w, `groups/${grp.id}/rooming-list`), O, { rows: [rows[0], rows[1], { fullName: 'No Room Yet', phone: '0302 4445556' }] }, key()), 201);
+    expect(done.summary).toMatchObject({ ok: 3, roomsAssigned: 2 }); expect(done.booked.map((b: any) => b.room)).toEqual(['101', '102', null]);
+    const got = await adminDb.selectFrom('room_assignment as a').innerJoin('room as r', 'r.id', 'a.room_id').select(['r.number', 'a.status']).where('a.property_id', '=', w.pid).where('a.assignment_ref', '!=', '11111111-1111-4111-8111-111111111111').orderBy('r.number').execute();
+    expect(got).toEqual([{ number: '101', status: 'ASSIGNED' }, { number: '102', status: 'ASSIGNED' }]);
+    // the named rooms are now taken: the same list cannot be imported twice
+    const again = await call('POST', u(w, `groups/${grp.id}/rooming-list/preview`), O, { rows: [{ fullName: 'Another', room: '101' }] }); expect(again.json().rows[0].errors).toEqual(['ROOM_NOT_FREE']);
+  });
 });
