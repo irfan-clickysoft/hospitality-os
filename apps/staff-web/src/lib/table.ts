@@ -17,9 +17,10 @@ export function parseTable(text: string): string[][] {
   return rows.map((r) => r.map((v) => v.trim())).filter((r) => r.some((v) => v !== ''));
 }
 
-export type Kind = 'guests' | 'companies' | 'rooming';
+export type Kind = 'guests' | 'companies' | 'rooming' | 'otastmt';
 export const FIELDS: Record<Kind, string[]> = {
   guests: ['fullName', 'phone', 'email', 'nationality', 'vip', 'notes'],
+  otastmt: ['ref', 'guest', 'gross', 'commission', 'net'],
   rooming: ['fullName', 'phone', 'email', 'nationality', 'roomType', 'room', 'arrival', 'departure', 'adults', 'children', 'notes'],
   companies: ['name', 'ntn', 'strn', 'address', 'contactName', 'contactPhone', 'contactEmail', 'creditLimit', 'termsDays', 'notes'],
 };
@@ -27,6 +28,11 @@ const SYNONYMS: Record<Kind, Record<string, string[]>> = {
   guests: {
     fullName: ['name', 'full name', 'fullname', 'guest', 'guest name', 'customer', 'customer name'], phone: ['phone', 'mobile', 'mobile no', 'mobile number', 'phone number', 'contact', 'contact no', 'cell', 'whatsapp'],
     email: ['email', 'e-mail', 'email address', 'mail'], nationality: ['nationality', 'country', 'citizenship'], vip: ['vip', 'important'], notes: ['notes', 'note', 'remarks', 'comments'],
+  },
+  otastmt: {
+    ref: ['reservation id', 'reservation', 'reservation number', 'booking', 'booking id', 'booking ref', 'booking number', 'booking reference', 'confirmation', 'confirmation code', 'confirmation number', 'reference', 'ref', 'id', 'itinerary'],
+    guest: ['guest', 'guest name', 'name', 'customer'], gross: ['gross', 'gross amount', 'amount', 'booking amount', 'total', 'price', 'room price', 'reservation amount'],
+    commission: ['commission', 'commission amount', 'commission charged', 'fee', 'service fee', 'host fee', 'agoda commission'], net: ['net', 'net amount', 'payout', 'payout amount', 'amount paid', 'paid out', 'net payout'],
   },
   rooming: {
     fullName: ['name', 'full name', 'fullname', 'guest', 'guest name', 'customer', 'customer name'], phone: ['phone', 'mobile', 'mobile no', 'mobile number', 'phone number', 'contact', 'contact no', 'cell', 'whatsapp'],

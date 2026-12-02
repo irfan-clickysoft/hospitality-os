@@ -134,8 +134,9 @@ export class CommissionAccrualService {
     const rows = st.sections.flatMap((s) => s.rows.map((r) => [s.label, r.confirmationNo, r.guest, r.arrival, r.checkout, r.base, r.pct, r.amount, r.status === 'SETTLED' ? 'Settled' : 'Not yet settled', r.settledOn, r.reference]));
     return toCsv(['Source', 'Booking', 'Guest', 'Arrival', 'Check-out', `Room charge before tax (${st.currency})`, 'Rate %', `Commission (${st.currency})`, 'Status', 'Settled on', 'Reference'], rows);
   }
-  async adjust(propertyId: string, id: string, userId: string, i: z.infer<typeof Adjust>) {
-    return this.tdb.tx(async (trx) => {
+  async adjust(propertyId: string, id: string, userId: string, i: z.infer<typeof Adjust>) { return this.tdb.tx((trx) => this.adjustIn(trx, propertyId, id, userId, i)); }
+  async adjustIn(trx: Trx, propertyId: string, id: string, userId: string, i: z.infer<typeof Adjust>) {
+    {
       const a = await trx.selectFrom('commission_accrual').selectAll().where('id', '=', id).where('property_id', '=', propertyId).forUpdate().executeTakeFirst(); if (!a) throw err(404, 'NOT_FOUND', 'No such commission entry');
       if (a.status !== 'ACCRUED') throw err(409, 'COMMISSION_SETTLED', 'This commission is already settled');
       const cur = (await trx.selectFrom('property').select('currency').where('id', '=', propertyId).executeTakeFirstOrThrow()).currency; const next = Money.parse(i.amount, cur).minor; if (next <= 0n) throw err(422, 'AMOUNT_INVALID', 'The amount must be more than zero');
@@ -144,10 +145,11 @@ export class CommissionAccrualService {
       await this.pms.onCommissionAccrual(trx, { propertyId, eventId: randomUUID(), amount: delta, date: await this.businessDate(trx, propertyId), description: `Commission corrected: ${i.reason}`, reference: null });
       await this.audit.record(trx, { action: 'commission.adjust', resourceType: 'commission_accrual', resourceId: id, propertyId, before: { amount: a.amount_minor }, after: { amount: next.toString(), reason: i.reason } });
       return { amount: Money.ofMinor(next, cur).toDecimalString() };
-    });
+    }
   }
-  async settle(propertyId: string, userId: string, i: z.infer<typeof Settle>) {
-    return this.tdb.tx(async (trx) => {
+  async settle(propertyId: string, userId: string, i: z.infer<typeof Settle>) { return this.tdb.tx((trx) => this.settleIn(trx, propertyId, userId, i)); }
+  async settleIn(trx: Trx, propertyId: string, userId: string, i: z.infer<typeof Settle>) {
+    {
       const bd = await this.businessDate(trx, propertyId); const cur = (await trx.selectFrom('property').select('currency').where('id', '=', propertyId).executeTakeFirstOrThrow()).currency;
       const rows = await trx.selectFrom('commission_accrual').selectAll().where('property_id', '=', propertyId).where('id', 'in', i.ids).forUpdate().execute();
       if (rows.length !== new Set(i.ids).size) throw err(404, 'NOT_FOUND', 'One of these commission entries was not found');
@@ -165,7 +167,7 @@ export class CommissionAccrualService {
       await this.pms.onCommissionSettlement(trx, { propertyId, eventId: s.id, how: i.how, accrued, actual, date: date_, method, paymentAccountId: accountId, reference: i.reference, description: i.how === 'PAID' ? `Commission paid (${i.reference})` : `Commission kept by the OTA (${i.reference})` });
       await this.audit.record(trx, { action: 'commission.settle', resourceType: 'commission_settlement', resourceId: s.id, propertyId, after: { how: i.how, stays: rows.length, accrued: accrued.toString(), actual: actual.toString() } });
       return { id: s.id, stays: rows.length, accrued: Money.ofMinor(accrued, cur).toDecimalString(), paid: Money.ofMinor(actual, cur).toDecimalString(), difference: Money.ofMinor(actual - accrued, cur).toDecimalString() };
-    });
+    }
   }
 }
 @Controller('v1/properties/:propertyId/commission')
