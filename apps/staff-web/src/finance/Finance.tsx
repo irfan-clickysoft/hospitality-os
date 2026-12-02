@@ -3,6 +3,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import { useAction } from '../lib/action.js';
 import { useStepUp } from '../lib/stepup.js';
+import { FIELDS, parseTable, tableToRows } from '../lib/table.js';
 import { useAuth } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 
@@ -926,7 +927,7 @@ const COMMISSIONABLE = ['OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER
 /** What online travel agents and agents earn: the rate for each source (it changes over time), the commission on every completed stay, and clearing it — paid against their invoice, or kept by them out of what they pay us. */
 export function FinCommissions() {
   const { t } = useT(); const { property, can } = useAuth(); const withStepUp = useStepUp(); const { busy, problem, run } = useAction(); const branches = useBranches();
-  const [pid, setPid] = useState(property!.id); const base = `/v1/properties/${pid}/commission`; const [smonth, setSmonth] = useState(property!.businessDate.slice(0, 7)); const [ssource, setSsource] = useState('');
+  const [pid, setPid] = useState(property!.id); const base = `/v1/properties/${pid}/commission`; const [matching, setMatching] = useState(false); const [smonth, setSmonth] = useState(property!.businessDate.slice(0, 7)); const [ssource, setSsource] = useState('');
   const [rates, setRates] = useState<CRate[] | null>(null); const [acc, setAcc] = useState<{ items: CAcc[]; totalOwed: string; totalSettled: string; bySource: Array<{ source: string; owed: string; settled: string }> } | null>(null);
   const [status, setStatus] = useState<'ACCRUED' | 'SETTLED' | ''>('ACCRUED'); const [month, setMonth] = useState(''); const [sel, setSel] = useState<Record<string, boolean>>({}); const [msg, setMsg] = useState<string | null>(null);
   const [rf, setRf] = useState({ source: 'OTA_BOOKING_COM', pct: '', from: property!.businessDate, settlement: 'WE_PAY', base: 'ROOM' });
@@ -954,6 +955,8 @@ export function FinCommissions() {
           <p className="muted small">{t('cm.rateHelp')}</p>
           <div className="actions"><button className="primary" type="submit" disabled={busy || !rf.pct || Number(rf.pct) > 100}>{t('cm.saveRate')}</button></div>
         </form>)}
+      {can('finance.approve') && <div className="actions"><button onClick={() => setMatching(true)}>{t('om.open')}</button></div>}
+      {matching && <OtaMatch base={base} bd={property!.businessDate} onClose={() => setMatching(false)} onDone={() => void load()} />}
       <h3>{t('cm.statementTitle')}</h3>
       <p className="muted small">{t('cm.statementHelp')}</p>
       <div className="row"><label>{t('fin.month')}<input type="month" value={smonth} onChange={(e) => setSmonth(e.target.value)} dir="ltr" /></label>
@@ -979,5 +982,43 @@ export function FinCommissions() {
           <div className="actions"><button onClick={() => setSettling(null)}>{t('common.cancel')}</button><button className="primary" disabled={busy || sf.reference.trim().length < 2 || (settling.how === 'PAID' && !sf.actual)} onClick={async () => { const body = { ids: settling.ids, how: settling.how, reference: sf.reference.trim(), ...(settling.how === 'PAID' ? { method: sf.method, actual: sf.actual } : {}) }; const r = await run(() => withStepUp(() => api<{ stays: number; difference: string }>('POST', `${base}/settle`, body))); if (r) { setSettling(null); setMsg(t('cm.settled', { n: r.stays })); void load(); } }}>{t('cm.confirm')}</button></div>
         </Sheet>)}
     </section>
+  );
+}
+
+interface OmRow { row: number; ref: string; guest: string; status: string; errors: string[]; confirmationNo: string | null; commission: string | null; accrued: string | null; difference: string | null; outcome?: string }
+interface OmResult { summary: { total: number; matched: number; differs: number; notFound: number; notAccrued: number; alreadySettled: number; invalid: number; how: 'PAID' | 'DEDUCTED' | null; willSettle: number; statementTotal: string; accruedTotal: string }; rows: OmRow[]; settled?: number; difference?: string }
+const OM_SOURCES = ['OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'TRAVEL_AGENT'];
+
+/** Match what an OTA sent (a payout statement, or its commission invoice) to our bookings and to the commission already worked out: exact rows are settled, the rest are shown with their difference. */
+function OtaMatch({ base, bd, onClose, onDone }: { base: string; bd: string; onClose: () => void; onDone: () => void }) {
+  const { t } = useT(); const withStepUp = useStepUp(); const { busy, problem, run, clear } = useAction();
+  const [f, setF] = useState({ source: 'OTA_AIRBNB', reference: '', date: bd, method: 'BANK_TRANSFER', adjust: false }); const [text, setText] = useState('');
+  const [pv, setPv] = useState<OmResult | null>(null); const [done, setDone] = useState<OmResult | null>(null);
+  const parsed = tableToRows('otastmt', parseTable(text)); const reset = () => { setPv(null); setDone(null); clear(); };
+  const body = () => ({ source: f.source, reference: f.reference.trim(), date: f.date, rows: parsed.rows, adjust: f.adjust, ...(pv?.summary.how === 'PAID' ? { method: f.method } : {}) });
+  const check = async () => { const r = await run(() => api<OmResult>('POST', `${base}/matching/preview`, body())); if (r) setPv(r); };
+  const commit = async () => { const r = await run(() => withStepUp(() => api<OmResult & { settled: number }>('POST', `${base}/matching`, body()))); if (r) { setDone(r); setPv(null); onDone(); } };
+  const res = done ?? pv; const label = (s: string) => { const k = `om.st.${s}`; const x = t(k as never); return x === k ? s : x; };
+  return (
+    <Sheet title={t('om.title')} onClose={onClose} wide>
+      <p className="muted small">{t('om.help')}</p><p className="muted small" dir="ltr">{FIELDS.otastmt.join(' · ')}</p>
+      <div className="grid2"><label>{t('cm.otaSource')}<select value={f.source} onChange={(e) => { setF({ ...f, source: e.target.value }); reset(); }}>{OM_SOURCES.map((x) => <option key={x} value={x}>{t(`src.${x}` as never)}</option>)}</select></label>
+        <label>{t('om.reference')}<input value={f.reference} onChange={(e) => { setF({ ...f, reference: e.target.value }); reset(); }} maxLength={80} dir="ltr" /></label></div>
+      <div className="grid2"><label>{t('om.date')}<input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} dir="ltr" /></label>
+        {pv?.summary.how === 'PAID' && <label>{t('cm.method')}<select value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}>{['BANK_TRANSFER', 'CARD_SLIP', 'WALLET', 'CASH'].map((m) => <option key={m} value={m}>{t(`pay.m.${m}` as never)}</option>)}</select></label>}</div>
+      <input type="file" accept=".csv,.tsv,.txt,text/csv" aria-label={t('imp.file')} onChange={(e) => { const x = e.target.files?.[0]; if (x) void x.text().then((v) => { setText(v); reset(); }); }} />
+      <textarea rows={7} value={text} dir="ltr" placeholder={t('imp.paste')} onChange={(e) => { setText(e.target.value); reset(); }} style={{ width: '100%', fontFamily: 'monospace' }} />
+      {text.trim() && <p className="muted small">{t('imp.read', { n: parsed.rows.length })}</p>}
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+      <div className="actions"><button disabled={busy || parsed.rows.length === 0 || f.reference.trim().length < 2} onClick={check}>{t('imp.check')}</button>
+        {pv && !done && pv.summary.how === 'DEDUCTED' && pv.summary.differs > 0 && <label className="row"><input type="checkbox" checked={f.adjust} onChange={(e) => { setF({ ...f, adjust: e.target.checked }); setPv(null); }} /> {t('om.adjust')}</label>}
+        {pv && !done && <button className="primary" disabled={busy || pv.summary.willSettle === 0} onClick={commit}>{t('om.settle', { n: pv.summary.willSettle })}</button>}</div>
+      {res && <div className="card stack small">
+        {done ? <strong className="ok">✓ {t('om.done', { n: done.settled ?? 0 })}</strong> : <strong>{t('om.summary', { a: res.summary.matched, b: res.summary.differs, c: res.summary.willSettle })}</strong>}
+        {res.summary.how && <p className="muted">{res.summary.how === 'PAID' ? t('om.howPaid') : t('om.howKept')} · {t('om.totals', { a: res.summary.statementTotal, b: res.summary.accruedTotal })}</p>}
+        <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">#</th><th scope="col">{t('om.ref')}</th><th scope="col">{t('om.status')}</th><th scope="col">{t('om.theirs')}</th><th scope="col">{t('om.ours')}</th><th scope="col">{t('om.diff')}</th></tr></thead>
+          <tbody>{res.rows.map((r) => <tr key={r.row}><td>{r.row}</td><th scope="row"><span dir="ltr">{r.ref || '—'}</span>{r.guest && <> <span className="muted">{r.guest}</span></>}</th><td><Badge tone={r.status === 'MATCHED' ? 'clean' : r.status === 'DIFFERS' ? 'warn' : 'urgent'}>{label(r.status)}</Badge>{r.outcome === 'ADJUSTED_AND_SETTLED' && <> <span className="muted">{t('om.adjusted')}</span></>}</td><td dir="ltr">{r.commission ? fmt(r.commission) : '—'}</td><td dir="ltr">{r.accrued ? fmt(r.accrued) : '—'}</td><td dir="ltr">{r.difference && r.difference !== '0.00' ? fmt(r.difference) : ''}</td></tr>)}</tbody></table></div>
+      </div>}
+    </Sheet>
   );
 }

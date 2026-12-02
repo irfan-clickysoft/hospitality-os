@@ -100,6 +100,12 @@ check('the rate is saved and shown', await page.getByRole('cell', { name: '10%',
 await page.locator('select').filter({ has: page.locator('option', { hasText: 'Airbnb' }) }).first().selectOption({ label: 'Airbnb' }); await page.getByLabel('Rate (%)').fill('15'); await page.getByRole('button', { name: 'Save rate' }).click();
 check('Airbnb has its own rate', await page.getByRole('rowheader', { name: 'Airbnb', exact: true }).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
 check('the monthly statement can be printed and downloaded', await page.getByRole('link', { name: 'Print statement' }).waitFor({ timeout: 15000 }).then(async () => page.getByRole('link', { name: 'Download for Excel' }).isVisible()).catch(() => false));
+await page.getByRole('button', { name: 'Match an OTA statement' }).click();
+await page.getByRole('heading', { name: 'Match an OTA statement' }).first().waitFor({ timeout: 15000 }); check('the OTA statement matcher opens', true);
+await page.getByLabel('Statement or payout reference').fill('E2E-PAYOUT'); await page.locator('textarea').last().fill('reservation id,commission\nHM0000001,100');
+await page.getByRole('button', { name: 'Check', exact: true }).click();
+check('an unknown booking is reported, not guessed', await page.getByText('No such booking').first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
+await page.keyboard.press('Escape');
 await page.evaluate(() => { window.location.hash = '/reports/center?r=group-pickup'; });
 await page.getByRole('heading', { name: 'Group blocks and pickup' }).first().waitFor({ timeout: 15000 }); check('the group pickup report opens', true);
 check('it lists the group that was just made', await page.getByText('Test wedding party').first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
