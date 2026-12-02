@@ -100,6 +100,9 @@ check('the rate is saved and shown', await page.getByRole('cell', { name: '10%',
 await page.locator('select').filter({ has: page.locator('option', { hasText: 'Airbnb' }) }).first().selectOption({ label: 'Airbnb' }); await page.getByLabel('Rate (%)').fill('15'); await page.getByRole('button', { name: 'Save rate' }).click();
 check('Airbnb has its own rate', await page.getByRole('rowheader', { name: 'Airbnb', exact: true }).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
 check('the monthly statement can be printed and downloaded', await page.getByRole('link', { name: 'Print statement' }).waitFor({ timeout: 15000 }).then(async () => page.getByRole('link', { name: 'Download for Excel' }).isVisible()).catch(() => false));
+await page.evaluate(() => { window.location.hash = '/reports/center?r=group-pickup'; });
+await page.getByRole('heading', { name: 'Group blocks and pickup' }).first().waitFor({ timeout: 15000 }); check('the group pickup report opens', true);
+check('it lists the group that was just made', await page.getByText('Test wedding party').first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
 await page.evaluate(() => { window.location.hash = '/finance?tab=requests'; });
 await page.getByRole('heading', { name: 'Expense requests' }).waitFor({ timeout: 15000 }); check('the Expense requests tab opens', true);
 await page.evaluate(() => { window.location.hash = '/finance?tab=recurring'; });
