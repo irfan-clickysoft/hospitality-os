@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { Body, Controller, Get, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Put, Query, Res } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
 import type { DB, PaymentMethod } from '@hos/db';
 import { Money } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
 import { RequirePermission } from '../authz/decorators.js';
+import { renderCommissionStatementHtml, type CommissionStatement } from '../invoices/commission-statement.js';
+import { toCsv } from '../reports/csv.js';
 import { SOURCES } from '../budgets/budgets.js';
 import { parse } from '../common/validate.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -22,6 +25,7 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-11-20
 const amount = z.string().trim().regex(/^\d{1,12}(\.\d{1,2})?$/, 'Use an amount like 15000');
 const Rate = z.object({ pct: z.number().min(0).max(100), effectiveFrom: date.optional(), settlement: z.enum(['WE_PAY', 'THEY_DEDUCT']), base: z.enum(['ROOM', 'ROOM_EXTRAS']).default('ROOM') }).strict();
 const ListQ = z.object({ status: z.enum(['ACCRUED', 'SETTLED']).optional(), month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(), source: z.enum(SOURCES).optional() });
+const StatementQ = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-11'), source: z.enum(SOURCES).optional() });
 const Adjust = z.object({ amount, reason: z.string().trim().min(3).max(300) }).strict();
 const Settle = z.object({ ids: z.array(z.string().uuid()).min(1).max(500), how: z.enum(['PAID', 'DEDUCTED']), actual: amount.optional(), method: z.enum(['CASH', 'BANK_TRANSFER', 'CARD_SLIP', 'WALLET']).optional(), paymentAccountId: z.string().uuid().nullish(), reference: z.string().trim().min(2).max(80), date: date.optional() }).strict();
 type Rule = { pct: number; settlement: 'WE_PAY' | 'THEY_DEDUCT'; base: 'ROOM' | 'ROOM_EXTRAS' };
@@ -101,6 +105,35 @@ export class CommissionAccrualService {
       return { items, totalOwed: tot((x) => x.status === 'ACCRUED'), totalSettled: tot((x) => x.status === 'SETTLED'), bySource };
     });
   }
+  /** One month of commission, by source: every stay with its rate and amount, what has been settled and what is still open, and the settlements (an invoice paid, or what they kept) to set beside the OTA's own invoice. */
+  async statement(propertyId: string, q: z.infer<typeof StatementQ>): Promise<CommissionStatement> {
+    return this.tdb.tx(async (trx) => {
+      const p = await trx.selectFrom('property').select(['name', 'currency', 'legal_entity_id', 'business_date']).where('id', '=', propertyId).executeTakeFirst(); if (!p) throw err(404, 'NOT_FOUND', 'No such property');
+      const le = await trx.selectFrom('legal_entity').select('name').where('id', '=', p.legal_entity_id).executeTakeFirstOrThrow(); const cur = p.currency;
+      const rows = await sql<{ source: string; conf: string; guest: string; arrival: string; checkout: string; base: string; pct: string; amount: string; status: string; sid: string | null; settled_on: string | null; reference: string | null }>`
+        SELECT a.source, r.confirmation_no AS conf, g.full_name AS guest, a.arrival::text AS arrival, a.checkout_date::text AS checkout, a.base_minor::text AS base, a.pct::text AS pct, a.amount_minor::text AS amount, a.status,
+          a.settlement_id::text AS sid, s.settled_on::text AS settled_on, s.reference
+        FROM commission_accrual a JOIN reservation r ON r.tenant_id = a.tenant_id AND r.id = a.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id LEFT JOIN commission_settlement s ON s.tenant_id = a.tenant_id AND s.id = a.settlement_id
+        WHERE a.tenant_id = ${currentTenant().tenantId} AND a.property_id = ${propertyId} AND to_char(a.checkout_date, 'YYYY-MM') = ${q.month} ${q.source ? sql`AND a.source = ${q.source}` : sql``} ORDER BY a.source, a.checkout_date, r.confirmation_no`.execute(trx);
+      const sids = [...new Set(rows.rows.map((r) => r.sid).filter((x): x is string => !!x))];
+      const sets = sids.length ? await sql<{ id: string; reference: string; how: string; settled_on: string; accrued: string; actual: string }>`SELECT id::text, reference, how, settled_on::text, accrued_minor::text AS accrued, actual_minor::text AS actual FROM commission_settlement WHERE tenant_id = ${currentTenant().tenantId} AND id = ANY(${sids}::uuid[]) ORDER BY settled_on, reference`.execute(trx) : { rows: [] };
+      const M = (n: bigint) => Money.ofMinor(n, cur).toDecimalString(); const LABEL: Record<string, string> = { OTA_BOOKING_COM: 'Booking.com', OTA_AIRBNB: 'Airbnb', OTA_AGODA: 'Agoda', OTA_OTHER: 'Other OTA', TRAVEL_AGENT: 'Travel agents', CORPORATE: 'Corporate', CRS: 'Reservations office', OTHER: 'Other' };
+      const sections = [...new Set(rows.rows.map((r) => r.source))].map((src) => {
+        const mine = rows.rows.filter((r) => r.source === src); const sum = (f: (r: (typeof mine)[number]) => boolean, k: 'amount' | 'base') => mine.filter(f).reduce((a, r) => a + BigInt(r[k]), 0n);
+        const mySets = sets.rows.filter((x) => mine.some((r) => r.sid === x.id));
+        return { source: src, label: LABEL[src] ?? src, stays: mine.length, base: M(sum(() => true, 'base')), commission: M(sum(() => true, 'amount')), settled: M(sum((r) => r.status === 'SETTLED', 'amount')), owed: M(sum((r) => r.status !== 'SETTLED', 'amount')),
+          rows: mine.map((r) => ({ confirmationNo: r.conf, guest: r.guest, arrival: r.arrival, checkout: r.checkout, base: M(BigInt(r.base)), pct: Number(r.pct), amount: M(BigInt(r.amount)), status: r.status, settledOn: r.settled_on, reference: r.reference })),
+          settlements: mySets.map((x) => ({ reference: x.reference, how: x.how, settledOn: x.settled_on, accrued: M(BigInt(x.accrued)), paid: M(BigInt(x.actual)), difference: M(BigInt(x.actual) - BigInt(x.accrued)) })) };
+      });
+      const all = (k: 'amount') => rows.rows.reduce((a, r) => a + BigInt(r[k]), 0n); const settledAll = rows.rows.filter((r) => r.status === 'SETTLED').reduce((a, r) => a + BigInt(r.amount), 0n);
+      return { issuer: { name: le.name, property: p.name }, currency: cur, month: q.month, generated: String(p.business_date).slice(0, 10), sections, total: { stays: rows.rows.length, commission: M(all('amount')), settled: M(settledAll), owed: M(all('amount') - settledAll) } };
+    });
+  }
+  async statementCsv(propertyId: string, q: z.infer<typeof StatementQ>) {
+    const st = await this.statement(propertyId, q);
+    const rows = st.sections.flatMap((s) => s.rows.map((r) => [s.label, r.confirmationNo, r.guest, r.arrival, r.checkout, r.base, r.pct, r.amount, r.status === 'SETTLED' ? 'Settled' : 'Not yet settled', r.settledOn, r.reference]));
+    return toCsv(['Source', 'Booking', 'Guest', 'Arrival', 'Check-out', `Room charge before tax (${st.currency})`, 'Rate %', `Commission (${st.currency})`, 'Status', 'Settled on', 'Reference'], rows);
+  }
   async adjust(propertyId: string, id: string, userId: string, i: z.infer<typeof Adjust>) {
     return this.tdb.tx(async (trx) => {
       const a = await trx.selectFrom('commission_accrual').selectAll().where('id', '=', id).where('property_id', '=', propertyId).forUpdate().executeTakeFirst(); if (!a) throw err(404, 'NOT_FOUND', 'No such commission entry');
@@ -141,6 +174,17 @@ export class CommissionAccrualController {
   @Get('rates') @RequirePermission('finance.view', P) rates(@Param('propertyId', uuid()) pid: string) { return this.svc.rates(pid); }
   @Put('rates/:source') @RequirePermission('rate.manage', P) setRate(@Param('propertyId', uuid()) pid: string, @Param('source') source: string, @Body() b: unknown) { return this.svc.setRate(pid, parse(z.enum(SOURCES), source), me(), parse(Rate, b)); }
   @Get('accruals') @RequirePermission('finance.view', P) list(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { return this.svc.list(pid, parse(ListQ, q)); }
+  @Get('statement') @RequirePermission('finance.view', P) statement(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { return this.svc.statement(pid, parse(StatementQ, q)); }
+  @Get('statement/print') @RequirePermission('finance.view', P)
+  async statementPrint(@Param('propertyId', uuid()) pid: string, @Query() q: unknown, @Res() reply: FastifyReply) {
+    const html = renderCommissionStatementHtml(await this.svc.statement(pid, parse(StatementQ, q)));
+    reply.header('content-type', 'text/html; charset=utf-8').header('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'").header('x-content-type-options', 'nosniff').send(html);
+  }
+  @Get('statement/csv') @RequirePermission('finance.view', P)
+  async statementCsv(@Param('propertyId', uuid()) pid: string, @Query() q: unknown, @Res() reply: FastifyReply) {
+    const x = parse(StatementQ, q);
+    reply.header('content-type', 'text/csv; charset=utf-8').header('content-disposition', `attachment; filename="commission-${x.month}${x.source ? `-${x.source.toLowerCase()}` : ''}.csv"`).header('x-content-type-options', 'nosniff').send(await this.svc.statementCsv(pid, x));
+  }
   @Post('accrue') @RequirePermission('finance.prepare', P) accrue(@Param('propertyId', uuid()) pid: string) { return this.svc.accrueDue(pid); }
   @Post('accruals/:id/adjust') @RequirePermission('finance.approve', P) adjust(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Body() b: unknown) { return this.svc.adjust(pid, id, me(), parse(Adjust, b)); }
   @Post('settle') @RequirePermission('finance.approve', P) settle(@Param('propertyId', uuid()) pid: string, @Body() b: unknown) { return this.svc.settle(pid, me(), parse(Settle, b)); }

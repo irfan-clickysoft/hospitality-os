@@ -926,7 +926,7 @@ const COMMISSIONABLE = ['OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER
 /** What online travel agents and agents earn: the rate for each source (it changes over time), the commission on every completed stay, and clearing it — paid against their invoice, or kept by them out of what they pay us. */
 export function FinCommissions() {
   const { t } = useT(); const { property, can } = useAuth(); const withStepUp = useStepUp(); const { busy, problem, run } = useAction(); const branches = useBranches();
-  const [pid, setPid] = useState(property!.id); const base = `/v1/properties/${pid}/commission`;
+  const [pid, setPid] = useState(property!.id); const base = `/v1/properties/${pid}/commission`; const [smonth, setSmonth] = useState(property!.businessDate.slice(0, 7)); const [ssource, setSsource] = useState('');
   const [rates, setRates] = useState<CRate[] | null>(null); const [acc, setAcc] = useState<{ items: CAcc[]; totalOwed: string; totalSettled: string; bySource: Array<{ source: string; owed: string; settled: string }> } | null>(null);
   const [status, setStatus] = useState<'ACCRUED' | 'SETTLED' | ''>('ACCRUED'); const [month, setMonth] = useState(''); const [sel, setSel] = useState<Record<string, boolean>>({}); const [msg, setMsg] = useState<string | null>(null);
   const [rf, setRf] = useState({ source: 'OTA_BOOKING_COM', pct: '', from: property!.businessDate, settlement: 'WE_PAY', base: 'ROOM' });
@@ -954,6 +954,12 @@ export function FinCommissions() {
           <p className="muted small">{t('cm.rateHelp')}</p>
           <div className="actions"><button className="primary" type="submit" disabled={busy || !rf.pct || Number(rf.pct) > 100}>{t('cm.saveRate')}</button></div>
         </form>)}
+      <h3>{t('cm.statementTitle')}</h3>
+      <p className="muted small">{t('cm.statementHelp')}</p>
+      <div className="row"><label>{t('fin.month')}<input type="month" value={smonth} onChange={(e) => setSmonth(e.target.value)} dir="ltr" /></label>
+        <label>{t('cm.otaSource')}<select value={ssource} onChange={(e) => setSsource(e.target.value)}><option value="">{t('fin.all')}</option>{COMMISSIONABLE.map((x) => <option key={x} value={x}>{t(`src.${x}` as never)}</option>)}</select></label>
+        <a className="button" href={`${base}/statement/print?${new URLSearchParams({ month: smonth, ...(ssource ? { source: ssource } : {}) })}`} target="_blank" rel="noreferrer">{t('cm.printStatement')}</a>
+        <a className="button" href={`${base}/statement/csv?${new URLSearchParams({ month: smonth, ...(ssource ? { source: ssource } : {}) })}`} download>{t('cm.downloadCsv')}</a></div>
       <h3>{t('cm.stays')}</h3>
       <p><strong>{t('cm.owed')}:</strong> <span dir="ltr">{fmt(acc.totalOwed)}</span> · {acc.bySource.filter((s) => s.owed !== '0.00').map((s) => `${t(`src.${s.source}` as never)}: ${fmt(s.owed)}`).join(' · ')}</p>
       <div className="row"><label>{t('fin.status')}<select value={status} onChange={(e) => setStatus(e.target.value as never)}><option value="ACCRUED">{t('cm.owedOnly')}</option><option value="SETTLED">{t('cm.settledOnly')}</option><option value="">{t('fin.all')}</option></select></label><label>{t('fin.month')}<input type="month" value={month} onChange={(e) => setMonth(e.target.value)} dir="ltr" /></label>
