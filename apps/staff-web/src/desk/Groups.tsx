@@ -117,7 +117,7 @@ function GroupBill({ groupId, base, onChange }: { groupId: string; base: string;
 }
 
 interface RlRow { row: number; status: 'OK' | 'INVALID'; errors: string[]; guest?: 'NEW' | 'EXISTING'; existing?: { id: string; name: string } }
-interface RlResult { summary: { total: number; ok: number; invalid: number; newGuests: number; existingGuests: number; roomNights: number }; rows: RlRow[]; booked?: Array<{ row: number; guest: string; confirmationNo: string }> }
+interface RlResult { summary: { total: number; ok: number; invalid: number; newGuests: number; existingGuests: number; roomNights: number; roomsAssigned?: number }; rows: RlRow[]; booked?: Array<{ row: number; guest: string; confirmationNo: string; room?: string | null }> }
 
 /** Fill the group from a rooming list: paste the sheet (or open a CSV), see what each row will do against the block, then book everyone at once — or nobody. */
 function RoomingList({ groupId, base, onClose, onDone }: { groupId: string; base: string; onClose: () => void; onDone: () => void }) {
@@ -138,9 +138,9 @@ function RoomingList({ groupId, base, onClose, onDone }: { groupId: string; base
       <div className="actions"><button disabled={busy || parsed.rows.length === 0} onClick={check}>{t('imp.check')}</button>{preview && !done && <button className="primary" disabled={busy || preview.summary.invalid > 0} onClick={commit}>{t('rl.book', { n: preview.summary.ok })}</button>}</div>
       {res && (<div className="card stack small">
         {done ? <strong className="ok">✓ {t('rl.done', { n: done.booked?.length ?? 0 })}</strong> : <strong>{preview!.summary.invalid > 0 ? t('rl.fix', { n: preview!.summary.invalid }) : t('rl.ready', { n: preview!.summary.ok, nights: preview!.summary.roomNights })}</strong>}
-        {!done && <p className="muted">{t('rl.guests', { a: res.summary.newGuests, b: res.summary.existingGuests })}</p>}
+        {!done && <p className="muted">{t('rl.guests', { a: res.summary.newGuests, b: res.summary.existingGuests })}{res.summary.roomsAssigned ? ` ${t('rl.roomsAssigned', { n: res.summary.roomsAssigned })}` : ''}</p>}
         <ul className="plain">{(done ? [] : res.rows.filter((r) => r.status === 'INVALID')).slice(0, 100).map((r) => <li key={r.row} className="row between"><span>{t('imp.row', { n: r.row })}</span><span className="muted">{r.errors.map(label).join(' · ')}</span></li>)}</ul>
-        {done?.booked && <ul>{done.booked.map((b) => <li key={b.row}>{b.guest} <span dir="ltr" className="muted">{b.confirmationNo}</span></li>)}</ul>}
+        {done?.booked && <ul>{done.booked.map((b) => <li key={b.row}>{b.guest} <span dir="ltr" className="muted">{b.confirmationNo}</span>{b.room && <> · {t('rl.room', { n: b.room })}</>}</li>)}</ul>}
       </div>)}
     </Sheet>
   );

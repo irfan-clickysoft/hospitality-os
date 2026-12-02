@@ -20,7 +20,7 @@ export function parseTable(text: string): string[][] {
 export type Kind = 'guests' | 'companies' | 'rooming';
 export const FIELDS: Record<Kind, string[]> = {
   guests: ['fullName', 'phone', 'email', 'nationality', 'vip', 'notes'],
-  rooming: ['fullName', 'phone', 'email', 'nationality', 'roomType', 'arrival', 'departure', 'adults', 'children', 'notes'],
+  rooming: ['fullName', 'phone', 'email', 'nationality', 'roomType', 'room', 'arrival', 'departure', 'adults', 'children', 'notes'],
   companies: ['name', 'ntn', 'strn', 'address', 'contactName', 'contactPhone', 'contactEmail', 'creditLimit', 'termsDays', 'notes'],
 };
 const SYNONYMS: Record<Kind, Record<string, string[]>> = {
@@ -30,7 +30,7 @@ const SYNONYMS: Record<Kind, Record<string, string[]>> = {
   },
   rooming: {
     fullName: ['name', 'full name', 'fullname', 'guest', 'guest name', 'customer', 'customer name'], phone: ['phone', 'mobile', 'mobile no', 'mobile number', 'phone number', 'contact', 'contact no', 'cell', 'whatsapp'],
-    email: ['email', 'e-mail', 'email address', 'mail'], nationality: ['nationality', 'country', 'citizenship'], roomType: ['room type', 'roomtype', 'room', 'type', 'category', 'room category'],
+    email: ['email', 'e-mail', 'email address', 'mail'], nationality: ['nationality', 'country', 'citizenship'], roomType: ['room type', 'roomtype', 'type', 'category', 'room category'], room: ['room', 'room no', 'room number', 'room nr', 'roomno'],
     arrival: ['arrival', 'arrival date', 'check in', 'check-in', 'checkin', 'from'], departure: ['departure', 'departure date', 'check out', 'check-out', 'checkout', 'to'],
     adults: ['adults', 'adult', 'pax', 'persons', 'no of adults', 'guests'], children: ['children', 'child', 'kids'], notes: ['notes', 'note', 'remarks', 'comments', 'special requests', 'requests'],
   },
