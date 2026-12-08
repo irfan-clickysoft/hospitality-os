@@ -99,3 +99,19 @@ describe('group bookings', () => {
     expect(await issues(w)).toEqual([]);
   });
 });
+
+describe('group bookings that start today', () => {
+  it('lets a group arrive today and check in, alongside a later block for the same group', async () => {
+    const w = await hotel(); at('2026-11-10', '10:00'); await adminDb.updateTable('property').set({ business_date: '2026-11-10' }).where('id', '=', w.pid).execute();
+    const g = { name: 'Walk-in tour', contactName: 'Tour Leader', contactPhone: '03001234567', cutoffDate: '2026-11-10', blocks: [{ roomTypeId: w.rt, arrival: '2026-11-10', departure: '2026-11-12', rooms: 2 }, { roomTypeId: w.rt, arrival: '2026-11-20', departure: '2026-11-22', rooms: 1 }] };
+    const made = await ok(call('POST', u(w, 'groups'), O, g), 201);
+    const q = await quote(w, '2026-11-10', '2026-11-12');
+    const r = await ok(call('POST', u(w, `groups/${made.id}/reservations`), O, { guestId: await guest(), source: 'WALK_IN', lines: [{ quoteToken: q }] }, key()), 201);
+    expect(r.groupId).toBe(made.id);
+    const rooms = (await call('GET', u(w, 'rooms'), O)).json().items as Array<{ id: string; number: string }>;
+    const ci = await call('POST', u(w, `reservations/${r.id}/rooms/${r.lines[0].id}/check-in`), O, { roomId: rooms.find((x) => x.number === '101')!.id, occupants: [{ fullName: 'Guest', isPrimary: true, idType: 'CNIC', idNumber: '3520212345671' }] });
+    expect(ci.statusCode, ci.body).toBe(200);
+    const d = await ok(call('GET', u(w, `groups/${made.id}`), O)); expect(d.reservations).toHaveLength(1); expect(d.blocks).toHaveLength(2);
+    expect(await issues(w)).toEqual([]);
+  });
+});
