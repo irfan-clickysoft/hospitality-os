@@ -1,0 +1,71 @@
+# Go-live runbook: Sunset BnB (Creek, Boulevard, Ramna) on the new AWS account
+
+Domain: `stay360.sunsetbb.com`. One server, one business ("sunset"), three properties.
+Do the steps in order. Nothing here uses the demo seed: `HOS_TEST_COPY` stays `0`.
+
+## 1. DNS (you do this at the domain registrar / Route 53)
+| Record | Name | Value |
+|---|---|---|
+| A | `stay360.sunsetbb.com` | the server's **static public IP** (Lightsail static IP or an Elastic IP; never a changing one) |
+| (SES) 3 × CNAME DKIM | shown by SES for `sunsetbb.com` | copy exactly from SES → Verified identities |
+| (optional) TXT SPF/DMARC | `sunsetbb.com` | only if SES asks; do not replace an existing SPF record, merge `include:amazonses.com` into it |
+
+Caddy gets the HTTPS certificate by itself once the A record points at the server and ports **80 and 443** are open in the AWS firewall. Keep 22 (SSH) limited to your own IP. Do not open 3000 or 5432.
+
+## 2. `deploy/.env` on the server (never commit, never paste keys in chat)
+```
+SITE_ADDRESS=stay360.sunsetbb.com
+PUBLIC_BASE_URL=https://stay360.sunsetbb.com
+POSTGRES_PASSWORD=<openssl rand -hex 24>
+HOS_OWNER_PASSWORD=<openssl rand -hex 24>
+HOS_APP_PASSWORD=<openssl rand -hex 24>
+HOS_ADMIN_PASSWORD=<openssl rand -hex 24>
+APP_ENCRYPTION_KEY=<openssl rand -base64 32>     # keep a copy off the server, or second-factor secrets are lost
+MFA_ISSUER=Sunset BnB
+HOS_TEST_COPY=0
+DEMO_PASSWORD=
+MAIL_FROM=guestcare@sunsetbb.com
+MAIL_REPLY_TO=guestcare@sunsetbb.com
+SES_REGION=<region where SES is verified>
+AWS_ACCESS_KEY_ID=<IAM user allowed only ses:SendEmail / ses:SendRawEmail>
+AWS_SECRET_ACCESS_KEY=...
+SES_SNS_TOPIC_ARN=<optional, for bounces; see docs/hosting.md>
+# STEP_UP_DISABLED=1   only if staff will not use an authenticator app for sensitive actions
+```
+
+## 3. Start it
+```
+git clone https://github.com/irfan-clickysoft/hospitality-os.git /srv/hos && cd /srv/hos
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+curl -s https://stay360.sunsetbb.com/healthz        # expect ok
+```
+Migrations and built-in role/permission sync run automatically on every start.
+
+## 4. Create Sunset and its three properties (once)
+```
+C="docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec -e SEED_OWNER_EMAIL=<owner's real email> -e SEED_TENANT_SLUG=sunset api"
+$C node apps/api/dist/cli/seed-sunset.js           # tenant, owner, Boulevard (9 rooms), Creek (10), Ramna (8), live from today
+$C node apps/api/dist/cli/seed-sunset-rates.js     # BAR + INTL rate plans with the owner's rate card
+$C node apps/api/dist/cli/seed-sunset-accounts.js  # banks / cash accounts
+$C node apps/api/dist/cli/seed-sunset-tax.js       # tax matrix as DRAFTS (an approver signs each off; nothing is charged until then)
+```
+`seed-sunset.js` prints a **one-time owner sign-up link/token** (shown once). The owner sets a password and enrols the authenticator app. These scripts refuse to run twice for the same slug.
+The compose file already gives the api container all three database URLs these scripts use. They have not been run inside a container yet; if one fails, send me the message.
+
+## 5. First-day setup in the app (owner)
+1. Sign in, set the password, enrol the authenticator.
+2. Finance → Chart of accounts → **Load the standard hotel chart**; Finance → PMS posting → **Turn on**.
+3. Approve the tax drafts (a second person with finance approval, with the advisor's reference).
+4. Administration → Staff: invite managers, front desk, cashiers per property; assign roles per property.
+5. Check each property's rooms, room types, rates, check-in/out times.
+6. Reservations → Groups: create a test group, then cancel it, to confirm the tab shows for your roles.
+7. Email: open a booking → guest message → Write an email → send to yourself.
+
+## 6. Backups (before real guests)
+Cron: `0 2 * * *  cd /srv/hos && bash scripts/backup-prod.sh`, and copy `backups/` off the server (S3 or another machine). Test one restore (docs/hosting.md).
+
+## 7. Smoke test after go-live (10 minutes)
+Per property: book a room, check in, take a payment, check out, issue the invoice. Group: block 3 rooms, book one, rooming list, group bill. Finance: trial balance shows the entries and the "hotel records and the books agree" check passes.
+
+## Not verified here
+This repo cannot be deployed from the build machine: the AWS steps, DNS, SES approval (production access) and the real HTTPS certificate are verified only once done on the server.
