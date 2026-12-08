@@ -1,5 +1,6 @@
 # Go-live runbook: Sunset BnB (Creek, Boulevard, Ramna) on the new AWS account
 
+Owners: Irfan A. Rehman (`irfan@sunsetbb.com`, created by the seed) and Farooq Saleh (`farooq@sunsetbb.com`, invited by Irfan as Group Owner): equal partners, no extra approval rules.
 Domain: `stay360.sunsetbb.com`. One server, one business ("sunset"), three properties.
 Do the steps in order. Nothing here uses the demo seed: `HOS_TEST_COPY` stays `0`.
 
@@ -30,7 +31,10 @@ SES_REGION=<region where SES is verified>
 AWS_ACCESS_KEY_ID=<IAM user allowed only ses:SendEmail / ses:SendRawEmail>
 AWS_SECRET_ACCESS_KEY=...
 SES_SNS_TOPIC_ARN=<optional, for bounces; see docs/hosting.md>
-# STEP_UP_DISABLED=1   only if staff will not use an authenticator app for sensitive actions
+# Second-factor prompts are OFF at launch (owners' decision, Dec 2026): sensitive actions (finance approvals, refunds, ID views, voids...) do not ask for an authenticator code.
+# TO TURN THEM BACK ON LATER: delete the next line (or set it to 0), run `docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d api`,
+# then each person enrols an authenticator in the app (their profile) and sensitive actions start asking for a fresh code. Nothing else changes.
+STEP_UP_DISABLED=1
 ```
 
 ## 3. Start it
@@ -53,7 +57,7 @@ $C node apps/api/dist/cli/seed-sunset-tax.js       # tax matrix as DRAFTS (an ap
 The compose file already gives the api container all three database URLs these scripts use. They have not been run inside a container yet; if one fails, send me the message.
 
 ## 5. First-day setup in the app (owner)
-1. Sign in, set the password, enrol the authenticator.
+1. Sign in and set the password. (The authenticator is not needed at launch; see `STEP_UP_DISABLED` above.)
 2. Finance → Chart of accounts → **Load the standard hotel chart**; Finance → PMS posting → **Turn on**.
 3. Approve the tax drafts (a second person with finance approval, with the advisor's reference).
 4. Administration → Staff: invite managers, front desk, cashiers per property; assign roles per property.
