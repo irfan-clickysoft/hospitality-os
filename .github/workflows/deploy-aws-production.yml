@@ -1,0 +1,63 @@
+name: Deploy to AWS production
+# Promotes a release that already passed AWS staging to Stay360 PRODUCTION (Sunset BnB, https://stay360.sunsetbb.com).
+# Never builds: production runs the exact images (pinned by digest) that staging ran, so pick the release id from a green
+# "Deploy to AWS staging" run. Manual only, from main.
+# The job runs in the GitHub environment "aws-production", which waits for a named reviewer. Only jobs in that environment
+# can assume the production AWS role (GitHub OIDC; no AWS keys are stored here). clickysoft-platform's ./deploy then refuses
+# any release that has not succeeded in staging, and records who approved it.
+# (Not the "Production" environment: that one belongs to Vercel's deployments and has no reviewer.)
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release id that passed AWS staging (12 characters, e.g. from the staging run's summary)
+        required: true
+        type: string
+
+concurrency:
+  group: aws-production-stay360
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+  actions: read # to read who approved this run
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: aws-production
+    timeout-minutes: 40
+    steps:
+      - name: Check the release id
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          [[ "$RELEASE" =~ ^[0-9a-f]{12}$ ]] || { echo "::error::the release id must be 12 hex characters"; exit 2; }
+      - name: Who approved this run
+        id: approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          by=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
+            --jq '[.[] | select(.state == "approved") | .user.login] | unique | join(",")')
+          [ -n "$by" ] || { echo "::error::no approval is recorded for this run"; exit 2; }
+          echo "by=$by" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: irfan-clickysoft/clickysoft-platform
+          ref: main
+          ssh-key: ${{ secrets.PLATFORM_REPO_KEY }}
+          path: platform
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::159412675902:role/gha-deploy-stay360-production
+          aws-region: ap-south-1
+      - name: Deploy
+        env:
+          RELEASE: ${{ inputs.release }}
+          PLATFORM_APPROVED_BY: ${{ steps.approval.outputs.by }}
+        run: |
+          platform/deploy stay360 production --release "$RELEASE"
+          { echo "### Stay360 production (approved by $PLATFORM_APPROVED_BY)"; platform/deploy history stay360 production | head -6 | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
