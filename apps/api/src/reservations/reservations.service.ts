@@ -534,17 +534,17 @@ export class ReservationsService {
     });
   }
   /** Physical rooms of the type that are free (no overlapping assignment, no block) for the whole stay. */
-  async availableRooms(propertyId: string, roomTypeId: string, arrival: string, departure: string) {
+  async availableRooms(propertyId: string, roomTypeId: string | undefined, arrival: string, departure: string) {
     nightsOf(arrival, departure);
     return this.tdb.tx(async (trx) => {
       await this.prop(trx, propertyId);
-      const rows = await sql<{ id: string; number: string; floor_id: string | null }>`
-        SELECT r.id, r.number, r.floor_id FROM room r
-        WHERE r.tenant_id = ${currentTenant().tenantId} AND r.property_id = ${propertyId} AND r.room_type_id = ${roomTypeId} AND r.status = 'ACTIVE'
+      const rows = await sql<{ id: string; number: string; floor_id: string | null; room_type_id: string }>`
+        SELECT r.id, r.number, r.floor_id, r.room_type_id FROM room r
+        WHERE r.tenant_id = ${currentTenant().tenantId} AND r.property_id = ${propertyId} AND (${roomTypeId ?? null}::uuid IS NULL OR r.room_type_id = ${roomTypeId ?? null}::uuid) AND r.status = 'ACTIVE'
           AND NOT EXISTS (SELECT 1 FROM room_assignment a WHERE a.room_id = r.id AND a.status IN ('ASSIGNED','IN_HOUSE') AND a.stay_range && daterange(${arrival}::date, ${departure}::date))
           AND NOT EXISTS (SELECT 1 FROM room_block b WHERE b.room_id = r.id AND b.cancelled_at IS NULL AND b.start_date < ${departure}::date AND b.end_date > ${arrival}::date)
         ORDER BY lpad(regexp_replace(r.number, '\\D', '', 'g'), 8, '0'), r.number`.execute(trx);
-      return rows.rows.map((r) => ({ id: r.id, number: r.number, floorId: r.floor_id }));
+      return rows.rows.map((r) => ({ id: r.id, number: r.number, floorId: r.floor_id, roomTypeId: r.room_type_id }));
     });
   }
 }

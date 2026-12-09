@@ -43,7 +43,7 @@ export const NoShow = z.object({ reason: z.string().min(3).max(300).default('Gue
 export const Reinstate = z.object({ reason: z.string().min(3).max(300) });
 export const Confirm = z.object({ reason: z.string().max(300).nullish() });
 export const AssignRoom = z.object({ roomId: uuid });
-export const AvailableRoomsQuery = z.object({ roomTypeId: uuid, arrival: businessDate, departure: businessDate });
+export const AvailableRoomsQuery = z.object({ roomTypeId: uuid.optional(), arrival: businessDate, departure: businessDate });
 export const ListQuery = z.object({
   status: z.enum(['OPTION', 'CONFIRMED', 'CHECKED_IN', 'CHECKED_OUT', 'CANCELLED', 'NO_SHOW']).optional(), view: z.enum(['arrivals', 'departures', 'in-house']).optional(), date: businessDate.optional(),
   arrivalFrom: businessDate.optional(), arrivalTo: businessDate.optional(), q: z.string().max(80).optional(), source: z.enum(SOURCES).optional(), atRisk: z.enum(['true', 'false']).optional(),

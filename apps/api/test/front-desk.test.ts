@@ -224,7 +224,7 @@ describe('room move', () => {
   it('moves an in-house guest within the room type; the old room goes dirty and the history is kept', async () => {
     const w = await sunset(); const b = await book(w, { departure: '2026-11-08' }); await setBd(w, '2026-11-05'); await ok(checkIn(w, b, '101'));
     await setBd(w, '2026-11-06');
-    await code(call('POST', url(w, b.id, b.line, 'move'), O, { roomId: w.room['201'], reason: 'AC noisy' }), 422, 'WRONG_ROOM_TYPE');
+    await code(call('POST', url(w, b.id, b.line, 'move'), O, { roomId: w.room['201'], reason: 'AC noisy' }), 422, 'ROOM_TYPE_DIFFERS');
     await ok(call('PUT', `/v1/properties/${w.pid}/housekeeping/rooms/${w.room['102']}/status`, O, { status: 'DIRTY' }));
     await code(call('POST', url(w, b.id, b.line, 'move'), O, { roomId: w.room['102'], reason: 'AC noisy' }), 409, 'ROOM_NOT_READY');
     const r = await ok(call('POST', url(w, b.id, b.line, 'move'), O, { roomId: w.room['103'], reason: 'AC noisy' }));
@@ -604,5 +604,32 @@ describe('negotiated walk-in prices', () => {
     const L = as(T.tenantId, limited);
     const small = await optionOf(w, { agreedTotal: '33000' }, L); expect(small.bookable).toBe(true); expect(small.quoteToken).toBeTruthy();          // 8.3% off: within the limit
     const big = await optionOf(w, { agreedTotal: '30000' }, L); expect(big.bookable).toBe(false); expect(big.quoteToken).toBeNull();            // 16.7% off: needs a manager
+  });
+});
+
+describe('room move to another room type', () => {
+  const availOn = async (w: W, rt: string, d: string) => (await adminDb.selectFrom('inventory_day').select(['reserved', 'physical']).where('property_id', '=', w.pid).where('room_type_id', '=', rt).where('business_date', '=', d).executeTakeFirstOrThrow());
+  it('lets a manager give a guest a free upgrade or downgrade when their room has a fault: the price stays, the stock follows', async () => {
+    const w = await sunset(); const b = await book(w, { departure: '2026-11-08' }); await setBd(w, '2026-11-05');await ok(checkIn(w, b, '101'));
+    await setBd(w, '2026-11-06');
+    const total = (await adminDb.selectFrom('reservation_room').select(['total_minor', 'room_type_id']).where('id', '=', b.line).executeTakeFirstOrThrow()).total_minor;
+    // a front-desk agent cannot, and nobody can without confirming the change of type
+    const agent = await addUser(T.tenantId, `agent${++n}@fd.test`); await assignRole(T.tenantId, agent, 'front_desk_agent', 'PROPERTY', w.pid);
+    await code(call('POST', url(w, b.id, b.line, 'move'), O, { roomId: w.room['201'], reason: 'AC stopped working' }), 422, 'ROOM_TYPE_DIFFERS');
+    expect((await call('POST', url(w, b.id, b.line, 'move'), as(T.tenantId, agent), { roomId: w.room['201'], reason: 'AC stopped working', changeRoomType: true })).statusCode).toBe(403);
+    // upgrade to Deluxe for the nights that remain (6, 7 Nov)
+    const up = await ok(call('POST', url(w, b.id, b.line, 'move'), OM, { roomId: w.room['201'], reason: 'AC stopped working', changeRoomType: true }));
+    expect(up.lines[0].assignedRoom.number).toBe('201'); expect(up.lines[0].roomType.code).toBe('DLX');
+    expect((await adminDb.selectFrom('reservation_room').select('total_minor').where('id', '=', b.line).executeTakeFirstOrThrow()).total_minor).toBe(total);      // the price is what it was
+    expect((await availOn(w, w.rt.DLX, '2026-11-06')).reserved).toBe(1); expect((await availOn(w, w.rt.STD, '2026-11-06')).reserved).toBe(0);
+    expect((await availOn(w, w.rt.DLX, '2026-11-05')).reserved).toBe(1);                                                                                         // the night already stayed is counted under the new type too, so the figures agree
+    expect(await issues(w)).toEqual([]);
+    const hist = await adminDb.selectFrom('reservation_history').select(['action', 'details']).where('reservation_id', '=', b.id).where('action', '=', 'ROOM_MOVED').executeTakeFirstOrThrow();
+    expect(hist.details).toMatchObject({ from: '101', to: '201', fromType: 'Standard', toType: 'Deluxe', rateKept: true });
+    // and back down again (a downgrade) the next morning: also free
+    await setBd(w, '2026-11-07');
+    const down = await ok(call('POST', url(w, b.id, b.line, 'move'), OM, { roomId: w.room['103'], reason: 'Deluxe room needed for a VIP; guest agreed', changeRoomType: true }));
+    expect(down.lines[0].roomType.code).toBe('STD'); expect((await availOn(w, w.rt.STD, '2026-11-07')).reserved).toBe(1); expect((await availOn(w, w.rt.DLX, '2026-11-07')).reserved).toBe(0);
+    expect(await issues(w)).toEqual([]);
   });
 });

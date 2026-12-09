@@ -13,7 +13,7 @@ import { residencyOf } from '../guests/schemas.js';
 import { FolioService, fmt } from '../folio/folio.service.js';
 import { HousekeepingService } from '../housekeeping/housekeeping.service.js';
 import { IdempotencyService, hashRequest } from '../idempotency/idempotency.service.js';
-import { InventoryService } from '../inventory/inventory.service.js';
+import { AvailabilityError, InventoryService } from '../inventory/inventory.service.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { RatesService } from '../rates/rates.service.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
@@ -338,7 +338,12 @@ export class FrontDeskService {
       if (cur.room_id === i.roomId) throw fail(422, 'SAME_ROOM', 'The guest is already in that room');
       const target = await this.checkRoomReady(trx, propertyId, i.roomId, lineId, bd, line.departure, i.allowNotReady, userId);
       const full = await trx.selectFrom('room').select(['room_type_id']).where('id', '=', i.roomId).executeTakeFirstOrThrow();
-      if (full.room_type_id !== line.room_type_id) throw fail(422, 'WRONG_ROOM_TYPE', 'Moves are within the booked room type. For an upgrade, change the room type on the booking first.');
+      // A different room type (a free upgrade or downgrade, for example when the room has a fault): only with the manager's say-so, and the guest keeps the price they are paying
+      const typeChange = full.room_type_id !== line.room_type_id;
+      if (typeChange) {
+        if (!i.changeRoomType) throw fail(422, 'ROOM_TYPE_DIFFERS', 'That room is a different room type. Confirm the change of room type to move the guest there; the guest keeps the price they are paying.');
+        await this.needOverride(userId, propertyId);
+      }
       // close the old room's occupancy (keep the history), open the new one for the rest of the stay
       await trx.updateTable('room_assignment').set({ status: 'ENDED', ended_at: new Date(this.clock.now()), end_reason: 'ROOM_MOVE',
         ...(bd > line.arrival ? { stay_range: sql`daterange(${line.arrival}::date, ${bd}::date)` as never } : {}) }).where('id', '=', cur.assignmentId).execute();
@@ -349,9 +354,24 @@ export class FrontDeskService {
         if ((e as { code?: string }).code === '23P01') throw fail(409, 'ROOM_NOT_FREE', `Room ${target.number} is booked by someone else during this stay`);
         throw e;
       }
+      let types: { from: string; to: string } | null = null;
+      if (typeChange) {
+        // the rest of the stay now takes a room of the new type, and gives the old type's room back to sale
+        const range = { propertyId, arrival: bd, departure: line.departure };
+        await this.inv.release(trx, { ...range, roomTypeId: line.room_type_id });
+        try { await this.inv.reserve(trx, { ...range, roomTypeId: full.room_type_id }); }
+        catch (e) { if (e instanceof HttpException && !(e instanceof AvailabilityError)) throw e; throw fail(409, 'ROOM_TYPE_FULL', `No room of that type is free in the booking system for the rest of the stay. Another booking is counted against it.`); }
+        // the nights already stayed are counted under the new type too, so the stock figures agree with the booking (past nights are not checked for free rooms)
+        if (line.arrival < bd) for (const [rt, d] of [[line.room_type_id, -1], [full.room_type_id, 1]] as const) await sql`UPDATE inventory_day SET reserved = reserved + ${d}, version = version + 1 WHERE tenant_id = ${currentTenant().tenantId} AND property_id = ${propertyId} AND room_type_id = ${rt} AND business_date >= ${line.arrival}::date AND business_date < ${bd}::date`.execute(trx);
+        await trx.updateTable('reservation_room').set({ room_type_id: full.room_type_id, version: sql`version + 1` as never } as never).where('id', '=', lineId).execute();
+        await trx.updateTable('reservation').set({ version: sql`version + 1` as never } as never).where('id', '=', id).execute();
+        const names = await trx.selectFrom('room_type').select(['id', 'name']).where('id', 'in', [line.room_type_id, full.room_type_id]).execute();
+        types = { from: names.find((x) => x.id === line.room_type_id)?.name ?? '', to: names.find((x) => x.id === full.room_type_id)?.name ?? '' };
+        for (const rt of [line.room_type_id, full.room_type_id]) await this.outbox.publish(trx, { aggregateType: 'room_type', aggregateId: rt, eventType: 'InventoryChanged', propertyId, payload: { reason: 'room_type_change' } });
+      }
       await this.hk.onRoomVacated(trx, propertyId, cur.room_id, lineId, 'ROOM_MOVE', userId);
-      await this.res.history(trx, propertyId, id, { lineId, action: 'ROOM_MOVED', reason: i.reason, details: { from: cur.number, to: target.number } });
-      await this.audit.record(trx, { action: 'frontdesk.room_move', resourceType: 'reservation', resourceId: id, propertyId, before: { room: cur.number }, after: { room: target.number }, note: i.reason });
+      await this.res.history(trx, propertyId, id, { lineId, action: 'ROOM_MOVED', reason: i.reason, details: { from: cur.number, to: target.number, ...(types ? { fromType: types.from, toType: types.to, rateKept: true } : {}) } });
+      await this.audit.record(trx, { action: types ? 'frontdesk.room_move_type_change' : 'frontdesk.room_move', resourceType: 'reservation', resourceId: id, propertyId, before: { room: cur.number, ...(types ? { roomType: types.from } : {}) }, after: { room: target.number, ...(types ? { roomType: types.to, rateKept: true } : {}) }, note: i.reason });
       await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType: 'RoomChanged', propertyId, payload: { reservationId: id, lineId, roomId: i.roomId, roomNumber: target.number, previousRoomNumber: cur.number, inHouse: true } });
       return this.res.detail(trx, propertyId, id);
     });
