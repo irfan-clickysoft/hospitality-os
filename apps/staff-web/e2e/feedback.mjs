@@ -15,7 +15,8 @@ async function login(email) {
   return page;
 }
 const hira = await login('hira@sunset.local');
-await hira.getByRole('button', { name: 'Report a problem' }).first().click();
+await hira.getByRole('link', { name: 'Help', exact: true }).first().click();
+await hira.getByRole('link', { name: 'Report a problem' }).first().click();
 await hira.getByRole('dialog').waitFor();
 await hira.getByLabel('Short title').fill('Receipt will not print');
 await hira.getByLabel('What happened?').fill('On the check-out screen the receipt button does nothing.');
@@ -33,7 +34,7 @@ await owner.getByLabel(/Message to the person/).fill('Which printer is it?');
 await owner.getByRole('button', { name: 'Ask a question' }).click();
 await owner.getByText('We need to ask you').first().waitFor({ timeout: 10000 }); check('the owner asks a question', true);
 
-await hira.evaluate(() => { window.location.hash = '/feedback'; });
+await hira.evaluate(() => { window.location.hash = '/feedback'; }); await hira.reload();   // the list refreshes every 30 seconds; reload instead of waiting
 await hira.getByRole('heading', { name: 'Feedback and problems' }).waitFor();
 check('the reporter sees the step', await hira.getByText('We need to ask you').first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
 await hira.getByRole('button', { name: 'FB-0001' }).click();

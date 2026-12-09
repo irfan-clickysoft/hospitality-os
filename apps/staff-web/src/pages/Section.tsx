@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { helpTopicFor } from './Help.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { api } from '../api/client.js';
@@ -25,7 +26,7 @@ export function SectionPage({ section, missing }: { section: Section; missing?: 
   const Page = active.Page;
   return (
     <section aria-labelledby="h-section">
-      <div className="page-head"><h1 id="h-section">{t(section.label)}</h1></div>
+      <div className="page-head"><h1 id="h-section">{t(section.label)}</h1><Link style={{ fontSize: '.9rem' }} to={`/help?topic=${helpTopicFor(section.id, active.id)}`}>{t('help.here')}</Link></div>
       {tabs.length > 1 && <Tabs label={t(section.label)} value={active.id} onChange={(id) => setQuery({ tab: id === tabs[0]!.id ? null : id })} tabs={tabs.map((x) => ({ id: x.id, label: t(x.label) }))} />}
       <div role="tabpanel" id={`panel-${active.id}`} aria-labelledby={`tab-${active.id}`} className="legacy"><Page key={active.id} /></div>
     </section>

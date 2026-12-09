@@ -14,6 +14,7 @@ import { Link, lastIn, navigate, useRememberPlace, useRoute, useScrollMemory } f
 import { personaOf, SECTIONS, sectionFor } from './sections.js';
 import { Inbox } from '../pages/Inbox.js';
 import { Feedback, ReportSheet } from '../pages/Feedback.js';
+import { Help } from '../pages/Help.js';
 import { Today } from '../pages/Today.js';
 import { Workspace } from '../pages/Workspace.js';
 import { SectionPage, Guests, RoomsLive } from '../pages/Section.js';
@@ -83,6 +84,7 @@ function Frame() {
     if (first === 'reservations' && id) return <Workspace key={id} id={id} flow={flow} />;
     if (first === 'inbox') return <Inbox />;
     if (first === 'feedback') return <Feedback />;
+    if (first === 'help') return <Help />;
     if (first === 'guests') return <Guests />;
     if (first === 'rooms') return <RoomsLive />;
     const s = SECTIONS.find((x) => x.id === first);
@@ -115,7 +117,7 @@ function Frame() {
                 <Link to="/inbox" className="button" onClick={close}>{t('shell.openInbox')}</Link>
               </div>)}
           </Popover>
-          <button className="iconbtn" aria-label={t('shell.feedback')} title={t('shell.feedback')} onClick={() => setReport(true)}><Icon name="info" /></button>
+          <Link to="/help" className="iconbtn" aria-label={t('help.title')} title={t('help.title')}><Icon name="info" /></Link>
           <ThemeToggle />
           <Popover label={t('shell.profile')} icon="user">
             {(close) => (
@@ -125,6 +127,7 @@ function Frame() {
                 <button onClick={() => { setLocale(locale === 'ur' ? 'en' : 'ur'); close(); }}>{t('nav.language')}</button>
                 <button onClick={() => { setDisplayOpen(true); close(); }}>{t('dsp.title')}</button>
                 <button onClick={() => { setAccount(true); close(); }}>{t('acct.title')}</button>
+                <Link to="/help" className="button" onClick={close}>{t('help.title')}</Link>
                 <button onClick={() => { setReport(true); close(); }}>{t('shell.feedback')}</button>
                 <Link to="/feedback" className="button" onClick={close}>{t('fbk.mine')}</Link>
                 <button onClick={() => { close(); void logout(); }}>{t('nav.logout')}</button>

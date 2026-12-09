@@ -66,6 +66,9 @@ The compose file already gives the api container all three database URLs these s
 7. Daily owners' summary: when a property's night audit closes the day, every active Group Owner gets an email with that day's figures (rooms sold, occupancy, room revenue, money collected by method, arrivals/departures, month so far, tomorrow, what needs attention), one email per property per day. It needs email switched on (step 2). Preview it any time at `GET /v1/properties/<id>/daily-summary?date=YYYY-MM-DD` and send it by hand with `POST .../daily-summary/send` (a manager screen is not built yet). To switch it off set `DAILY_SUMMARY_EMAIL=0`.
 8. Email: open a booking → guest message → Write an email → send to yourself.
 
+## 5b. Help and feedback for the team
+Each person sees a **Help** button at the top: a first-day checklist for their kind of work, a how-to for each screen they may open (English and Urdu), and answers for when they are stuck. A new person gets a welcome card on Today once. **Report a problem** (profile menu or Help) sends a report to the owners' queue at `/feedback`; owners and general managers (permission `feedback.manage`) move it through Seen → Being worked on → (question) → Fixed, and the reporter confirms or reopens it. New reports ring the owners' bell.
+
 ## 6. Backups (before real guests)
 Cron: `0 2 * * *  cd /srv/hos && bash scripts/backup-prod.sh`, and copy `backups/` off the server (S3 or another machine). Test one restore (docs/hosting.md).
 
