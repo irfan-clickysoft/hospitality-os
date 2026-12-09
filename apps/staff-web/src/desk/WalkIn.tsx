@@ -12,6 +12,7 @@ import { ApprovalBox } from './ComplianceBits.js';
 import { PurposeField } from './RegExtras.js';
 import { ApprovalAsk, DiscountReasonField, noWhy, whyBody, type Approval, type DiscountWhy } from './DiscountApproval.js';
 import { NegotiateBox, negotiationParams, noNegotiation, type Negotiation } from './Negotiate.js';
+import { RoomPicker } from './RoomPicker.js';
 import { blankOccupant, OccupantsForm, occupantBody, type Occupant } from './CheckInSheet.js';
 import type { Matrix } from '../lib/occupants.js';
 import type { Amount, RackData } from './types.js';
@@ -22,7 +23,7 @@ interface Known { id: string; fullName: string; phone: string | null; nationalit
 /** A guest at the desk with no booking: find them if they have stayed before, price it, book it and check them in as one step. */
 export function WalkIn({ businessDate, onClose, onOpenReservation }: { businessDate: string; onClose: () => void; onOpenReservation: (id: string) => void }) {
   const { t, locale } = useT();
-  const { property } = useAuth();
+  const { property, can } = useAuth();
   const base = `/v1/properties/${property!.id}`;
   const rack = useLive<RackData>(`${base}/rack?days=1`, 30_000);
   const matrix = useLive<Matrix>(`${base}/registration/requirements`, 600_000).data;
@@ -30,6 +31,7 @@ export function WalkIn({ businessDate, onClose, onOpenReservation }: { businessD
   const [typeId, setTypeId] = useState(''); const [nights, setNights] = useState(1); const [adults, setAdults] = useState(2); const [children, setChildren] = useState(0); const [extraBeds, setExtraBeds] = useState(0); const [foreign, setForeign] = useState(false);
   const [planId, setPlanId] = useState(''); const [neg, setNeg] = useState<Negotiation>(noNegotiation); const [why, setWhy] = useState<DiscountWhy>(noWhy); const [approval, setApproval] = useState<Approval | null>(null);
   const [purpose, setPurpose] = useState('');
+  const [room, setRoom] = useState<{ id: string; hk: string } | null>(null); const [override, setOverride] = useState(false);   // no choice: the first clean, free room of the type
   const [name, setName] = useState(''); const [phone, setPhone] = useState(''); const [occ, setOcc] = useState<Occupant[]>([blankOccupant('', false)]);
   const [options, setOptions] = useState<PlanOption[]>([]); const [done, setDone] = useState<{ id: string; confirmationNo: string } | null>(null);
   const [known, setKnown] = useState<Known | null>(null); const [q, setQ] = useState(''); const [hits, setHits] = useState<Known[]>([]); const [searched, setSearched] = useState(false);
@@ -39,6 +41,7 @@ export function WalkIn({ businessDate, onClose, onOpenReservation }: { businessD
   const types = rack.data?.roomTypes ?? [];
   const free = (id: string) => (types.find((x) => x.id === id)?.availability[0]?.available ?? 0);
   useEffect(() => { if (!typeId && types[0]) setTypeId((types.find((x) => free(x.id) > 0) ?? types[0]).id); }, [types]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setRoom(null); setOverride(false); }, [typeId, nights]);
   useEffect(() => { setOcc((o) => o.map((x, i) => (i === 0 ? { ...x, fullName: name } : x))); }, [name]);
   useEffect(() => { setOcc((o) => o.map((x, i) => (i === 0 ? { ...x, idType: foreign ? 'PASSPORT' : 'CNIC', nationality: foreign ? '' : 'PK' } : x))); }, [foreign]);
 
@@ -69,6 +72,8 @@ export function WalkIn({ businessDate, onClose, onOpenReservation }: { businessD
   const chosen = options.find((x) => x.plan.id === planId) ?? null;
   const discountOn = !!chosen && Number(chosen.discount?.amount ?? 0) > 0;
 
+  const roomRow = room ? rack.data?.rooms.find((x) => x.id === room.id) : undefined;
+  const notReady = !!room && (room.hk === 'DIRTY' || room.hk === 'CLEANING');
   const errors = occ.map((o, i) => checkOccupant(o, i, foreign, businessDate));
   const submit = async (approval?: string) => {
     if (!approval) {
@@ -76,14 +81,14 @@ export function WalkIn({ businessDate, onClose, onOpenReservation }: { businessD
       if (name.trim().length < 2 || hasErrors(errors)) { window.setTimeout(() => (document.querySelector('.sheet [aria-invalid="true"]') as HTMLElement | null)?.focus(), 30); return; }
     }
     const body = { ...(known ? { guestId: known.id } : { guest: { fullName: name.trim(), ...(phone.trim() ? { phone: phone.trim() } : {}), nationality: foreign ? (occ[0]?.nationality || 'XX') : 'PK' } }),
-      roomTypeId: typeId, nights, adults, children, extraBeds, ...(planId ? { ratePlanId: planId } : {}), occupants: occ.map((o, i) => occupantBody(o, i === 0)), ...(purpose.trim() ? { purposeOfVisit: purpose.trim() } : {}), ...(approval ? { complianceApproval: { reason: approval } } : {}) };
+      roomTypeId: typeId, nights, adults, children, extraBeds, ...(planId ? { ratePlanId: planId } : {}), ...(room ? { roomId: room.id, allowNotReady: notReady && override } : {}), occupants: occ.map((o, i) => occupantBody(o, i === 0)), ...(purpose.trim() ? { purposeOfVisit: purpose.trim() } : {}), ...(approval ? { complianceApproval: { reason: approval } } : {}) };
     // a negotiated price: price it again now (the signed quote lasts only a few minutes) and book at exactly that
     const call = async () => {
       let quoteToken: string | undefined;
       if (negQ !== '{}') { const fresh = await api<{ options: PlanOption[] }>('POST', `${base}/quotes`, quoteBody()); const o = fresh.options.find((x) => x.plan.id === planId) ?? fresh.options[0]; if (!o?.quoteToken) throw new ApiError(403, 'APPROVAL_REQUIRED', t('ng.needsApproval')); quoteToken = o.quoteToken; }
       return api<{ id: string; confirmationNo: string }>('POST', `${base}/front-desk/walk-ins`, { ...body, ...(quoteToken ? { quoteToken } : {}), ...(discountOn ? { discountReason: whyBody(why) } : {}) }, { 'idempotency-key': key });
     };
-    const r = await run(() => (approval ? withStepUp(call) : call()));
+    const r = await run(() => (approval || (notReady && override) ? withStepUp(call) : call()));
     if (r) setDone(r);
   };
   const stepper = (label: string, value: number, set: (n: number) => void, min: number, max: number) => <label>{label}<input type="number" min={min} max={max} value={value} onChange={(e) => set(Math.min(max, Math.max(min, Math.floor(Number(e.target.value)) || min)))} dir="ltr" /></label>;
@@ -107,6 +112,15 @@ export function WalkIn({ businessDate, onClose, onOpenReservation }: { businessD
         <div className="grid2"><label>{t('bk.arrival')}<input type="date" value={businessDate} readOnly disabled dir="ltr" /></label><label>{t('bk.departure')}<input type="date" value={addDays(businessDate, nights)} min={addDays(businessDate, 1)} max={addDays(businessDate, 30)} onChange={(e) => { if (e.target.value) setNights(Math.min(30, Math.max(1, nightsBetween(businessDate, e.target.value)))); }} dir="ltr" /></label></div>
         <div className="grid2">{stepper(t('bk.nights'), nights, setNights, 1, 30)}{stepper(t('d.adults'), adults, setAdults, 1, 6)}{stepper(t('d.children'), children, setChildren, 0, 6)}{stepper(t('wi.mattress'), extraBeds, setExtraBeds, 0, 3)}</div>
         <p className="muted small">{t('wi.mattressHint')}</p>
+        <div className="stack" role="group" aria-label={t('wi.room')}>
+          <div className="row between"><strong>{t('wi.room')}</strong>{room && <button className="link" onClick={() => { setRoom(null); setOverride(false); }}>{t('wi.roomAny')}</button>}</div>
+          <p className="muted small">{room ? t('wi.roomChosen', { room: roomRow ? `${roomRow.number}${roomRow.floor ? ` · ${roomRow.floor}` : ''}` : '' }) : t('wi.roomAuto')}</p>
+          {typeId && <RoomPicker key={`${typeId}:${nights}`} roomTypeId={typeId} arrival={businessDate} departure={addDays(businessDate, nights)} value={room?.id ?? null} onChange={(id, hk) => { setRoom({ id, hk }); setOverride(false); }} />}
+          {notReady && <Banner level={can('frontdesk.override_room') ? 'ACTION' : 'BLOCKER'} title={t('wi.roomNotReady', { room: roomRow?.number ?? '' })}>
+            <p>{room!.hk === 'CLEANING' ? t('ci.cleaning') : t('ci.dirty')}</p>
+            {can('frontdesk.override_room') ? <label className="check"><input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} /> {t('ci.notReady')}</label> : <p className="small muted">{t('ci.overrideManager')}</p>}
+          </Banner>}
+        </div>
         <label className="check"><input type="checkbox" checked={foreign} onChange={(e) => setForeign(e.target.checked)} /> {t('bk.foreign')}</label>
         {options.length > 1 && <label>{t('wi.plan')}<select value={planId} onChange={(e) => setPlanId(e.target.value)}>{options.map((x) => <option key={x.plan.id} value={x.plan.id}>{x.plan.name} — {money(x.totalExTax)}</option>)}</select></label>}
         <NegotiateBox value={neg} onChange={setNeg} />
@@ -126,7 +140,7 @@ export function WalkIn({ businessDate, onClose, onOpenReservation }: { businessD
         {attempted && hasErrors(errors) && <Banner level="ACTION" title={t('ci.e.fix')} />}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         <ApprovalBox problem={problem} busy={busy} onApprove={(r) => void submit(r)} />
-        <div className="actions"><button className="primary" disabled={busy || !chosen || !chosen.bookable || (discountOn && !why.code) || known?.doNotRent} onClick={() => void submit()}>{t('wi.go')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
+        <div className="actions"><button className="primary" disabled={busy || !chosen || !chosen.bookable || (discountOn && !why.code) || known?.doNotRent || (notReady && !override)} onClick={() => void submit()}>{t('wi.go')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
       </>)}
     </Sheet>
   );

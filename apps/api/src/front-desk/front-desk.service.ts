@@ -465,7 +465,7 @@ export class FrontDeskService {
       const after = { total: fmt(BigInt(sums.total), res.currency).amount, nights: nights.map((n) => ({ date: n.date, discount: fmt(n.after, res.currency).amount })) };
       const how = i.kind === 'PCT' ? `${i.value}% off` : `${i.value} a night`;
       const note = `${removing ? 'Discount taken off' : `Discount ${how}`} from ${i.from} (${nights.length} night${nights.length === 1 ? '' : 's'})${i.reason.note ? `: ${i.reason.note}` : ''}`;
-      await this.res.history(trx, propertyId, id, { lineId, action: 'STAY_DISCOUNT', from: line.status, to: line.status, reason: note, details: { from: i.from, kind: i.kind, value: i.value, code: i.reason.code, before, after } });
+      await this.res.history(trx, propertyId, id, { lineId, action: 'STAY_DISCOUNT', from: line.status, to: null, reason: note, details: { from: i.from, kind: i.kind, value: i.value, code: i.reason.code, before, after } });
       await this.audit.record(trx, { action: 'reservation.stay_discount', resourceType: 'reservation', resourceId: id, propertyId, before, after, reasonCode: i.reason.code, note });
       await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType: 'ReservationModified', propertyId, businessDate: p.business_date, payload: { reservationId: id, lineId, before: { total: before.total }, after: { total: after.total } } });
       const difference = BigInt(sums.total) - BigInt(line.total_minor);

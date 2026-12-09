@@ -250,7 +250,8 @@ export class ReservationsService {
           nights: nightsOf(l.arrival, l.departure).length, adults: l.adults, children: l.children, extraBeds: l.extra_beds, subtotal: fmt(l.subtotal_minor, cur), discount: { pct: Number(l.discount_pct), amount: fmt(l.discount_minor, cur) },
           total: fmt(l.total_minor, cur), depositDue: fmt(l.deposit_due_minor, cur), policy: l.policy, version: l.version, assignedRoom: live ? { id: live.room_id, number: live.number } : null,
           assignmentHistory: a.map((x) => ({ roomNumber: x.number, status: x.status, endedAt: x.ended_at, endReason: x.end_reason })), allowedActions: allowedActions(l.status),
-          nightPrices: nights.filter((n) => n.reservation_room_id === l.id).map((n) => ({ date: n.business_date, source: n.source, total: fmt(n.total_minor, cur).amount })) };
+          nightPrices: nights.filter((n) => n.reservation_room_id === l.id).map((n) => ({ date: n.business_date, source: n.source, total: fmt(n.total_minor, cur).amount,
+            gross: fmt(BigInt(n.room_minor) + BigInt(n.extras_minor), cur).amount, discount: fmt(n.discount_minor, cur).amount })) };
       }),
       history: hist.map((h) => ({ at: h.occurred_at, action: h.action, from: h.from_status, to: h.to_status, reason: h.reason, actorId: h.actor_id, lineId: h.reservation_room_id, details: h.details })),
     };
