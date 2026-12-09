@@ -115,6 +115,15 @@ export class WorkdayService {
           WHERE w.tenant_id = ${t} AND w.property_id = ${propertyId} AND w.status IN ('OPEN','ASSIGNED','IN_PROGRESS','WAITING') AND (w.priority <= 2 OR w.assigned_to = ${userId}) ORDER BY w.priority, w.created_at LIMIT 20`.execute(trx);
         for (const r of rows.rows) items.push({ id: `WORK_ORDER:${r.id}`, kind: r.assigned_to === userId ? 'WORK_ORDER_MINE' : 'WORK_ORDER_URGENT', level: r.priority === 1 ? 'BLOCKER' : 'ACTION', at: r.created_at.toISOString(), roomNumber: r.room_no ?? undefined, title: r.title });
       }
+      // feedback: new or reopened reports wait for the people who look after them; a report that needs an answer or a check waits for whoever sent it
+      const fb = await sql<{ id: string; seq: number; title: string; status: string; reporter_id: string; created_at: Date }>`SELECT id, seq, title, status, reporter_id, created_at FROM feedback_ticket WHERE tenant_id = ${t} AND (status IN ('NEW','REOPENED') OR (reporter_id = ${userId} AND status IN ('NEEDS_INFO','FIXED'))) ORDER BY created_at LIMIT 30`.execute(trx);
+      const fbMgr = fb.rows.some((r) => r.status === 'NEW' || r.status === 'REOPENED') ? await this.authz.holdsAnywhere(userId, 'feedback.manage') : false;
+      for (const r of fb.rows) {
+        const no = `FB-${String(r.seq).padStart(4, '0')}`;
+        if ((r.status === 'NEW' || r.status === 'REOPENED') && fbMgr) items.push({ id: `FEEDBACK_NEW:${r.id}`, kind: 'FEEDBACK_NEW', level: 'ACTION', at: r.created_at.toISOString(), title: `${no} ${r.title}` });
+        else if (r.reporter_id === userId && r.status === 'NEEDS_INFO') items.push({ id: `FEEDBACK_NEEDS_INFO:${r.id}`, kind: 'FEEDBACK_NEEDS_INFO', level: 'ACTION', at: r.created_at.toISOString(), title: `${no} ${r.title}` });
+        else if (r.reporter_id === userId && r.status === 'FIXED') items.push({ id: `FEEDBACK_FIXED:${r.id}`, kind: 'FEEDBACK_FIXED', level: 'INFO', at: r.created_at.toISOString(), title: `${no} ${r.title}` });
+      }
       items.sort((a, b) => RANK[a.level] - RANK[b.level]);
       return { businessDate: bd, summary: { blockers: items.filter((i) => i.level === 'BLOCKER').length, actions: items.filter((i) => i.level === 'ACTION').length, total: items.length }, items };
     });
