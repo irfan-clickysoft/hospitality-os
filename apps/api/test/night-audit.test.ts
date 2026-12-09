@@ -245,3 +245,59 @@ describe('the posting freeze', () => {
     expect((await adminDb.selectFrom('folio_posting').select('business_date').where('id', '=', again.postingId).executeTakeFirstOrThrow()).business_date).toBe('2026-11-06');
   });
 });
+
+describe('a discount for the rest of a checked-in stay', () => {
+  const disc = (w: W, g: { id: string; line: string }, body: Record<string, unknown>, h = O) => call('POST', u(w, `reservations/${g.id}/rooms/${g.line}/stay-discount`), h, body);
+  const roomNights = async (w: W, g: { id: string }) => ((await ok(call('GET', u(w, `reservations/${g.id}/folio`), O))).postings as any[])
+    .filter((p) => p.sourceType === 'ROOM_NIGHT').map((p) => [p.businessDate, p.txnCode, p.amount.amount]);
+  const why = { code: 'LONG_STAY', note: 'Staying six nights' };
+
+  it('from the second night of six: the audit charges the first night in full and the rest at the new price; a price change, and taking it off, follow', async () => {
+    const w = await sunset();
+    at('2026-11-05', '10:00');
+    const g = await book(w, { departure: '2026-11-11' }); await setBd(w, '2026-11-05'); await checkIn(w, g, '101');      // 6 nights × 12,000
+
+    const r = await ok(disc(w, g, { from: '2026-11-06', kind: 'PCT', value: '20', reason: why }));
+    expect(r.change).toMatchObject({ previousTotal: { amount: '72000.00' }, newTotal: { amount: '60000.00' }, difference: { amount: '-12000.00' }, nights: 5 });
+    const nights = await adminDb.selectFrom('stay_night').select(['business_date', 'discount_minor', 'total_minor']).where('reservation_room_id', '=', g.line).orderBy('business_date').execute();
+    expect(nights.map((x) => [x.business_date, String(x.discount_minor)])).toEqual([['2026-11-05', '0'], ['2026-11-06', '240000'], ['2026-11-07', '240000'], ['2026-11-08', '240000'], ['2026-11-09', '240000'], ['2026-11-10', '240000']]);
+    const line = await adminDb.selectFrom('reservation_room').select(['total_minor', 'discount_minor', 'discount_code', 'discount_note']).where('id', '=', g.line).executeTakeFirstOrThrow();
+    expect(line).toMatchObject({ total_minor: '6000000', discount_minor: '1200000', discount_code: 'LONG_STAY', discount_note: 'Staying six nights' });
+
+    at('2026-11-05', '23:30'); await ok(audit(w));
+    at('2026-11-06', '23:30'); await ok(audit(w));
+    expect(await roomNights(w, g)).toEqual([['2026-11-05', 'ROOM', '12000.00'], ['2026-11-06', 'ROOM', '12000.00'], ['2026-11-06', 'ROOM_DISCOUNT', '-2400.00']]);
+
+    // nights already charged are corrected on the bill, not here
+    await code(disc(w, g, { from: '2026-11-06', kind: 'PCT', value: '30', reason: why }), 422, 'NIGHT_ALREADY_CHARGED');
+    // an agreed nightly price from the 8th; it can only lower the price
+    await code(disc(w, g, { from: '2026-11-08', kind: 'PRICE', value: '13000', reason: why }), 422, 'PRICE_ABOVE_RATE');
+    const p = await ok(disc(w, g, { from: '2026-11-08', kind: 'PRICE', value: '9000', reason: { code: 'NEGOTIATED' } }));
+    expect(p.change.newTotal.amount).toBe('58200.00');                                            // 6th and 7th at 9,600, three nights at 9,000, first at 12,000
+    // a mistake: take it off the nights not yet charged (the 7th onwards); a reason is required
+    await code(disc(w, g, { from: '2026-11-07', kind: 'PCT', value: '0', reason: { code: 'OTHER' } }), 422, 'REASON_REQUIRED');
+    const off = await ok(disc(w, g, { from: '2026-11-07', kind: 'PCT', value: '0', reason: { code: 'OTHER', note: 'Given by mistake' } }));
+    expect(off.change.newTotal.amount).toBe('69600.00');                                          // only the charged 6th keeps its discount
+    await code(disc(w, g, { from: '2026-11-11', kind: 'PCT', value: '10', reason: why }), 422, 'NO_NIGHTS_LEFT');
+
+    const hist = await adminDb.selectFrom('reservation_history').select(['action', 'reason']).where('reservation_id', '=', g.id).where('action', '=', 'STAY_DISCOUNT').orderBy('occurred_at').execute();
+    expect(hist.map((h) => h.reason)).toEqual(['Discount 20% off from 2026-11-06 (5 nights): Staying six nights', 'Discount 9000 a night from 2026-11-08 (3 nights)', 'Discount taken off from 2026-11-07 (4 nights): Given by mistake']);
+    const logged = await adminDb.selectFrom('audit_log').select('action').where('resource_id', '=', g.id).where('action', '=', 'reservation.stay_discount').execute();
+    expect(logged).toHaveLength(3);
+  });
+
+  it('only for a checked-in stay, and within the person’s discount limit', async () => {
+    const w = await sunset();
+    at('2026-11-05', '10:00');
+    const booked = await book(w, { departure: '2026-11-08' }); await setBd(w, '2026-11-05');
+    await code(disc(w, booked, { from: '2026-11-06', kind: 'PCT', value: '10', reason: why }), 409, 'NOT_CHECKED_IN');
+    await checkIn(w, booked, '101');
+    const desk = await addUser(T.tenantId, `desk${++n}@audit.test`); await assignRole(T.tenantId, desk, 'front_desk_agent', 'PROPERTY', w.pid, { limits: { maxDiscountPct: 10 } });
+    await code(disc(w, booked, { from: '2026-11-06', kind: 'PCT', value: '20', reason: why }, as(T.tenantId, desk)), 403, 'APPROVAL_REQUIRED');
+    await code(disc(w, booked, { from: '2026-11-06', kind: 'PRICE', value: '10000', reason: why }, as(T.tenantId, desk)), 403, 'APPROVAL_REQUIRED');   // 16.67% off
+    const r = await ok(disc(w, booked, { from: '2026-11-06', kind: 'PCT', value: '10', reason: why }, as(T.tenantId, desk)));
+    expect(r.change.newTotal.amount).toBe('33600.00');
+    const hk = await addUser(T.tenantId, `hk${++n}@audit.test`); await assignRole(T.tenantId, hk, 'housekeeper', 'PROPERTY', w.pid);
+    await code(disc(w, booked, { from: '2026-11-06', kind: 'PCT', value: '5', reason: why }, as(T.tenantId, hk)), 403, 'PERMISSION_DENIED');
+  });
+});

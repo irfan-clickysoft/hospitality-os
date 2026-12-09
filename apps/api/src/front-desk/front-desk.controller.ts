@@ -45,6 +45,9 @@ export class FrontDeskController {
   checkOut(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Body() body: unknown) { return this.svc.checkOut(pid, id, line, me(), parse(S.CheckOut, body ?? {})); }
   @Post('reservations/:id/rooms/:lineId/move') @RequirePermission('frontdesk.check_in', P) @HttpCode(200)
   move(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Body() body: unknown) { return this.svc.moveRoom(pid, id, line, me(), parse(S.MoveRoom, body)); }
+  /** A discount for the rest of a checked-in stay (from a chosen night to departure). Same limits as a booking discount. */
+  @Post('reservations/:id/rooms/:lineId/stay-discount') @RequirePermission('reservation.modify', P) @HttpCode(200)
+  stayDiscount(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Body() body: unknown) { return this.svc.stayDiscount(pid, id, line, me(), parse(S.StayDiscount, body)); }
   /** `?reveal=true` shows full document numbers: needs the view-ID permission and a fresh second factor, and is audited. */
   /** A printable registration card with signature lines. The law requires the full ID number on it, so it is printed in full for anyone who holds the view-ID right (no second-factor prompt per card) and every printing is recorded; others get it masked. */
   @Get('reservations/:id/rooms/:lineId/registration-card') @RequirePermission('reservation.view', P)
