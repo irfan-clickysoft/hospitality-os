@@ -63,7 +63,8 @@ The compose file already gives the api container all three database URLs these s
 4. Administration → Staff: invite managers, front desk, cashiers per property; assign roles per property.
 5. Check each property's rooms, room types, rates, check-in/out times.
 6. Reservations → Groups: create a test group, then cancel it, to confirm the tab shows for your roles.
-7. Email: open a booking → guest message → Write an email → send to yourself.
+7. Daily owners' summary: when a property's night audit closes the day, every active Group Owner gets an email with that day's figures (rooms sold, occupancy, room revenue, money collected by method, arrivals/departures, month so far, tomorrow, what needs attention), one email per property per day. It needs email switched on (step 2). Preview it any time at `GET /v1/properties/<id>/daily-summary?date=YYYY-MM-DD` and send it by hand with `POST .../daily-summary/send` (a manager screen is not built yet). To switch it off set `DAILY_SUMMARY_EMAIL=0`.
+8. Email: open a booking → guest message → Write an email → send to yourself.
 
 ## 6. Backups (before real guests)
 Cron: `0 2 * * *  cd /srv/hos && bash scripts/backup-prod.sh`, and copy `backups/` off the server (S3 or another machine). Test one restore (docs/hosting.md).
