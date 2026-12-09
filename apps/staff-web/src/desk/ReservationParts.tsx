@@ -106,10 +106,11 @@ export function PostingFixSheet({ kind, folioId, posting, onDone, onClose }: { k
   const p = Number(pct);
   const pctOk = /^\d{1,3}(\.\d{1,2})?$/.test(pct.trim()) && p > 0 && p <= 100;
   const cut = pctOk ? Math.floor(Math.round(Number(posting.amount.amount) * 100) * Math.round(p * 100) / 10000) / 100 : 0;
-  const ready = reason.trim().length >= 3 && (kind === 'reverse' || (pctOk && !!why.code));
+  const discountReason = why.note.trim() || (why.code ? t(`dr.c.${why.code}` as Key) : '');
+  const ready = kind === 'reverse' ? reason.trim().length >= 3 : pctOk && !!why.code;
   const go = async () => {
     const x = await run(() => withStepUp(() => kind === 'discount'
-      ? api('POST', `${base}/discount`, { pct: p, code: why.code, reason: reason.trim() })
+      ? api('POST', `${base}/discount`, { pct: p, code: why.code, reason: discountReason.length >= 3 ? discountReason : `${discountReason} (${why.code})` })
       : api('POST', `${base}/reverse`, { reason: reason.trim() })));
     if (x) { onDone(); onClose(); }
   };
@@ -122,7 +123,7 @@ export function PostingFixSheet({ kind, folioId, posting, onDone, onClose }: { k
         {pctOk && <p className="small">{t('pf.discountAmount')}: <strong dir="ltr">{money({ amount: (-cut).toFixed(2), currency: posting.amount.currency })}</strong></p>}
         <DiscountReasonField value={why} onChange={setWhy} />
       </>}
-      <label>{t('pf.reason')}<input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} /></label>
+      {kind === 'reverse' && <label>{t('pf.reason')}<input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} /></label>}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       <div className="actions"><button className="primary" disabled={busy || !ready} onClick={() => void go()}>{kind === 'discount' ? t('pf.discountGo') : t('pf.reverseGo')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
     </Sheet>
