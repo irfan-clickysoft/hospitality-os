@@ -6,7 +6,7 @@ export interface ListItem {
 }
 export interface Line {
   id: string; lineNo: number; status: string; roomType: { id: string; code: string; name: string }; ratePlan: { id: string; code: string; name: string }; arrival: string; departure: string; nights: number; adults: number; children: number; extraBeds: number;
-  total: Amount; assignedRoom: { id: string; number: string } | null; allowedActions: string[]; version: number; nightPrices: Array<{ date: string; total: string }>;
+  total: Amount; assignedRoom: { id: string; number: string } | null; allowedActions: string[]; version: number; nightPrices: Array<{ date: string; total: string; gross?: string; discount?: string }>;
 }
 export interface ReservationDetail {
   id: string; confirmationNo: string; status: string; source: string; channel: string; externalRef: string | null; companyId: string | null; residency: string; version: number;
@@ -15,7 +15,7 @@ export interface ReservationDetail {
   optionExpiresAt: string | null; penalty: { amount: Amount; reason: string | null; waived: boolean }; notes: { internal: string | null; guest: string | null; specialRequests: string | null }; expectedArrival?: string | null; totalExTax: Amount; lines: Line[];
   history: Array<{ at: string; action: string; from: string | null; to: string | null; reason: string | null }>;
 }
-export interface Posting { id: string; type: string; txnCode: string; description: string | null; amount: Amount; businessDate: string; reversed: boolean; paymentId: string | null; sourceType: string }
+export interface Posting { id: string; type: string; txnCode: string; description: string | null; amount: Amount; businessDate: string; reversed: boolean; paymentId: string | null; sourceType: string; parentId?: string | null; reversesId?: string | null; reason?: string | null }
 export interface PaymentRow { id: string; kind: string; method: string; status: string; amount: Amount; reference: string | null; businessDate: string; refundOf: string | null }
 export interface FolioView {
   reservationId: string; folio: { id: string; folioNo: string; status: string; balance: Amount } | null;

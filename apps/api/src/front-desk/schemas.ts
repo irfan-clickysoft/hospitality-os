@@ -55,6 +55,11 @@ export const TimingFeeDecision = z.object({ kind: z.enum(['EARLY_CHECKIN', 'LATE
 export const TimingFeeQuery = z.object({ kind: z.enum(['EARLY_CHECKIN', 'LATE_CHECKOUT']) });
 export const UndoCheckIn = z.object({ reason: z.string().min(3).max(300) });
 export const MoveRoom = z.object({ roomId: uuid, reason: z.string().min(3).max(300), allowNotReady: z.boolean().default(false) });
+/** A discount for the rest of a checked-in stay: every night from `from` to departure gets a percentage off (PCT) or is charged an agreed
+ *  nightly price (PRICE). It replaces any discount those nights had; 0% takes it off again. Nights already on the bill are corrected there. */
+export const StayDiscount = z.object({
+  from: businessDate, kind: z.enum(['PCT', 'PRICE']), value: z.string().trim().regex(/^\d{1,9}(\.\d{1,2})?$/, 'a number'), reason: DiscountReason,
+}).strict();
 export const WalkIn = z.object({
   guestId: uuid.optional(), guest: CreateGuest.optional(),
   roomTypeId: uuid, nights: z.number().int().min(1).max(60).default(1),

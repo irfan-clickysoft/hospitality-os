@@ -21,7 +21,7 @@ export function RoomPicker({ roomTypeId, arrival, departure, value, onChange }: 
         return (
           <li key={r.id}>
             <button type="button" aria-pressed={value === r.id} className={`wide pick${value === r.id ? ' on' : ''}`} disabled={!isFree} onClick={() => onChange(r.id, r.hkStatus)}>
-              <strong>{r.number}</strong> <HkBadge status={r.hkStatus} /> {busyNow && isFree && <span className="muted small">{t(`occ.${r.occupancy}` as Key)}</span>} {!isFree && <span className="muted small">{t('d.notFree')}</span>}
+              <strong>{r.number}</strong> {r.floor && <span className="muted small">{r.floor}</span>} <HkBadge status={r.hkStatus} /> {busyNow && isFree && <span className="muted small">{t(`occ.${r.occupancy}` as Key)}</span>} {!isFree && <span className="muted small">{t('d.notFree')}</span>}
             </button>
           </li>
         );
