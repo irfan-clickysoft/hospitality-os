@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
@@ -54,6 +54,7 @@ export function Feedback() {
   const queue = useLive<{ items: Row[]; counts?: Record<string, number> }>(manager && tab === 'queue' ? `/v1/feedback?view=${showAll ? 'all' : 'open'}` : null, 30_000);
   const list = tab === 'queue' ? queue : mine; const items = list.data?.items ?? [];
   const reload = () => { mine.reload(); queue.reload(); };
+  useEffect(() => { if (route.query.get('new') === '1') { setReport(true); setQuery({ new: null }); } }, [route.query, setQuery]);
   return (
     <div className="stack">
       <div className="row between"><h1>{t('fbk.title.page')}</h1><button className="primary" onClick={() => setReport(true)}>{t('fbk.report')}</button></div>

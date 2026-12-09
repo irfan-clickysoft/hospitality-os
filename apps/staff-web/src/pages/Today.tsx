@@ -1,4 +1,5 @@
 import { lazy, useMemo } from 'react';
+import { Welcome } from './Help.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { money, shortDate } from '../lib/format.js';
@@ -190,6 +191,12 @@ function DeskToday() {
 
 /** Today is a different page for different people: a front-desk queue, a housekeeper's rooms, a technician's repairs. */
 export function Today() {
+  const { t } = useT();
+  const { can } = useAuth();
+  const persona = personaOf(can);
+  return <><Welcome /><TodayBody /></>;
+}
+function TodayBody() {
   const { t } = useT();
   const { can } = useAuth();
   const persona = personaOf(can);
