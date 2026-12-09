@@ -257,7 +257,7 @@ export class InventoryService {
 
     const over = await sql<{ room_type_id: string; d: string; avail: number }>`
       SELECT room_type_id, business_date::text AS d, ${AVAIL_EXPR} AS avail FROM inventory_day
-      WHERE tenant_id = ${t} AND property_id = ${propertyId} AND ${AVAIL_EXPR} < 0 AND (reserved + held) > 0 ORDER BY business_date LIMIT 100`.execute(trx);
+      WHERE tenant_id = ${t} AND property_id = ${propertyId} AND ${AVAIL_EXPR} < 0 AND (reserved + held) > 0 AND business_date >= (SELECT p.business_date FROM property p WHERE p.tenant_id = ${t} AND p.id = ${propertyId}) ORDER BY business_date LIMIT 100`.execute(trx);
     for (const r of over.rows) issues.push({ kind: 'OVERSOLD', roomTypeId: r.room_type_id, date: r.d, detail: `available=${r.avail}` });
 
     // reserved / held counters must equal what the reservation lines say (the source of truth), night by night
