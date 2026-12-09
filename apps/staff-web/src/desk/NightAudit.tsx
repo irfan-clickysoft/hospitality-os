@@ -52,6 +52,7 @@ export function NightAudit() {
   return (
     <section>
       <h2>{t('nav.audit')}</h2>
+      <details className="card inner"><summary><strong>{t('au.how')}</strong></summary><ol>{([1, 2, 3, 4, 5, 6] as const).map((n) => <li key={n}>{t(`au.how.${n}` as Key)}</li>)}</ol></details>
       <div className="card stack">
         <div className="row between"><span>{t('property.businessDate')}</span><strong className="big">{s.businessDate}</strong></div>
         <p className="muted small">{s.lastCompleted ? t('au.last', { date: s.lastCompleted.businessDate }) : t('au.never')}</p>
