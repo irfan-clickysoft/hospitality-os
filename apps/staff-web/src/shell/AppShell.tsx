@@ -13,6 +13,7 @@ import { CommandsProvider, InboxProvider, type InboxData } from './context.js';
 import { Link, lastIn, navigate, useRememberPlace, useRoute, useScrollMemory } from './router.js';
 import { personaOf, SECTIONS, sectionFor } from './sections.js';
 import { Inbox } from '../pages/Inbox.js';
+import { Feedback, ReportSheet } from '../pages/Feedback.js';
 import { Today } from '../pages/Today.js';
 import { Workspace } from '../pages/Workspace.js';
 import { SectionPage, Guests, RoomsLive } from '../pages/Section.js';
@@ -45,7 +46,7 @@ function Frame() {
   const { me, property, properties, setPropertyId, can, logout, offlineBoot } = useAuth();
   const work = useWork();
   const route = useRoute();
-  const [account, setAccount] = useState(false); const [display, setDisplayOpen] = useState(false); const [palette, setPalette] = useState(false); const [help, setHelp] = useState(false); const [more, setMore] = useState(false);
+  const [account, setAccount] = useState(false); const [report, setReport] = useState(false); const [display, setDisplayOpen] = useState(false); const [palette, setPalette] = useState(false); const [help, setHelp] = useState(false); const [more, setMore] = useState(false);
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem(COLLAPSE) === '1'; } catch { return false; } });
   const sections = useMemo(() => SECTIONS.filter((s) => s.show(can)), [can]);
   const section = sectionFor(route.path);
@@ -81,6 +82,7 @@ function Frame() {
     if (!first || first === 'today') return <Today />;
     if (first === 'reservations' && id) return <Workspace key={id} id={id} flow={flow} />;
     if (first === 'inbox') return <Inbox />;
+    if (first === 'feedback') return <Feedback />;
     if (first === 'guests') return <Guests />;
     if (first === 'rooms') return <RoomsLive />;
     const s = SECTIONS.find((x) => x.id === first);
@@ -109,10 +111,11 @@ function Frame() {
                 <h2 className="pop-title">{t('shell.alerts')}</h2>
                 {!inbox.data ? <Skeleton rows={2} /> : inbox.data.items.length === 0 ? <p className="muted">{t('inbox.clear')}</p> : (
                   <ul className="plain">{inbox.data.items.filter((i) => i.level !== 'INFO').slice(0, 5).map((i) => (
-                    <li key={i.id}><Link to={i.reservationId ? `/reservations/${i.reservationId}` : '/inbox'} onClick={close} className="alert-row"><Icon name={i.level === 'BLOCKER' ? 'stop' : 'alert'} size={16} /><span>{t(`ib.${i.kind}` as Key, { guest: i.guest ?? '', room: i.roomNumber ?? '', n: i.count ?? 0, title: i.title ?? '' })}</span></Link></li>))}</ul>)}
+                    <li key={i.id}><Link to={i.reservationId ? `/reservations/${i.reservationId}` : i.kind.startsWith('FEEDBACK_') ? `/feedback?id=${i.id.split(':')[1]}${i.kind === 'FEEDBACK_NEW' ? '&tab=queue' : ''}` : '/inbox'} onClick={close} className="alert-row"><Icon name={i.level === 'BLOCKER' ? 'stop' : 'alert'} size={16} /><span>{t(`ib.${i.kind}` as Key, { guest: i.guest ?? '', room: i.roomNumber ?? '', n: i.count ?? 0, title: i.title ?? '' })}</span></Link></li>))}</ul>)}
                 <Link to="/inbox" className="button" onClick={close}>{t('shell.openInbox')}</Link>
               </div>)}
           </Popover>
+          <button className="iconbtn" aria-label={t('shell.feedback')} title={t('shell.feedback')} onClick={() => setReport(true)}><Icon name="info" /></button>
           <ThemeToggle />
           <Popover label={t('shell.profile')} icon="user">
             {(close) => (
@@ -122,12 +125,15 @@ function Frame() {
                 <button onClick={() => { setLocale(locale === 'ur' ? 'en' : 'ur'); close(); }}>{t('nav.language')}</button>
                 <button onClick={() => { setDisplayOpen(true); close(); }}>{t('dsp.title')}</button>
                 <button onClick={() => { setAccount(true); close(); }}>{t('acct.title')}</button>
+                <button onClick={() => { setReport(true); close(); }}>{t('shell.feedback')}</button>
+                <Link to="/feedback" className="button" onClick={close}>{t('fbk.mine')}</Link>
                 <button onClick={() => { close(); void logout(); }}>{t('nav.logout')}</button>
               </div>)}
           </Popover>
         </div>
       </header>
       {account && <Account onClose={() => setAccount(false)} />}
+      {report && <ReportSheet onClose={() => setReport(false)} />}
       {display && <DisplaySettings onClose={() => setDisplayOpen(false)} />}
       <div className="sysbanners">
         {(!work.online || offlineBoot) && <div className="banner warn" role="status">{t('banner.offline')}</div>}
