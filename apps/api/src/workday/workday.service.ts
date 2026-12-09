@@ -94,6 +94,10 @@ export class WorkdayService {
         const answered = await sql<{ id: string; number: string; customer_name: string; status: string; responded_at: Date }>`SELECT id, number, customer_name, status, responded_at FROM quotation WHERE tenant_id = ${t} AND property_id = ${propertyId}
           AND status IN ('ACCEPTED','DECLINED') AND responded_at IS NOT NULL AND desk_seen_at IS NULL ORDER BY responded_at`.execute(trx);
         for (const x of answered.rows) items.push({ id: `QUOTATION_${x.status}:${x.id}`, kind: `QUOTATION_${x.status}`, level: x.status === 'ACCEPTED' ? 'ACTION' : 'INFO', at: x.responded_at.toISOString(), guest: x.customer_name, title: x.number });
+        const reqs = await sql<{ id: string; kind: string; created_at: Date; reservation_id: string; guest: string | null }>`
+          SELECT q.id, q.kind, q.created_at, q.reservation_id, g.full_name AS guest FROM guest_request q JOIN reservation r ON r.tenant_id = q.tenant_id AND r.id = q.reservation_id
+          LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id WHERE q.tenant_id = ${t} AND q.property_id = ${propertyId} AND q.status = 'NEW' ORDER BY q.created_at LIMIT 30`.execute(trx);
+        for (const q of reqs.rows) items.push({ id: `GUEST_REQUEST:${q.id}`, kind: `GUEST_REQUEST_${q.kind}`, level: 'ACTION', at: q.created_at.toISOString(), reservationId: q.reservation_id, guest: q.guest ?? undefined });
         if (today.summary.noShowCandidates > 0) items.push({ id: 'NO_SHOWS', kind: 'NO_SHOW_CANDIDATES', level: 'ACTION', at: null, count: today.summary.noShowCandidates });
       }
       if (verify) {

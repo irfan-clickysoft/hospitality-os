@@ -76,10 +76,14 @@ describe('the guest’s booking page', () => {
     const open = (await call('GET', `/v1/properties/${pid}/guest-requests`, O)).json().items;
     expect(open.map((x: any) => x.kind).sort()).toEqual(['AIRPORT_PICKUP', 'WHEELCHAIR']);
     expect(open[0]).toMatchObject({ guestName: 'Ali Raza' });
+    const box = (await call('GET', `/v1/properties/${pid}/inbox`, O)).json().items.filter((x: any) => x.kind.startsWith('GUEST_REQUEST_'));
+    expect(box.map((x: any) => x.kind).sort()).toEqual(['GUEST_REQUEST_AIRPORT_PICKUP', 'GUEST_REQUEST_WHEELCHAIR']);   // a new request shows in the bell
+    expect(box[0]).toMatchObject({ level: 'ACTION', guest: 'Ali Raza' });
     const done = await call('PATCH', `/v1/properties/${pid}/guest-requests/${a.json().id}`, O, { status: 'DONE', staffNote: 'Driver Asif, white Corolla' });
     expect(done.statusCode, done.body).toBe(200);
     const page = (await call('GET', `/v1/guest/booking/${token}`)).json();
     expect(page.requests.find((x: any) => x.id === a.json().id)).toMatchObject({ status: 'DONE', staffNote: 'Driver Asif, white Corolla' });
+    expect((await call('GET', `/v1/properties/${pid}/inbox`, O)).json().items.filter((x: any) => x.kind.startsWith('GUEST_REQUEST_')).map((x: any) => x.kind)).toEqual(['GUEST_REQUEST_WHEELCHAIR']);   // answered, so it leaves the bell
   });
 
   it('only staff who may modify bookings answer requests; a link never opens staff routes', async () => {
