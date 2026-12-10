@@ -5,7 +5,7 @@ import type { Key } from '../i18n/en.js';
 import { addDays, money } from '../lib/format.js';
 import { monthStart, PERIODS, rangeFor, type PeriodKey } from '../lib/periods.js';
 import { useLive } from '../state.js';
-import { Chip, Empty, Spinner } from '../ui/kit.js';
+import { Chip, Empty, ErrorLine, Spinner } from '../ui/kit.js';
 import type { Amount } from './types.js';
 
 interface Prop {
@@ -87,7 +87,7 @@ export function Management() {
         </div>)}
       <p className="muted small" dir="ltr">{r.from === r.to ? r.from : `${r.from} → ${r.to}`}</p>
 
-      {!x ? <Spinner /> : (<>
+      {!x ? (dash.error ? <ErrorLine code={dash.error.code} detail={dash.error.message} /> : <Spinner />) : (<>
         <h3>{t('od.done')}</h3>
         {x.done.closedDays > 0 ? (<>
           <div className="grid2">
