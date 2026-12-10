@@ -633,3 +633,47 @@ describe('room move to another room type', () => {
     expect(await issues(w)).toEqual([]);
   });
 });
+
+describe('extending an in-house stay', () => {
+  const resvd = async (w: W, d: string) => (await adminDb.selectFrom('inventory_day').select('reserved').where('property_id', '=', w.pid).where('room_type_id', '=', w.rt.STD).where('business_date', '=', d).executeTakeFirstOrThrow()).reserved;
+  it('keeps a guest longer at the rates now in force: the room, the stock and the bill follow, and a discount can be given on the extra nights', async () => {
+    const w = await sunset(); const b = await book(w, { departure: '2026-11-07' }); await setBd(w, '2026-11-05'); await ok(checkIn(w, b, '101')); await setBd(w, '2026-11-06');
+    const before = (await adminDb.selectFrom('reservation_room').select(['total_minor', 'departure']).where('id', '=', b.line).executeTakeFirstOrThrow());
+    const agent = await addUser(T.tenantId, `agent${++n}@fd.test`); await assignRole(T.tenantId, agent, 'front_desk_agent', 'PROPERTY', w.pid);
+    const hk = await addUser(T.tenantId, `hk${++n}@fd.test`); await assignRole(T.tenantId, hk, 'housekeeper', 'PROPERTY', w.pid);
+    const ext = (dep: string, h = O) => call('POST', url(w, b.id, b.line, 'extend'), h, { departure: dep });
+    await code(ext('2026-11-07'), 422, 'EXTEND_NOT_LATER'); await code(ext('2026-11-06'), 422, 'EXTEND_NOT_LATER');
+    expect((await ext('2026-11-09', as(T.tenantId, hk))).statusCode).toBe(403);
+    // a preview shows the extra nights at today's rate and whether the guest's own room is free
+    const pre = await ok(call('GET', `${url(w, b.id, b.line, 'extend-preview')}?departure=2026-11-09`, as(T.tenantId, agent)));
+    expect(pre.nights.map((x: any) => x.date)).toEqual(['2026-11-07', '2026-11-08']); expect(pre.subtotal.amount).toBe('24000.00'); expect(pre.room).toMatchObject({ number: '101', free: true });
+    // another guest holds room 101 from 10 Nov: extending to the 9th is fine, to the 11th is not
+    const later = await book(w, { arrival: '2026-11-10', departure: '2026-11-11' });
+    await ok(call('PUT', `/v1/properties/${w.pid}/reservations/${later.id}/rooms/${later.line}/assignment`, O, { roomId: w.room['101'] }));
+    await code(ext('2026-11-11'), 409, 'ROOM_NOT_FREE_FOR_EXTENSION');
+    expect((await ok(call('GET', `${url(w, b.id, b.line, 'extend-preview')}?departure=2026-11-11`, O))).room).toMatchObject({ free: false, conflictFrom: '2026-11-10' });
+    const r = await ok(ext('2026-11-09', as(T.tenantId, agent)));
+    expect(r.change).toMatchObject({ nights: 2, firstNewNight: '2026-11-07' }); expect(r.change.difference.amount).toBe('24000.00');
+    expect(r.reservation.lines[0].departure).toBe('2026-11-09');
+    expect(BigInt((await adminDb.selectFrom('reservation_room').select('total_minor').where('id', '=', b.line).executeTakeFirstOrThrow()).total_minor) - BigInt(before.total_minor)).toBe(2400000n);
+    const nights = await adminDb.selectFrom('stay_night').select(['business_date', 'total_minor']).where('reservation_room_id', '=', b.line).orderBy('business_date').execute();
+    expect(nights).toHaveLength(4); expect(await resvd(w, '2026-11-07')).toBe(1); expect(await resvd(w, '2026-11-08')).toBe(1); expect(await resvd(w, '2026-11-09')).toBe(0);
+    const a = await adminDb.selectFrom('room_assignment').select('stay_range').where('assignment_ref', '=', b.line).where('status', '=', 'IN_HOUSE').executeTakeFirstOrThrow(); expect(String(a.stay_range)).toContain('2026-11-09');
+    expect(await issues(w)).toEqual([]);
+    // a discount on the extra nights, with the stay discount that already exists
+    const d = await ok(call('POST', url(w, b.id, b.line, 'stay-discount'), O, { from: '2026-11-07', kind: 'PCT', value: '10', reason: { code: 'LOYALTY', note: 'staying longer' } }));
+    expect(d.change.difference.amount).toBe('-2400.00');
+    // a guest who is not in the house cannot be extended here
+    const nb = await book(w, { arrival: '2026-11-12', departure: '2026-11-13' });
+    await code(call('POST', url(w, nb.id, nb.line, 'extend'), O, { departure: '2026-11-14' }), 409, 'NOT_CHECKED_IN');
+  });
+  it('the night audit charges the extra nights like any other, at their discounted price', async () => {
+    const w = await sunset(); const b = await book(w, { departure: '2026-11-06' }); await setBd(w, '2026-11-05'); await ok(checkIn(w, b, '101'));
+    await ok(call('POST', url(w, b.id, b.line, 'extend'), O, { departure: '2026-11-07' }));
+    await ok(call('POST', url(w, b.id, b.line, 'stay-discount'), O, { from: '2026-11-06', kind: 'PCT', value: '25', reason: { code: 'LONG_STAY' } }));
+    for (const d of ['2026-11-05', '2026-11-06']) { await setBd(w, d); testClock.set(zonedToUtcMs(d, '23:30', 'Asia/Karachi')); await ok(call('POST', `/v1/properties/${w.pid}/night-audit/runs`, O, {})); }
+    const posted = await adminDb.selectFrom('folio_posting').select(['source_ref', 'amount_minor']).where('source_type', '=', 'ROOM_NIGHT').where('source_ref', 'like', `${b.line}:%`).orderBy('source_ref').execute();
+    const net = (d: string) => posted.filter((x) => x.source_ref === `${b.line}:${d}`).reduce((t, x) => t + BigInt(x.amount_minor), 0n);
+    expect(net('2026-11-05')).toBe(1200000n); expect(net('2026-11-06')).toBe(900000n);       // 12,000 the first night; the extra night is 12,000 less 25% (the discount is its own line)
+  });
+});

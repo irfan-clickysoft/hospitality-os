@@ -493,6 +493,72 @@ export class FrontDeskService {
     });
   }
 
+  // ───────────── extend an in-house stay ─────────────
+  /** Works out an extension without changing anything: the extra nights at the rates in force now, whether the guest's own room is free for them, and whether the room type has room. */
+  private async extendPlan(trx: Trx, propertyId: string, id: string, lineId: string, departure: string, lock: boolean) {
+    const p = await this.res.prop(trx, propertyId);
+    const { res, lines } = await this.res.load(trx, propertyId, id, lock);
+    const line = lines.find((l) => l.id === lineId);
+    if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
+    if (line.status !== 'CHECKED_IN') throw fail(409, 'NOT_CHECKED_IN', 'Only a guest who is in the house can be extended here. Before check-in, change the dates on the booking.');
+    if (line.departure < p.business_date) throw fail(422, 'STAY_OVERDUE', `This guest should have left on ${line.departure}. Check them out and make a new booking for the extra nights.`);
+    if (departure <= line.departure) throw fail(422, 'EXTEND_NOT_LATER', `Choose a departure date after ${line.departure}. To shorten the stay, check the guest out early.`, { field: 'departure' });
+    nightsOf(line.arrival, departure);
+    const from = line.departure;
+    const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: line.room_type_id, arrival: line.arrival, departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds,
+      channel: res.channel, residency: res.residency, companyId: res.company_id });
+    // The guest is already here, so the rules about booking ahead, arrival days and minimum stay (met already) do not apply to the extra nights; closed nights, the longest stay and the rate's own limits still do.
+    const real = quote.reasons.filter((r) => !['BOOK_TOO_LATE', 'BOOK_TOO_EARLY', 'CLOSED_TO_ARRIVAL', 'MIN_LOS'].includes(r.code));
+    if (real.length) throw new HttpException({ code: 'NOT_SELLABLE', message: 'These nights cannot be sold on this rate', reasons: real }, 409);
+    const added = quote.nights.filter((n) => n.date >= from).map((n) => ({ date: n.date, source: n.source, room: n.roomMinor, extras: n.totalMinor - n.roomMinor }));
+    const subtotal = added.reduce((a, n) => a + n.room + n.extras, 0n);
+    // the guest's own room: free for the extra nights?
+    const cur = await this.liveAssignment(trx, lineId);
+    let roomFree = true; let conflictFrom: string | null = null; let blocked = false;
+    if (cur) {
+      const other = await sql<{ from: string }>`SELECT lower(a.stay_range)::text AS "from" FROM room_assignment a WHERE a.room_id = ${cur.room_id} AND a.status IN ('ASSIGNED','IN_HOUSE') AND a.assignment_ref <> ${lineId} AND a.stay_range && daterange(${from}::date, ${departure}::date) ORDER BY lower(a.stay_range) LIMIT 1`.execute(trx);
+      if (other.rows[0]) { roomFree = false; conflictFrom = other.rows[0].from; }
+      blocked = !!(await trx.selectFrom('room_block').select('id').where('room_id', '=', cur.room_id).where('cancelled_at', 'is', null).where('start_date', '<', departure).where('end_date', '>', from).executeTakeFirst());
+    }
+    return { p, res, line, from, added, subtotal, cur, roomFree, conflictFrom, blocked };
+  }
+  async extendPreview(propertyId: string, id: string, lineId: string, departure: string) {
+    return this.tdb.tx(async (trx) => {
+      const x = await this.extendPlan(trx, propertyId, id, lineId, departure, false);
+      const cur = x.res.currency;
+      return { currentDeparture: x.line.departure, newDeparture: departure, nights: x.added.map((n) => ({ date: n.date, price: fmt(n.room + n.extras, cur) })), subtotal: fmt(x.subtotal, cur), previousTotal: fmt(BigInt(x.line.total_minor), cur), newTotal: fmt(BigInt(x.line.total_minor) + x.subtotal, cur),
+        room: x.cur ? { number: x.cur.number, free: x.roomFree && !x.blocked, conflictFrom: x.conflictFrom, blocked: x.blocked } : null };
+    });
+  }
+  async extendStay(propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.ExtendStay>) {
+    return this.tdb.tx(async (trx) => {
+      const probe = await this.extendPlan(trx, propertyId, id, lineId, i.departure, true);
+      const { p, res, line, from, added, subtotal, cur } = probe;
+      const f = await this.folios.ensureGuestFolio(trx, propertyId, id); await this.folios.folioRow(trx, propertyId, f.id, true);       // the night audit waits while the stay changes
+      if (!probe.roomFree) throw fail(409, 'ROOM_NOT_FREE_FOR_EXTENSION', `Room ${cur!.number} is booked by someone else from ${probe.conflictFrom}. Move the guest to a room that is free for the extra nights first, then extend.`, { conflictFrom: probe.conflictFrom });
+      if (probe.blocked) throw fail(409, 'ROOM_BLOCKED', `Room ${cur!.number} is out of order / out of service on some of the extra nights. Move the guest to another room first.`);
+      // stock: the extra nights come from the room type
+      await this.inv.ensureHorizon(trx, propertyId, from, i.departure, line.room_type_id);
+      try { await this.inv.reserve(trx, { propertyId, roomTypeId: line.room_type_id, arrival: from, departure: i.departure }); }
+      catch (e) { if (e instanceof HttpException && !(e instanceof AvailabilityError)) throw e; throw fail(409, 'NOT_AVAILABLE', 'No room of this type is free in the booking system for all of the extra nights. Try fewer nights, or another room type.'); }
+      if (cur) {
+        await trx.updateTable('room_assignment').set({ stay_range: sql`daterange(lower(stay_range), ${i.departure}::date)` as never }).where('id', '=', cur.assignmentId).execute()
+          .catch((e) => { if ((e as { code?: string }).code === '23P01') throw fail(409, 'ROOM_NOT_FREE_FOR_EXTENSION', `Room ${cur.number} is booked by someone else for some of the extra nights. Move the guest first.`); throw e; });
+      }
+      await trx.insertInto('stay_night').values(added.map((n) => ({ tenant_id: currentTenant().tenantId, property_id: propertyId, reservation_room_id: lineId, business_date: n.date, source: n.source, room_minor: n.room.toString(), extras_minor: n.extras.toString(), discount_minor: '0', total_minor: (n.room + n.extras).toString() }))).execute();
+      const sums = (await sql<{ gross: string; disc: string; total: string }>`SELECT coalesce(sum(room_minor + extras_minor),0)::text AS gross, coalesce(sum(discount_minor),0)::text AS disc, coalesce(sum(total_minor),0)::text AS total FROM stay_night WHERE reservation_room_id = ${lineId}`.execute(trx)).rows[0]!;
+      await trx.updateTable('reservation_room').set({ departure: i.departure, subtotal_minor: sums.gross, discount_minor: sums.disc, total_minor: sums.total, version: sql`version + 1` as never } as never).where('id', '=', lineId).execute();
+      await trx.updateTable('reservation').set({ version: sql`version + 1` as never } as never).where('id', '=', id).execute();
+      const before = { departure: line.departure, total: fmt(BigInt(line.total_minor), res.currency).amount }; const after = { departure: i.departure, total: fmt(BigInt(sums.total), res.currency).amount };
+      await this.res.history(trx, propertyId, id, { lineId, action: 'STAY_EXTENDED', from: line.status, to: line.status, reason: `Extended from ${line.departure} to ${i.departure} (${added.length} night${added.length === 1 ? '' : 's'})`, details: { before, after, added: added.map((n) => ({ date: n.date, price: fmt(n.room + n.extras, res.currency).amount })) } });
+      await this.audit.record(trx, { action: 'frontdesk.extend_stay', resourceType: 'reservation', resourceId: id, propertyId, before, after, note: `${added.length} night(s) at the rates in force` });
+      await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType: 'ReservationModified', propertyId, businessDate: p.business_date, payload: { reservationId: id, lineId, before, after } });
+      await this.outbox.publish(trx, { aggregateType: 'room_type', aggregateId: line.room_type_id, eventType: 'InventoryChanged', propertyId, payload: { reason: 'stay_extended' } });
+      const difference = BigInt(sums.total) - BigInt(line.total_minor);
+      return { reservation: await this.res.detail(trx, propertyId, id), change: { previousTotal: fmt(BigInt(line.total_minor), res.currency), newTotal: fmt(BigInt(sums.total), res.currency), difference: fmt(difference, res.currency), nights: added.length, firstNewNight: from } };
+    });
+  }
+
   // ───────────── registration card ─────────────
   /** `onCard`: the registration card, which the law requires to show the full ID number. People who hold the view-ID right get it without a second-factor prompt each time (the desk prints a card for every guest); each printing is recorded. */
   async occupants(propertyId: string, id: string, lineId: string, userId: string, reveal: boolean, onCard = false) {
