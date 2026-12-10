@@ -22,18 +22,19 @@ export function Cashier() {
   const { t, locale } = useT();
   const { property, can } = useAuth();
   const base = `/v1/properties/${property!.id}`;
-  const cur = useLive<{ session: Session | null }>(`${base}/cashier/sessions/current`, 15_000);
-  const list = useLive<{ items: Session[] }>(`${base}/cashier/sessions?limit=20`, 30_000);
+  const operate = can('cashier.operate');        // a person who only verifies transfers (finance) has no drawer of their own
+  const cur = useLive<{ session: Session | null }>(operate ? `${base}/cashier/sessions/current` : null, 15_000);
+  const list = useLive<{ items: Session[] }>(operate ? `${base}/cashier/sessions?limit=20` : null, 30_000);
   const pending = useLive<{ items: Pending[] }>(can('payment.verify') ? `${base}/payments/pending` : null, 20_000);
   const [dlg, setDlg] = useState<null | 'open' | 'drop' | 'close'>(null); const [review, setReview] = useState<Session | null>(null); const [shown, setShown] = useState<Session | null>(null);
   const s = cur.data?.session;
   const reload = () => { cur.reload(); list.reload(); pending.reload(); };
-  if (!cur.data) return <Spinner />;
+  if (operate && !cur.data) return <Spinner />;
   return (
     <section>
       <h2>{t('nav.cashier')}</h2>
-      <CashSafe />
-      {!s ? (
+      {operate && <CashSafe />}
+      {!operate ? null : !s ? (
         <div className="card stack"><p>{t('cash.none')}</p><div className="actions"><button className="primary" onClick={() => setDlg('open')}>{t('cash.open')}</button></div></div>
       ) : (
         <div className="card stack">
@@ -48,7 +49,7 @@ export function Cashier() {
         <div className="card stack"><h3>{t('cash.pending')}</h3>
           <ul className="plain">{pending.data.items.map((p) => <PendingRow key={p.id} p={p} onDone={reload} />)}</ul></div>
       )}
-      <h3>{t('cash.sessions')}</h3>
+      {operate && <h3>{t('cash.sessions')}</h3>}
       <ul className="plain rows">{(list.data?.items ?? []).map((x) => (
         <li key={x.id}><button className="row-card" onClick={() => setShown(x)}><span className="rc-main"><strong>{x.registerName}</strong><span className="muted small">{new Date(x.openedAt).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })}</span></span>
           <span className="rc-side"><Badge tone={x.status === 'OPEN' ? 'clean' : x.status === 'CLOSED' ? 'warn' : 'neutral'}>{t(`cash.s.${x.status}` as Key)}</Badge>{x.variance && x.variance.amount !== '0.00' && <span className="error small">{money(x.variance)}</span>}</span></button></li>))}</ul>

@@ -523,12 +523,16 @@ export function FinDashboard() {
   const [period, setPeriod] = useState<'day' | 'week' | 'month' | 'year'>('month'); const [d, setD] = useState<Dash | null>(null);
   useEffect(() => { void run(() => api<Dash>('GET', `/v1/finance/reports/dashboard?period=${period}&date=${property!.businessDate}`)).then((r) => r && setD(r)); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [period]);
   const go = (tab: string) => { window.location.hash = `/finance?tab=${tab}`; };
+  const [pms, setPms] = useState<{ enabledFrom: string | null } | null>(null);
+  useEffect(() => { void api<{ enabledFrom: string | null }>('GET', '/v1/finance/pms').then(setPms).catch(() => undefined); }, []);
   const alerts: Array<[string, string, string]> = d ? [['vouchersWaiting', 'vouchers', 'fin.al.vouchers'], ['cashDifferences', 'cash', 'fin.al.cash'], ['unallocatedOver3Days', 'unallocated', 'fin.al.unalloc'], ['unmatchedBankLines', 'recon', 'fin.al.unmatched'], ['postingExceptions', 'posting', 'fin.al.posting'], ['interBranchDifferences', 'interbranch', 'fin.al.ib']] : [];
   const max = d ? Math.max(1, ...d.trend.flatMap((x) => [num(x.revenue), num(x.expenses)])) : 1;
   const kpi = (label: string, v: string) => <div className="card inner" key={label}><div className="muted small">{label}</div><div className="big" dir="ltr">{fmt(v)}</div></div>;
   return (
     <section className="stack">
       <h2>{t('fin.dashboard')}</h2>
+      {pms && !pms.enabledFrom && <div className="warnbox" role="alert"><strong>{t('fin.pmsOff')}</strong> {t('fin.pmsOffText')} <button className="link" onClick={() => go('posting')}>{t('fin.pmsOffGo')}</button></div>}
+      {pms?.enabledFrom && d && pms.enabledFrom > d.from && <p className="muted small" role="note">{t('fin.pmsFrom', { date: pms.enabledFrom })}</p>}
       <div className="row" role="group" aria-label={t('fin.period')}>{(['day', 'week', 'month', 'year'] as const).map((p) => <button key={p} className={period === p ? 'primary' : ''} onClick={() => setPeriod(p)}>{t(`fin.pd.${p}` as never)}</button>)}</div>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       {!d ? <Spinner /> : (<>

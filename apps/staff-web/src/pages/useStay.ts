@@ -38,7 +38,8 @@ export function useStay(reservationId: string, lineParam: string | null) {
 
   const baseline = useRef<Baseline | null>(null);
   const [tick, setTick] = useState(0);
-  useEffect(() => { if (r && !baseline.current) baseline.current = snap(r); }, [r]);
+  const resetNext = useRef(false);        // after our own action, the next copy from the server is the new starting point
+  useEffect(() => { if (r && (!baseline.current || resetNext.current)) { baseline.current = snap(r); resetNext.current = false; setTick((n) => n + 1); } }, [r]);
   const changes: Changed[] = useMemo(() => {
     const b = baseline.current; if (!r || !b) return [];
     const out: Changed[] = [];
@@ -53,9 +54,10 @@ export function useStay(reservationId: string, lineParam: string | null) {
   }, [r, tick]);
   /** Accept what changed: it becomes the new starting point. */
   const acknowledge = useCallback(() => { if (res.data) baseline.current = snap(res.data); setTick((n) => n + 1); }, [res.data]);
-  const refresh = useCallback(() => { res.reload(); folio.reload(); rack.reload(); today.reload(); }, [res, folio, rack, today]);
+  /** Called after something this person did: reload, and treat what comes back as the new starting point, so their own change is never reported as someone else's. */
+  const refresh = useCallback(() => { resetNext.current = true; res.reload(); folio.reload(); rack.reload(); today.reload(); }, [res, folio, rack, today]);
   /** For our own successful actions: reload and make the server's answer the new baseline, so we never report our own change as someone else's. */
-  const settle = useCallback((next?: ReservationDetail) => { baseline.current = next && Array.isArray(next.lines) ? snap(next) : null; setTick((n) => n + 1); refresh(); }, [refresh]);
+  const settle = useCallback((next?: ReservationDetail) => { baseline.current = next && Array.isArray(next.lines) ? snap(next) : null; resetNext.current = true; setTick((n) => n + 1); refresh(); }, [refresh]);
 
   return { res, r, line, folio, rack, room, blockers, businessDate, changes, acknowledge, refresh, settle, offline: res.offline };
 }
