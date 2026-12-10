@@ -45,6 +45,11 @@ export class FrontDeskController {
   checkOut(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Body() body: unknown) { return this.svc.checkOut(pid, id, line, me(), parse(S.CheckOut, body ?? {})); }
   @Post('reservations/:id/rooms/:lineId/move') @RequirePermission('frontdesk.check_in', P) @HttpCode(200)
   move(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Body() body: unknown) { return this.svc.moveRoom(pid, id, line, me(), parse(S.MoveRoom, body)); }
+  /** Keep an in-house guest longer. The extra nights are priced at the rates now in force; a discount for them is given with "stay-discount". */
+  @Get('reservations/:id/rooms/:lineId/extend-preview') @RequirePermission('frontdesk.check_in', P)
+  extendPreview(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Query('departure') departure: string) { return this.svc.extendPreview(pid, id, line, parse(S.ExtendStay, { departure }).departure); }
+  @Post('reservations/:id/rooms/:lineId/extend') @RequirePermission('frontdesk.check_in', P) @HttpCode(200)
+  extend(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Body() body: unknown) { return this.svc.extendStay(pid, id, line, me(), parse(S.ExtendStay, body)); }
   /** A discount for the rest of a checked-in stay (from a chosen night to departure). Same limits as a booking discount. */
   @Post('reservations/:id/rooms/:lineId/stay-discount') @RequirePermission('reservation.modify', P) @HttpCode(200)
   stayDiscount(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Body() body: unknown) { return this.svc.stayDiscount(pid, id, line, me(), parse(S.StayDiscount, body)); }
