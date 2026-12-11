@@ -113,7 +113,7 @@ function Frame() {
                 <h2 className="pop-title">{t('shell.alerts')}</h2>
                 {!inbox.data ? <Skeleton rows={2} /> : inbox.data.items.length === 0 ? <p className="muted">{t('inbox.clear')}</p> : (
                   <ul className="plain">{inbox.data.items.filter((i) => i.level !== 'INFO').slice(0, 5).map((i) => (
-                    <li key={i.id}><Link to={i.reservationId ? `/reservations/${i.reservationId}` : i.kind.startsWith('FEEDBACK_') ? `/feedback?id=${i.id.split(':')[1]}${i.kind === 'FEEDBACK_NEW' ? '&tab=queue' : ''}` : '/inbox'} onClick={close} className="alert-row"><Icon name={i.level === 'BLOCKER' ? 'stop' : 'alert'} size={16} /><span>{t(`ib.${i.kind}` as Key, { guest: i.guest ?? '', room: i.roomNumber ?? '', n: i.count ?? 0, title: i.title ?? '' })}</span></Link></li>))}</ul>)}
+                    <li key={i.id}><Link to={i.kind === 'PAYMENT_TO_VERIFY' ? '/reservations?tab=cashier' : i.reservationId ? `/reservations/${i.reservationId}` : i.kind.startsWith('FEEDBACK_') ? `/feedback?id=${i.id.split(':')[1]}${i.kind === 'FEEDBACK_NEW' ? '&tab=queue' : ''}` : '/inbox'} onClick={close} className="alert-row"><Icon name={i.level === 'BLOCKER' ? 'stop' : 'alert'} size={16} /><span>{t(`ib.${i.kind}` as Key, { guest: i.guest ?? '', room: i.roomNumber ?? '', n: i.count ?? 0, title: i.title ?? '' })}</span></Link></li>))}</ul>)}
                 <Link to="/inbox" className="button" onClick={close}>{t('shell.openInbox')}</Link>
               </div>)}
           </Popover>
