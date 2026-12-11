@@ -7,6 +7,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { ArService } from '../companies/ar.service.js';
 import { fmt, type Trx } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
+import { FolioService } from '../folio/folio.service.js';
 import { PaymentsService } from '../folio/payments.service.js';
 import { InvoiceService } from '../invoices/invoice.service.js';
 import { renderInvoiceHtml } from '../invoices/render.js';
@@ -29,7 +30,7 @@ export class DocumentsService {
   constructor(
     @Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(MediaService) private readonly media: MediaService,
     @Inject(OutboxService) private readonly outbox: OutboxService, @Inject(PaymentsService) private readonly payments: PaymentsService,
-    @Inject(InvoiceService) private readonly invoices: InvoiceService, @Inject(ArService) private readonly ar: ArService,
+    @Inject(InvoiceService) private readonly invoices: InvoiceService, @Inject(ArService) private readonly ar: ArService, @Inject(FolioService) private readonly folios: FolioService,
   ) {}
 
   // ───────────── the look ─────────────
@@ -68,13 +69,14 @@ export class DocumentsService {
     const co = f.company_id ? await trx.selectFrom('company').select('name').where('id', '=', f.company_id).executeTakeFirst() : undefined;
     const original = p.refund_of_payment_id ? await trx.selectFrom('payment').select('receipt_no').where('id', '=', p.refund_of_payment_id).executeTakeFirst() : undefined;
     const tz = (await trx.selectFrom('property').select('timezone').where('id', '=', propertyId).executeTakeFirst())?.timezone ?? 'UTC'; const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: tz }).format(new Date(p.created_at)).toUpperCase();      // when it was entered, in the hotel's own time
+    const balAfter = await this.folios.balanceAfterPayment(trx, propertyId, p);
     const refund = p.kind === 'REFUND'; const amt = { amount: Money.ofMinor(BigInt(p.amount_minor), p.currency).toDecimalString(), currency: p.currency };
     const status = p.status === 'CAPTURED' ? { text: refund ? 'REFUNDED' : 'PAID', tone: 'ok' as const } : p.status === 'PENDING_VERIFICATION' ? { text: 'RECEIVED — AWAITING BANK CONFIRMATION', tone: 'warn' as const } : p.status === 'VOIDED' ? { text: 'VOID', tone: 'bad' as const } : { text: 'NOT ACCEPTED', tone: 'bad' as const };
     return {
       title: refund ? 'REFUND VOUCHER' : p.kind === 'DEPOSIT' ? 'RECEIPT — ADVANCE DEPOSIT' : 'RECEIPT', number: p.receipt_no, status,
       meta: [[refund ? 'Paid to' : 'Received from', guest?.full_name ?? co?.name ?? null], ['Booking', res?.confirmation_no ?? null], ['Bill', f.folio_no], ['Date', day(p.business_date)], ['Time', time], ['Method', METHOD[p.method] ?? p.method],
         ['Reference', p.reference], ['Bank', p.counterparty], ['Card', p.card_last4 ? `•••• ${p.card_last4}` : null], ['Refund of receipt', original?.receipt_no ?? null], ['Note', p.status === 'VOIDED' ? p.void_reason : p.note]],
-      totals: [[refund ? 'Amount refunded' : 'Amount received', fmtAmt(amt), true], ['Balance on the bill when printed', fmtAmt({ amount: Money.ofMinor(BigInt(f.balance_minor), f.currency).toDecimalString(), currency: f.currency })]],
+      totals: [[refund ? 'Amount refunded' : 'Amount received', fmtAmt(amt), true], ...(balAfter === null ? [['Balance on the bill when printed', fmtAmt({ amount: Money.ofMinor(BigInt(f.balance_minor), f.currency).toDecimalString(), currency: f.currency })] as [string, string]] : [['Balance of the booking after this payment', fmtAmt({ amount: Money.ofMinor(balAfter, f.currency).toDecimalString(), currency: f.currency })] as [string, string]])],
       notes: p.status === 'PENDING_VERIFICATION' ? ['A bank transfer is confirmed once the money is seen in the hotel’s account. This page is updated when that happens.'] : [],
     };
   }

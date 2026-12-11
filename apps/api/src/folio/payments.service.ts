@@ -107,7 +107,11 @@ export class PaymentsService {
     await this.folios.post(trx, { folioId: pay.folio_id, propertyId, currency, type, txnCode: txn, amount: type === 'REFUND' ? amt : -amt, businessDate: p.business_date, sourceType: 'PAYMENT',
       paymentId: pay.id, sessionId: pay.cashier_session_id, idempotencyKey: `payment:${pay.id}:capture`, description: `${pay.kind === 'REFUND' ? 'Refund' : pay.kind === 'DEPOSIT' ? 'Deposit' : 'Payment'} (${pay.method.replace('_', ' ').toLowerCase()})${pay.reference ? ' ' + pay.reference : ''}`, userId });
     const folio = await this.folios.folioRow(trx, propertyId, pay.folio_id);
-    if (folio.reservation_id) await this.syncGuarantee(trx, propertyId, folio.reservation_id);
+    if (folio.reservation_id) {
+      await this.syncGuarantee(trx, propertyId, folio.reservation_id);
+      const res = await trx.selectFrom('reservation').select('residency').where('id', '=', folio.reservation_id).executeTakeFirst();
+      if (res) await trx.updateTable('payment').set({ balance_after_minor: (await this.folios.bookingOwedIn(trx, propertyId, folio.reservation_id, res.residency)).toString() } as never).where('id', '=', pay.id).execute();   // what the booking still owes right after this payment, for the receipt
+    }
     await this.outbox.publish(trx, { aggregateType: 'payment', aggregateId: pay.id, eventType: pay.kind === 'REFUND' ? 'PaymentRefunded' : 'PaymentCaptured', propertyId, businessDate: p.business_date,
       payload: { paymentId: pay.id, folioId: pay.folio_id, reservationId: folio.reservation_id, kind: pay.kind, method: pay.method, amountMinor: pay.amount_minor, currency } });
   }

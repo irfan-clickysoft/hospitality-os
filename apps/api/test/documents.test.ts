@@ -230,4 +230,16 @@ describe('bank-transfer slips', () => {
     await ok(call('POST', u(w, `companies/${co.id}/statement-link/revoke`), O, {}));
     expect((await app.inject({ method: 'GET', url: l.url })).statusCode).toBe(404);
   });
+  it('each receipt shows what the whole booking still owes right after that payment, however many follow', async () => {
+    const w = await sunset(); at('2026-11-01', '09:00'); const b = await book(w, { arrival: '2026-11-05', departure: '2026-11-09' });       // four nights at 12,000 = 48,000 (nothing posted to the bill yet)
+    const p1 = await pay(w, b, { kind: 'DEPOSIT', method: 'CARD_SLIP', amount: '10000', reference: 'RRN-1', approvalCode: 'A1', cardLast4: '1111' });
+    const p2 = await pay(w, b, { kind: 'PAYMENT', method: 'CARD_SLIP', amount: '20000', reference: 'RRN-2', approvalCode: 'A2', cardLast4: '2222' });
+    const text = async (id: string) => (await call('GET', u(w, `documents/payment/${id}`), O)).body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    expect(await text(p1.payment.id)).toMatch(/Balance of the booking after this payment\s*PKR 38,000\.00/);        // 48,000 less the first 10,000
+    expect(await text(p2.payment.id)).toMatch(/Balance of the booking after this payment\s*PKR 18,000\.00/);        // less the second 20,000: the first receipt did not change
+    expect(await text(p1.payment.id)).toMatch(/PKR 38,000\.00/);                                                       // and reprinting it later still says the same
+    // a payment recorded before the running figure existed is worked out from today's figure, taking back what came after it
+    await adminDb.updateTable('payment').set({ balance_after_minor: null } as never).where('id', 'in', [p1.payment.id, p2.payment.id]).execute();
+    expect(await text(p1.payment.id)).toMatch(/PKR 38,000\.00/); expect(await text(p2.payment.id)).toMatch(/PKR 18,000\.00/);
+  });
 });

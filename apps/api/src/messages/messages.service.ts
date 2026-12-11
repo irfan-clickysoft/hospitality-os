@@ -8,6 +8,7 @@ import { ArService } from '../companies/ar.service.js';
 import { RateProposalsService } from '../rate-proposals/service.js';
 import { QuotationsService } from '../quotations/service.js';
 import { DocumentsService } from '../documents/documents.service.js';
+import { FolioService } from '../folio/folio.service.js';
 import { TaxService } from '../tax/tax.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { CHANNELS, defaultTemplate, EVENTS, render, TITLES, unknownVariables, VARIABLES, type Channel, type MessageEvent } from './templates.js';
@@ -23,7 +24,7 @@ const METHOD: Record<string, string> = { CASH: 'Cash', CARD_SLIP: 'Card', WALLET
 
 @Injectable()
 export class MessagesService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(GuestPortalService) private readonly portal: GuestPortalService, @Inject(TaxService) private readonly tax: TaxService, @Inject(DocumentsService) private readonly docs: DocumentsService, @Inject(ArService) private readonly ar: ArService, @Inject(QuotationsService) private readonly quotes: QuotationsService, @Inject(RateProposalsService) private readonly proposals: RateProposalsService) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(GuestPortalService) private readonly portal: GuestPortalService, @Inject(TaxService) private readonly tax: TaxService, @Inject(DocumentsService) private readonly docs: DocumentsService, @Inject(ArService) private readonly ar: ArService, @Inject(QuotationsService) private readonly quotes: QuotationsService, @Inject(RateProposalsService) private readonly proposals: RateProposalsService, @Inject(FolioService) private readonly folios: FolioService) {}
 
   /** Every message the system sends, with the wording in use (the owner's, or the built-in one). */
   async list() {
@@ -56,21 +57,7 @@ export class MessagesService {
    * What the guest still has to pay: what is on the bill now, plus the nights still to be charged with their taxes, less nothing twice. A booking that has not arrived has an empty bill,
    * so the nights are counted from the booking itself.
    */
-  private async owed(trx: Parameters<Parameters<TenantDb['tx']>[0]>[0], propertyId: string, reservationId: string, _bd: string, residency: 'RESIDENT' | 'NON_RESIDENT') {
-    const folio = await trx.selectFrom('folio').select(['id', 'balance_minor']).where('reservation_id', '=', reservationId).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').executeTakeFirst();
-    const lines = await trx.selectFrom('reservation_room').select('id').where('reservation_id', '=', reservationId).where('status', 'in', ['CONFIRMED', 'OPTION', 'CHECKED_IN']).execute();
-    if (!lines.length) return BigInt(folio?.balance_minor ?? '0');
-    const nights = await trx.selectFrom('stay_night').selectAll().where('reservation_room_id', 'in', lines.map((l) => l.id)).execute();
-    const posted = new Set(folio ? (await trx.selectFrom('folio_posting').select('source_ref').where('folio_id', '=', folio.id).where('source_type', '=', 'ROOM_NIGHT').execute()).map((x) => x.source_ref) : []);
-    let total = BigInt(folio?.balance_minor ?? '0');
-    for (const n of nights) {
-      if (posted.has(`${n.reservation_room_id}:${n.business_date}`)) continue;
-      const net = BigInt(n.room_minor) + BigInt(n.extras_minor) - BigInt(n.discount_minor);
-      const tax = await this.tax.previewIn(trx, propertyId, { date: n.business_date, residency, lines: [{ txnCode: 'ROOM', netMinor: BigInt(n.room_minor) }, { txnCode: 'ROOM_EXTRAS', netMinor: BigInt(n.extras_minor) }, { txnCode: 'ROOM', netMinor: -BigInt(n.discount_minor) }] });
-      total += net + tax.taxMinor;
-    }
-    return total;
-  }
+  private async owed(trx: Parameters<Parameters<TenantDb['tx']>[0]>[0], propertyId: string, reservationId: string, _bd: string, residency: 'RESIDENT' | 'NON_RESIDENT') { return this.folios.bookingOwedIn(trx, propertyId, reservationId, residency); }
 
   /** The message for one booking (and payment), ready to send. Only what the booking really has is filled in; lines with nothing to say are left out. */
   async compose(propertyId: string, i: z.infer<typeof S.Compose>) {
@@ -89,7 +76,7 @@ export class MessagesService {
       const pay = i.paymentId ? await trx.selectFrom('payment').selectAll().where('id', '=', i.paymentId).executeTakeFirst() : undefined;
       const rooms = await sql<{ number: string }>`SELECT DISTINCT rm.number FROM reservation_room l JOIN room_assignment a ON a.assignment_ref = l.id JOIN room rm ON rm.id = a.room_id WHERE l.tenant_id = ${tenantId} AND l.reservation_id = ${i.reservationId} ORDER BY rm.number`.execute(trx);
       const payFolio = pay ? await trx.selectFrom('folio as f').leftJoin('company as c', 'c.id', 'f.company_id').select(['c.name as company']).where('f.id', '=', pay.folio_id).executeTakeFirst() : undefined;
-      return { rooms: rooms.rows.map((x) => x.number), company: payFolio?.company ?? null, r, p, g, lines, folio, actor, stored, pay, owed: await this.owed(trx, propertyId, i.reservationId, p.business_date, r.residency) };
+      return { rooms: rooms.rows.map((x) => x.number), company: payFolio?.company ?? null, r, p, g, lines, folio, actor, stored, pay, owed: (pay ? await this.folios.balanceAfterPayment(trx, propertyId, pay) : null) ?? await this.owed(trx, propertyId, i.reservationId, p.business_date, r.residency) };
     });
     const { r, p, g, lines, folio, actor, stored, pay, owed, rooms, company } = data;
     const cur = folio?.currency ?? r.currency;
