@@ -66,7 +66,8 @@ export function Management() {
   const [custom, setCustom] = useState<{ from: string; to: string } | null>(null);
   const [prop, setProp] = useState('');
   const first = useLive<Overview>('/v1/management/overview', 120_000);
-  const bd = first.data ? first.data.properties.map((p) => p.businessDate).sort().reverse()[0] : undefined;
+  // Periods count from the chosen property's business date; with all properties, from the latest one.
+  const bd = first.data ? (first.data.properties.find((p) => p.id === prop)?.businessDate ?? first.data.properties.map((p) => p.businessDate).sort().reverse()[0]) : undefined;
   const r = bd ? rangeFor(period, bd, custom) : null;
   const qs = r ? `from=${r.from}&to=${r.to}` : '';
   const ov = useLive<Overview>(r ? `/v1/management/overview?${qs}` : null, 120_000);
@@ -148,7 +149,7 @@ export function Management() {
         </>)}
       </>)}
 
-      <div className="card stack small"><strong>{t('mg.today')}</strong>
+      <div className="card stack small"><strong>{prop && shown[0] ? `${t('od.p.today')} · ${shown[0].name}` : t('mg.today')}</strong>
         <div className="row between"><span>{t('au.arrivals')}</span><strong>{shown.reduce((a, p) => a + p.today.arrivals, 0)}</strong></div>
         <div className="row between"><span>{t('au.departures')}</span><strong>{shown.reduce((a, p) => a + p.today.departures, 0)}</strong></div>
         <div className="row between"><span>{t('today.inHouse')}</span><strong>{shown.reduce((a, p) => a + p.today.inHouse, 0)}</strong></div></div>
