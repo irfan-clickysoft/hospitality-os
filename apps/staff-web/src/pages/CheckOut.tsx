@@ -113,7 +113,13 @@ export function CheckOut({ stay }: { stay: Stay }) {
             {settled && <StatusBadge tone="ok" icon="check">{t('ws.paid')}</StatusBadge>}
             {credit && final && <StatusBadge tone="info" icon="info">{t('ws.credit', { amount: money(asAmount(Math.abs(finalMinor!), cur)) })}</StatusBadge>}
           </div>
-          {pending.length > 0 && <Banner level="ACTION" title={t('co.pendingTitle', { amount: money(asAmount(pendingTotal, cur)) })}>{t('co.pendingText')}</Banner>}
+          {pending.length > 0 && <Banner level="ACTION" title={t('co.pendingTitle', { amount: money(asAmount(pendingTotal, cur)) })}>
+            <p>{t('co.pendingText')}</p>
+            <ul className="plain">{pending.map((p) => (
+              <li key={p.id} className="row between"><span>{t(`pay.m.${p.method}` as Key)} · <strong dir="ltr">{money(p.amount)}</strong>{p.reference ? <span className="muted small" dir="ltr"> · {p.reference}</span> : null}</span>
+                {can('payment.verify') ? <button className="primary" disabled={busy || offline} onClick={async () => { const ok = await run(() => api('POST', `/v1/properties/${property!.id}/payments/${p.id}/verify`, { approve: true })); if (ok) { mine.current = true; stay.refresh(); } }}>{t('co.verifyNow')}</button> : null}</li>))}</ul>
+            {can('payment.verify') ? <p className="muted small">{t('co.verifyHint')}</p> : <p className="muted small">{t('co.verifyAsk')}</p>}
+          </Banner>}
           {sp && (
             <fieldset className="guestcard stack"><legend>{t('ss.guestTitle', { h: sp.hoursStayed })}</legend>
               <p className="muted small">{t('ss.guestHelp')}</p>
