@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { zonedToUtcMs } from '@hos/domain-types';
-import { adminDb, as, createTestApp, provision, testClock } from './harness.js';
+import { addUser, adminDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
 
 let app: NestFastifyApplication;
 let T: Awaited<ReturnType<typeof provision>>;
@@ -93,7 +93,7 @@ describe('group bookings', () => {
     expect((await avail(w, '2026-11-24')).blocked).toBe(1); expect((await ok(call('GET', u(w, `groups/${dd}`), O))).summary).toMatchObject({ roomNightsWaiting: 0, roomNightsReleased: 2 }); expect((await ok(call('GET', u(w, `groups/${ee}`), O))).summary.roomNightsWaiting).toBe(1);
     expect(await issues(w)).toEqual([]);
     const c = await mk('Tour C', '2026-11-15', 2, '2026-11-25', '2026-11-26'); expect((await avail(w, '2026-11-25')).blocked).toBe(2);
-    await ok(call('POST', u(w, `groups/${c}/cancel`), O), 201); expect((await avail(w, '2026-11-25')).blocked).toBe(0);
+    await ok(call('POST', u(w, `groups/${c}/cancel`), O)); expect((await avail(w, '2026-11-25')).blocked).toBe(0);
     await code(call('POST', u(w, `groups/${c}/reservations`), O, { guestId: await guest(), source: 'PHONE', lines: [{ quoteToken: await quote(w, '2026-11-25', '2026-11-26') }] }, key()), 409, 'GROUP_CLOSED');
     expect((await ok(call('GET', u(w, 'groups?status=CANCELLED'), O))).items.map((x: any) => x.code)).toEqual(['GRP-0005']);
     expect(await issues(w)).toEqual([]);
@@ -113,5 +113,33 @@ describe('group bookings that start today', () => {
     expect(ci.statusCode, ci.body).toBe(200);
     const d = await ok(call('GET', u(w, `groups/${made.id}`), O)); expect(d.reservations).toHaveLength(1); expect(d.blocks).toHaveLength(2);
     expect(await issues(w)).toEqual([]);
+  });
+});
+
+describe('cancelling a whole group', () => {
+  it('cancels every booking made for the group, and gives all its rooms back, in one step; it asks first, needs a reason, and refuses when a guest is in the house', async () => {
+    const w = await hotel(); at('2026-11-10', '10:00'); await adminDb.updateTable('property').set({ business_date: '2026-11-10' }).where('id', '=', w.pid).execute();
+    const g = await ok(call('POST', u(w, 'groups'), O, { name: 'Wedding party', contactName: 'Asad Malik', cutoffDate: '2026-12-01', blocks: [{ roomTypeId: w.rt, arrival: '2026-12-10', departure: '2026-12-12', rooms: 3 }] }), 201);
+    const book = async () => ok(call('POST', u(w, `groups/${g.id}/reservations`), O, { guestId: await guest(), source: 'PHONE', lines: [{ quoteToken: await quote(w, '2026-12-10', '2026-12-12') }] }, key()), 201);
+    const a = await book(), b = await book(); await book();
+    // with bookings live, it asks first and says how many
+    const ask = await code(call('POST', u(w, `groups/${g.id}/cancel`), O, {}), 409, 'GROUP_HAS_BOOKINGS'); expect(ask.bookings).toBe(3);
+    await code(call('POST', u(w, `groups/${g.id}/cancel`), O, { cancelBookings: true }), 422, 'REASON_REQUIRED');
+    // waiving the fees is for those who may, with a fresh second factor
+    const agent = await addUser(T.tenantId, `agent${++n}@grp.test`); await assignRole(T.tenantId, agent, 'front_desk_agent', 'PROPERTY', w.pid);
+    expect((await call('POST', u(w, `groups/${g.id}/cancel`), as(T.tenantId, agent), { cancelBookings: true, reason: 'Wedding called off', waiveFee: true })).statusCode).toBe(403);
+    // a guest in the house stops it, and nothing is changed
+    await adminDb.updateTable('property').set({ business_date: '2026-12-10' }).where('id', '=', w.pid).execute(); at('2026-12-10', '14:00');
+    await ok(call('POST', u(w, `reservations/${a.id}/rooms/${a.lines[0].id}/check-in`), O, { roomId: (await call('GET', u(w, 'rooms'), O)).json().items[0].id, occupants: [{ fullName: 'Guest', isPrimary: true, idType: 'CNIC', idNumber: '3520212345671' }] }));
+    await code(call('POST', u(w, `groups/${g.id}/cancel`), O, { cancelBookings: true, reason: 'Wedding called off' }), 409, 'GROUP_HAS_GUESTS_IN_HOUSE');
+    expect((await ok(call('GET', u(w, `groups/${g.id}`), O))).reservations.filter((r: any) => r.status === 'CANCELLED')).toHaveLength(0);
+    await ok(call('POST', u(w, `reservations/${a.id}/rooms/${a.lines[0].id}/undo-check-in`), O, { reason: 'test' }));
+    // all together: the bookings, the group, and the stock
+    const done = await ok(call('POST', u(w, `groups/${g.id}/cancel`), O, { cancelBookings: true, reason: 'Wedding called off', code: 'TRIP_CANCELLED' }));
+    expect(done).toMatchObject({ status: 'CANCELLED', bookingsCancelled: 3 });
+    const after = await ok(call('GET', u(w, `groups/${g.id}`), O)); expect(after.status).toBe('CANCELLED'); expect(after.reservations.every((r: any) => r.status === 'CANCELLED')).toBe(true); expect(b.id).toBeTruthy();
+    expect((await avail(w, '2026-12-10'))).toMatchObject({ blocked: 0, reserved: 0, available: 4 });
+    expect(await issues(w)).toEqual([]);
+    await code(call('POST', u(w, `groups/${g.id}/cancel`), O, { cancelBookings: true, reason: 'again' }), 409, 'GROUP_CLOSED');
   });
 });

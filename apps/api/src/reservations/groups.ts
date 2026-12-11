@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Headers, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
@@ -15,6 +15,7 @@ import { QuoteSigner } from '../rates/quote-signer.js';
 import { businessDate, uuid as uuidS } from '../property-setup/schemas.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { ReservationsService } from './reservations.service.js';
+import { CANCEL_CODES } from './cancel-reasons.js';
 import * as S from './schemas.js';
 
 type Trx = Transaction<DB>;
@@ -22,6 +23,8 @@ const err = (status: number, code: string, message: string) => new HttpException
 const P = { scope: (req: any) => ({ propertyId: req.params.propertyId }) };
 const uuid = () => new ParseUUIDPipe();
 const me = () => currentTenant().actorId!;
+/** Cancel the group; with `cancelBookings` every booking made for it that has not arrived is cancelled too, under one reason. */
+export const CancelGroup = z.object({ cancelBookings: z.boolean().default(false), reason: z.string().trim().min(3).max(300).optional(), code: z.enum(CANCEL_CODES).optional(), initiator: z.enum(['GUEST', 'PROPERTY', 'CHANNEL', 'COMPANY', 'SYSTEM']).optional(), waiveFee: z.boolean().default(false) }).strict();
 const BlockIn = z.object({ roomTypeId: uuidS, arrival: businessDate, departure: businessDate, rooms: z.number().int().min(1).max(100) }).strict();
 const GroupIn = z.object({
   name: z.string().trim().min(2).max(120), contactName: z.string().trim().min(2).max(120), contactPhone: z.string().trim().min(5).max(30).optional(), contactEmail: z.string().trim().email().max(200).optional(),
@@ -150,15 +153,24 @@ export class GroupsService {
       return { releasedRoomNights: roomNights };
     });
   }
-  async cancel(propertyId: string, id: string) {
+  /**
+   * Cancels a group. With bookings still live it asks first (GROUP_HAS_BOOKINGS, with how many); with `cancelBookings` it cancels every booking made for the group that has not arrived,
+   * under one reason, then gives the unused rooms back and closes the group: all or nothing, so a failure leaves everything as it was. A group with a guest already in the house cannot be cancelled.
+   */
+  async cancel(propertyId: string, id: string, userId: string, i: z.infer<typeof CancelGroup>) {
+    if (i.cancelBookings && i.waiveFee) { await this.res.requirePermission(userId, 'reservation.waive_fee', propertyId); await this.res.requireFreshMfa(); }
     return this.tdb.tx(async (trx) => {
       const g = await this.one(trx, propertyId, id); if (g.status !== 'OPEN') throw err(409, 'GROUP_CLOSED', 'This group is already cancelled');
-      const live = await trx.selectFrom('reservation').select('id').where('group_id', '=', id).where('status', 'in', ['OPTION', 'CONFIRMED', 'CHECKED_IN']).executeTakeFirst();
-      if (live) throw err(409, 'GROUP_HAS_BOOKINGS', 'Cancel or finish the bookings made for this group first');
+      const live = await trx.selectFrom('reservation').select(['id', 'status']).where('group_id', '=', id).where('status', 'in', ['OPTION', 'CONFIRMED', 'CHECKED_IN']).orderBy('created_at').execute();
+      const inHouse = await sql<{ n: number }>`SELECT count(*)::int AS n FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id WHERE r.group_id = ${id} AND l.status = 'CHECKED_IN'`.execute(trx);
+      if (inHouse.rows[0]!.n > 0) throw err(409, 'GROUP_HAS_GUESTS_IN_HOUSE', `${inHouse.rows[0]!.n} room(s) of this group have guests in the house. Check them out first; the group cannot be cancelled while they are here.`);
+      if (live.length && !i.cancelBookings) throw new HttpException({ code: 'GROUP_HAS_BOOKINGS', message: `${live.length} booking(s) were made for this group. Cancel them together with the group, or cancel them one by one first.`, bookings: live.length }, 409);
+      if (live.length && !i.reason) throw err(422, 'REASON_REQUIRED', 'Say why the group is cancelled.');
+      for (const r of live) await this.res.transition(trx, propertyId, r.id, 'CANCEL', { reason: i.reason!, waive: i.waiveFee, userId, code: i.code, initiator: i.initiator });
       await this.releaseBlocks(trx, propertyId, [id]);
       await trx.updateTable('reservation_group').set({ status: 'CANCELLED', cancelled_at: new Date().toISOString() } as never).where('id', '=', id).execute();
-      await this.audit.record(trx, { action: 'group.cancel', resourceType: 'reservation_group', resourceId: id, propertyId });
-      return { status: 'CANCELLED' };
+      await this.audit.record(trx, { action: 'group.cancel', resourceType: 'reservation_group', resourceId: id, propertyId, after: { bookingsCancelled: live.length, feesWaived: live.length > 0 && i.waiveFee }, note: i.reason });
+      return { status: 'CANCELLED', bookingsCancelled: live.length };
     });
   }
   /** Run at night audit: groups whose cutoff date is ending give their unused rooms back. */
@@ -192,6 +204,6 @@ export class GroupsController {
   }
   @Post('groups/:id/release') @RequirePermission('reservation.modify', P)
   release(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string) { return this.svc.release(pid, id); }
-  @Post('groups/:id/cancel') @RequirePermission('reservation.cancel', P)
-  cancel(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string) { return this.svc.cancel(pid, id); }
+  @Post('groups/:id/cancel') @RequirePermission('reservation.cancel', P) @HttpCode(200)
+  cancel(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Body() body: unknown) { return this.svc.cancel(pid, id, me(), parse(CancelGroup, body ?? {})); }
 }
