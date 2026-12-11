@@ -270,8 +270,7 @@ describe('a discount for the rest of a checked-in stay', () => {
 
     // nights already charged are corrected on the bill, not here
     await code(disc(w, g, { from: '2026-11-06', kind: 'PCT', value: '30', reason: why }), 422, 'NIGHT_ALREADY_CHARGED');
-    // an agreed nightly price from the 8th; it can only lower the price
-    await code(disc(w, g, { from: '2026-11-08', kind: 'PRICE', value: '13000', reason: why }), 422, 'PRICE_ABOVE_RATE');
+    // an agreed nightly price from the 8th
     const p = await ok(disc(w, g, { from: '2026-11-08', kind: 'PRICE', value: '9000', reason: { code: 'NEGOTIATED' } }));
     expect(p.change.newTotal.amount).toBe('58200.00');                                            // 6th and 7th at 9,600, three nights at 9,000, first at 12,000
     // a mistake: take it off the nights not yet charged (the 7th onwards); a reason is required
@@ -286,6 +285,22 @@ describe('a discount for the rest of a checked-in stay', () => {
     expect(logged).toHaveLength(3);
   });
 
+  it('a manager can put the price of the remaining nights up as well as down; the audit charges the new price and the history says what was changed', async () => {
+    const w = await sunset(); at('2026-11-05', '10:00');
+    const g = await book(w, { departure: '2026-11-09' }); await setBd(w, '2026-11-05'); await checkIn(w, g, '101');
+    const OMh = as(T.tenantId, T.ownerUserId, { mfa: true });
+    // from the 7th: raise by 10% (12,000 -> 13,200), then an agreed 14,000, then back to the rate with a discount: each replaces the one before
+    let r = await ok(disc(w, g, { from: '2026-11-07', kind: 'RAISE_PCT', value: '10', reason: { code: 'OTHER', note: 'peak weekend' } }, OMh));
+    expect(r.change.newTotal.amount).toBe('50400.00');                                         // 12,000 + 12,000 + 13,200 + 13,200
+    r = await ok(disc(w, g, { from: '2026-11-07', kind: 'PRICE', value: '14000', reason: { code: 'OTHER', note: 'event rate' } }, OMh));
+    expect(r.change.newTotal.amount).toBe('52000.00');                                         // 12,000 + 12,000 + 14,000 + 14,000
+    for (const d of ['2026-11-05', '2026-11-06', '2026-11-07']) { at(d, '23:30'); await setBd(w, d); await ok(audit(w)); }
+    const net = async (d: string) => (await adminDb.selectFrom('folio_posting').select(['amount_minor']).where('source_type', '=', 'ROOM_NIGHT').where('source_ref', '=', `${g.line}:${d}`).execute()).reduce((t, x) => t + BigInt(x.amount_minor), 0n);
+    expect(await net('2026-11-06')).toBe(1200000n); expect(await net('2026-11-07')).toBe(1400000n);          // the raised night is charged at the new price
+    const hist = await adminDb.selectFrom('reservation_history').select(['action', 'reason']).where('reservation_id', '=', g.id).where('action', '=', 'STAY_DISCOUNT').execute();
+    expect(hist.map((x) => x.reason).join(' | ')).toMatch(/Price changed: 10% more/); expect(hist.map((x) => x.reason).join(' | ')).toMatch(/Price changed: 14000 a night/);
+  });
+
   it('only for a checked-in stay, and within the person’s discount limit', async () => {
     const w = await sunset();
     at('2026-11-05', '10:00');
@@ -295,6 +310,8 @@ describe('a discount for the rest of a checked-in stay', () => {
     const desk = await addUser(T.tenantId, `desk${++n}@audit.test`); await assignRole(T.tenantId, desk, 'front_desk_agent', 'PROPERTY', w.pid, { limits: { maxDiscountPct: 10 } });
     await code(disc(w, booked, { from: '2026-11-06', kind: 'PCT', value: '20', reason: why }, as(T.tenantId, desk)), 403, 'APPROVAL_REQUIRED');
     await code(disc(w, booked, { from: '2026-11-06', kind: 'PRICE', value: '10000', reason: why }, as(T.tenantId, desk)), 403, 'APPROVAL_REQUIRED');   // 16.67% off
+    await code(disc(w, booked, { from: '2026-11-06', kind: 'PRICE', value: '15000', reason: why }, as(T.tenantId, desk)), 403, 'PERMISSION_DENIED');      // putting a price up is a manager's decision
+    await code(disc(w, booked, { from: '2026-11-06', kind: 'RAISE_PCT', value: '10', reason: why }, as(T.tenantId, desk)), 403, 'PERMISSION_DENIED');
     const r = await ok(disc(w, booked, { from: '2026-11-06', kind: 'PCT', value: '10', reason: why }, as(T.tenantId, desk)));
     expect(r.change.newTotal.amount).toBe('33600.00');
     const hk = await addUser(T.tenantId, `hk${++n}@audit.test`); await assignRole(T.tenantId, hk, 'housekeeper', 'PROPERTY', w.pid);
