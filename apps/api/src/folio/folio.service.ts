@@ -43,6 +43,44 @@ export class FolioService {
     @Inject(PmsPostingService) private readonly pms: PmsPostingService,
   ) {}
 
+  /**
+   * What the guest still has to pay on a booking: what is on the bill now, plus the nights still to be charged with their taxes. A booking that has not arrived has an empty bill,
+   * so the nights are counted from the booking itself. (Used by the payment messages and by the receipts.)
+   */
+  async bookingOwedIn(trx: Trx, propertyId: string, reservationId: string, residency: 'RESIDENT' | 'NON_RESIDENT'): Promise<bigint> {
+    const folio = await trx.selectFrom('folio').select(['id', 'balance_minor']).where('reservation_id', '=', reservationId).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').executeTakeFirst();
+    const lines = await trx.selectFrom('reservation_room').select('id').where('reservation_id', '=', reservationId).where('status', 'in', ['CONFIRMED', 'OPTION', 'CHECKED_IN']).execute();
+    if (!lines.length) return BigInt(folio?.balance_minor ?? '0');
+    const nights = await trx.selectFrom('stay_night').selectAll().where('reservation_room_id', 'in', lines.map((l) => l.id)).execute();
+    const posted = new Set(folio ? (await trx.selectFrom('folio_posting').select('source_ref').where('folio_id', '=', folio.id).where('source_type', '=', 'ROOM_NIGHT').execute()).map((x) => x.source_ref) : []);
+    let total = BigInt(folio?.balance_minor ?? '0');
+    for (const n of nights) {
+      if (posted.has(`${n.reservation_room_id}:${n.business_date}`)) continue;
+      const net = BigInt(n.room_minor) + BigInt(n.extras_minor) - BigInt(n.discount_minor);
+      const tax = await this.tax.previewIn(trx, propertyId, { date: n.business_date, residency, lines: [{ txnCode: 'ROOM', netMinor: BigInt(n.room_minor) }, { txnCode: 'ROOM_EXTRAS', netMinor: BigInt(n.extras_minor) }, { txnCode: 'ROOM', netMinor: -BigInt(n.discount_minor) }] });
+      total += net + tax.taxMinor;
+    }
+    return total;
+  }
+  /** The signed effect of a payment on what the guest owes: a payment or deposit lowers it, a refund raises it. */
+  private payEffect(p: { kind: string; amount_minor: string }): bigint { return p.kind === 'REFUND' ? BigInt(p.amount_minor) : -BigInt(p.amount_minor); }
+  /**
+   * What the booking still owed once this payment counted. Stored when the payment was counted; for older payments it is worked out from today's figure by taking back
+   * what came after it (later payments and refunds), so a first receipt never shows a later payment's effect.
+   */
+  async balanceAfterPayment(trx: Trx, propertyId: string, pay: { id: string; kind: string; status: string; amount_minor: string; created_at: unknown; balance_after_minor?: string | null; folio_id: string }): Promise<bigint | null> {
+    if (pay.balance_after_minor != null) return BigInt(pay.balance_after_minor);
+    const f = await trx.selectFrom('folio').select(['reservation_id']).where('id', '=', pay.folio_id).executeTakeFirst();
+    if (!f?.reservation_id) return null;
+    const r = await trx.selectFrom('reservation').select(['residency']).where('id', '=', f.reservation_id).executeTakeFirst(); if (!r) return null;
+    let bal = await this.bookingOwedIn(trx, propertyId, f.reservation_id, r.residency);
+    const others = await sql<{ kind: string; amount_minor: string; created_at: Date }>`SELECT p.kind, p.amount_minor::text, p.created_at FROM payment p JOIN folio fo ON fo.tenant_id = p.tenant_id AND fo.id = p.folio_id WHERE fo.reservation_id = ${f.reservation_id} AND p.status = 'CAPTURED' AND p.id <> ${pay.id}`.execute(trx);
+    const mine = new Date(pay.created_at as never).getTime();
+    for (const o of others.rows) if (new Date(o.created_at).getTime() > mine) bal -= this.payEffect(o);        // take back what came after this payment
+    if (pay.status !== 'CAPTURED') bal += this.payEffect(pay);                                                  // not counted yet: show it as if it were
+    return bal;
+  }
+
   async property(trx: Trx, id: string) {
     const p = await trx.selectFrom('property').select(['id', 'code', 'currency', 'business_date']).where('id', '=', id).executeTakeFirst();
     if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Property not found' });
