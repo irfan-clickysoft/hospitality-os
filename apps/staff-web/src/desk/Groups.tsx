@@ -7,6 +7,9 @@ import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { NewBooking } from './NewBooking.js';
 import { PaymentSheet } from './PaymentSheet.js';
 import { newKey } from '../lib/format.js';
+import { StepUpSlot, useStepUp } from '../lib/stepup.js';
+import { CANCEL_REASONS, INITIATORS, REASON_INITIATOR, REASON_NOTE, type Initiator, type ReasonCode } from '../lib/cancelReasons.js';
+import type { Key } from '../i18n/en.js';
 import { FIELDS, parseTable, tableToRows, templateCsv } from '../lib/table.js';
 
 interface GroupRow { id: string; code: string; name: string; contactName: string; cutoffDate: string; status: 'OPEN' | 'CANCELLED'; arrival: string | null; departure: string | null; roomNightsHeld: number; roomNightsPickedUp: number; roomNightsWaiting: number; roomNightsReleased: number; pickupPct: number }
@@ -49,7 +52,7 @@ export function Groups() {
 
 function GroupSheet({ id, base, bd, onClose }: { id: string; base: string; bd: string; onClose: () => void }) {
   const { t } = useT(); const { can } = useAuth(); const { busy, problem, run } = useAction(); const d = useLive<Detail>(`${base}/groups/${id}`, 30_000);
-  const [rooming, setRooming] = useState(false); const [booking, setBooking] = useState<Block | null>(null); const [msg, setMsg] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false); const [rooming, setRooming] = useState(false); const [booking, setBooking] = useState<Block | null>(null); const [msg, setMsg] = useState<string | null>(null);
   if (!d.data) return <Sheet title="…" onClose={onClose}><Spinner /></Sheet>;
   const g = d.data; const live = g.status === 'OPEN';
   return (
@@ -68,9 +71,10 @@ function GroupSheet({ id, base, bd, onClose }: { id: string; base: string; bd: s
         {live && <div className="actions">
           {can('reservation.create') && <button onClick={() => setRooming(true)}>{t('rl.open')}</button>}
           {can('reservation.modify') && <button disabled={busy || g.summary.roomNightsWaiting === 0} onClick={async () => { const r = await run(() => api<{ releasedRoomNights: number }>('POST', `${base}/groups/${id}/release`)); if (r) { setMsg(t('grp.releasedMsg', { n: r.releasedRoomNights })); d.reload(); } }}>{t('grp.release')}</button>}
-          {can('reservation.cancel') && <button disabled={busy} onClick={async () => { if (await run(() => api('POST', `${base}/groups/${id}/cancel`))) onClose(); }}>{t('grp.cancel')}</button>}
+          {can('reservation.cancel') && <button disabled={busy} onClick={() => setCancelling(true)}>{t('grp.cancel')}</button>}
         </div>}
       </Sheet>
+      {cancelling && <CancelGroupSheet base={base} id={id} live={g.reservations.filter((r) => ['OPTION', 'CONFIRMED', 'CHECKED_IN'].includes(r.status))} onClose={() => setCancelling(false)} onDone={onClose} />}
       {rooming && <RoomingList groupId={id} base={base} onClose={() => setRooming(false)} onDone={() => d.reload()} />}
       {booking && <NewBooking groupId={id} initial={{ arrival: booking.arrival < bd ? bd : booking.arrival, roomTypeId: booking.roomTypeId }} businessDate={bd} onClose={() => { setBooking(null); d.reload(); }} onOpenReservation={() => { setBooking(null); d.reload(); }} />}
     </>
@@ -142,6 +146,31 @@ function RoomingList({ groupId, base, onClose, onDone }: { groupId: string; base
         <ul className="plain">{(done ? [] : res.rows.filter((r) => r.status === 'INVALID')).slice(0, 100).map((r) => <li key={r.row} className="row between"><span>{t('imp.row', { n: r.row })}</span><span className="muted">{r.errors.map(label).join(' · ')}</span></li>)}</ul>
         {done?.booked && <ul>{done.booked.map((b) => <li key={b.row}>{b.guest} <span dir="ltr" className="muted">{b.confirmationNo}</span>{b.room && <> · {t('rl.room', { n: b.room })}</>}</li>)}</ul>}
       </div>)}
+    </Sheet>
+  );
+}
+
+/** Cancel a whole group: every booking made for it that has not arrived is cancelled with it, under one reason, and all its rooms go back on sale. All or nothing. */
+function CancelGroupSheet({ base, id, live, onClose, onDone }: { base: string; id: string; live: Array<{ id: string; confirmationNo: string; guest: string; rooms: string | number; status: string }>; onClose: () => void; onDone: () => void }) {
+  const { t } = useT(); const { can } = useAuth(); const withStepUp = useStepUp(); const { busy, problem, run } = useAction();
+  const [code, setCode] = useState<ReasonCode | ''>(''); const [initiator, setInitiator] = useState<Initiator>('GUEST'); const [note, setNote] = useState(''); const [waive, setWaive] = useState(false);
+  const pick = (c: ReasonCode | '') => { setCode(c); if (c) setInitiator(REASON_INITIATOR[c]); };
+  const text = note.trim() || (code ? REASON_NOTE[code] : '');
+  const go = async () => { if (await run(() => withStepUp(() => api('POST', `${base}/groups/${id}/cancel`, { cancelBookings: true, reason: text, ...(code ? { code } : {}), initiator, waiveFee: waive })))) onDone(); };
+  return (
+    <Sheet title={t('grp.cancelTitle')} onClose={onClose}>
+      <div className="stack">
+        {live.length > 0 ? <><p>{t('grp.cancelAll', { n: live.length })}</p>
+          <ul>{live.map((r) => <li key={r.id}><span dir="ltr">{r.confirmationNo}</span> · {r.guest} · {r.rooms} · {r.status}</li>)}</ul></> : <p>{t('grp.cancelEmpty')}</p>}
+        {live.length > 0 && <>
+          <label>{t('cr.reason')}<select value={code} onChange={(e) => pick(e.target.value as ReasonCode | '')}><option value="">—</option>{CANCEL_REASONS.map((c) => <option key={c} value={c}>{t(`cr.${c}` as Key)}</option>)}</select></label>
+          <label>{t('cr.startedBy')}<select value={initiator} onChange={(e) => setInitiator(e.target.value as Initiator)}>{INITIATORS.map((x) => <option key={x} value={x}>{t(`cr.i.${x}` as Key)}</option>)}</select></label>
+          <label>{t('common.note')}{code && code !== 'OTHER' ? ` (${t('common.optional')})` : ''}<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
+          {can('reservation.waive_fee') && <label className="check"><input type="checkbox" checked={waive} onChange={(e) => setWaive(e.target.checked)} /> {t('grp.waive')}</label>}</>}
+        <StepUpSlot />
+        <ErrorLine code={problem?.code} detail={problem?.detail} />
+        <div className="actions"><button className="primary" disabled={busy || (live.length > 0 && (!code || (code === 'OTHER' && note.trim().length < 3)))} onClick={() => void go()}>{t('grp.cancelConfirm')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
+      </div>
     </Sheet>
   );
 }

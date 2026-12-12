@@ -41,7 +41,7 @@ describe('group blocks and pickup report', () => {
     const book = async (g: string, a: string, d: string) => { const q = (await call('POST', u(w, 'quotes'), O, { arrival: a, departure: d, adults: 2, channel: 'PHONE', groupId: g })).json(); const gu = await ok(call('POST', '/v1/guests', O, { fullName: `Guest ${++n}`, phone: `0300${String(7700000 + n).slice(-7)}`, nationality: 'PK' }), 201);
       return ok(call('POST', u(w, `groups/${g}/reservations`), O, { guestId: gu.id, source: 'PHONE', lines: [{ quoteToken: q.options[0].quoteToken }] }, key()), 201); };
     await book(g1, '2026-11-20', '2026-11-22');                                                                                        // 2 of 8 room-nights
-    await ok(call('POST', u(w, `groups/${g3}/cancel`), O), 201);
+    await ok(call('POST', u(w, `groups/${g3}/cancel`), O));
     const rpt = (q = '') => ok(call('GET', u(w, `insights/group-pickup?from=2026-11-01&to=2026-12-31${q}`), O));
     const r = await rpt(); const row = (code: string) => r.rows.find((x: any) => x.name === code);
     expect(r.rows.map((x: any) => x.name)).toEqual(['Malik wedding', 'Ali tour']);                                                        // the cancelled group is left out by default
