@@ -632,6 +632,23 @@ describe('room move to another room type', () => {
     expect(down.lines[0].roomType.code).toBe('STD'); expect((await availOn(w, w.rt.STD, '2026-11-07')).reserved).toBe(1); expect((await availOn(w, w.rt.DLX, '2026-11-07')).reserved).toBe(0);
     expect(await issues(w)).toEqual([]);
   });
+  it('an upgrade can carry a charge: an amount more each night, or the new room\'s own rate with a special discount; the desk sees the new rate first', async () => {
+    const w = await sunset(); const b = await book(w, { departure: '2026-11-08' }); await setBd(w, '2026-11-05'); await ok(checkIn(w, b, '101')); await setBd(w, '2026-11-06');
+    const pv = await ok(call('GET', `${url(w, b.id, b.line, 'move-price')}?roomId=${w.room['201']}`, O));
+    expect(pv).toMatchObject({ currentType: 'Standard', newType: 'Deluxe', changesType: true }); expect(pv.nights).toHaveLength(2);
+    const rate = Number(pv.nights[0].newRate.amount) * 100, cur = Number(pv.nights[0].current.amount) * 100; expect(rate).toBeGreaterThan(cur);
+    await ok(call('POST', url(w, b.id, b.line, 'move'), OM, { roomId: w.room['201'], reason: 'AC stopped working', changeRoomType: true }));
+    const nightsOf = async () => (await adminDb.selectFrom('stay_night').select(['business_date', 'total_minor']).where('reservation_room_id', '=', b.line).where('business_date', '>=', '2026-11-06').orderBy('business_date').execute()).map((x) => Number(x.total_minor));
+    await ok(call('POST', url(w, b.id, b.line, 'stay-discount'), OM, { from: '2026-11-06', kind: 'ADD', value: '3000', reason: { code: 'SERVICE_RECOVERY' } }));
+    expect(await nightsOf()).toEqual([cur + 300000, cur + 300000]);
+    await ok(call('POST', url(w, b.id, b.line, 'stay-discount'), OM, { from: '2026-11-06', kind: 'NEW_RATE', value: '10', reason: { code: 'SERVICE_RECOVERY' } }));
+    expect(await nightsOf()).toEqual([rate - Math.floor(rate / 10), rate - Math.floor(rate / 10)]);
+    await ok(call('POST', url(w, b.id, b.line, 'stay-discount'), OM, { from: '2026-11-06', kind: 'NEW_RATE_OFF', value: '1000', reason: { code: 'SERVICE_RECOVERY' } }));
+    expect(await nightsOf()).toEqual([rate - 100000, rate - 100000]);
+    await ok(call('POST', url(w, b.id, b.line, 'stay-discount'), OM, { from: '2026-11-06', kind: 'LESS', value: '500', reason: { code: 'SERVICE_RECOVERY' } }));
+    expect(await nightsOf()).toEqual([rate - 150000, rate - 150000]);
+    expect(await issues(w)).toEqual([]);
+  });
 });
 
 describe('extending an in-house stay', () => {

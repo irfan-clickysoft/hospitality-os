@@ -46,6 +46,8 @@ export class FrontDeskController {
   @Post('reservations/:id/rooms/:lineId/move') @RequirePermission('frontdesk.check_in', P) @HttpCode(200)
   move(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Body() body: unknown) { return this.svc.moveRoom(pid, id, line, me(), parse(S.MoveRoom, body)); }
   /** Keep an in-house guest longer. The extra nights are priced at the rates now in force; a discount for them is given with "stay-discount". */
+  @Get('reservations/:id/rooms/:lineId/move-price') @RequirePermission('frontdesk.check_in', P)
+  movePrice(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Query('roomId', uuid()) roomId: string) { return this.svc.movePricePreview(pid, id, line, roomId); }
   @Get('reservations/:id/rooms/:lineId/extend-preview') @RequirePermission('frontdesk.check_in', P)
   extendPreview(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Query('departure') departure: string) { return this.svc.extendPreview(pid, id, line, parse(S.ExtendStay, { departure }).departure); }
   @Post('reservations/:id/rooms/:lineId/extend') @RequirePermission('frontdesk.check_in', P) @HttpCode(200)

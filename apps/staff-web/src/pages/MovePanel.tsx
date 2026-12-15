@@ -3,10 +3,11 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { addDays } from '../lib/format.js';
+import { addDays, money } from '../lib/format.js';
 import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive, useWork } from '../state.js';
-import type { RackRoom } from '../desk/types.js';
+import type { Amount, RackRoom } from '../desk/types.js';
+import { DiscountReasonField, noWhy, whyBody, type DiscountWhy } from '../desk/DiscountApproval.js';
 import { Banner, Field, RoomState, SidePanel } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
 import { ErrorLine } from '../ui/kit.js';
@@ -34,6 +35,7 @@ export function MovePanel({ stay, onClose, onDone }: { stay: Stay; onClose: () =
   const [other, setOther] = useState(false);      // show rooms of other types too: a free upgrade or downgrade
   const [pick, setPick] = useState<string | null>(null); const [reason, setReason] = useState(''); const [accept, setAccept] = useState(false);
   const { busy, problem, run, clear } = useAction();
+  const [pm, setPm] = useState<'KEEP' | 'ADD' | 'NEW_RATE'>('KEEP'); const [pAmt, setPAmt] = useState(''); const [pOff, setPOff] = useState<'PCT' | 'AMT'>('PCT'); const [pWhy, setPWhy] = useState<DiscountWhy>(noWhy); const [pErr, setPErr] = useState<string | null>(null);
   const allowed = inHouse ? can('frontdesk.check_in') : can('reservation.modify');
   const canOverride = can('frontdesk.override_room');
   const canChangeType = inHouse && canOverride;
@@ -50,12 +52,27 @@ export function MovePanel({ stay, onClose, onDone }: { stay: Stay; onClose: () =
   const chosen = options.find((o) => o.room.id === pick) ?? null;
   const typeName = (id: string) => rack.data?.roomTypes.find((x) => x.id === id)?.name ?? '';
   const diffType = !!chosen && chosen.room.roomTypeId !== ln.roomType.id;
+  const pre = useLive<{ currentType: string; newType: string; changesType: boolean; nights: Array<{ date: string; current: Amount; newRate: Amount | null }> }>(inHouse && diffType && chosen ? `/v1/properties/${property!.id}/reservations/${res.id}/rooms/${ln.id}/move-price?roomId=${chosen.room.id}` : null, 60_000, `movep-${ln.id}-${chosen?.room.id ?? ''}`);
+  const cents = (a: string) => Math.round(Number(a) * 100);
+  const amtOk = /^\d{1,9}(\.\d{1,2})?$/.test(pAmt.trim()) && Number(pAmt) > 0;
+  const down = !!pre.data && !!chosen && (pre.data.nights[0]?.newRate ? cents(pre.data.nights[0].newRate.amount) < cents(pre.data.nights[0].current.amount) : false);
+  const priceKind = pm === 'ADD' ? (down ? 'LESS' : 'ADD') : pm === 'NEW_RATE' ? (pOff === 'PCT' ? 'NEW_RATE' : 'NEW_RATE_OFF') : null;
+  const priceVal = pm === 'NEW_RATE' && pAmt.trim() === '' ? '0' : pAmt.trim();
+  /** the night's price after the change, in minor units: the same arithmetic the server does */
+  const result = (n: { current: Amount; newRate: Amount | null }): number | null => {
+    const cur = cents(n.current.amount), v = Math.round(Number(priceVal || '0') * 100);
+    if (pm === 'ADD') return down ? Math.max(0, cur - v) : cur + v;
+    if (pm === 'NEW_RATE') { if (!n.newRate) return null; const r = cents(n.newRate.amount); return pOff === 'PCT' ? r - Math.floor((r * Math.round(Number(priceVal || '0') * 100)) / 10000) : Math.max(0, r - v); }
+    return cur;
+  };
+  const priceOk = pm === 'KEEP' || (!!pre.data && !!pre.data.nights.length && (pm === 'ADD' ? amtOk : (pAmt.trim() === '' || (/^\d{1,9}(\.\d{1,2})?$/.test(pAmt.trim()) && (pOff !== 'PCT' || Number(pAmt) <= 100)))) && (pm !== 'NEW_RATE' || pre.data.nights.every((n) => n.newRate)) && !!pWhy.code);
+  const showMoney = (minor: number) => money({ amount: (minor / 100).toFixed(2), currency: pre.data?.nights[0]?.current.currency ?? 'PKR' });
   const needAccept = !!chosen && chosen.group === 'cleaning';
   const dueOut = (rack.data?.rooms ?? []).filter((x) => x.roomTypeId === ln.roomType.id && x.dueOutToday).length;
   const age = rack.updatedAt ? Math.max(0, Math.round((Date.now() - rack.updatedAt) / 1000)) : null;
   const conflict = stay.changes.length > 0;
   const gone = problem?.code === 'ROOM_NOT_FREE' || problem?.code === 'ROOM_OCCUPIED' || problem?.code === 'ROOM_BLOCKED';
-  const submitOk = !!chosen && allowed && work.online && !conflict && !busy && (!inHouse || reason.trim().length >= 3) && (!needAccept || (accept && (!inHouse || canOverride)));
+  const submitOk = !!chosen && allowed && work.online && !conflict && !busy && (!inHouse || reason.trim().length >= 3) && (!diffType || priceOk) && (!needAccept || (accept && (!inHouse || canOverride)));
 
   const go = async () => {
     if (!chosen) return; clear();
@@ -66,6 +83,10 @@ export function MovePanel({ stay, onClose, onDone }: { stay: Stay; onClose: () =
     if (out) {
       // the room the guest left has a fault: log the repair and keep the room from being sold until it is mended
       if (fault && canLogFault && ln.assignedRoom) await run(() => api('POST', `/v1/properties/${property!.id}/work-orders`, { title: reason.trim().slice(0, 160), category: faultKind, priority: 2, roomId: ln.assignedRoom!.id, description: `Guest moved to room ${chosen.room.number}.`, outOfOrder: { startDate: businessDate, endDate: backOn, type: 'OUT_OF_ORDER' } }));
+      if (inHouse && diffType && priceKind) {
+        try { await api('POST', `${base}/stay-discount`, { from: businessDate, kind: priceKind, value: priceVal, reason: whyBody(pWhy) }); }
+        catch (e) { setPErr((e as { code?: string }).code ?? 'generic'); void stay.refresh(); return; }
+      }
       onDone('move');
     }
     else if (problem === null) { /* error already shown */ }
@@ -114,6 +135,22 @@ export function MovePanel({ stay, onClose, onDone }: { stay: Stay; onClose: () =
               <li><Icon name="info" size={16} /> {t('mv.sum.notify')}</li>
             </ul>
             {needAccept && <label className="check warnbox"><input type="checkbox" checked={accept} onChange={(e) => setAccept(e.target.checked)} /> {t('mv.accept', { room: chosen.room.number })}</label>}
+            {inHouse && diffType && (<div className="card inner stack" aria-labelledby="h-mvp"><h3 id="h-mvp">{t('mp.title')}</h3>
+              {!pre.data && !pre.error && <p className="muted" role="status">{t('common.loading')}</p>}
+              {pre.data && pre.data.nights[0] && (<>
+                <p>{t('mp.rates', { from: pre.data.currentType, now: money(pre.data.nights[0].current), to: pre.data.newType, rate: pre.data.nights[0].newRate ? money(pre.data.nights[0].newRate) : '—' })}</p>
+                <label>{t('mp.how')}<select value={pm} onChange={(e) => { setPm(e.target.value as typeof pm); setPAmt(''); setPErr(null); }}>
+                  <option value="KEEP">{t('mp.keep')}</option>
+                  <option value="ADD">{down ? t('mp.less') : t('mp.add')}</option>
+                  <option value="NEW_RATE" disabled={!pre.data.nights.every((n) => n.newRate)}>{t('mp.newRate')}</option></select></label>
+                {pm === 'NEW_RATE' && <label>{t('mp.offKind')}<select value={pOff} onChange={(e) => { setPOff(e.target.value as 'PCT' | 'AMT'); setPAmt(''); }}><option value="PCT">{t('ex.kindPct')}</option><option value="AMT">{t('ex.kindOff')}</option></select></label>}
+                {pm !== 'KEEP' && <label>{pm === 'ADD' ? (down ? t('mp.lessAmt') : t('mp.addAmt')) : pOff === 'PCT' ? t('mp.pctOff') : t('mp.amtOff')}<input value={pAmt} onChange={(e) => setPAmt(e.target.value.replace(/[^\d.]/g, ''))} inputMode="decimal" dir="ltr" placeholder="0" /></label>}
+                {pm !== 'KEEP' && priceOk && <ul className="plain">{pre.data.nights.slice(0, 7).map((n) => <li key={n.date} className="row between"><span>{n.date}</span><span dir="ltr"><s className="muted">{money(n.current)}</s> → <strong>{showMoney(result(n) ?? 0)}</strong></span></li>)}{pre.data.nights.length > 7 && <li className="muted small">…</li>}</ul>}
+                {pm !== 'KEEP' && <DiscountReasonField value={pWhy} onChange={setPWhy} />}
+                <p className="muted small">{pm === 'KEEP' ? t('mp.keepNote') : t('mp.note')}</p>
+              </>)}
+              {pErr && <p className="error" role="alert">{t('mp.failed', { code: pErr })}</p>}
+            </div>)}
             {inHouse && (<>
               <Field label={t('common.reason')} required>{(p) => <input {...p} value={reason} onChange={(e) => setReason(e.target.value)} />}</Field>
               <div className="chips" role="group" aria-label={t('mv.suggest')}>{REASONS.map((k) => <button key={k} type="button" className="chip" onClick={() => setReason(t(k))}>{t(k)}</button>)}</div>
