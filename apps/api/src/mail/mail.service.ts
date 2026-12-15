@@ -9,7 +9,7 @@ import type * as S from './schemas.js';
 const fail = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
 const HOURLY_LIMIT = 200;
 
-export interface MailTransport { send(m: { from: string; fromName: string; replyTo: string | null; to: string; subject: string; text: string }): Promise<{ id: string | null }> }
+export interface MailTransport { send(m: { from: string; fromName: string; replyTo: string | null; to: string; subject: string; text: string; html?: string }): Promise<{ id: string | null }> }
 
 /** Amazon SES (API v2). Credentials come from the server's settings (an IAM role, or AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY); nothing is stored in the database. */
 class SesTransport implements MailTransport {
@@ -17,11 +17,11 @@ class SesTransport implements MailTransport {
   private load() {
     return (this.client ??= import('@aws-sdk/client-sesv2').then((m) => ({ send: (c: unknown) => new m.SESv2Client({ region: process.env.SES_REGION }).send(c as never) as Promise<{ MessageId?: string }>, cmd: m.SendEmailCommand as never })));
   }
-  async send(m: { from: string; fromName: string; replyTo: string | null; to: string; subject: string; text: string }) {
+  async send(m: { from: string; fromName: string; replyTo: string | null; to: string; subject: string; text: string; html?: string }) {
     const { send, cmd } = await this.load();
     const r = await send(new cmd({
       FromEmailAddress: `"${m.fromName}" <${m.from}>`, Destination: { ToAddresses: [m.to] }, ReplyToAddresses: m.replyTo ? [m.replyTo] : undefined,
-      Content: { Simple: { Subject: { Data: m.subject, Charset: 'UTF-8' }, Body: { Text: { Data: m.text, Charset: 'UTF-8' } } } },
+      Content: { Simple: { Subject: { Data: m.subject, Charset: 'UTF-8' }, Body: { Text: { Data: m.text, Charset: 'UTF-8' }, ...(m.html ? { Html: { Data: m.html, Charset: 'UTF-8' } } : {}) } } },
     }));
     return { id: r.MessageId ?? null };
   }
@@ -37,7 +37,7 @@ export class MailService {
   private from() { const f = (process.env.MAIL_FROM ?? '').trim(); return /^[^\s<>"@]+@[^\s<>"@]+\.[^\s<>"@]+$/.test(f) ? f : null; }
   status() { return { configured: !!this.from() && (!!process.env.SES_REGION || this.transport.constructor !== SesTransport), from: this.from() }; }
 
-  async send(propertyId: string, userId: string, i: z.infer<typeof S.Send>) {
+  async send(propertyId: string, userId: string, i: z.infer<typeof S.Send> & { html?: string }) {
     const from = this.from();
     if (!this.status().configured || !from) throw fail(503, 'EMAIL_NOT_CONFIGURED', 'Email is not switched on for this system. Copy the message and send it from your own mail instead.');
     const tenantId = currentTenant().tenantId;
@@ -47,6 +47,7 @@ export class MailService {
       if (i.purpose === 'GUEST') { if (!(await trx.selectFrom('reservation').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' }); }
       else if (i.purpose === 'QUOTATION') { if (!(await trx.selectFrom('quotation').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Quotation not found' }); }
       else if (i.purpose === 'REPORT') { if (!(await trx.selectFrom('report_delivery').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Delivery not found' }); }
+      else if (i.purpose === 'DIGEST') { if (!(await trx.selectFrom('owner_digest').select('id').where('id', '=', i.refId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Summary not found' }); }
       else if (i.purpose === 'BRIEF') { if (!(await trx.selectFrom('daily_brief').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Summary not found' }); }
       else if (i.purpose === 'PROPOSAL') { if (!(await trx.selectFrom('rate_proposal').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Proposal not found' }); }
       else if (!(await trx.selectFrom('company').select('id').where('id', '=', i.refId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Company not found' });
@@ -57,7 +58,7 @@ export class MailService {
       return { id: m.id, name: p.name };
     });
     try {
-      const r = await this.transport.send({ from, fromName: row.name.replace(/["\r\n<>]/g, ' ').trim(), replyTo: (process.env.MAIL_REPLY_TO ?? '').trim() || null, to: i.to, subject: i.subject, text: i.text });
+      const r = await this.transport.send({ from, fromName: row.name.replace(/["\r\n<>]/g, ' ').trim(), replyTo: (process.env.MAIL_REPLY_TO ?? '').trim() || null, to: i.to, subject: i.subject, text: i.text, ...(i.html ? { html: i.html } : {}) });
       await this.tdb.tx(async (trx) => {
         await trx.updateTable('email_message').set({ status: 'SENT', provider_id: r.id, sent_at: sql`now()` } as never).where('id', '=', row.id).execute();
         await this.audit.record(trx, { action: 'email.send', resourceType: i.purpose.toLowerCase(), resourceId: i.refId, propertyId, after: { to: i.to, subject: i.subject } });
