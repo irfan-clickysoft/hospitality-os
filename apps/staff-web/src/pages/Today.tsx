@@ -67,6 +67,27 @@ function Grouped<T>({ rows, group, render }: { rows: T[]; group: (r: T) => 'atte
 }
 
 const MANAGER_KINDS = new Set(['PAYMENT_TO_VERIFY', 'COMPLIANCE_TASKS', 'CHARGE_REVIEWS', 'WORK_ORDER_URGENT', 'NO_SHOW_CANDIDATES', 'GUEST_FLAGGED']);
+interface Sales { sales: { rooms: Amount; other: Amount; total: Amount }; collected: { cash: Amount; card: Amount; bankTransfer: Amount; wallet: Amount; total: Amount; refunds: Amount; net: Amount }; billedToCompany: { amount: Amount; count: number }; waitingForVerification: { amount: Amount; count: number } }
+/** What the branch has sold so far today and how it was paid, for the managers; it refreshes while the page is open. */
+function SalesToday() {
+  const { t } = useT(); const { property } = useAuth();
+  const d = useLive<Sales>(`/v1/properties/${property!.id}/sales-summary`, 60_000, 'sales-today').data;
+  if (!d) return null;
+  const row = (label: string, a: Amount, strong = false) => <li className="row between"><span>{label}</span>{strong ? <strong dir="ltr">{money(a)}</strong> : <span dir="ltr">{money(a)}</span>}</li>;
+  return (
+    <section className="block" aria-labelledby="h-sales"><h2 id="h-sales">{t('st.title')}</h2>
+      <div className="grid2">
+        <div className="card inner stack"><h3>{t('st.sold')}</h3><p className="big" dir="ltr"><strong>{money(d.sales.total)}</strong></p>
+          <ul className="plain">{row(t('st.rooms'), d.sales.rooms)}{row(t('st.other'), d.sales.other)}</ul><p className="muted small">{t('st.soldNote')}</p></div>
+        <div className="card inner stack"><h3>{t('st.received')}</h3><p className="big" dir="ltr"><strong>{money(d.collected.net)}</strong></p>
+          <ul className="plain">{row(t('st.cash'), d.collected.cash)}{row(t('st.card'), d.collected.card)}{row(t('st.bank'), d.collected.bankTransfer)}{row(t('st.wallet'), d.collected.wallet)}
+            {Number(d.collected.refunds.amount) > 0 && row(t('st.refunds'), d.collected.refunds)}{row(t('st.credit', { n: d.billedToCompany.count }), d.billedToCompany.amount)}</ul>
+          {d.waitingForVerification.count > 0 && <p className="muted small"><Link to="/reservations?tab=cashier">{t('st.pending', { n: d.waitingForVerification.count, amount: money(d.waitingForVerification.amount) })}</Link></p>}</div>
+      </div>
+    </section>
+  );
+}
+
 /** What only a manager can decide today, pulled out of the inbox so it sits above the desk queue. */
 function ManagerQueue() {
   const { t } = useT();
@@ -143,6 +164,7 @@ function DeskToday() {
       {stale && <Banner level="ACTION" title={t('state.staleTitle')}>{t('state.staleText')}</Banner>}
       {today.error && !d && <Banner level="BLOCKER" title={t('state.errorTitle')} action={<button onClick={today.reload}>{t('common.retry')}</button>}>{t(`err.${today.error.code}` as Key) === `err.${today.error.code}` ? t('err.generic') : t(`err.${today.error.code}` as Key)}</Banner>}
       {inbox.data && inbox.data.summary.blockers > 0 && can('management.view') && <Banner level="BLOCKER" title={t('today.mgrBlockers', { n: inbox.data.summary.blockers })} action={<Link className="button" to="/inbox">{t('shell.openInbox')}</Link>} />}
+      {can('management.view') && <SalesToday />}
       {can('management.view') && <ManagerQueue />}
       {!d ? <Skeleton rows={5} /> : (<>
         <div className="kpis stat-cards" role="group" aria-label={t('today.summary')}>
