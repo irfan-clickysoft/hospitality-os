@@ -1,0 +1,43 @@
+// Browser test: the guest calls to change a booking that has not arrived. The desk changes the dates (seeing the cost first), sets an expected arrival time, then changes the price of the nights.
+// Run after scripts/reset-dev.sh.
+import { chromium } from 'playwright';
+import { session, BASE, book, addDays } from './lib.mjs';
+const browser = await chromium.launch({ ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}), args: ['--no-sandbox'] });
+const fail = [];
+const check = (name, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + name); if (!cond) fail.push(name); };
+const stamp = Date.now().toString().slice(-6);
+const hira = await session('hira@sunset.local');
+const pid = (await hira.get('/v1/me/properties')).items.find((p) => p.name.endsWith('Boulevard')).id; const P = `/v1/properties/${pid}`;
+const bd = (await hira.get(`${P}/today`)).businessDate; const arr = addDays(bd, 6);
+const b = await book(hira, pid, { name: `Edit Guest ${stamp}`, phone: `0300${stamp}9`, arrival: arr, type: 'STD', nights: 2 });
+const get = async () => (await hira.get(`${P}/reservations/${b.id}`));
+const before = (await get()).lines[0]; const t0 = Number(before.total.amount);
+
+const page = await (await browser.newContext({ viewport: { width: 1280, height: 1200 } })).newPage();
+page.on('pageerror', (e) => { console.log('PAGEERROR', e.message); fail.push('pageerror ' + e.message); });
+await page.goto(BASE);
+await page.getByLabel(/Company code/).fill('sunset'); await page.getByLabel(/^Email/).fill('owner@sunset.local'); await page.getByLabel(/^Password/).fill(process.env.E2E_PASSWORD ?? 'sunset-demo-passphrase');
+await page.locator('form button.primary').click(); await page.getByRole('navigation').first().waitFor({ timeout: 15000 });
+const sel = page.getByLabel(/Choose a property|Property/).first(); if (await sel.count()) await sel.selectOption({ label: 'Sunset BnB Boulevard' }).catch(() => {});
+await page.evaluate((id) => { window.location.hash = `/reservations/${id}`; }, b.id);
+await page.getByRole('button', { name: 'Change dates or guests' }).first().click();
+const dlg = page.getByRole('dialog').last();
+await dlg.getByLabel('Departure').fill(addDays(arr, 3));
+await dlg.getByLabel(/Expected arrival time/).fill('21:30');
+check('it shows the new total before anything is saved', await page.getByText('New room total').waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
+check('the booking has not changed yet', (await get()).lines[0].departure === before.departure);
+await dlg.getByLabel('Why is it being changed').fill('Guest called to stay one more night');
+await page.getByRole('button', { name: 'Save the change' }).click();
+check('the change is saved', await page.getByText('The booking was changed.').waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
+const after = await get(); const l1 = after.lines[0];
+check('the departure moved a day and the total grew by a night', l1.departure === addDays(arr, 3) && Math.abs(Number(l1.total.amount) - (t0 + t0 / 2)) < 1);
+check('the expected arrival time was saved', after.expectedArrival === '21:30');
+await page.getByRole('button', { name: 'Close' }).last().click().catch(() => {});
+await page.getByRole('button', { name: 'Change the price of the remaining nights' }).first().click();
+await page.getByRole('dialog').last().getByLabel('Percent off').fill('10').catch(async () => { await page.getByRole('dialog').last().locator('input[inputmode="decimal"]').first().fill('10'); });
+await page.getByRole('dialog').last().getByLabel(/Reason for discount/).selectOption({ index: 1 });
+await page.getByRole('button', { name: 'Give the discount' }).click();
+check('the price of the nights can be changed before arrival', await page.getByText(/Done: \d+ night/).waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
+check('the total fell by 10%', Math.abs(Number((await get()).lines[0].total.amount) - Number(l1.total.amount) * 0.9) < 1);
+await browser.close();
+if (fail.length) { console.log('\nFAILED:', fail.join('; ')); process.exit(1); } else console.log('\nAll checks passed');

@@ -26,6 +26,7 @@ import { allowedActions, deriveStatus, holdsInventory, isActive, nextStatus, typ
 
 type Trx = Transaction<DB>;
 const fmt = (m: bigint | string | number, cur: string) => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
+class PreviewDone { constructor(readonly result: unknown) {} }
 const stale = () => new HttpException({ code: 'VERSION_CONFLICT', message: 'This reservation was changed by someone else. Reload and try again.' }, 412);
 const FRESH_MFA_MS = 15 * 60_000;
 
@@ -420,7 +421,17 @@ export class ReservationsService {
   // ───────────── modify (extend / shorten / move dates / upgrade / occupancy) ─────────────
   async modify(propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.ModifyLine>) {
     if (i.keepRate) { await this.requirePermission(userId, 'reservation.override_rate', propertyId); await this.requireFreshMfa(); }
-    return this.tdb.tx(async (trx) => {
+    return this.tdb.tx(async (trx) => this.modifyIn(trx, propertyId, id, lineId, userId, i));
+  }
+  /** What a change would do (the new price, the difference, what happens to the room), without keeping any of it: the work is done and then undone. */
+  async modifyPreview(propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.ModifyLine>) {
+    if (i.keepRate) await this.requirePermission(userId, 'reservation.override_rate', propertyId);
+    try { await this.tdb.tx(async (trx) => { const r = await this.modifyIn(trx, propertyId, id, lineId, userId, i); throw new PreviewDone(r); }); }
+    catch (e) { if (e instanceof PreviewDone) return (e.result as { change: unknown }).change; throw e; }
+    return null;
+  }
+  private async modifyIn(trx: Trx, propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.ModifyLine>) {
+    {
       const p = await this.prop(trx, propertyId);
       const { res, lines } = await this.load(trx, propertyId, id, true);
       const line = lines.find((l) => l.id === lineId);
@@ -487,7 +498,7 @@ export class ReservationsService {
       await this.inventoryEvents(trx, propertyId, [line.room_type_id, next.roomTypeId], 'reservation_modified');
       const difference = BigInt(subtotal - discount) - BigInt(line.total_minor);
       return { reservation: await this.detail(trx, propertyId, id), change: { previousTotal: fmt(line.total_minor, res.currency), newTotal: fmt(subtotal - discount, res.currency), difference: fmt(difference, res.currency), note: assignmentNote } };
-    });
+    }
   }
 
   // ───────────── room assignment ─────────────

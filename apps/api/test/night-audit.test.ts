@@ -305,7 +305,7 @@ describe('a discount for the rest of a checked-in stay', () => {
     const w = await sunset();
     at('2026-11-05', '10:00');
     const booked = await book(w, { departure: '2026-11-08' }); await setBd(w, '2026-11-05');
-    await code(disc(w, booked, { from: '2026-11-06', kind: 'PCT', value: '10', reason: why }), 409, 'NOT_CHECKED_IN');
+    await code(disc(w, booked, { from: '2026-11-04', kind: 'PCT', value: '10', reason: why }), 422, 'BEFORE_ARRIVAL');     // a booking to come can be changed, but not before it starts
     await checkIn(w, booked, '101');
     const desk = await addUser(T.tenantId, `desk${++n}@audit.test`); await assignRole(T.tenantId, desk, 'front_desk_agent', 'PROPERTY', w.pid, { limits: { maxDiscountPct: 10 } });
     await code(disc(w, booked, { from: '2026-11-06', kind: 'PCT', value: '20', reason: why }, as(T.tenantId, desk)), 403, 'APPROVAL_REQUIRED');
