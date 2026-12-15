@@ -23,6 +23,32 @@ export class WorkdayService {
 
   private async can(userId: string, permission: string, propertyId: string) { return (await this.authz.check(userId, { permission, scope: { propertyId } })).effect === 'ALLOW'; }
 
+  /** What the branch has sold and taken for one business day (today by default): room nights and other charges, then the money received by how it was paid.
+   *  Room nights are the nights in house for that date at the prices on the bookings, so the figure is there during the day, before the night audit posts them. Before tax. */
+  async salesSummary(propertyId: string, date?: string) {
+    return this.tdb.tx(async (trx) => {
+      const p = await this.folios.property(trx, propertyId); const bd = date ?? p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
+      const one = async (q: ReturnType<typeof sql>) => ((await q.execute(trx)).rows[0] ?? {}) as Record<string, string>;
+      const rooms = await one(sql`SELECT coalesce(sum(n.total_minor), 0)::text AS v, count(*)::int AS nights FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id
+        WHERE n.tenant_id = ${t} AND n.property_id = ${propertyId} AND n.business_date = ${bd}::date AND l.status IN ('CHECKED_IN','CHECKED_OUT')`);
+      const other = await one(sql`SELECT coalesce(sum(amount_minor), 0)::text AS v FROM folio_posting WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${bd}::date AND posting_type = 'CHARGE'
+        AND txn_code NOT IN ('ROOM','ROOM_EXTRAS','TAX','AR_TRANSFER','OTA_TRANSFER','GROUP_TRANSFER','GROUP_TRANSFER_IN','GROUP_TRANSFER_OUT','GROUP_TRANSFER_BACK','REVERSAL')`);
+      const pay = await sql<{ method: string; v: string; n: number }>`SELECT method::text AS method, coalesce(sum(amount_minor), 0)::text AS v, count(*)::int AS n FROM payment
+        WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${bd}::date AND status = 'CAPTURED' AND kind <> 'REFUND' GROUP BY method`.execute(trx);
+      const refunds = await one(sql`SELECT coalesce(sum(amount_minor), 0)::text AS v FROM payment WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${bd}::date AND status = 'CAPTURED' AND kind = 'REFUND'`);
+      const pending = await one(sql`SELECT coalesce(sum(amount_minor), 0)::text AS v, count(*)::int AS n FROM payment WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'PENDING_VERIFICATION'`);
+      const credit = await one(sql`SELECT coalesce(sum(amount_minor), 0)::text AS v, count(*)::int AS n FROM ar_item WHERE tenant_id = ${t} AND property_id = ${propertyId} AND item_date = ${bd}::date`);
+      const by = (m: string) => BigInt(pay.rows.find((x) => x.method === m)?.v ?? '0');
+      const collected = pay.rows.reduce((a, x) => a + BigInt(x.v), 0n);
+      const roomsV = BigInt(rooms.v ?? '0'), otherV = BigInt(other.v ?? '0');
+      return { date: bd, businessDate: p.business_date, currency: cur, nights: Number(rooms.nights ?? 0),
+        sales: { rooms: fmt(roomsV, cur), other: fmt(otherV, cur), total: fmt(roomsV + otherV, cur) },
+        collected: { cash: fmt(by('CASH'), cur), card: fmt(by('CARD_SLIP'), cur), bankTransfer: fmt(by('BANK_TRANSFER'), cur), wallet: fmt(by('WALLET'), cur), total: fmt(collected, cur), refunds: fmt(BigInt(refunds.v ?? '0'), cur), net: fmt(collected - BigInt(refunds.v ?? '0'), cur) },
+        billedToCompany: { amount: fmt(BigInt(credit.v ?? '0'), cur), count: Number(credit.n ?? 0) },
+        waitingForVerification: { amount: fmt(BigInt(pending.v ?? '0'), cur), count: Number(pending.n ?? 0) } };
+    });
+  }
+
   async today(propertyId: string) {
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;

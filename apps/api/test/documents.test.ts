@@ -255,4 +255,17 @@ describe('bank-transfer slips', () => {
     await ok(call('POST', u(w, `reservations/${b.id}/payments`), fd.h, { kind: 'DEPOSIT', method: 'CARD_SLIP', amount: '10000', reference: 'RRN-9', approvalCode: 'A9', cardLast4: '4242' }, key()), 201);
     expect(await bell(fd.h)).toHaveLength(0);
   });
+  it('the sales summary: money received today by how it was paid, bank transfers waiting for verification kept apart, managers only', async () => {
+    const w = await sunset(); at('2026-11-01', '09:00'); const b = await book(w); const fd = await staff(w, 'front_desk_agent'); const acct = await staff(w, 'accountant'); const gm = await staff(w, 'general_manager');
+    await ok(call('POST', u(w, `reservations/${b.id}/payments`), fd.h, { kind: 'DEPOSIT', method: 'CARD_SLIP', amount: '10000', reference: 'RRN-S1', approvalCode: 'A1', cardLast4: '4242' }, key()), 201);
+    const tt = await ok(call('POST', u(w, `reservations/${b.id}/payments`), fd.h, { kind: 'DEPOSIT', method: 'BANK_TRANSFER', amount: '5000', reference: 'TT-S1', counterparty: 'HBL' }, key()), 201);
+    const sum = async () => ok(call('GET', u(w, 'sales-summary'), gm.h));
+    let d = await sum();
+    expect(d.collected.card.amount).toBe('10000.00'); expect(d.collected.bankTransfer.amount).toBe('0.00'); expect(d.collected.total.amount).toBe('10000.00');
+    expect(d.waitingForVerification).toMatchObject({ count: 1, amount: { amount: '5000.00' } });
+    await ok(call('POST', u(w, `payments/${tt.payment.id}/verify`), acct.hm, { approve: true }));
+    d = await sum();
+    expect(d.collected.bankTransfer.amount).toBe('5000.00'); expect(d.collected.net.amount).toBe('15000.00'); expect(d.waitingForVerification.count).toBe(0);
+    expect((await call('GET', u(w, 'sales-summary'), fd.h)).statusCode).toBe(403);                          // the front desk does not see the branch's takings
+  });
 });
