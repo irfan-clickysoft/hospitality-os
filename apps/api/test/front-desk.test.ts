@@ -667,6 +667,14 @@ describe('extending an in-house stay', () => {
     const nb = await book(w, { arrival: '2026-11-12', departure: '2026-11-13' });
     await code(call('POST', url(w, nb.id, nb.line, 'extend'), O, { departure: '2026-11-14' }), 409, 'NOT_CHECKED_IN');
   });
+  it('an amount taken off each extra night: 12,000 less 4,000 is 8,000 a night', async () => {
+    const w = await sunset(); const b = await book(w, { departure: '2026-11-06' }); await setBd(w, '2026-11-05'); await ok(checkIn(w, b, '101'));
+    await ok(call('POST', url(w, b.id, b.line, 'extend'), O, { departure: '2026-11-08' }));
+    const d = await ok(call('POST', url(w, b.id, b.line, 'stay-discount'), O, { from: '2026-11-06', kind: 'OFF', value: '4000', reason: { code: 'LONG_STAY' } }));
+    expect(d.change.difference.amount).toBe('-8000.00');
+    const n = await adminDb.selectFrom('stay_night').select(['business_date', 'total_minor']).where('reservation_room_id', '=', b.line).orderBy('business_date').execute();
+    expect(n.map((x) => x.total_minor)).toEqual(['1200000', '800000', '800000']);
+  });
   it('the night audit charges the extra nights like any other, at their discounted price', async () => {
     const w = await sunset(); const b = await book(w, { departure: '2026-11-06' }); await setBd(w, '2026-11-05'); await ok(checkIn(w, b, '101'));
     await ok(call('POST', url(w, b.id, b.line, 'extend'), O, { departure: '2026-11-07' }));
