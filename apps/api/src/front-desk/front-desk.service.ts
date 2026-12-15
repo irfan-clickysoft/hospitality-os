@@ -427,10 +427,13 @@ export class FrontDeskService {
     const { res, lines } = await this.res.load(trx, propertyId, id, lock);
     const line = lines.find((l) => l.id === lineId);
     if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
-    if (line.status !== 'CHECKED_IN') throw fail(409, 'NOT_CHECKED_IN', 'Only a checked-in stay is discounted here. Before check-in, give the discount on the booking.');
-    if (i.from < p.business_date) throw fail(422, 'NIGHT_ALREADY_CHARGED', `Nights before ${p.business_date} are already on the bill. Discount them on the bill.`, { field: 'from' });
+    // a guest in the house, or a booking not yet arrived: nothing is on the bill yet for a booking to come, so every night of it can be changed
+    const inHouse = line.status === 'CHECKED_IN';
+    if (!inHouse && line.status !== 'CONFIRMED' && line.status !== 'OPTION') throw fail(409, 'NOT_CHECKED_IN', 'The price can only be changed for a booking to come or a guest in the house. For a finished stay, correct the bill.');
+    if (inHouse && i.from < p.business_date) throw fail(422, 'NIGHT_ALREADY_CHARGED', `Nights before ${p.business_date} are already on the bill. Discount them on the bill.`, { field: 'from' });
+    if (!inHouse && i.from < line.arrival) throw fail(422, 'BEFORE_ARRIVAL', `The booking starts on ${line.arrival}: there is no night before that to change.`, { field: 'from' });
     if (i.from >= line.departure) throw fail(422, 'NO_NIGHTS_LEFT', `The guest leaves on ${line.departure}: there is no night from ${i.from} to discount.`, { field: 'from' });
-    if (lock) { const f = await this.folios.ensureGuestFolio(trx, propertyId, id); await this.folios.folioRow(trx, propertyId, f.id, true); }   // the night audit waits while the prices change
+    if (lock && inHouse) { const f = await this.folios.ensureGuestFolio(trx, propertyId, id); await this.folios.folioRow(trx, propertyId, f.id, true); }   // the night audit waits while the prices change
     const rows = await trx.selectFrom('stay_night').selectAll().where('reservation_room_id', '=', lineId).where('business_date', '>=', i.from).orderBy('business_date').execute();
     if (!rows.length) throw fail(422, 'NO_NIGHTS_LEFT', 'There is no night left to discount on this stay', { field: 'from' });
     const charged = await trx.selectFrom('folio_posting').select('source_ref').where('source_type', '=', 'ROOM_NIGHT').where('source_ref', 'in', rows.map((n) => `${lineId}:${n.business_date}`)).execute();

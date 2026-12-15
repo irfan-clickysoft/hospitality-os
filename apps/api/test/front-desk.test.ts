@@ -677,3 +677,30 @@ describe('extending an in-house stay', () => {
     expect(net('2026-11-05')).toBe(1200000n); expect(net('2026-11-06')).toBe(900000n);       // 12,000 the first night; the extra night is 12,000 less 25% (the discount is its own line)
   });
 });
+
+describe('editing a booking before it arrives', () => {
+  it('shows what a change of dates would cost without changing anything, then makes it; the price of the nights to come can be changed too', async () => {
+    const w = await sunset(); await setBd(w, '2026-11-05'); const b = await book(w, { arrival: '2026-11-10', departure: '2026-11-12' });
+    const detail = async () => (await ok(call('GET', `/v1/properties/${w.pid}/reservations/${b.id}`, O)));
+    const line = async () => (await detail()).lines[0];
+    const l0 = await line(); const total0 = Number(l0.total.amount);
+    // a preview changes nothing
+    const pre = await ok(call('POST', url(w, b.id, b.line, 'modify-preview'), O, { departure: '2026-11-13', reason: 'preview', version: l0.version }));
+    expect(pre.difference.amount).toBe('12000.00'); expect(pre.newTotal.amount).toBe(String((total0 + 12000).toFixed(2)));
+    const still = await line(); expect(still.departure).toBe('2026-11-12'); expect(still.version).toBe(l0.version);
+    expect(await adminDb.selectFrom('inventory_day').select('reserved').where('property_id', '=', w.pid).where('room_type_id', '=', w.rt.STD).where('business_date', '=', '2026-11-12').executeTakeFirstOrThrow()).toEqual({ reserved: 0 });
+    // the real change: a night more, and a day later arrival
+    const done = await ok(call('PATCH', `/v1/properties/${w.pid}/reservations/${b.id}/rooms/${b.line}`, O, { departure: '2026-11-13', reason: 'Guest called to change dates', version: l0.version }));
+    expect(done.change.difference.amount).toBe('12000.00'); const l1 = await line(); expect(l1.departure).toBe('2026-11-13'); expect(Number(l1.total.amount)).toBe(total0 + 12000);
+    expect(await issues(w)).toEqual([]);
+    // a stale screen is refused
+    const stale = await call('PATCH', `/v1/properties/${w.pid}/reservations/${b.id}/rooms/${b.line}`, O, { departure: '2026-11-14', reason: 'late', version: l0.version }); expect(stale.statusCode).toBe(412);
+    // the price of the nights to come: 10% off from the second night, then a manager puts the last night up
+    const d = await ok(call('POST', url(w, b.id, b.line, 'stay-discount'), O, { from: '2026-11-11', kind: 'PCT', value: '10', reason: { code: 'NEGOTIATED', note: 'asked nicely' } }));
+    expect(d.change.newTotal.amount).toBe(String((total0 + 12000 - 2400).toFixed(2)));            // two nights at 10% off (the 11th and 12th)
+    const OMh = as(T.tenantId, T.ownerUserId, { mfa: true });
+    const up = await ok(call('POST', url(w, b.id, b.line, 'stay-discount'), OMh, { from: '2026-11-12', kind: 'PRICE', value: '15000', reason: { code: 'OTHER', note: 'event night' } }));
+    expect(up.change.newTotal.amount).toBe(String((total0 + 12000 - 1200 + 3000).toFixed(2)));    // the 12th is now 15,000
+    await code(call('POST', url(w, b.id, b.line, 'stay-discount'), O, { from: '2026-11-09', kind: 'PCT', value: '10', reason: { code: 'NEGOTIATED' } }), 422, 'BEFORE_ARRIVAL');
+  });
+});
