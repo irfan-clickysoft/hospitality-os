@@ -93,7 +93,9 @@ export class NightAuditService {
 
       const local = civilDateIn(p.timezone, this.clock.now());
       const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: p.timezone, hour: '2-digit', hour12: false }).format(new Date(this.clock.now()))) % 24;
-      if (local < bd || (local === bd && hour < EARLY_BEFORE_HOUR)) push('EARLY_AUDIT', 'BLOCKING', true, `The business day (${bd}) is not over yet — it is before ${EARLY_BEFORE_HOUR}:00 on that day locally.`, [{ businessDate: bd, localDate: local, localHour: hour }]);
+      if (local < bd || (local === bd && hour < EARLY_BEFORE_HOUR)) push('EARLY_AUDIT', 'BLOCKING', true, local < bd
+        ? `The business day (${bd}) has not started yet — it is still ${local} here. Close it after ${EARLY_BEFORE_HOUR}:00 on ${bd}.`
+        : `The business day (${bd}) is not over yet — it is before ${EARLY_BEFORE_HOUR}:00 on that day locally.`, [{ businessDate: bd, localDate: local, localHour: hour }]);
       return { businessDate: bd, exceptions: out };
     });
     const ledger = await this.folios.checkInvariants(propertyId);
@@ -133,7 +135,14 @@ export class NightAuditService {
       const open = blocking.filter((e) => e.overridable && !i.overrides.some((o) => o.kind === e.kind));
       if (hard.length || open.length) throw fail(409, 'AUDIT_BLOCKED', 'The night audit cannot start until these are sorted out.', { exceptions: pre.exceptions, needsOverride: open.map((e) => e.kind), cannotOverride: hard.map((e) => e.kind) });
       const used = i.overrides.filter((o) => blocking.some((e) => e.kind === o.kind));
-      if (used.length) { await this.res.requirePermission(userId, 'nightaudit.override', propertyId); await this.res.requireFreshMfa(); }
+      if (used.length) await this.res.requirePermission(userId, 'nightaudit.override', propertyId);
+      if (used.some((o) => o.kind === 'EARLY_AUDIT')) {                                           // closing a day that is not over: the owner or a General Manager only
+        await this.res.requirePermission(userId, 'nightaudit.close_early', propertyId).catch((e: unknown) => {
+          if (e instanceof ForbiddenException) throw fail(403, 'EARLY_CLOSE_OWNER_ONLY', `Only the owner or a General Manager can close ${pre.businessDate} before ${EARLY_BEFORE_HOUR}:00 on that day.`, { businessDate: pre.businessDate, fromHour: EARLY_BEFORE_HOUR });
+          throw e;
+        });
+      }
+      if (used.length) await this.res.requireFreshMfa();
       runId = await this.createRun(propertyId, userId, pre.businessDate, used);
     }
     return this.execute(propertyId, runId, userId);

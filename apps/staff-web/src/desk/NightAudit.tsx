@@ -25,7 +25,9 @@ function describe(t: (k: Key, v?: Record<string, string | number>) => string, ki
     case 'DEPARTURE_OVERDUE': return [it.room ? `${t('d.room')} ${str(it.room)}` : '', str(it.confirmationNo), t('au.dueOn', { date: str(it.departure) })].filter(Boolean).join(' · ');
     case 'ARRIVAL_PENDING': return [str(it.guest), str(it.confirmationNo), str(it.arrival)].filter(Boolean).join(' · ');
     case 'PENDING_BANK_TRANSFER': return [str(it.amount), str(it.reference)].filter(Boolean).join(' · ');
-    case 'EARLY_AUDIT': return t('au.early', { date: str(it.businessDate), hour: str(it.localHour) });
+    case 'EARLY_AUDIT': return str(it.localDate) && str(it.localDate) < str(it.businessDate)
+      ? t('au.earlyNotStarted', { date: str(it.businessDate), today: str(it.localDate) })
+      : t('au.early', { date: str(it.businessDate), hour: str(it.localHour) });
     default: return [str(it.kind), str(it.date), str(it.detail)].filter(Boolean).join(' · ');
   }
 }
@@ -43,6 +45,9 @@ export function NightAudit() {
   const s = st.data;
   if (!s) return <Spinner />;
   const need = s.exceptions.filter((e) => e.severity === 'BLOCKING' && e.overridable);
+  // The day is not over yet and this person may not close it early (only the owner or a General Manager may): nothing to do until the evening,
+  // so no reason boxes and no button that invites closing tomorrow's day by mistake. A stopped run can still be resumed.
+  const notYet = need.some((e) => e.kind === 'EARLY_AUDIT') && !can('nightaudit.close_early') && !s.currentRun;
   const ready = need.every((e) => (reasons[e.kind] ?? '').trim().length >= 3);
   const start = async () => {
     const overrides = need.map((e) => ({ kind: e.kind, reason: reasons[e.kind]!.trim() }));
@@ -58,19 +63,23 @@ export function NightAudit() {
         <p className="muted small">{s.lastCompleted ? t('au.last', { date: s.lastCompleted.businessDate }) : t('au.never')}</p>
         {s.currentRun && s.currentRun.status !== 'COMPLETED' && <p className="warnbox">{t('au.unfinished')} {s.currentRun.error ?? ''}</p>}
       </div>
+      {notYet && <div className="card ok stack"><strong>{t('au.notYet.title')}</strong><span>{t('au.notYet', { date: s.businessDate })}</span></div>}
       {s.exceptions.length === 0 && <p className="ok">✓ {t('au.allClear')}</p>}
       {s.exceptions.map((e) => (
         <div key={e.kind} className={`card inner stack${e.severity === 'BLOCKING' ? ' blocking' : ''}`}>
           <div className="row between"><strong>{t(`au.k.${e.kind}` as Key)}</strong><Badge tone={e.severity === 'BLOCKING' ? 'dirty' : 'warn'}>{e.severity === 'BLOCKING' ? t('au.blocking') : t('au.warning')} · {e.count}</Badge></div>
           <ul className="small plain">{e.items.slice(0, 6).map((it, i) => <li key={i}>{describe(t, e.kind, it)}</li>)}</ul>
           {e.severity === 'BLOCKING' && !e.overridable && <p className="error small">{t('au.cannotOverride')}</p>}
-          {e.severity === 'BLOCKING' && e.overridable && (can('nightaudit.override')
-            ? <label>{t('au.overrideReason')}<input value={reasons[e.kind] ?? ''} onChange={(ev) => setReasons({ ...reasons, [e.kind]: ev.target.value })} /></label>
-            : <p className="error small">{t('au.needsManager')}</p>)}
+          {e.severity === 'BLOCKING' && e.overridable && (e.kind === 'EARLY_AUDIT' && !can('nightaudit.close_early')
+            ? <p className="muted small">{t('au.earlyOwnerOnly')}</p>
+            : notYet ? null
+            : can('nightaudit.override')
+              ? <label>{t('au.overrideReason')}<input value={reasons[e.kind] ?? ''} onChange={(ev) => setReasons({ ...reasons, [e.kind]: ev.target.value })} /></label>
+              : <p className="error small">{t('au.needsManager')}</p>)}
         </div>
       ))}
       <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
-      {can('nightaudit.run') && <div className="actions"><button className="primary" disabled={a.busy || !s.canStart || (need.length > 0 && (!ready || !can('nightaudit.override')))} onClick={start}>{s.currentRun ? t('au.resume') : t('au.run')}</button></div>}
+      {can('nightaudit.run') && !notYet && <div className="actions"><button className="primary" disabled={a.busy || !s.canStart || (need.length > 0 && (!ready || !can('nightaudit.override')))} onClick={start}>{s.currentRun ? t('au.resume') : t('au.run')}</button></div>}
       {run && (
         <div className="card stack"><div className="row between"><strong>{t('au.result')}</strong><Badge tone={run.status === 'COMPLETED' ? 'clean' : 'dirty'}>{t(`au.s.${run.status}` as Key)}</Badge></div>
           <ul className="plain small">{run.steps.map((x) => <li key={x.key} className="row between"><span>{t(`au.step.${x.key}` as Key)}</span><span className={x.status === 'DONE' ? 'ok' : x.status === 'FAILED' ? 'error' : 'muted'}>{x.status}</span></li>)}</ul>
