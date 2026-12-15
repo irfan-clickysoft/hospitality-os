@@ -76,6 +76,7 @@ export class OwnerDigestService {
           (SELECT count(*) FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${P} AND status = 'CHECKED_IN')::int AS inhouse,
           (SELECT count(*) FROM cashier_session WHERE tenant_id = ${t} AND property_id = ${P} AND status = 'OPEN')::int AS open_sessions,
           (SELECT count(*) FROM payment WHERE tenant_id = ${t} AND property_id = ${P} AND status = 'PENDING_VERIFICATION')::int AS to_verify,
+          (SELECT count(*) FROM payment p JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id WHERE p.tenant_id = ${t} AND p.property_id = ${P} AND p.status = 'REJECTED' AND p.verified_at >= (${p.bd}::date - 7) AND f.status = 'OPEN' AND NOT EXISTS (SELECT 1 FROM payment q WHERE q.tenant_id = p.tenant_id AND q.folio_id = p.folio_id AND q.id <> p.id AND q.kind <> 'REFUND' AND q.created_at > p.verified_at AND q.status IN ('CAPTURED','PENDING_VERIFICATION')))::int AS rejected,
           (SELECT count(*) FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${P} AND status = 'CHECKED_IN' AND departure <= ${p.bd}::date)::int AS overdue,
           (SELECT count(*) FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${P} AND status = 'CONFIRMED' AND arrival < ${p.bd}::date)::int AS late_arrivals,
           (SELECT count(*) FROM guest_request WHERE tenant_id = ${t} AND property_id = ${P} AND status = 'NEW')::int AS requests,
@@ -89,6 +90,7 @@ export class OwnerDigestService {
         if (!run) open.push('The night has not been closed yet.');
         if (q.open_sessions > 0) open.push(`${q.open_sessions} cashier drawer(s) still open`);
         if (q.to_verify > 0) open.push(`${q.to_verify} bank transfer(s) waiting to be verified`);
+        if (q.rejected > 0) open.push(`${q.rejected} payment(s) rejected by finance, with no correct payment recorded since`);
         if (q.overdue > 0) open.push(`${q.overdue} guest(s) past their departure date and still checked in`);
         if (q.late_arrivals > 0) open.push(`${q.late_arrivals} booking(s) past their arrival date, neither arrived nor marked no-show`);
         if (q.requests > 0) open.push(`${q.requests} guest request(s) not answered`);
