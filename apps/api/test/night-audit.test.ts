@@ -156,6 +156,29 @@ describe('blocking exceptions', () => {
     expect(logged).toMatchObject({ reason_code: 'AUDIT_OVERRIDE' }); expect(logged.note).toContain('Guest is extending');
   });
 
+  it('closing a day before it is over is for the owner or a General Manager; a property admin waits for the evening', async () => {
+    const w = await sunset(); const admin = await staff(w, 'property_admin'); const gm = await staff(w, 'general_manager');
+    await setBd(w, '2026-11-05');
+    at('2026-11-05', '12:30');                                                                        // midday on the business day
+    const st = await ok(call('GET', u(w, 'night-audit/status'), admin.h));
+    expect(st.needsOverride).toEqual(['EARLY_AUDIT']);
+    const early = [{ kind: 'EARLY_AUDIT', reason: 'previous guest stay' }];
+    await code(audit(w, { overrides: early }, admin.hm), 403, 'EARLY_CLOSE_OWNER_ONLY');               // Ramna, 15 Dec: this closed the day at 12:33
+    expect(await bdOf(w)).toBe('2026-11-05');
+    await code(audit(w, { overrides: early }, gm.h), 403, 'MFA_REQUIRED');
+    const run = await ok(audit(w, { overrides: early }, gm.hm));
+    expect(run.status).toBe('COMPLETED'); expect(await bdOf(w)).toBe('2026-11-06');
+    // the next day has not even started on the clock
+    const next = await ok(call('GET', u(w, 'night-audit/status'), admin.h));
+    expect(next.exceptions.find((e: any) => e.kind === 'EARLY_AUDIT')).toMatchObject({ overridable: true, message: expect.stringContaining('has not started yet'), items: [{ businessDate: '2026-11-06', localDate: '2026-11-05' }] });
+    await code(audit(w, { overrides: early }, admin.hm), 403, 'EARLY_CLOSE_OWNER_ONLY');
+    expect(await bdOf(w)).toBe('2026-11-06');
+    // in the evening the property admin closes the day as usual
+    at('2026-11-06', '21:00');
+    expect((await ok(audit(w, {}, admin.h))).status).toBe('COMPLETED');
+    expect(await bdOf(w)).toBe('2026-11-07');
+  });
+
   it('only staff with the night-audit permission can see or start it', async () => {
     const w = await sunset(); const fd = await staff(w, 'front_desk_agent'); const other = await sunset(); const auditor = await staff(other, 'night_auditor');
     expect((await call('GET', u(w, 'night-audit/status'), fd.h)).statusCode).toBe(403);
