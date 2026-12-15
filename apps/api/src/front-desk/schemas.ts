@@ -58,9 +58,9 @@ export const UndoCheckIn = z.object({ reason: z.string().min(3).max(300) });
 export const ExtendStay = z.object({ departure: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
 export const MoveRoom = z.object({ roomId: uuid, reason: z.string().min(3).max(300), allowNotReady: z.boolean().default(false), changeRoomType: z.boolean().default(false) });
 /** A price change for the rest of a checked-in stay: every night from `from` to departure gets a percentage off (PCT), is charged an agreed
- *  nightly price, higher or lower than the rate (PRICE), has an amount taken off each night (OFF), or is raised by a percentage (RAISE_PCT; a manager only). It replaces any discount those nights had; 0% takes it off again. Nights already on the bill are corrected there. */
+ *  nightly price, higher or lower than the rate (PRICE), has an amount taken off each night (OFF), or is raised by a percentage (RAISE_PCT; a manager only). After a move to another room type: ADD / LESS put an amount on / take an amount off the price each night now has; NEW_RATE charges the new room type's own rate (value = % off it); NEW_RATE_OFF the same with an amount off. It replaces any discount those nights had; 0% takes it off again. Nights already on the bill are corrected there. */
 export const StayDiscount = z.object({
-  from: businessDate, kind: z.enum(['PCT', 'PRICE', 'RAISE_PCT', 'OFF']), value: z.string().trim().regex(/^\d{1,9}(\.\d{1,2})?$/, 'a number'), reason: DiscountReason,
+  from: businessDate, kind: z.enum(['PCT', 'PRICE', 'RAISE_PCT', 'OFF', 'ADD', 'LESS', 'NEW_RATE', 'NEW_RATE_OFF']), value: z.string().trim().regex(/^\d{1,9}(\.\d{1,2})?$/, 'a number'), reason: DiscountReason,
 }).strict();
 export const WalkIn = z.object({
   guestId: uuid.optional(), guest: CreateGuest.optional(),
