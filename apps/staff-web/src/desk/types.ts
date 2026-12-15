@@ -16,7 +16,7 @@ export interface ReservationDetail {
   history: Array<{ at: string; action: string; from: string | null; to: string | null; reason: string | null }>;
 }
 export interface Posting { id: string; type: string; txnCode: string; description: string | null; amount: Amount; businessDate: string; reversed: boolean; paymentId: string | null; sourceType: string; parentId?: string | null; reversesId?: string | null; reason?: string | null }
-export interface PaymentRow { id: string; kind: string; method: string; status: string; amount: Amount; reference: string | null; businessDate: string; refundOf: string | null }
+export interface PaymentRow { id: string; kind: string; method: string; status: string; amount: Amount; reference: string | null; businessDate: string; refundOf: string | null; note?: string | null; createdBy?: string; verifiedBy?: string | null; createdAt?: string }
 export interface FolioView {
   reservationId: string; folio: { id: string; folioNo: string; status: string; balance: Amount } | null;
   projection: { unpostedDue: Amount; unpostedRemainingStay: Amount; balanceAfterDue: Amount; balanceAtEndOfStay: Amount; unpostedNights: number };

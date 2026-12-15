@@ -242,4 +242,17 @@ describe('bank-transfer slips', () => {
     await adminDb.updateTable('payment').set({ balance_after_minor: null } as never).where('id', 'in', [p1.payment.id, p2.payment.id]).execute();
     expect(await text(p1.payment.id)).toMatch(/PKR 38,000\.00/); expect(await text(p2.payment.id)).toMatch(/PKR 18,000\.00/);
   });
+  it('a payment finance refuses rings the bell for the person who recorded it and for those who verify payments, until another payment is recorded', async () => {
+    const w = await sunset(); at('2026-11-01', '09:00'); const b = await book(w); const fd = await staff(w, 'front_desk_agent'); const acct = await staff(w, 'accountant'); const hk = await staff(w, 'housekeeper');
+    const rec = await ok(call('POST', u(w, `reservations/${b.id}/payments`), fd.h, { kind: 'DEPOSIT', method: 'BANK_TRANSFER', amount: '10000', reference: 'TT-REJ-1', counterparty: 'HBL' }, key()), 201);
+    const bell = async (h: Record<string, string>) => (await ok(call('GET', u(w, 'inbox'), h))).items.filter((x: any) => x.kind === 'PAYMENT_REJECTED');
+    expect(await bell(fd.h)).toHaveLength(0);                                                            // nothing yet: it is only waiting
+    await ok(call('POST', u(w, `payments/${rec.payment.id}/verify`), acct.hm, { approve: false, note: 'Wrong screenshot: the amount does not match' }));
+    const mine = await bell(fd.h); expect(mine).toHaveLength(1); expect(mine[0].title).toContain('Wrong screenshot'); expect(mine[0].reservationId).toBe(b.id); expect(mine[0].level).toBe('ACTION');
+    expect(await bell(acct.h)).toHaveLength(1);                                                          // those who verify payments see it too
+    expect(await bell(hk.h)).toHaveLength(0);                                                            // nobody else
+    // another payment on the bill settles the matter
+    await ok(call('POST', u(w, `reservations/${b.id}/payments`), fd.h, { kind: 'DEPOSIT', method: 'CARD_SLIP', amount: '10000', reference: 'RRN-9', approvalCode: 'A9', cardLast4: '4242' }, key()), 201);
+    expect(await bell(fd.h)).toHaveLength(0);
+  });
 });

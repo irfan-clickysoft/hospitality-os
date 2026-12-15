@@ -41,6 +41,15 @@ export function ConflictBanner({ stay }: { stay: Stay }) {
   return <Banner level="BLOCKER" title={t('conflict.title')} action={<button className="primary" onClick={stay.acknowledge}>{t('conflict.review')}</button>}>{what}{when ? ` · ${t('conflict.at', { time: when })}` : ''}</Banner>;
 }
 
+/** A payment finance refused (a wrong screenshot, money not seen) stays in view on the booking until another payment is recorded, so it cannot be missed. */
+function RejectedPayments({ stay, onPay }: { stay: Stay; onPay: () => void }) {
+  const { t } = useT(); const { can } = useAuth();
+  const pays = stay.folio.data?.payments ?? [];
+  const rej = pays.filter((p) => p.status === 'REJECTED' && p.kind !== 'REFUND').filter((p) => !pays.some((q) => q.id !== p.id && q.kind !== 'REFUND' && (q.status === 'CAPTURED' || q.status === 'PENDING_VERIFICATION') && (q.createdAt ?? '') > (p.createdAt ?? '')));
+  if (rej.length === 0) return null;
+  return <>{rej.map((p) => <Banner key={p.id} level="BLOCKER" title={t('rj.title', { amount: money(p.amount) })} action={can('payment.take') ? <button className="primary" onClick={onPay}>{t('rj.record')}</button> : undefined}>{t('rj.text', { reason: p.note ?? '—' })}</Banner>)}</>;
+}
+
 function BlockerBanners({ stay, openPanel, onPay }: { stay: Stay; openPanel: (p: string) => void; onPay: () => void }) {
   const { t } = useT();
   const { can } = useAuth();
@@ -255,6 +264,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
           <div className="ws-main">
             {flow === 'check-in' && line ? <CheckIn stay={stay} /> : flow === 'check-out' && line ? <CheckOut stay={stay} /> : (<>
               {done && <Done stay={stay} kind={done} dismiss={() => setQuery({ done: null })} />}
+              <RejectedPayments stay={stay} onPay={() => setDialog({ kind: 'pay' })} />
               <BlockerBanners stay={stay} openPanel={(p) => openPanel(p)} onPay={() => setDialog({ kind: 'deposit' })} />
               <Tabs label={t('ws.sections')} value={tab} onChange={(x) => setQuery({ tab: x === 'overview' ? null : x })} tabs={[{ id: 'overview', label: t('ws.overview') }, ...(can('folio.view') ? [{ id: 'bill' as const, label: t('rs.tab.folio') }] : []), { id: 'timeline', label: t('ws.timeline') }]} />
               <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>

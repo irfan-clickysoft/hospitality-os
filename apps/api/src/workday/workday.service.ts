@@ -107,6 +107,14 @@ export class WorkdayService {
           WHERE p.tenant_id = ${t} AND p.property_id = ${propertyId} AND p.status = 'PENDING_VERIFICATION' ORDER BY p.created_at`.execute(trx);
         for (const r of rows.rows) items.push({ id: `PAYMENT_TO_VERIFY:${r.id}`, kind: 'PAYMENT_TO_VERIFY', level: 'ACTION', at: r.created_at.toISOString(), reservationId: r.reservation_id ?? undefined, guest: r.guest ?? undefined, amount: fmt(r.amount, cur) });
       }
+      // a payment finance refused (a wrong screenshot, money not seen): the person who recorded it, and those who verify payments, are told until another payment is recorded on that bill (or 14 days pass)
+      const rej = await sql<{ id: string; amount: string; currency: string; note: string | null; created_by: string; verified_at: Date; reservation_id: string | null; guest: string | null }>`
+        SELECT p.id, p.amount_minor::text AS amount, p.currency, p.note, p.created_by, p.verified_at, f.reservation_id, g.full_name AS guest FROM payment p JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id
+        LEFT JOIN reservation r ON r.tenant_id = f.tenant_id AND r.id = f.reservation_id LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
+        WHERE p.tenant_id = ${t} AND p.property_id = ${propertyId} AND p.status = 'REJECTED' AND p.verified_at >= (${bd}::date - 14) AND f.status = 'OPEN'
+          AND NOT EXISTS (SELECT 1 FROM payment q WHERE q.tenant_id = p.tenant_id AND q.folio_id = p.folio_id AND q.id <> p.id AND q.kind <> 'REFUND' AND q.created_at > p.verified_at AND q.status IN ('CAPTURED','PENDING_VERIFICATION'))
+        ORDER BY p.verified_at DESC LIMIT 20`.execute(trx);
+      for (const r of rej.rows) if (verify || r.created_by === userId) items.push({ id: `PAYMENT_REJECTED:${r.id}`, kind: 'PAYMENT_REJECTED', level: 'ACTION', at: r.verified_at.toISOString(), reservationId: r.reservation_id ?? undefined, guest: r.guest ?? undefined, amount: fmt(r.amount, r.currency), title: `${fmt(r.amount, r.currency).amount} ${r.currency}${r.note ? ` · ${r.note}` : ''}` });
       if (compliance) {
         const n = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM compliance_task WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'OPEN'`.execute(trx)).rows[0]!.n;
         if (n > 0) items.push({ id: 'COMPLIANCE_TASKS', kind: 'COMPLIANCE_TASKS', level: 'ACTION', at: null, count: n });
