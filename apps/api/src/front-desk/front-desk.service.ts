@@ -427,10 +427,13 @@ export class FrontDeskService {
     const { res, lines } = await this.res.load(trx, propertyId, id, lock);
     const line = lines.find((l) => l.id === lineId);
     if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
-    if (line.status !== 'CHECKED_IN') throw fail(409, 'NOT_CHECKED_IN', 'Only a checked-in stay is discounted here. Before check-in, give the discount on the booking.');
-    if (i.from < p.business_date) throw fail(422, 'NIGHT_ALREADY_CHARGED', `Nights before ${p.business_date} are already on the bill. Discount them on the bill.`, { field: 'from' });
+    // a guest in the house, or a booking not yet arrived: nothing is on the bill yet for a booking to come, so every night of it can be changed
+    const inHouse = line.status === 'CHECKED_IN';
+    if (!inHouse && line.status !== 'CONFIRMED' && line.status !== 'OPTION') throw fail(409, 'NOT_CHECKED_IN', 'The price can only be changed for a booking to come or a guest in the house. For a finished stay, correct the bill.');
+    if (inHouse && i.from < p.business_date) throw fail(422, 'NIGHT_ALREADY_CHARGED', `Nights before ${p.business_date} are already on the bill. Discount them on the bill.`, { field: 'from' });
+    if (!inHouse && i.from < line.arrival) throw fail(422, 'BEFORE_ARRIVAL', `The booking starts on ${line.arrival}: there is no night before that to change.`, { field: 'from' });
     if (i.from >= line.departure) throw fail(422, 'NO_NIGHTS_LEFT', `The guest leaves on ${line.departure}: there is no night from ${i.from} to discount.`, { field: 'from' });
-    if (lock) { const f = await this.folios.ensureGuestFolio(trx, propertyId, id); await this.folios.folioRow(trx, propertyId, f.id, true); }   // the night audit waits while the prices change
+    if (lock && inHouse) { const f = await this.folios.ensureGuestFolio(trx, propertyId, id); await this.folios.folioRow(trx, propertyId, f.id, true); }   // the night audit waits while the prices change
     const rows = await trx.selectFrom('stay_night').selectAll().where('reservation_room_id', '=', lineId).where('business_date', '>=', i.from).orderBy('business_date').execute();
     if (!rows.length) throw fail(422, 'NO_NIGHTS_LEFT', 'There is no night left to discount on this stay', { field: 'from' });
     const charged = await trx.selectFrom('folio_posting').select('source_ref').where('source_type', '=', 'ROOM_NIGHT').where('source_ref', 'in', rows.map((n) => `${lineId}:${n.business_date}`)).execute();
@@ -443,12 +446,12 @@ export class FrontDeskService {
       const v = Number(i.value);
       if (!(v >= 0 && v <= (i.kind === 'PCT' ? 100 : 300))) throw fail(422, 'VALIDATION_FAILED', i.kind === 'PCT' ? 'A percentage is between 0 and 100' : 'A raise is between 0 and 300 percent', { field: 'value' });
       pctBp = BigInt(Math.round(v * 100));
-    } else price = Money.parse(i.value, res.currency).minor;
+    } else price = Money.parse(i.value, res.currency).minor;   // PRICE: the nightly price; OFF: the amount taken off each night
     let maxPct = 0; let raises = false;
     const nights = rows.map((n) => {
       const room = BigInt(n.room_minor), extras = BigInt(n.extras_minor); const gross = room + extras; const was = BigInt(n.discount_minor);
       // the total the night should come to; below the rate it is a discount, above the rate the room charge itself goes up
-      const target = i.kind === 'PCT' ? gross - (gross * pctBp) / 10000n : i.kind === 'RAISE_PCT' ? (gross - was) + ((gross - was) * pctBp) / 10000n : price;
+      const target = i.kind === 'PCT' ? gross - (gross * pctBp) / 10000n : i.kind === 'RAISE_PCT' ? (gross - was) + ((gross - was) * pctBp) / 10000n : i.kind === 'OFF' ? (gross > price ? gross - price : 0n) : price;
       let disc: bigint; let newRoom = room;
       if (target <= gross) disc = gross - target; else { disc = 0n; newRoom = room + (target - gross); raises = true; }
       if (gross > 0n) maxPct = Math.max(maxPct, Number((disc * 10000n) / gross) / 100);
@@ -482,8 +485,8 @@ export class FrontDeskService {
       await trx.updateTable('reservation').set({ version: sql`version + 1` as never }).where('id', '=', id).execute();
       const before = { total: fmt(line.total_minor, res.currency).amount, nights: nights.map((n) => ({ date: n.date, discount: fmt(n.before, res.currency).amount })) };
       const after = { total: fmt(BigInt(sums.total), res.currency).amount, nights: nights.map((n) => ({ date: n.date, discount: fmt(n.after, res.currency).amount })) };
-      const how = i.kind === 'PCT' ? `${i.value}% off` : i.kind === 'RAISE_PCT' ? `${i.value}% more` : `${i.value} a night`;
-      const note = `${removing ? 'Discount taken off' : i.kind === 'PCT' || (i.kind === 'PRICE' && !raises) ? `Discount ${how}` : `Price changed: ${how}`} from ${i.from} (${nights.length} night${nights.length === 1 ? '' : 's'})${i.reason.note ? `: ${i.reason.note}` : ''}`;
+      const how = i.kind === 'PCT' ? `${i.value}% off` : i.kind === 'RAISE_PCT' ? `${i.value}% more` : i.kind === 'OFF' ? `${i.value} off a night` : `${i.value} a night`;
+      const note = `${removing ? 'Discount taken off' : i.kind === 'PCT' || i.kind === 'OFF' || (i.kind === 'PRICE' && !raises) ? `Discount ${how}` : `Price changed: ${how}`} from ${i.from} (${nights.length} night${nights.length === 1 ? '' : 's'})${i.reason.note ? `: ${i.reason.note}` : ''}`;
       await this.res.history(trx, propertyId, id, { lineId, action: 'STAY_DISCOUNT', from: line.status, to: null, reason: note, details: { from: i.from, kind: i.kind, value: i.value, code: i.reason.code, before, after } });
       await this.audit.record(trx, { action: 'reservation.stay_discount', resourceType: 'reservation', resourceId: id, propertyId, before, after, reasonCode: i.reason.code, note });
       await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType: 'ReservationModified', propertyId, businessDate: p.business_date, payload: { reservationId: id, lineId, before: { total: before.total }, after: { total: after.total } } });

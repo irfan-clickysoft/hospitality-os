@@ -42,6 +42,9 @@ export class ReservationsController {
 
   @Patch('reservations/:id/rooms/:lineId') @RequirePermission('reservation.modify', P)
   modify(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Body() body: unknown) { return this.svc.modify(pid, id, line, me(), parse(S.ModifyLine, body)); }
+  /** What changing a booking's dates, room type or guests would cost, without changing anything. */
+  @Post('reservations/:id/rooms/:lineId/modify-preview') @RequirePermission('reservation.modify', P) @HttpCode(200)
+  modifyPreview(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Body() body: unknown) { return this.svc.modifyPreview(pid, id, line, me(), parse(S.ModifyLine, body)); }
   @Put('reservations/:id/rooms/:lineId/assignment') @RequirePermission('reservation.modify', P)
   assign(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Body() body: unknown) { return this.svc.assignRoom(pid, id, line, parse(S.AssignRoom, body).roomId); }
   @Delete('reservations/:id/rooms/:lineId/assignment') @RequirePermission('reservation.modify', P)
