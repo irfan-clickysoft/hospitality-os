@@ -104,7 +104,7 @@ export class WorkdayService {
 
   /** What is waiting on someone, drawn from the records themselves and limited to what this user may act on. Most urgent first. */
   async inbox(propertyId: string, userId: string) {
-    const [seeRes, seeFolio, verify, compliance, maint] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'compliance.view', 'maintenance.view'].map((x) => this.can(userId, x, propertyId)));
+    const [seeRes, seeFolio, verify, compliance, maint, rateApprove] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'compliance.view', 'maintenance.view', 'rate.approve'].map((x) => this.can(userId, x, propertyId)));
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const items: InboxItem[] = [];
@@ -141,6 +141,14 @@ export class WorkdayService {
           AND NOT EXISTS (SELECT 1 FROM payment q WHERE q.tenant_id = p.tenant_id AND q.folio_id = p.folio_id AND q.id <> p.id AND q.kind <> 'REFUND' AND q.created_at > p.verified_at AND q.status IN ('CAPTURED','PENDING_VERIFICATION'))
         ORDER BY p.verified_at DESC LIMIT 20`.execute(trx);
       for (const r of rej.rows) if (verify || r.created_by === userId) items.push({ id: `PAYMENT_REJECTED:${r.id}`, kind: 'PAYMENT_REJECTED', level: 'ACTION', at: r.verified_at.toISOString(), reservationId: r.reservation_id ?? undefined, guest: r.guest ?? undefined, amount: fmt(r.amount, r.currency), title: `${fmt(r.amount, r.currency).amount} ${r.currency}${r.note ? ` · ${r.note}` : ''}` });
+      // season, date-price and restriction changes: those who may approve see what waits for them (not their own); the person who proposed one is told how it was decided for three days
+      const rc = await sql<{ id: string; summary: string; status: string; created_by: string; at: Date; note: string | null }>`
+        SELECT id, summary, status, created_by, coalesce(decided_at, created_at) AS at, decision_note AS note FROM rate_change
+        WHERE tenant_id = ${t} AND property_id = ${propertyId} AND (status = 'PENDING' OR (status IN ('APPROVED','REJECTED','FAILED') AND decided_at >= now() - interval '3 days')) ORDER BY created_at DESC LIMIT 20`.execute(trx);
+      for (const r of rc.rows) {
+        if (r.status === 'PENDING') { if (rateApprove && r.created_by !== userId) items.push({ id: `RATE_TO_APPROVE:${r.id}`, kind: 'RATE_TO_APPROVE', level: 'ACTION', at: r.at.toISOString(), title: r.summary }); }
+        else if (r.created_by === userId) items.push({ id: `RATE_DECIDED:${r.id}`, kind: r.status === 'APPROVED' ? 'RATE_APPROVED' : 'RATE_REJECTED', level: r.status === 'APPROVED' ? 'INFO' : 'ACTION', at: r.at.toISOString(), title: `${r.summary}${r.note ? ` · ${r.note}` : ''}` });
+      }
       if (compliance) {
         const n = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM compliance_task WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'OPEN'`.execute(trx)).rows[0]!.n;
         if (n > 0) items.push({ id: 'COMPLIANCE_TASKS', kind: 'COMPLIANCE_TASKS', level: 'ACTION', at: null, count: n });

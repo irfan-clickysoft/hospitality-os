@@ -1,0 +1,43 @@
+// Browser test: a manager proposes a Ramadan season in the app; it is not live until a different manager approves it; then guests are quoted the new price.
+// Run after scripts/reset-dev.sh.
+import { chromium } from 'playwright';
+import { session, BASE, addDays } from './lib.mjs';
+const browser = await chromium.launch({ ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}), args: ['--no-sandbox'] });
+const fail = [];
+const check = (name, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + name); if (!cond) fail.push(name); };
+const owner = await session('owner@sunset.local'); const mgr = await session('manager@sunset.local');
+const pid = (await owner.get('/v1/me/properties')).items.find((p) => p.name.endsWith('Boulevard')).id; const P = `/v1/properties/${pid}`;
+const bd = (await owner.get(`${P}/today`)).businessDate;
+const plans = (await owner.get(`${P}/rate-plans`)).items; const bar = plans.find((p) => p.kind === 'BASE' && p.status === 'ACTIVE');
+const types = (await owner.get(`${P}/room-types`)).items; const std = types.find((x) => x.code === 'STD') ?? types[0];
+const first = addDays(bd, 40), last = addDays(bd, 45);
+const priceOn = async () => (await owner.get(`${P}/rate-calendar?planId=${bar.id}&from=${first}&to=${addDays(first, 1)}`)).roomTypes.find((r) => r.roomTypeId === std.id).nights[0].price;
+const before = await priceOn();
+
+const page = await (await browser.newContext({ viewport: { width: 1280, height: 1200 } })).newPage();
+page.on('pageerror', (e) => { console.log('PAGEERROR', e.message); fail.push('pageerror ' + e.message); });
+await page.goto(BASE);
+await page.getByLabel(/Company code/).fill('sunset'); await page.getByLabel(/^Email/).fill('owner@sunset.local'); await page.getByLabel(/^Password/).fill(process.env.E2E_PASSWORD ?? 'sunset-demo-passphrase');
+await page.locator('form button.primary').click(); await page.getByRole('navigation').first().waitFor({ timeout: 15000 });
+const sel = page.getByLabel(/Choose a property|Property/).first(); if (await sel.count()) await sel.selectOption({ label: 'Sunset BnB Boulevard' }).catch(() => {});
+await page.evaluate(() => { window.location.hash = '/admin?tab=seasons'; });
+await page.getByRole('button', { name: 'Add a season' }).click();
+const dlg = page.getByRole('dialog').last();
+await dlg.getByRole('button', { name: /Ramadan/ }).click();
+await dlg.getByLabel('First night').fill(first); await dlg.getByLabel('Last night').fill(last);
+check('the percentage fills the prices below the normal price', await dlg.getByLabel(new RegExp(`${std.name} Season price`)).inputValue().then((v) => Number(v) > 0 && Number(v) < Number(before)).catch(() => false));
+await dlg.getByRole('button', { name: 'Send for approval' }).click();
+check('it says it is sent for approval and is not live', await page.getByText(/Sent for approval/).first().waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
+check('the price is unchanged until it is approved', (await priceOn()) === before);
+await page.getByRole('tab', { name: /Waiting for approval/ }).click();
+check('the proposer cannot approve their own change', await page.getByText(/You proposed this/).first().waitFor({ timeout: 8000 }).then(() => true).catch(() => false) && (await page.getByRole('button', { name: 'Approve and make live' }).count()) === 0);
+const waiting = (await mgr.get(`${P}/rate-changes?status=PENDING`)).items;
+check('a different manager sees it waiting', waiting.length === 1);
+await mgr.post(`${P}/rate-changes/${waiting[0].id}/decision`, { approve: true });
+check('after approval guests get the season price', Number(await priceOn()) < Number(before) && Number(await priceOn()) > 0);
+await page.reload(); await page.getByRole('tab', { name: /Waiting for approval/ }).click();
+check('the decision is on record', await page.getByText('Approved').first().waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
+await page.getByRole('tab', { name: 'Calendar' }).click();
+check('the calendar shows the season price', await page.getByRole('table', { name: 'Calendar' }).waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
+await browser.close();
+if (fail.length) { console.log('\nFAILED:', fail.join('; ')); process.exit(1); } else console.log('\nAll checks passed');

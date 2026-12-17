@@ -4,7 +4,7 @@ import { withTenant } from '@hos/db';
 import { InventoryService } from '../src/inventory/inventory.service.js';
 import { QuoteSigner } from '../src/rates/quote-signer.js';
 import { runWithTenant } from '../src/tenancy/tenant-context.js';
-import { addUser, adminDb, appDb, as, assignRole, createTestApp, provision } from './harness.js';
+import { addUser, adminDb, appDb, approveRate, as, assignRole, createTestApp, provision } from './harness.js';
 
 let app: NestFastifyApplication;
 let T: Awaited<ReturnType<typeof provision>>;
@@ -75,14 +75,16 @@ describe('rate plans and prices', () => {
     const { propertyId, barId, rt } = await sunset('R3');
     const s = await call('POST', `/v1/properties/${propertyId}/rate-plans/${barId}/seasons`, O, { name: 'Eid', startDate: '2026-11-05', endDate: '2026-11-08', priority: 5,
       values: [{ roomTypeId: rt.STD, amount: '20000', weekendAmount: '25000' }] });
-    expect(s.statusCode, s.body).toBe(201);
+    expect(s.statusCode, s.body).toBe(201); expect(s.json().live).toBe(false);
+    expect((await approveRate(app, T.tenantId, propertyId, s)).statusCode).toBe(200);
+    const seasonId = (await call('GET', `/v1/properties/${propertyId}/rate-plans/${barId}`, O)).json().seasons[0].id as string;
     let cal = (await call('GET', `/v1/properties/${propertyId}/rate-calendar?planId=${barId}&from=2026-11-05&to=2026-11-09`, O)).json().roomTypes.find((r: any) => r.code === 'STD').nights;
     expect(cal.map((n: any) => [n.price, n.source])).toEqual([['20000.00', 'SEASON:Eid'], ['25000.00', 'SEASON:Eid'], ['25000.00', 'SEASON:Eid'], ['12000.00', 'BASE']]);
     const ov = await call('POST', `/v1/properties/${propertyId}/rate-plans/${barId}/overrides`, O, { roomTypeId: rt.STD, from: '2026-11-06', to: '2026-11-07', amount: '22000' });
-    expect(ov.statusCode, ov.body).toBe(200);
+    expect(ov.statusCode, ov.body).toBe(200); await approveRate(app, T.tenantId, propertyId, ov);
     cal = (await call('GET', `/v1/properties/${propertyId}/rate-calendar?planId=${barId}&from=2026-11-05&to=2026-11-07`, O)).json().roomTypes.find((r: any) => r.code === 'STD').nights;
     expect(cal[1]).toMatchObject({ price: '22000.00', source: 'OVERRIDE' });
-    await call('DELETE', `/v1/properties/${propertyId}/rate-plans/${barId}/seasons/${s.json().id}`, O);
+    await approveRate(app, T.tenantId, propertyId, await call('DELETE', `/v1/properties/${propertyId}/rate-plans/${barId}/seasons/${seasonId}`, O));
     cal = (await call('GET', `/v1/properties/${propertyId}/rate-calendar?planId=${barId}&from=2026-11-05&to=2026-11-07`, O)).json().roomTypes.find((r: any) => r.code === 'STD').nights;
     expect(cal.map((n: any) => n.price)).toEqual(['12000.00', '22000.00']);
   });
@@ -99,7 +101,10 @@ describe('rate plans and prices', () => {
     const cal0 = (await call('GET', `/v1/properties/${propertyId}/rate-calendar?planId=${barId}&from=2026-12-20&to=2026-12-21`, O)).json();
     expect(cal0.roomTypes.find((r: any) => r.code === 'DLX').nights[0].price).toBe('15000.00');            // nothing applied
     const ok = await call('POST', url, O, { ...body, confirmWarnings: true });
-    expect(ok.json().applied).toBe(true);
+    expect(ok.json().live).toBe(false);
+    expect((await call('GET', `/v1/properties/${propertyId}/rate-calendar?planId=${barId}&from=2026-12-20&to=2026-12-21`, O)).json().roomTypes.find((r: any) => r.code === 'DLX').nights[0].price).toBe('15000.00');     // proposed, not live
+    await approveRate(app, T.tenantId, propertyId, ok);
+    expect((await call('GET', `/v1/properties/${propertyId}/rate-calendar?planId=${barId}&from=2026-12-20&to=2026-12-21`, O)).json().roomTypes.find((r: any) => r.code === 'DLX').nights[0].price).toBe('30000.00');
     const small = await call('POST', url, O, { roomTypeId: rt.DLX, from: '2026-12-26', to: '2026-12-27', amount: '16000' });          // +6.7% → no confirmation needed
     expect(small.statusCode).toBe(200);
     expect((await call('POST', url, O, { roomTypeId: rt.DLX, from: '2026-12-26', to: '2026-12-27', amount: '0' })).json().code).toBe('PRICE_INVALID');
@@ -187,14 +192,16 @@ describe('quotes: availability + price + eligibility in one call', () => {
   it('restrictions hide plans with clear reasons (stop-sell, closed to arrival, minimum stay)', async () => {
     const { propertyId, barId, rt } = await sunset('Q6');
     const r = (b: object) => call('POST', `/v1/properties/${propertyId}/rate-plans/${barId}/restrictions`, O, b);
-    const stop = await r({ roomTypeId: rt.EXE, startDate: '2026-11-06', endDate: '2026-11-07', stopSell: true });
-    await r({ roomTypeId: rt.DLX, startDate: '2026-11-05', endDate: '2026-11-06', closedToArrival: true });
-    await r({ startDate: '2026-11-01', endDate: '2026-11-30', roomTypeId: rt.STD, minLos: 3 });
+    const live = async (b: object) => { const x = await r(b); expect(x.statusCode, x.body).toBe(201); await approveRate(app, T.tenantId, propertyId, x); return x; };
+    await live({ roomTypeId: rt.EXE, startDate: '2026-11-06', endDate: '2026-11-07', stopSell: true });
+    await live({ roomTypeId: rt.DLX, startDate: '2026-11-05', endDate: '2026-11-06', closedToArrival: true });
+    await live({ startDate: '2026-11-01', endDate: '2026-11-30', roomTypeId: rt.STD, minLos: 3 });
+    const stopId = (await call('GET', `/v1/properties/${propertyId}/rate-plans/${barId}`, O)).json().restrictions.find((x: any) => x.stopSell).id as string;
     const q = (await quote(propertyId, { includeUnavailable: true })).json();
     expect(pick(q, 'EXE', 'BAR').reasons.map((x: any) => x.code)).toEqual(['STOP_SELL']);
     expect(pick(q, 'DLX', 'BAR').reasons.map((x: any) => x.code)).toEqual(['CLOSED_TO_ARRIVAL']);
     expect(pick(q, 'STD', 'BAR').reasons.map((x: any) => x.code)).toEqual(['MIN_LOS']);
-    await call('DELETE', `/v1/properties/${propertyId}/rate-plans/${barId}/restrictions/${stop.json().id}`, O);
+    await approveRate(app, T.tenantId, propertyId, await call('DELETE', `/v1/properties/${propertyId}/rate-plans/${barId}/restrictions/${stopId}`, O));
     expect(pick((await quote(propertyId, {})).json(), 'EXE', 'BAR')).toBeDefined();
   });
 
@@ -249,15 +256,54 @@ describe('who may touch rates, and the trail they leave', () => {
   });
   it('every price change is audited with before/after and emits a RateChanged event', async () => {
     const { propertyId, barId, rt } = await sunset('PX2');
-    await call('POST', `/v1/properties/${propertyId}/rate-plans/${barId}/overrides`, O, { roomTypeId: rt.STD, from: '2026-11-05', to: '2026-11-07', amount: '13000' });
+    await approveRate(app, T.tenantId, propertyId, await call('POST', `/v1/properties/${propertyId}/rate-plans/${barId}/overrides`, O, { roomTypeId: rt.STD, from: '2026-11-05', to: '2026-11-07', amount: '13000' }));
     const rows = await adminDb.selectFrom('audit_log').select(['action', 'before', 'after', 'actor_id']).where('tenant_id', '=', T.tenantId).where('property_id', '=', propertyId).execute();
     const actions = rows.map((r) => r.action);
     for (const a of ['rate_plan.create', 'rate.base_set', 'rate.override_set']) expect(actions, a).toContain(a);
     const ov = rows.find((r) => r.action === 'rate.override_set')!;
     expect(JSON.stringify(ov.before)).toContain('12000.00');                                                  // what the price was
     expect(JSON.stringify(ov.after)).toContain('13000');                                                      // what it became
-    expect(ov.actor_id).toBe(T.ownerUserId);
+    expect(ov.actor_id).not.toBe(T.ownerUserId);                                                            // the price went live by the approver's action
+    expect(rows.find((r) => r.action === 'rate.change_propose')!.actor_id).toBe(T.ownerUserId);           // who proposed it is on record too
+    expect(actions).toContain('rate.change_approve');
     const ev = await adminDb.selectFrom('outbox_event').select('event_type').where('tenant_id', '=', T.tenantId).where('property_id', '=', propertyId).execute();
     expect(ev.map((e) => e.event_type)).toContain('RateChanged');
+  });
+});
+
+describe('a rate change waits for a second manager', () => {
+  it('is not live until a different person approves; the author cannot approve; rejecting needs a note and changes nothing', async () => {
+    const { propertyId, barId, rt } = await sunset('AP1');
+    const gm = await addUser(T.tenantId, 'gm@ap1.test'); await assignRole(T.tenantId, gm, 'general_manager', 'PROPERTY', propertyId);
+    const gm2 = await addUser(T.tenantId, 'gm2@ap1.test'); await assignRole(T.tenantId, gm2, 'general_manager', 'PROPERTY', propertyId);
+    const fd = await addUser(T.tenantId, 'fd@ap1.test'); await assignRole(T.tenantId, fd, 'front_desk_agent', 'PROPERTY', propertyId);
+    const price = async () => (await call('GET', `/v1/properties/${propertyId}/rate-calendar?planId=${barId}&from=2026-12-20&to=2026-12-21`, O)).json().roomTypes.find((r: any) => r.code === 'STD').nights[0].price;
+    const dec = (h: Record<string, string>, id: string, b: object) => call('POST', `/v1/properties/${propertyId}/rate-changes/${id}/decision`, h, b);
+    // a wedding season: Standard 12,000 to 25,000
+    const p = await call('POST', `/v1/properties/${propertyId}/rate-plans/${barId}/seasons`, as(T.tenantId, gm), { name: 'Wedding', startDate: '2026-12-15', endDate: '2027-01-05', priority: 5, values: [{ roomTypeId: rt.STD, amount: '25000' }, { roomTypeId: rt.EXE, amount: '35000' }] });
+    expect(p.statusCode, p.body).toBe(201);
+    const ch = p.json().change; expect(ch.status).toBe('PENDING'); expect(ch.summary).toContain('Wedding'); expect(ch.detail[0]).toMatchObject({ roomType: 'Standard', now: '25,000' });
+    expect(await price()).toBe('12000.00');                                                                  // proposing changes nothing
+    const own = await dec(as(T.tenantId, gm), ch.id, { approve: true }); expect(own.statusCode).toBe(403); expect(own.json().code).toBe('SELF_APPROVAL');
+    expect((await dec(as(T.tenantId, fd), ch.id, { approve: true })).statusCode).toBe(403);                  // the front desk may not approve
+    expect((await dec(as(T.tenantId, gm2), ch.id, { approve: false })).json().code).toBe('NOTE_REQUIRED');
+    const no = await dec(as(T.tenantId, gm2), ch.id, { approve: false, note: 'Too high for December' }); expect(no.statusCode).toBe(200); expect(no.json().change.status).toBe('REJECTED');
+    expect(await price()).toBe('12000.00');
+    expect((await dec(as(T.tenantId, gm2), ch.id, { approve: true })).json().code).toBe('NOT_PENDING');       // it cannot be decided twice
+    // proposed again, approved by the other manager: live
+    const again = await call('POST', `/v1/properties/${propertyId}/rate-plans/${barId}/seasons`, as(T.tenantId, gm), { name: 'Wedding', startDate: '2026-12-15', endDate: '2027-01-05', priority: 5, values: [{ roomTypeId: rt.STD, amount: '25000' }, { roomTypeId: rt.EXE, amount: '35000' }, { roomTypeId: rt.DLX, amount: '30000' }] });
+    const yes = await dec(as(T.tenantId, gm2), again.json().change.id, { approve: true }); expect(yes.statusCode, yes.body).toBe(200); expect(yes.json().change).toMatchObject({ status: 'APPROVED' });
+    expect(await price()).toBe('25000.00');
+    // the list shows both, the inbox of an approver shows what waits, and the author is told the outcome
+    const list = (await call('GET', `/v1/properties/${propertyId}/rate-changes`, O)).json().items; expect(list.map((x: any) => x.status).sort()).toEqual(['APPROVED', 'REJECTED']);
+    const third = await call('POST', `/v1/properties/${propertyId}/rate-plans/${barId}/overrides`, as(T.tenantId, gm), { roomTypeId: rt.STD, from: '2026-12-31', to: '2027-01-01', amount: '30000' });
+    const bell = async (h: Record<string, string>) => (await call('GET', `/v1/properties/${propertyId}/inbox`, h)).json().items.filter((x: any) => x.kind.startsWith('RATE_')).map((x: any) => x.kind);
+    expect(await bell(as(T.tenantId, gm2))).toEqual(['RATE_TO_APPROVE']); expect((await bell(as(T.tenantId, gm))).sort()).toEqual(['RATE_APPROVED', 'RATE_REJECTED']);
+    await dec(as(T.tenantId, gm2), third.json().change.id, { approve: true });
+    expect(await bell(as(T.tenantId, gm2))).toEqual([]);
+    // a change that waits can be withdrawn by its author only
+    const w = await call('POST', `/v1/properties/${propertyId}/rate-plans/${barId}/restrictions`, as(T.tenantId, gm), { roomTypeId: rt.STD, startDate: '2027-02-01', endDate: '2027-02-05', stopSell: true });
+    expect((await call('POST', `/v1/properties/${propertyId}/rate-changes/${w.json().change.id}/cancel`, as(T.tenantId, gm2))).statusCode).toBe(403);
+    expect((await call('POST', `/v1/properties/${propertyId}/rate-changes/${w.json().change.id}/cancel`, as(T.tenantId, gm))).json().change.status).toBe('CANCELLED');
   });
 });
