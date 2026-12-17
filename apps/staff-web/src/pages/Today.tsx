@@ -66,7 +66,7 @@ function Grouped<T>({ rows, group, render }: { rows: T[]; group: (r: T) => 'atte
     </div>))}</>;
 }
 
-const MANAGER_KINDS = new Set(['PAYMENT_TO_VERIFY', 'COMPLIANCE_TASKS', 'CHARGE_REVIEWS', 'WORK_ORDER_URGENT', 'NO_SHOW_CANDIDATES', 'GUEST_FLAGGED']);
+const MANAGER_KINDS = new Set(['PAYMENT_TO_VERIFY', 'RATE_TO_APPROVE', 'COMPLIANCE_TASKS', 'CHARGE_REVIEWS', 'WORK_ORDER_URGENT', 'NO_SHOW_CANDIDATES', 'GUEST_FLAGGED']);
 interface Sales { sales: { rooms: Amount; other: Amount; total: Amount }; collected: { cash: Amount; card: Amount; bankTransfer: Amount; wallet: Amount; total: Amount; refunds: Amount; net: Amount }; billedToCompany: { amount: Amount; count: number }; waitingForVerification: { amount: Amount; count: number } }
 /** What the branch has sold so far today and how it was paid, for the managers; it refreshes while the page is open. */
 function SalesToday() {

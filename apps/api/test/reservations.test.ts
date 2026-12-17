@@ -3,7 +3,7 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { zonedToUtcMs } from '@hos/domain-types';
 import { ReservationsService } from '../src/reservations/reservations.service.js';
 import { runWithTenant } from '../src/tenancy/tenant-context.js';
-import { addUser, adminDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
+import { addUser, adminDb, approveRate, as, assignRole, createTestApp, provision, testClock } from './harness.js';
 
 let app: NestFastifyApplication;
 let T: Awaited<ReturnType<typeof provision>>;
@@ -173,7 +173,7 @@ describe('booking', () => {
     expect((await post(`${forged}.${sig}`)).json().code).toBe('QUOTE_INVALID');
     expect((await post(opt.quoteToken, w2.pid)).json().code).toBe('QUOTE_INVALID');                      // a quote for property A cannot book property B
     // rates change after the quote → the booking is refused with the new price, nothing is taken
-    await call('POST', `/v1/properties/${w.pid}/rate-plans/${w.bar}/overrides`, O, { roomTypeId: w.rt.STD, from: '2026-11-05', to: '2026-11-06', amount: '12500' });
+    await approveRate(app, T.tenantId, w.pid, await call('POST', `/v1/properties/${w.pid}/rate-plans/${w.bar}/overrides`, O, { roomTypeId: w.rt.STD, from: '2026-11-05', to: '2026-11-06', amount: '12500' }));
     const stale = await post(opt.quoteToken);
     expect(stale.statusCode).toBe(409); expect(stale.json().code).toBe('PRICE_CHANGED'); expect(stale.json().newTotal.amount).toBe('27500.00');
     expect((await avail(w, 'STD', '2026-11-05')).reserved).toBe(0);
@@ -433,7 +433,7 @@ describe('changing a booking', () => {
   it('extends a stay: the new night is priced at today\'s rate, the nights already sold keep their price, inventory follows', async () => {
     const w = await sunset();
     const r = await ok(book(w), 201);                                                                      // Thu 12,000 + Fri 15,000
-    await call('POST', `/v1/properties/${w.pid}/rate-plans/${w.bar}/overrides`, O, { roomTypeId: w.rt.STD, from: '2026-11-05', to: '2026-11-09', amount: '13000' });   // rates go up after the booking
+    await approveRate(app, T.tenantId, w.pid, await call('POST', `/v1/properties/${w.pid}/rate-plans/${w.bar}/overrides`, O, { roomTypeId: w.rt.STD, from: '2026-11-05', to: '2026-11-09', amount: '13000' }));   // rates go up after the booking
     const line = r.lines[0];
     const m = await ok(call('PATCH', `/v1/properties/${w.pid}/reservations/${r.id}/rooms/${line.id}`, O, { departure: '2026-11-08', reason: 'Guest extended by a night', version: line.version }));
     expect(m.reservation.lines[0].nightPrices.map((x: any) => x.total)).toEqual(['12000.00', '15000.00', '13000.00']);

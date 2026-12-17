@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { zonedToUtcMs } from '@hos/domain-types';
-import { addUser, adminDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
+import { addUser, adminDb, approveRate, as, assignRole, createTestApp, provision, testClock } from './harness.js';
 
 let app: NestFastifyApplication;
 let T: Awaited<ReturnType<typeof provision>>;
@@ -27,7 +27,8 @@ async function sunset() {
   const rules = { cancellationRule: { freeUntilHoursBefore: 72, feeType: 'NIGHTS', feeValue: 1 }, noShowRule: { feeType: 'NIGHTS', feeValue: 1 }, depositRule: { type: 'NIGHTS', value: 1, dueWithinHours: 24 } };
   const bar = (await call('POST', `/v1/properties/${pid}/rate-plans`, O, { code: 'BAR', name: 'BAR', residency: 'RESIDENT', ...rules })).json().id as string;
   await call('PUT', `/v1/properties/${pid}/rate-plans/${bar}/base-rates`, O, { items: [{ roomTypeId: rt, amount: '12000', extraAdult: '3000', extraChild: '1500' }] });
-  await ok(call('POST', `/v1/properties/${pid}/rate-plans/${bar}/seasons`, O, { name: 'Peak', startDate: '2026-11-05', endDate: '2026-11-08', priority: 5, values: [{ roomTypeId: rt, amount: '35000' }] }), 201);
+  const peak = await ok(call('POST', `/v1/properties/${pid}/rate-plans/${bar}/seasons`, O, { name: 'Peak', startDate: '2026-11-05', endDate: '2026-11-08', priority: 5, values: [{ roomTypeId: rt, amount: '35000' }] }), 201);
+  expect((await approveRate(app, T.tenantId, pid, { json: () => peak })).statusCode).toBe(200);
   return { pid, rt, bar };
 }
 type W = Awaited<ReturnType<typeof sunset>>;

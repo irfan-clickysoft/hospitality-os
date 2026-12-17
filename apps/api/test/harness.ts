@@ -69,3 +69,12 @@ export async function assignRole(tenantId: string, userId: string, roleKey: stri
 }
 
 export const as = (tenantId: string, userId: string, o: { mfa?: boolean } = {}) => ({ 'x-test-tenant': tenantId, 'x-test-user': userId, ...(o.mfa ? { 'x-test-mfa': '1' } : {}) });
+
+const rateApprovers = new Map<string, string>();
+/** Seasons, date prices and restrictions wait for a second manager. This approves the proposal in `res` as a property General Manager, so the change goes live. */
+export async function approveRate(app: NestFastifyApplication, tenantId: string, propertyId: string, res: { json: () => any }, who?: string) {
+  const changeId = res.json().change.id as string; const k = `${tenantId}:${propertyId}`;
+  let uid = who ?? rateApprovers.get(k);
+  if (!uid) { uid = await addUser(tenantId, `rate-approver-${rateApprovers.size}-${Date.now()}@test.local`); await assignRole(tenantId, uid, 'general_manager', 'PROPERTY', propertyId); rateApprovers.set(k, uid); }
+  return app.inject({ method: 'POST', url: `/v1/properties/${propertyId}/rate-changes/${changeId}/decision`, headers: as(tenantId, uid), payload: { approve: true } });
+}

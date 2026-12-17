@@ -63,3 +63,5 @@ export const QuoteRequest = z.object({
   approvalId: uuid.optional(),
 }).refine((v) => v.departure > v.arrival, 'departure must be after arrival')
   .refine((v) => [v.discountAmount ? 1 : 0, v.agreedTotal ? 1 : 0, v.nightPrices.length > 0 ? 1 : 0, v.discountPct > 0 || v.nightDiscounts.length > 0 ? 1 : 0].reduce((a, b) => a + b, 0) <= 1, 'Give the discount as a percentage, per night, an amount off, or an agreed price — one of them');
+
+export const RateChangeDecision = z.object({ approve: z.boolean(), note: z.string().trim().max(500).optional() }).strict();

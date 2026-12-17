@@ -352,3 +352,8 @@ html[data-contrast="high"] .navitem.on { border: 2px solid var(--brand); }
 /* damage and case registers */
 .photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; } .photo-thumb { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; border: 1px solid var(--border, #d6dde0); }
 .timeline { display: flex; flex-direction: column; gap: 8px; border-inline-start: 2px solid var(--border, #d6dde0); padding-inline-start: 12px; margin: 0; }
+
+/* seasons and rate calendar: where the price comes from */
+.cal-season { background: color-mix(in srgb, var(--accent, #0b5fd0) 12%, transparent); }
+.cal-ovr { background: color-mix(in srgb, #d98200 18%, transparent); }
+.cal-stop { background: color-mix(in srgb, #c0392b 18%, transparent); }
