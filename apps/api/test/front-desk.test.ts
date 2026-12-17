@@ -729,3 +729,52 @@ describe('editing a booking before it arrives', () => {
     await code(call('POST', url(w, b.id, b.line, 'stay-discount'), O, { from: '2026-11-09', kind: 'PCT', value: '10', reason: { code: 'NEGOTIATED' } }), 422, 'BEFORE_ARRIVAL');
   });
 });
+
+describe('planning a room out of service for dates ahead', () => {
+  it('lists the guests assigned to the room, takes them off it only when told, refuses a room with a guest in it, and shows the plan', async () => {
+    const w = await sunset(); await setBd(w, '2026-11-05');
+    const b = await book(w, { arrival: '2026-11-10', departure: '2026-11-12' });
+    await ok(call('PUT', url(w, b.id, b.line, 'assignment'), O, { roomId: w.room['101'] }));
+    const cl = `/v1/properties/${w.pid}/closures`;
+    const plan = { roomIds: [w.room['101']], type: 'OUT_OF_ORDER', startDate: '2026-11-09', endDate: '2026-11-20', reason: 'Renovation: new flooring' };
+    // the preview says who is in the way and saves nothing
+    const pv = await ok(call('POST', `${cl}/preview`, O, plan));
+    expect(pv.canClose).toBe(true); expect(pv.rooms[0]).toMatchObject({ number: '101', inHouse: false }); expect(pv.rooms[0].bookings).toHaveLength(1); expect(pv.rooms[0].bookings[0].confirmationNo).toBeTruthy();
+    expect((await ok(call('GET', cl, O))).items).toHaveLength(0);
+    // closing it leaves the booking without a room: refused until the manager says so
+    await code(call('POST', cl, O, plan), 409, 'ROOM_HAS_BOOKINGS');
+    const done = await ok(call('POST', cl, O, { ...plan, releaseBookings: true }), 201);
+    expect(done).toMatchObject({ closed: 1, releasedBookings: 1 });
+    expect((await ok(call('GET', `/v1/properties/${w.pid}/reservations/${b.id}`, O))).lines[0].assignedRoom).toBeNull();     // the booking stays; it needs a room again
+    const hist = await adminDb.selectFrom('reservation_history').select(['action', 'reason']).where('reservation_id', '=', b.id).where('action', '=', 'ROOM_UNASSIGNED').executeTakeFirstOrThrow();
+    expect(hist.reason).toContain('101'); expect(hist.reason).toContain('flooring');
+    const listed = (await ok(call('GET', cl, O))).items; expect(listed).toHaveLength(1); expect(listed[0]).toMatchObject({ room: '101', state: 'PLANNED', type: 'OUT_OF_ORDER', startDate: '2026-11-09', endDate: '2026-11-20' });
+    const free = (await ok(call('GET', `/v1/properties/${w.pid}/available-rooms?roomTypeId=${w.rt.STD}&arrival=2026-11-10&departure=2026-11-12`, O))).items.map((x: any) => x.number);
+    expect(free).not.toContain('101'); expect(free).toContain('102');
+    await code(call('POST', cl, O, { ...plan, releaseBookings: true }), 409, 'ALREADY_CLOSED');                    // the same dates again
+    expect(await issues(w)).toEqual([]);
+    // a guest in the house: the room cannot be closed over them
+    const g = await book(w, { arrival: '2026-11-05', departure: '2026-11-08' }); await ok(checkIn(w, g, '102'));
+    const occupied = { roomIds: [w.room['102']], type: 'OUT_OF_SERVICE', startDate: '2026-11-06', endDate: '2026-11-09', reason: 'Painting' };
+    expect((await ok(call('POST', `${cl}/preview`, O, occupied))).canClose).toBe(false);
+    await code(call('POST', cl, O, { ...occupied, releaseBookings: true }), 409, 'ROOM_OCCUPIED');
+    // after they leave, the same room can be closed from the day they go
+    await ok(call('POST', cl, O, { ...occupied, startDate: '2026-11-08' }), 201);
+    // ending a closure early gives the room back
+    const first = (await ok(call('GET', cl, O))).items.find((x: any) => x.room === '101');
+    await ok(call('DELETE', `/v1/properties/${w.pid}/room-blocks/${first.id}`, O), 200);
+    expect((await ok(call('GET', cl, O))).items.map((x: any) => x.room)).toEqual(['102']);
+    expect(await issues(w)).toEqual([]);
+    // the front desk may not plan closures
+    const fd = await addUser(T.tenantId, `fdc${++n}@fd.test`); await assignRole(T.tenantId, fd, 'front_desk_agent', 'PROPERTY', w.pid);
+    expect((await call('POST', cl, as(T.tenantId, fd), { ...plan, startDate: '2026-12-01', endDate: '2026-12-05' })).statusCode).toBe(403);
+  });
+  it('says when closing rooms would leave bookings of that type without a room', async () => {
+    const w = await sunset(); await setBd(w, '2026-11-05');
+    for (let i = 0; i < 2; i++) await book(w, { room: 'DLX', arrival: '2026-11-10', departure: '2026-11-11' });      // 2 Deluxe rooms, both sold
+    const plan = { roomIds: [w.room['201']], type: 'OUT_OF_ORDER', startDate: '2026-11-10', endDate: '2026-11-12', reason: 'AC replacement' };
+    const pv = await ok(call('POST', `/v1/properties/${w.pid}/closures/preview`, O, plan)); expect(pv.rooms[0].oversoldDates).toEqual(['2026-11-10']);
+    expect((await call('POST', `/v1/properties/${w.pid}/closures`, O, plan)).statusCode).toBeGreaterThanOrEqual(400);                                          // refused: the guests who booked would have no room
+    expect((await ok(call('GET', `/v1/properties/${w.pid}/closures`, O))).items).toHaveLength(0);
+  });
+});
