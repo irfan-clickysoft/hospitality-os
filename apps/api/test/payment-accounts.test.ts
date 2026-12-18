@@ -117,6 +117,23 @@ describe('payment accounts', () => {
     expect(mg.accounts).toMatchObject({ nonCompany: { accounts: 1, in: { amount: '4000.00' } }, unassigned: { count: 1 } });                       // the transfer taken before any account existed stays visible
   });
 
+  it('a bank account that Finance → Banks gives to several branches can take payments at each of them, and only at them', async () => {
+    const { w: blvd, b } = await setup();
+    const creek = await sunset(); await setBd(creek, '2026-11-05'); const cb = await book(creek, { arrival: '2026-11-05', departure: '2026-11-06' });
+    const ramna = await sunset(); await setBd(ramna, '2026-11-05');
+    const bank = await ok(acct({ name: `Alfalah ${++n}`, propertyId: blvd.pid, ownerType: 'PERSONAL', ownerName: 'Mr Owner' }), 201);      // made for one branch, as the owner's accounts are
+    const sees = async () => Promise.all([blvd, creek, ramna].map(async (w) => (await ok(call('GET', u(w, 'payment-accounts'), O))).items.some((a: any) => a.id === bank.id)));
+    expect(await sees()).toEqual([true, false, false]);
+    await code(pay(creek, cb.id, { paymentAccountId: bank.id }), 422, 'PAYMENT_ACCOUNT_INVALID');
+    const branches = (ids: string[]) => ok(call('PUT', `/v1/finance/banks/${bank.id}`, OM, { accountType: 'CURRENT', purpose: 'COLLECTIONS', branchIds: ids }));
+    await branches([blvd.pid, creek.pid, ramna.pid]);
+    expect(await sees()).toEqual([true, true, true]);
+    await ok(pay(creek, cb.id, { paymentAccountId: bank.id }), 201);
+    await branches([creek.pid]);                                                                        // the branch list decides, even over the branch the account was made for
+    expect(await sees()).toEqual([false, true, false]);
+    await code(pay(blvd, b.id, { paymentAccountId: bank.id }), 422, 'PAYMENT_ACCOUNT_INVALID');
+  });
+
   it('company payments and OTA money also say where they went', async () => {
     const { w } = await setup();
     const bank = await ok(acct({ name: 'Bank for AR' }), 201);

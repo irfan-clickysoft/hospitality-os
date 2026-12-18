@@ -12,6 +12,15 @@ type Method = 'CASH' | 'BANK_TRANSFER' | 'CARD_SLIP' | 'WALLET' | 'CHEQUE';
 /** The kind of account each way of paying lands in. Cash has none: it is the cashier's drawer. */
 const KINDS: Record<Method, string[]> = { CASH: [], BANK_TRANSFER: ['BANK'], CHEQUE: ['BANK'], CARD_SLIP: ['CARD_CLEARING', 'GATEWAY'], WALLET: ['WALLET', 'GATEWAY'] };
 
+/**
+ * Whether an account (a row of `payment_account`, unaliased) can take money at a property. Once Finance → Banks has named the branches that use the account,
+ * that list decides; until then the account's own property does (none = every property). Used wherever a property's accounts are listed or checked.
+ */
+export const usableAt = (propertyId: string) => sql<boolean>`(CASE
+  WHEN EXISTS (SELECT 1 FROM payment_account_branch pab WHERE pab.tenant_id = payment_account.tenant_id AND pab.payment_account_id = payment_account.id)
+    THEN EXISTS (SELECT 1 FROM payment_account_branch pab WHERE pab.tenant_id = payment_account.tenant_id AND pab.payment_account_id = payment_account.id AND pab.property_id = ${propertyId}::uuid)
+  ELSE (payment_account.property_id IS NULL OR payment_account.property_id = ${propertyId}::uuid) END)`;
+
 @Injectable()
 export class PaymentAccountsService {
   constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService) {}
@@ -24,7 +33,7 @@ export class PaymentAccountsService {
     return this.tdb.tx(async (trx) => {
       let q = trx.selectFrom('payment_account').selectAll().orderBy('kind').orderBy('name');
       if (!includeClosed) q = q.where('status', '=', 'ACTIVE');
-      if (propertyId) q = q.where((eb) => eb.or([eb('property_id', 'is', null), eb('property_id', '=', propertyId)]));
+      if (propertyId) q = q.where(usableAt(propertyId));
       return { items: (await q.execute()).map((a) => this.view(a as never)) };
     });
   }
@@ -87,7 +96,7 @@ export class PaymentAccountsService {
     const kinds = KINDS[method];
     if (!kinds.length) { if (accountId) throw fail(422, 'PAYMENT_ACCOUNT_INVALID', 'Cash goes into the cashier’s drawer, not a bank account'); return null; }
     let cq = trx.selectFrom('payment_account').select(['id', 'name']).where('status', '=', 'ACTIVE').where('kind', 'in', kinds as never).where('currency', '=', currency);
-    if (propertyId) cq = cq.where((eb) => eb.or([eb('property_id', 'is', null), eb('property_id', '=', propertyId)]));       // company payments are not tied to one property
+    if (propertyId) cq = cq.where(usableAt(propertyId));       // company payments are not tied to one property
     const cands = await cq.execute();
     if (accountId) {
       if (!cands.some((c) => c.id === accountId)) throw fail(422, 'PAYMENT_ACCOUNT_INVALID', 'That account cannot take this kind of payment at this property');
