@@ -42,6 +42,7 @@ export const SECTIONS: Section[] = [
   { id: 'tasks', path: '/tasks', label: 'nav.tasks', icon: 'tasks', show: any('maintenance.view', 'maintenance.request', 'compliance.view', 'fnb.order', 'visitor.log', 'arrivals.view_masked', 'frontdesk.check_in', 'damage.view', 'damage.report', 'case.view', 'case.report'), tabs: [
     { id: 'gate', label: 'nav.gate', show: any('visitor.log', 'arrivals.view_masked'), Page: L(() => import('../desk/Gate.js'), 'Gate') },
     { id: 'hoteleye', label: 'nav.hotelEye', show: any('frontdesk.check_in'), Page: L(() => import('../desk/HotelEye.js'), 'HotelEye') },
+    { id: 'closures', label: 'cl.nav', show: any('inventory.block'), Page: L(() => import('../desk/Closures.js'), 'Closures') },
     { id: 'maintenance', label: 'nav.maintenance', show: any('maintenance.view', 'maintenance.request'), Page: L(() => import('../desk/Maintenance.js'), 'Maintenance') },
     { id: 'compliance', label: 'nav.compliance', show: any('compliance.view'), Page: L(() => import('../desk/Compliance.js'), 'Compliance') },
     { id: 'damage', label: 'dm.nav', show: any('damage.view', 'damage.report'), Page: L(() => import('../desk/Damage.js'), 'Damage') },
