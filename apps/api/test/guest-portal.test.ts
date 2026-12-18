@@ -46,7 +46,36 @@ describe('the guest’s booking page', () => {
     expect(b.property).toMatchObject({ city: 'Karachi', terms: 'No smoking in rooms.', checkInTime: '14:00', checkOutTime: '12:00' });
     expect(b.rooms[0]).toMatchObject({ roomNumber: null, roomType: { name: 'Deluxe', description: 'Quiet garden-facing room' } });
     expect(b.rooms[0].amenities.map((a: any) => a.en)).toEqual(['Wi-Fi']);
-    expect(JSON.stringify(b)).not.toMatch(/amount|total|price|phone|03001234567/i);       // no money and no contact details
+    expect(JSON.stringify(b)).not.toMatch(/phone|03001234567/i);                          // no contact details
+  });
+
+  it('shows the price: the rate a night, taxes, the total, what is paid and what is still owed; a company booking says it is billed to the company', async () => {
+    const OM = as(T.tenantId, T.ownerUserId, { mfa: true });
+    await adminDb.updateTable('property').set({ tax_jurisdiction: 'PTL' }).where('id', '=', pid).execute();
+    const acc = await addUser(T.tenantId, 'acc@portal.test'); await assignRole(T.tenantId, acc, 'accountant', 'TENANT', null);
+    const c = await call('POST', '/v1/tax/codes', as(T.tenantId, acc, { mfa: true }), { code: 'SST', name: 'Sindh Sales Tax', jurisdiction: 'PTL', version: { rateBp: 1300, appliesTo: ['ROOM'], effectiveFrom: '2026-01-01' } });
+    expect(c.statusCode, c.body).toBe(201);
+    expect((await call('POST', `/v1/tax/versions/${c.json().version.id}/approve`, OM, { advisorRef: 'T-1', legalBasis: 'Test fixture, not law' })).statusCode).toBe(200);
+    const price = async () => (await call('GET', `/v1/guest/booking/${token}`)).json().pricing;
+    const p0 = await price();
+    expect(p0).toMatchObject({ billedTo: 'GUEST', roomTotal: { amount: '20000.00' }, taxes: [{ name: 'Sindh Sales Tax', ratePercent: 13, amount: { amount: '2600.00' } }], total: { amount: '22600.00' }, paid: { amount: '0.00' }, balance: { amount: '22600.00' }, other: null, checking: null });
+    expect(p0.rooms).toEqual([{ ratePlan: 'Best Available (local)', mealPlan: 'ROOM_ONLY', periods: [{ from: '2026-11-05', to: '2026-11-07', nights: 2, rate: { amount: '10000.00', currency: 'PKR' }, amount: { amount: '20000.00', currency: 'PKR' } }], subtotal: { amount: '20000.00', currency: 'PKR' }, discount: null, total: { amount: '20000.00', currency: 'PKR' } }]);
+    // an advance in cash lowers what is owed
+    expect((await call('POST', `/v1/properties/${pid}/cashier/sessions`, O, { openingFloat: '0' })).statusCode).toBe(201);
+    const paid = await call('POST', `/v1/properties/${pid}/reservations/${resId}/payments`, { ...O, 'idempotency-key': 'portal-pay-0001' }, { method: 'CASH', amount: '5000' });
+    expect(paid.statusCode, paid.body).toBe(201);
+    expect(await price()).toMatchObject({ total: { amount: '22600.00' }, paid: { amount: '5000.00' }, balance: { amount: '17600.00' }, other: null });
+    // an advance still needed: only what is missing once the payment is counted; none once it is covered
+    await adminDb.updateTable('reservation').set({ deposit_required_minor: '800000', at_risk: true }).where('id', '=', resId).execute();
+    expect((await price()).deposit).toMatchObject({ required: { amount: '8000.00' }, outstanding: { amount: '3000.00' }, received: false });
+    await adminDb.updateTable('reservation').set({ deposit_required_minor: '400000' }).where('id', '=', resId).execute();
+    expect((await price()).deposit).toBeNull();
+    await adminDb.updateTable('reservation').set({ deposit_required_minor: '0', at_risk: false }).where('id', '=', resId).execute();
+    // a stay billed to a company shows no rates: they are the company's
+    const co = (await call('POST', '/v1/companies', O, { name: 'Engro Corp' })).json().id;
+    await adminDb.updateTable('reservation').set({ company_id: co }).where('id', '=', resId).execute();
+    expect(await price()).toEqual({ billedTo: 'COMPANY', company: 'Engro Corp' });
+    await adminDb.updateTable('reservation').set({ company_id: null }).where('id', '=', resId).execute();
   });
 
   it('shows the room number and floor once a room is allotted', async () => {

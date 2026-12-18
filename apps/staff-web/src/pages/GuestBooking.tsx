@@ -1,21 +1,28 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../api/client.js';
 import { policyLines } from '../desk/policy.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { clock12 } from '../lib/confirmation.js';
-import { addDays } from '../lib/format.js';
+import { addDays, isNegative, isZero, money, shortDate } from '../lib/format.js';
 import { GuestSlipUpload } from '../desk/Documents.js';
 
 interface Room {
   roomType: { name: string; description: string | null; bedConfig: string | null; sizeSqm: string | null; maxOccupancy: number }; adults: number; children: number; arrival: string; departure: string; status: string;
   policy?: Parameters<typeof policyLines>[1]; roomNumber: string | null; floor: string | null; amenities: Array<{ en: string; ur: string | null; category: string }>; media: Array<{ kind: 'IMAGE' | 'VIDEO'; url: string; caption: string | null }>;
 }
+interface Amt { amount: string; currency: string }
+type Pricing = { billedTo: 'COMPANY'; company: string | null } | {
+  billedTo: 'GUEST'; currency: string;
+  rooms: Array<{ ratePlan: string | null; mealPlan: string | null; periods: Array<{ from: string; to: string; nights: number; rate: Amt; amount: Amt }>; subtotal: Amt; discount: Amt | null; total: Amt }>;
+  roomTotal: Amt; taxes: Array<{ name: string; ratePercent: number; amount: Amt }>; taxTotal: Amt; total: Amt; other: Amt | null; paid: Amt; checking: Amt | null; balance: Amt;
+  deposit: { required: Amt; outstanding: Amt | null; received: boolean; dueBy: string | null } | null;
+};
 interface Req { id: string; kind: string; neededOn: string | null; neededTime: string | null; flightNo: string | null; passengers: number | null; note: string | null; status: string; staffNote: string | null }
 interface Page {
   property: { name: string; city: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; terms: string | null };
   booking: { confirmationNo: string; status: string; guestName: string; arrival: string | null; departure: string | null; canRequest: boolean; specialRequests: string | null };
-  feedback?: { canGive: boolean; given: boolean }; rooms: Room[]; requests: Req[]; slips?: Array<{ id: string; status: string; claimed: { amount: string; currency: string } | null; reference: string | null; rejectReason: string | null; submittedAt: string }>;
+  feedback?: { canGive: boolean; given: boolean }; pricing?: Pricing | null; rooms: Room[]; requests: Req[]; slips?: Array<{ id: string; status: string; claimed: { amount: string; currency: string } | null; reference: string | null; rejectReason: string | null; submittedAt: string }>;
 }
 const KINDS = ['AIRPORT_PICKUP', 'AIRPORT_DROP', 'GROUND_FLOOR', 'WHEELCHAIR', 'EARLY_CHECKIN', 'LATE_CHECKOUT', 'EXTRA_BED', 'OTHER'] as const;
 type Kind = (typeof KINDS)[number];
@@ -69,6 +76,8 @@ export function GuestBooking({ token }: { token: string }) {
         </section>
       ))}
 
+      {page.pricing && <PriceBlock pricing={page.pricing} rooms={page.rooms} />}
+
       <section className="gb-block" aria-labelledby="gb-dir"><h2 id="gb-dir">{t('gp.directions')}</h2>
         <p>{where}</p>
         {p.mapsUrl ? <a className="button primary" href={p.mapsUrl} target="_blank" rel="noreferrer">{t('gp.openMap')}</a> : <p className="muted small">{t('gp.callForDirections')}</p>}
@@ -107,6 +116,44 @@ export function GuestBooking({ token }: { token: string }) {
       </section>
       <footer className="muted small gb-foot">{where} · {t('gp.footer')}</footer>
     </main>
+  );
+}
+
+const neg = (a: Amt): Amt => ({ ...a, amount: a.amount.startsWith('-') ? a.amount.slice(1) : `-${a.amount}` });
+/** What the stay costs: each room's rate a night, taxes, the total, what has been paid and what is left to pay. A company booking only says who is billed. */
+function PriceBlock({ pricing: pr, rooms }: { pricing: Pricing; rooms: Room[] }) {
+  const { t, locale } = useT();
+  if (pr.billedTo === 'COMPANY') return (
+    <section className="gb-block" aria-labelledby="gb-price"><h2 id="gb-price">{t('gp.price')}</h2>
+      <p>{pr.company ? t('gp.billedTo', { company: pr.company }) : t('gp.billedToCompany')}</p>
+    </section>);
+  const short = (d: string) => shortDate(d, locale);
+  const credit = isNegative(pr.balance);
+  const due = (iso: string) => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+  return (
+    <section className="gb-block gb-price" aria-labelledby="gb-price"><h2 id="gb-price">{t('gp.price')}</h2>
+      <table className="bill"><caption className="sr-only">{t('gp.price')}</caption>
+        <tbody>
+          {pr.rooms.map((r, i) => (
+            <Fragment key={i}>
+              <tr><th colSpan={2} scope="colgroup"><strong>{rooms[i]?.roomType.name}</strong>{[r.ratePlan, r.mealPlan ? t(`gp.meal.${r.mealPlan}` as Key) : null].filter(Boolean).map((x) => <span key={x} className="muted small"> · {x}</span>)}</th></tr>
+              {r.periods.map((p) => <tr key={p.from}><th scope="row">{short(p.from)} – {short(p.to)}: {t('gp.nightsAt', { n: p.nights, rate: money(p.rate) })}</th><td className="num" dir="ltr">{money(p.amount)}</td></tr>)}
+              {r.discount && <tr><th scope="row">{t('gp.discount')}</th><td className="num" dir="ltr">{money(neg(r.discount))}</td></tr>}
+            </Fragment>
+          ))}
+          <tr><th scope="row">{t('gp.roomCharges')}</th><td className="num" dir="ltr">{money(pr.roomTotal)}</td></tr>
+          {pr.taxes.map((x) => <tr key={`${x.name}${x.ratePercent}`} className="tax"><th scope="row">{x.name.includes(`${x.ratePercent}%`) ? x.name : `${x.name} ${x.ratePercent}%`}</th><td className="num" dir="ltr">{money(x.amount)}</td></tr>)}
+          <tr className="final"><th scope="row"><strong>{pr.taxes.length ? t('gp.totalIncTax') : t('gp.total')}</strong></th><td className="num" dir="ltr"><strong>{money(pr.total)}</strong></td></tr>
+          {pr.other && <tr><th scope="row">{t('gp.other')}</th><td className="num" dir="ltr">{money(pr.other)}</td></tr>}
+          {!isZero(pr.paid) && <tr><th scope="row">{t('gp.paid')}</th><td className="num" dir="ltr">{money(neg(pr.paid))}</td></tr>}
+        </tbody>
+        <tfoot><tr className="final"><th scope="row">{credit ? t('gp.credit') : t('gp.balance')}</th><td className="num" dir="ltr">{money(credit ? neg(pr.balance) : pr.balance)}</td></tr></tfoot>
+      </table>
+      {pr.checking && <p className="small">{t('gp.checking', { amount: money(pr.checking) })}</p>}
+      {pr.deposit?.received && <p className="small ok">✓ {t('gp.depositPaid', { amount: money(pr.deposit.required) })}</p>}
+      {pr.deposit?.outstanding && <p className="small warnbox">{pr.deposit.dueBy ? t('gp.depositDueBy', { amount: money(pr.deposit.outstanding), when: due(pr.deposit.dueBy) }) : t('gp.depositDue', { amount: money(pr.deposit.outstanding) })}</p>}
+      <p className="muted small">{pr.taxes.length ? t('gp.priceNote') : t('gp.priceNoteNoTax')}</p>
+    </section>
   );
 }
 

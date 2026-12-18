@@ -22,6 +22,9 @@ await guest.getByText('Your booking is confirmed').waitFor();
 check('the page shows the booking reference and the guest', (await guest.locator('.gb-ref').innerText()).includes(b.confirmationNo) && (await guest.getByText(`Guest Page ${stamp}`).count()) > 0);
 check('check-in and check-out times are shown', (await guest.getByText(/from 2:00 PM/).count()) > 0 && (await guest.getByText(/until 12:00 PM/).count()) > 0);
 check('no room number yet, and it says so', (await guest.getByText('Your room number will be shared before you arrive.').count()) === 1);
+const price = guest.locator('.gb-price');
+check('the price shows the room type, the rate a night and the room charges', (await price.getByText(/night\(s\) × PKR [\d,]+/).count()) > 0 && (await price.getByText('Room charges').count()) === 1);
+check('the price ends with the total and the balance to pay', (await price.getByText(/^Total/).count()) === 1 && (await price.getByText('Balance to pay').count()) === 1);
 check('no sideways scroll on a phone', await guest.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
 check('a guest page never shows the staff menu', (await guest.getByRole('navigation').count()) === 0);
 

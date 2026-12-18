@@ -163,6 +163,7 @@ a:not([class]) { color: var(--info-fg); }
 .gb-media { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; } .gb-media img, .gb-media video { height: 180px; border-radius: 10px; scroll-snap-align: start; flex: 0 0 auto; max-width: 85%; object-fit: cover; }
 .gb-kinds { display: flex; flex-wrap: wrap; gap: 8px; } .gb-terms { white-space: pre-wrap; } .gb-reqrow { padding: 6px 0; border-bottom: 1px solid var(--line-strong); } .gb-reqrow .st { margin-inline-start: 8px; }
 .gb-foot { text-align: center; } .print-only { display: none; }
+.gb-price .num { white-space: nowrap; } .gb-price th { vertical-align: top; }
 .okbox { background: var(--ok-bg, #e6f4ea); border-radius: 8px; padding: 8px 12px; margin: 0; font-weight: 600; }
 @media print { .noprint { display: none !important; } .print-only { display: block; } .gb { max-width: none; padding: 0; } .gb-media video { display: none; } .gb-room, .gb-block, .gb-ticket { break-inside: avoid; } body { background: #fff; color: #000; } }
 
