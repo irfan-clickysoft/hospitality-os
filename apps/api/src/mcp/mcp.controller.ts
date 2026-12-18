@@ -1,7 +1,7 @@
-import { Controller, Delete, Get, Inject, Logger, Post, Req, Res } from '@nestjs/common';
+import { Controller, Delete, Get, Inject, Logger, Options, Post, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { Public } from '../authz/decorators.js';
+import { OwnOriginCheck, Public } from '../authz/decorators.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
 import { runWithTenant } from '../tenancy/tenant-context.js';
 import { CatalogService } from './catalog.service.js';
@@ -10,6 +10,11 @@ import { buildServer } from './tools.js';
 
 const MAX_BODY = 64 * 1024;
 /** The address agents are told to connect to; also what OAuth tokens are bound to. */
+/** Browser pages allowed to call the server (Vapi's dashboard test panel), from MCP_ALLOWED_ORIGINS; server-to-server calls send no Origin and need none. */
+const allowedOrigins = () => (process.env.MCP_ALLOWED_ORIGINS ?? '').split(',').map((x) => x.trim().replace(/\/$/, '')).filter(Boolean);
+const CORS_HEADERS = { 'Access-Control-Allow-Methods': 'POST, GET, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'authorization, content-type, accept, mcp-protocol-version, mcp-session-id, last-event-id',
+  'Access-Control-Expose-Headers': 'Mcp-Session-Id, WWW-Authenticate', 'Access-Control-Max-Age': '600', Vary: 'Origin' };
+const corsFor = (origin: string | undefined): Record<string, string> => (origin && allowedOrigins().includes(origin) ? { 'Access-Control-Allow-Origin': origin, ...CORS_HEADERS } : {});
 export const mcpUrl = () => `${(process.env.PUBLIC_BASE_URL ?? 'https://stay360.sunsetbb.com').replace(/\/$/, '')}/v1/mcp`;
 
 /**
@@ -22,13 +27,13 @@ export class McpController {
   private readonly limiter = new RateLimiter();
   constructor(@Inject(CatalogService) private readonly catalog: CatalogService, @Inject(ConnectionsService) private readonly connections: ConnectionsService) {}
 
-  @Public() @Post()
+  @Public() @OwnOriginCheck() @Post()
   async handle(@Req() req: FastifyRequest, @Res() reply: FastifyReply) {
     if (process.env.MCP_ENABLED !== '1') return reply.code(404).send({ code: 'NOT_FOUND', message: 'Not found' });
     // a browser page on another site must not be able to drive this server (DNS rebinding); server-to-server callers send no Origin
     const origin = req.headers.origin;
-    const allowed = (process.env.MCP_ALLOWED_ORIGINS ?? '').split(',').map((x) => x.trim()).filter(Boolean);
-    if (origin && !allowed.includes(origin)) return reply.code(403).send({ code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not call the server' });
+    if (origin && !allowedOrigins().includes(origin)) return reply.code(403).send({ code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not call the server' });
+    reply.headers(corsFor(origin));
     if (Number(req.headers['content-length'] ?? 0) > MAX_BODY) return reply.code(413).send({ code: 'TOO_LARGE', message: 'Request too large' });
     const ip = req.ip ?? 'unknown';
     const auth = req.headers.authorization;
@@ -42,6 +47,7 @@ export class McpController {
     }
     if (!this.limiter.allow(`mcp:${reach.connectionId}`, 120, 60_000)) return reply.code(429).header('Retry-After', '30').send({ code: 'RATE_LIMITED', message: 'Too many requests for this connection' });
     reply.hijack();
+    for (const [k, v] of Object.entries(corsFor(origin))) reply.raw.setHeader(k, v);
     await runWithTenant({ tenantId: reach.tenantId, requestId: req.id, ip }, async () => {
       const server = buildServer(reach, this.catalog, this.connections);
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
@@ -52,6 +58,14 @@ export class McpController {
         if (!reply.raw.headersSent) { reply.raw.statusCode = 500; reply.raw.setHeader('content-type', 'application/json'); reply.raw.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error' }, id: null })); }
       }
     });
+  }
+
+  /** The browser's check before a cross-site call: answered only for the allowed pages. */
+  @Public() @Options()
+  preflight(@Req() req: FastifyRequest, @Res() reply: FastifyReply) {
+    if (process.env.MCP_ENABLED !== '1') return reply.code(404).send();
+    const h = corsFor(req.headers.origin);
+    return Object.keys(h).length ? reply.code(204).headers(h).send() : reply.code(403).send({ code: 'ORIGIN_NOT_ALLOWED', message: 'This origin may not call the server' });
   }
 
   /** Stateless: there is no session stream to open or close. */

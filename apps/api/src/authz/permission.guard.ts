@@ -6,7 +6,7 @@ import { loadIdentityConfig } from '../identity/identity.config.js';
 import { safeEqual } from '../identity/tokens.js';
 import { tryCurrentTenant } from '../tenancy/tenant-context.js';
 import { AuthorizationService } from './authorization.service.js';
-import { ALLOW_PENDING_MFA, AUTHENTICATED_ONLY, PUBLIC_ROUTE, REQUIRE_PERMISSION, type RequirePermissionMeta } from './decorators.js';
+import { ALLOW_PENDING_MFA, AUTHENTICATED_ONLY, OWN_ORIGIN_CHECK, PUBLIC_ROUTE, REQUIRE_PERMISSION, type RequirePermissionMeta } from './decorators.js';
 
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -23,11 +23,12 @@ export class PermissionGuard implements CanActivate {
     const req = ctx.switchToHttp().getRequest();
     const unsafe = !SAFE.has(String(req.method).toUpperCase());
     const origin = req.headers?.origin as string | undefined;
-    if (unsafe && origin && this.cfg.allowedOrigins.length > 0 && !this.cfg.allowedOrigins.includes(origin)) {
+    const targets = [ctx.getHandler(), ctx.getClass()];
+    const ownCheck = this.reflector.getAllAndOverride<boolean>(OWN_ORIGIN_CHECK, targets) && this.reflector.getAllAndOverride<boolean>(PUBLIC_ROUTE, targets);
+    if (unsafe && origin && !ownCheck && this.cfg.allowedOrigins.length > 0 && !this.cfg.allowedOrigins.includes(origin)) {
       throw new ForbiddenException({ code: 'ORIGIN_NOT_ALLOWED', message: 'Request origin is not allowed' });
     }
 
-    const targets = [ctx.getHandler(), ctx.getClass()];
     if (this.reflector.getAllAndOverride<boolean>(PUBLIC_ROUTE, targets)) return true;
 
     const authenticatedOnly = this.reflector.getAllAndOverride<boolean>(AUTHENTICATED_ONLY, targets);
