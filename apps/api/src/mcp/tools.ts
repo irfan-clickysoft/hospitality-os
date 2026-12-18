@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { CatalogService } from './catalog.service.js';
 import type { ConnectionsService } from './connections.service.js';
-import { GuestFacingError, type Reach, type Scope } from './reach.js';
+import { GuestFacingError, type CallInfo, type Reach, type Scope } from './reach.js';
 
 const log = new Logger('McpTools');
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'a date as YYYY-MM-DD');
@@ -11,7 +11,7 @@ const branch = z.string().trim().max(60).optional().describe('The branch the gue
 type Out = { say: string; data: unknown; propertyId?: string | null };
 
 /** One definition per tool: its name, what the agent is told, the input check, and what it does. The same check describes the input to the agent and validates every call. */
-interface ToolDef<S extends z.ZodRawShape> { name: string; title: string; description: string; scope: Scope; input: S; run: (reach: Reach, a: z.infer<z.ZodObject<S>>) => Promise<Out> }
+interface ToolDef<S extends z.ZodRawShape> { name: string; title: string; description: string; scope: Scope; input: S; run: (reach: Reach, a: z.infer<z.ZodObject<S>>, call: CallInfo) => Promise<Out> }
 const tool = <S extends z.ZodRawShape>(d: ToolDef<S>) => d;
 
 export function toolDefs(catalog: CatalogService) {
@@ -45,13 +45,13 @@ export function toolDefs(catalog: CatalogService) {
       description: 'Answers written by the hotel to common questions: parking, Wi-Fi, breakfast, airport pickup, pets, smoking and similar. If nothing matches, say you are not sure and offer a call back; do not guess.',
       run: async (r, a) => { const d = await catalog.faq(r, a); return { say: d.found ? d.answers[0]!.answer : 'There is no written answer to that. Offer to have the team call the guest back.', data: d }; } }),
     tool({ name: 'request_callback', title: 'Ask the team to call back', scope: 'callback.write',
-      input: { branch, name: z.string().trim().min(2).max(120).describe("The guest's name"), phone: z.string().trim().min(7).max(25).describe('Phone number to call back, with area or country code'),
+      input: { branch, name: z.string().trim().min(2).max(120).describe("The guest's name"), phone: z.string().trim().max(25).optional().describe('A number the guest says to call back on, with area or country code. Leave out to use the number the guest is calling from; before that, ask whether to call them back on this number.'),
         topic: z.string().trim().min(2).max(500).describe('What the guest wants, in one or two sentences (e.g. a booking for 3 rooms on 12 to 14 March)'),
         preferredTime: z.string().trim().max(120).optional().describe('When to call, in the guest\'s words (e.g. "after 5 pm")'),
         arrival: date.optional().describe('Arrival date if the guest is asking about a stay'), departure: date.optional().describe('Departure date if known'),
         guests: z.number().int().min(1).max(50).optional().describe('Number of guests if known'), language: z.enum(['en', 'ur']).optional().describe('Language the guest prefers') },
-      description: 'Leave a request for the hotel team to call the guest back, for bookings, groups, long stays, or anything you cannot answer. Confirm the name and number with the guest before calling this. Returns a reference to read to the guest.',
-      run: async (r, a) => { const d = await catalog.callback(r, a); return { say: `Done. ${d.branch} will call ${a.name} back${a.preferredTime ? ` ${a.preferredTime}` : ''}. Reference ${d.reference}.`, data: d }; } }),
+      description: 'Leave a request for the hotel team to call the guest back, for bookings, groups, long stays, or anything you cannot answer. Confirm the name with the guest, and either the number they give or that they want a call back on the number they are calling from. Returns a reference and the last four digits of the number to read back.',
+      run: async (r, a, call) => { const d = await catalog.callback(r, call, a); return { say: `Done. ${d.branch} will call ${a.name} back on the number ending ${d.phoneEnding}${a.preferredTime ? `, ${a.preferredTime}` : ''}. Reference ${d.reference}.`, data: d }; } }),
   ];
 }
 
@@ -59,7 +59,7 @@ const INSTRUCTIONS = 'You answer phone questions for the hotel. Use the tools fo
   + 'Never invent a price, a policy or an answer: if a tool has nothing, say so and offer a call back with request_callback. Dates are YYYY-MM-DD; list_branches gives today\'s date. Prices are in Pakistani rupees unless stated.';
 
 /** A fresh server for one request, limited to what this connection may do: tools outside its scopes are not even listed. */
-export function buildServer(reach: Reach, catalog: CatalogService, connections: ConnectionsService): McpServer {
+export function buildServer(reach: Reach, catalog: CatalogService, connections: ConnectionsService, call: CallInfo = { callerNumber: null }): McpServer {
   const server = new McpServer({ name: 'stay360-guest-info', version: '1.0.0' }, { instructions: INSTRUCTIONS });
   for (const d of toolDefs(catalog)) {
     if (!reach.scopes.includes(d.scope)) continue;
@@ -67,7 +67,7 @@ export function buildServer(reach: Reach, catalog: CatalogService, connections: 
       (async (args: unknown) => {
         const t0 = Date.now(); let ok = false; let pid: string | null = null;
         try {
-          const out = await d.run(reach, args as never); ok = true; pid = out.propertyId ?? null;
+          const out = await d.run(reach, args as never, call); ok = true; pid = out.propertyId ?? null;
           return { content: [{ type: 'text' as const, text: `${out.say}\n\n${JSON.stringify(out.data)}` }], structuredContent: out.data as Record<string, unknown> };
         } catch (e) {
           if (e instanceof GuestFacingError) return { isError: true, content: [{ type: 'text' as const, text: e.message }] };

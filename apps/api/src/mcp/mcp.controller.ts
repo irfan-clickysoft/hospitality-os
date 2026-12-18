@@ -4,7 +4,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { OwnOriginCheck, Public } from '../authz/decorators.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
 import { runWithTenant } from '../tenancy/tenant-context.js';
-import { CatalogService } from './catalog.service.js';
+import { CatalogService, normalisePhone } from './catalog.service.js';
 import { ConnectionsService } from './connections.service.js';
 import { buildServer } from './tools.js';
 
@@ -49,7 +49,9 @@ export class McpController {
     reply.hijack();
     for (const [k, v] of Object.entries(corsFor(origin))) reply.raw.setHeader(k, v);
     await runWithTenant({ tenantId: reach.tenantId, requestId: req.id, ip }, async () => {
-      const server = buildServer(reach, this.catalog, this.connections);
+      // the caller's number, when the voice platform passes it (Vapi: X-Customer-Number on tool calls); used only when the guest gives none
+      const cid = req.headers['x-customer-number'];
+      const server = buildServer(reach, this.catalog, this.connections, { callerNumber: typeof cid === 'string' && cid.length <= 25 ? normalisePhone(cid) : null });
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       reply.raw.on('close', () => { void transport.close(); void server.close(); });
       try { await server.connect(transport); await transport.handleRequest(req.raw, reply.raw, req.body); }

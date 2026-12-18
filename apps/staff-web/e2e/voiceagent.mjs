@@ -32,7 +32,7 @@ const keyBox = owner.getByLabel('Connection key').last();
 check('the key is shown once with the Vapi steps', await keyBox.waitFor({ timeout: 10000 }).then(() => true).catch(() => false) && await owner.getByText('Set it up in Vapi').count() > 0);
 const key = (await keyBox.innerText()).trim();
 // 3. the voice agent uses it
-const rpc = async (method, params) => { const r = await fetch(`${API}/v1/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${key}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }); return { status: r.status, body: await r.json().catch(() => null) }; };
+const rpc = async (method, params, extra = {}) => { const r = await fetch(`${API}/v1/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${key}`, ...extra }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }); return { status: r.status, body: await r.json().catch(() => null) }; };
 const list = await rpc('tools/list', {});
 check('the key opens the MCP server', list.status === 200 && list.body.result.tools.some((t) => t.name === 'check_availability'));
 const faq = await rpc('tools/call', { name: 'answer_faq', arguments: { question: 'can I park my car', branch: 'Boulevard' } });
@@ -41,6 +41,8 @@ const branches = await rpc('tools/call', { name: 'list_branches', arguments: {} 
 check('it lists the branches', JSON.stringify(branches.body).includes('Boulevard'));
 const cb = await rpc('tools/call', { name: 'request_callback', arguments: { branch: 'Boulevard', name: `Caller ${stamp}`, phone: `0300${stamp}9`, topic: 'Wants 3 rooms for a wedding in March', preferredTime: 'after 5 pm' } });
 check('a call-back request is taken', cb.status === 200 && !cb.body.result.isError);
+const cid = await rpc('tools/call', { name: 'request_callback', arguments: { branch: 'Boulevard', name: `Caller ID ${stamp}`, topic: 'Airport pickup on Friday' } }, { 'x-customer-number': `+92321${stamp}1` });
+check('with no number said, the caller ID is used and read back', cid.status === 200 && JSON.stringify(cid.body).includes(`ending ${`${stamp}1`.slice(-4)}`));
 // 4. the front desk sees it and closes it
 const desk = await login('hira@sunset.local');
 await desk.getByRole('button', { name: /Notifications|Alerts|bell/i }).first().click().catch(() => {});
@@ -50,6 +52,7 @@ await desk.evaluate(() => { window.location.hash = '/reservations?tab=callbacks'
 const card = desk.locator('li', { hasText: `Caller ${stamp}` }).first();
 await card.waitFor({ timeout: 10000 });
 check('the call-back list shows the phone to call', await card.getByRole('link', { name: `0300${stamp}9` }).count() > 0);
+check('a number taken from caller ID is marked so', await desk.locator('li', { hasText: `Caller ID ${stamp}` }).first().getByText('The number the guest called from').count() > 0);
 await card.getByLabel('What happened').fill('Booked 3 rooms');
 await card.getByRole('button', { name: 'Called back' }).click();
 check('it moves to done', await desk.getByText(/Booked 3 rooms/).first().waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
