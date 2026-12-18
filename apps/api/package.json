@@ -23,6 +23,7 @@
     "@hos/db": "workspace:*",
     "@hos/domain-types": "workspace:*",
     "@hos/rates": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-fastify": "^11.0.0",

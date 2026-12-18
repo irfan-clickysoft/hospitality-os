@@ -104,7 +104,7 @@ export class WorkdayService {
 
   /** What is waiting on someone, drawn from the records themselves and limited to what this user may act on. Most urgent first. */
   async inbox(propertyId: string, userId: string) {
-    const [seeRes, seeFolio, verify, compliance, maint, rateApprove] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'compliance.view', 'maintenance.view', 'rate.approve'].map((x) => this.can(userId, x, propertyId)));
+    const [seeRes, seeFolio, verify, compliance, maint, rateApprove, takeBookings] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create'].map((x) => this.can(userId, x, propertyId)));
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const items: InboxItem[] = [];
@@ -148,6 +148,11 @@ export class WorkdayService {
       for (const r of rc.rows) {
         if (r.status === 'PENDING') { if (rateApprove && r.created_by !== userId) items.push({ id: `RATE_TO_APPROVE:${r.id}`, kind: 'RATE_TO_APPROVE', level: 'ACTION', at: r.at.toISOString(), title: r.summary }); }
         else if (r.created_by === userId) items.push({ id: `RATE_DECIDED:${r.id}`, kind: r.status === 'APPROVED' ? 'RATE_APPROVED' : 'RATE_REJECTED', level: r.status === 'APPROVED' ? 'INFO' : 'ACTION', at: r.at.toISOString(), title: `${r.summary}${r.note ? ` · ${r.note}` : ''}` });
+      }
+      // guests who asked the voice agent to call them back, until someone has called
+      if (takeBookings) {
+        const cb = await sql<{ id: string; name: string; phone: string; topic: string; created_at: Date }>`SELECT id, name, phone, topic, created_at FROM callback_request WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'NEW' ORDER BY created_at LIMIT 20`.execute(trx);
+        for (const r of cb.rows) items.push({ id: `CALLBACK_REQUEST:${r.id}`, kind: 'CALLBACK_REQUEST', level: 'ACTION', at: r.created_at.toISOString(), guest: r.name, title: `${r.name} · ${r.phone} · ${r.topic.slice(0, 120)}` });
       }
       if (compliance) {
         const n = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM compliance_task WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'OPEN'`.execute(trx)).rows[0]!.n;
