@@ -9,13 +9,12 @@ import { useAuth, useLive } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { CashSafe } from './CashSafe.js';
 import type { Amount } from './types.js';
-import { SlipLinks } from './Documents.js';
+import { TransferList } from '../finance/Transfers.js';
 
 interface Session {
   id: string; registerName: string; userId: string; status: 'OPEN' | 'CLOSED' | 'REVIEWED'; openedAt: string; openingFloat: Amount; closedAt: string | null; counted?: Amount | null; expected?: Amount | null; variance?: Amount | null;
   tenders?: Array<{ method: string; kind: string; count: number; total?: Amount }>; cash?: { receipts: Amount; refunds: Amount; drops: Amount }; dropCount?: number; reviewNote: string | null;
 }
-interface Pending { id: string; kind: string; method: string; amount: Amount; reference: string | null; counterparty: string | null; folioNo: string; confirmationNo: string | null; slipCount?: number }
 
 /** The drawer. Cash is counted blind: you see what moved, never the total you are supposed to be counting against. */
 export function Cashier() {
@@ -25,10 +24,9 @@ export function Cashier() {
   const operate = can('cashier.operate');        // a person who only verifies transfers (finance) has no drawer of their own
   const cur = useLive<{ session: Session | null }>(operate ? `${base}/cashier/sessions/current` : null, 15_000);
   const list = useLive<{ items: Session[] }>(operate ? `${base}/cashier/sessions?limit=20` : null, 30_000);
-  const pending = useLive<{ items: Pending[] }>(can('payment.verify') ? `${base}/payments/pending` : null, 20_000);
   const [dlg, setDlg] = useState<null | 'open' | 'drop' | 'close'>(null); const [review, setReview] = useState<Session | null>(null); const [shown, setShown] = useState<Session | null>(null);
   const s = cur.data?.session;
-  const reload = () => { cur.reload(); list.reload(); pending.reload(); };
+  const reload = () => { cur.reload(); list.reload(); };
   if (operate && !cur.data) return <Spinner />;
   return (
     <section>
@@ -45,10 +43,7 @@ export function Cashier() {
           <div className="actions"><button onClick={() => setDlg('drop')}>{t('cash.drop')}</button><button className="primary" onClick={() => setDlg('close')}>{t('cash.close')}</button></div>
         </div>
       )}
-      {pending.data && pending.data.items.length > 0 && (
-        <div className="card stack"><h3>{t('cash.pending')}</h3>
-          <ul className="plain">{pending.data.items.map((p) => <PendingRow key={p.id} p={p} onDone={reload} />)}</ul></div>
-      )}
+      {can('payment.verify') && <TransferList propertyId={property!.id} title={t('cash.pending')} allBranches={can('finance.view')} />}
       {operate && <h3>{t('cash.sessions')}</h3>}
       <ul className="plain rows">{(list.data?.items ?? []).map((x) => (
         <li key={x.id}><button className="row-card" onClick={() => setShown(x)}><span className="rc-main"><strong>{x.registerName}</strong><span className="muted small">{new Date(x.openedAt).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })}</span></span>
@@ -62,22 +57,6 @@ export function Cashier() {
   );
 }
 
-function PendingRow({ p, onDone }: { p: Pending; onDone: () => void }) {
-  const { t } = useT();
-  const { property } = useAuth();
-  const a = useAction(); const [note, setNote] = useState('');
-  const act = async (approve: boolean) => { const r = await a.run(() => api('POST', `/v1/properties/${property!.id}/payments/${p.id}/verify`, { approve, note: note.trim() || undefined })); if (r) onDone(); };
-  return (
-    <li className="card inner stack small">
-      <div className="row between"><span>{p.kind === 'REFUND' ? t('pay.k.REFUND') : t('pay.k.PAYMENT')} · {p.counterparty} · <span dir="ltr">{p.reference}</span></span><strong>{money(p.amount)}</strong></div>
-      <span className="muted">{p.confirmationNo ?? p.folioNo}</span>
-      <SlipLinks paymentId={p.id} count={p.slipCount ?? 0} />
-      <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('cash.verifyNote')} />
-      <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
-      <div className="actions"><button className="primary" disabled={a.busy} onClick={() => act(true)}>{t('cash.approve')}</button><button disabled={a.busy || note.trim().length < 3} onClick={() => act(false)}>{t('cash.reject')}</button></div>
-    </li>
-  );
-}
 function OpenSheet({ onDone, onClose }: { onDone: () => void; onClose: () => void }) {
   const { t } = useT(); const { property } = useAuth();
   const [float, setFloat] = useState('0'); const [name, setName] = useState(t('cash.defaultRegister')); const a = useAction();

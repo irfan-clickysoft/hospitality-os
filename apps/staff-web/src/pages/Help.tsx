@@ -12,7 +12,7 @@ const save = (key: string, v: Record<string, boolean>) => { try { localStorage.s
 
 /** Which guide belongs to the screen a person is on (used by the "Help with this screen" link). */
 export function helpTopicFor(section: string, tab: string | undefined): string {
-  const m: Record<string, string> = { 'reservations/bookings': 'bookings', 'reservations/groups': 'groups', 'reservations/cashier': 'cashier', 'reservations/deposits': 'deposits', 'reservations/requests': 'requests', 'reservations/quotes': 'quotes', 'housekeeping/mine': 'hk-mine', 'housekeeping/board': 'hk-board', 'tasks/maintenance': 'repairs', 'tasks/gate': 'gate', 'reports/nightaudit': 'nightaudit', 'admin/staff': 'staff', 'admin/rates': 'rates', 'admin/tax': 'tax' };
+  const m: Record<string, string> = { 'reservations/bookings': 'bookings', 'reservations/groups': 'groups', 'reservations/cashier': 'cashier', 'reservations/deposits': 'deposits', 'reservations/requests': 'requests', 'reservations/quotes': 'quotes', 'housekeeping/mine': 'hk-mine', 'housekeeping/board': 'hk-board', 'tasks/maintenance': 'repairs', 'tasks/gate': 'gate', 'reports/nightaudit': 'nightaudit', 'admin/staff': 'staff', 'admin/rates': 'rates', 'admin/tax': 'tax', 'finance/transfers': 'transfers' };
   const one: Record<string, string> = { calendar: 'rack', guests: 'guests', reports: 'reports', finance: 'finance', inbox: 'inbox', today: 'today' };
   return m[`${section}/${tab ?? ''}`] ?? one[section] ?? 'today';
 }
