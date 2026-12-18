@@ -5,6 +5,7 @@ export const REQUIRE_PERMISSION = 'hos:require-permission';
 export const PUBLIC_ROUTE = 'hos:public-route';
 export const AUTHENTICATED_ONLY = 'hos:authenticated-only';
 export const ALLOW_PENDING_MFA = 'hos:allow-pending-mfa';
+export const OWN_ORIGIN_CHECK = 'hos:own-origin-check';
 
 export interface RequirePermissionMeta {
   permission: string;
@@ -26,3 +27,6 @@ export const Authenticated = () => SetMetadata(AUTHENTICATED_ONLY, true);
 
 /** Reachable while the session is still waiting for its second factor (MFA verify, logout). */
 export const AllowPendingMfa = () => SetMetadata(ALLOW_PENDING_MFA, true);
+
+/** A route authenticated by a bearer token (never a cookie) that checks the browser Origin against its own list (the MCP server and Vapi's dashboard). The app-wide Origin check is skipped for it; each use is reviewed. */
+export const OwnOriginCheck = () => SetMetadata(OWN_ORIGIN_CHECK, true);

@@ -97,6 +97,15 @@ describe('the voice agent MCP server', () => {
     expect((await rpc(made.key, 'tools/list')).json().result.tools.map((x: any) => x.name)).not.toContain('request_callback');
     expect((await rpc(made.key, 'tools/call', { name: 'request_callback', arguments: { name: 'A B', phone: '03001234567', topic: 'x y' } })).json().result?.isError ?? true).toBe(true);
     expect((await rpc(made.key, 'tools/list', {}, { origin: 'https://evil.example' })).statusCode).toBe(403);
+    // Vapi's dashboard test panel calls from the browser: allowed only for the pages named in MCP_ALLOWED_ORIGINS
+    process.env.MCP_ALLOWED_ORIGINS = 'https://dashboard.vapi.ai';
+    const pre = await app.inject({ method: 'OPTIONS', url: '/v1/mcp', headers: { origin: 'https://dashboard.vapi.ai', 'access-control-request-method': 'POST', 'access-control-request-headers': 'authorization, content-type' } });
+    expect(pre.statusCode).toBe(204); expect(pre.headers['access-control-allow-origin']).toBe('https://dashboard.vapi.ai'); expect(String(pre.headers['access-control-allow-headers'])).toContain('authorization');
+    const fromDash = await rpc(made.key, 'tools/list', {}, { origin: 'https://dashboard.vapi.ai' });
+    expect(fromDash.statusCode).toBe(200); expect(fromDash.headers['access-control-allow-origin']).toBe('https://dashboard.vapi.ai'); expect(String(fromDash.headers['access-control-expose-headers'])).toContain('Mcp-Session-Id');
+    expect((await app.inject({ method: 'OPTIONS', url: '/v1/mcp', headers: { origin: 'https://evil.example' } })).statusCode).toBe(403);
+    expect((await rpc(made.key, 'tools/list', {}, { origin: 'https://evil.example' })).headers['access-control-allow-origin']).toBeUndefined();
+    delete process.env.MCP_ALLOWED_ORIGINS;
     process.env.MCP_ENABLED = '0'; expect((await rpc(made.key, 'tools/list')).statusCode).toBe(404); process.env.MCP_ENABLED = '1';
   });
 });
