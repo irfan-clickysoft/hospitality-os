@@ -1,5 +1,6 @@
 import { ForbiddenException, HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { sql, type Kysely } from 'kysely';
+import { randomUUID } from 'node:crypto';
+import { sql, type Kysely, type Transaction } from 'kysely';
 import { withTenant, type DB } from '@hos/db';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
@@ -7,7 +8,7 @@ import { DB_APP } from '../db/db.module.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { newToken, parseToken } from '../identity/tokens.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
-import { currentTenant } from '../tenancy/tenant-context.js';
+import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import type { Reach, Scope } from './reach.js';
 
 const fail = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
@@ -86,6 +87,48 @@ export class ConnectionsService {
         await this.audit.record(trx, { action: 'integration.disconnect', resourceType: 'integration_connection', resourceId: id, after: { name: c.name } });
       }
       return { disconnected: true };
+    });
+  }
+
+  /** An access token (1 hour) and a refresh token (30 days) for a connection made by login. A refresh token is used once; the next pair keeps the same family. */
+  async issueTokens(trx: Transaction<DB>, tenantId: string, connectionId: string, family: string = randomUUID()) {
+    const access = newToken(tenantId), refresh = newToken(tenantId);
+    await trx.insertInto('integration_token').values([
+      { tenant_id: tenantId, connection_id: connectionId, kind: 'ACCESS', token_hash: access.hash, family, expires_at: sql`now() + interval '1 hour'` as never },
+      { tenant_id: tenantId, connection_id: connectionId, kind: 'REFRESH', token_hash: refresh.hash, family, expires_at: sql`now() + interval '30 days'` as never },
+    ]).execute();
+    return { access_token: access.token, token_type: 'Bearer' as const, expires_in: 3600, refresh_token: refresh.token };
+  }
+
+  /** Swap a refresh token for a new pair. A refresh token presented twice means it was copied: the whole family is cut off. */
+  async refresh(token: string, clientId: string) {
+    const parsed = parseToken(token);
+    if (!parsed) return null;
+    return withTenant(this.db, parsed.tenantId, async (trx) => {
+      const row = await trx.selectFrom('integration_token as t').innerJoin('integration_connection as c', (j) => j.onRef('c.tenant_id', '=', 't.tenant_id').onRef('c.id', '=', 't.connection_id'))
+        .select(['t.id', 't.family', 't.used_at', 't.revoked_at', 't.expires_at', 'c.id as connectionId', 'c.client_id', 'c.revoked_at as connRevoked', 'c.scopes']).where('t.token_hash', '=', parsed.hash).where('t.kind', '=', 'REFRESH').forUpdate().executeTakeFirst();
+      if (!row || row.client_id !== clientId) return null;
+      if (row.used_at || row.revoked_at) {
+        await trx.updateTable('integration_token').set({ revoked_at: sql`now()` as never }).where('family', '=', row.family).where('revoked_at', 'is', null).execute();
+        await runWithTenant({ tenantId: parsed.tenantId }, () => this.audit.record(trx, { action: 'integration.refresh_reuse', resourceType: 'integration_connection', resourceId: row.connectionId, reasonCode: 'TOKEN_REUSE' }));
+        return null;
+      }
+      if (row.connRevoked || (row.expires_at && new Date(row.expires_at).getTime() <= Date.now())) return null;
+      await trx.updateTable('integration_token').set({ used_at: sql`now()` as never }).where('id', '=', row.id).execute();
+      return { ...(await this.issueTokens(trx, parsed.tenantId, row.connectionId, row.family ?? undefined)), scope: row.scopes.join(' ') };
+    });
+  }
+
+  /** RFC 7009: revoke a token the app holds (a refresh token takes its family with it). Unknown tokens are not an error. */
+  async revokeToken(token: string | undefined) {
+    const parsed = parseToken(token);
+    if (!parsed) return;
+    await withTenant(this.db, parsed.tenantId, async (trx) => {
+      const row = await trx.selectFrom('integration_token').select(['id', 'family', 'kind']).where('token_hash', '=', parsed.hash).executeTakeFirst();
+      if (!row || row.kind === 'KEY') return;
+      let q = trx.updateTable('integration_token').set({ revoked_at: sql`now()` as never }).where('revoked_at', 'is', null);
+      q = row.kind === 'REFRESH' && row.family ? q.where('family', '=', row.family) : q.where('id', '=', row.id);
+      await q.execute();
     });
   }
 

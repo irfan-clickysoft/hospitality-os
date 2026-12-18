@@ -8,6 +8,7 @@ import { Spinner } from './ui/kit.js';
 import { AppShell } from './shell/AppShell.js';
 
 const GuestBooking = lazy(() => import('./pages/GuestBooking.js').then((m) => ({ default: m.GuestBooking })));
+const Connect = lazy(() => import('./pages/Connect.js').then((m) => ({ default: m.Connect })));
 
 function Gate() {
   const { status, me } = useAuth();
@@ -15,6 +16,8 @@ function Gate() {
   if (invite) return <Invite tenant={invite.tenant} token={invite.token} onDone={() => { window.history.replaceState(null, '', window.location.pathname); setInvite(null); }} />;
   if (status === 'loading') return <Spinner />;
   if (status === 'out' || status === 'mfa') return <Login />;
+  // an outside app sent a manager here to approve a connection: that page alone, after signing in
+  if (window.location.hash.startsWith('#/connect')) return <WorkProvider userId={me!.user.id}><StepUpProvider><Suspense fallback={<Spinner />}><Connect /></Suspense></StepUpProvider></WorkProvider>;
   return <WorkProvider userId={me!.user.id}><StepUpProvider><AppShell /></StepUpProvider></WorkProvider>;
 }
 /** The guest's own booking page opens from a link and needs no sign-in, so it never touches the staff session. */

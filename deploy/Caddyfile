@@ -9,6 +9,10 @@
 	handle /healthz {
 		reverse_proxy api:3000
 	}
+	# discovery for apps that connect by login to the MCP server (the voice agent)
+	handle /.well-known/oauth-* {
+		reverse_proxy api:3000
+	}
 
 	handle {
 		root * /srv

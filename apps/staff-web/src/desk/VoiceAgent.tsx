@@ -26,7 +26,8 @@ export function VoiceAgent() {
       <p className="muted small">{t('va.intro')}</p>
       {!list.data.enabled && <Banner level="INFO" title={t('va.off')}>{t('va.offText')}</Banner>}
       <div className="card inner stack"><strong>{t('va.address')}</strong><code dir="ltr">{list.data.mcpUrl}</code>
-        <div className="actions"><button onClick={() => { void navigator.clipboard?.writeText(list.data!.mcpUrl).catch(() => undefined); }}>{t('va.copy')}</button></div></div>
+        <div className="actions"><button onClick={() => { void navigator.clipboard?.writeText(list.data!.mcpUrl).catch(() => undefined); }}>{t('va.copy')}</button></div>
+        <p className="muted small">{t('va.loginNote')}</p></div>
       <div className="actions"><button className="primary" onClick={() => setAdding(true)}>{t('va.add')}</button></div>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       {live.length === 0 ? <p className="muted center">{t('va.none')}</p> : (
