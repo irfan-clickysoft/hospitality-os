@@ -32,4 +32,8 @@ const html = await (await ctx.request.get(`${BASE}${P}/reservations/${b.id}/room
 check('the card shows the signature picture', html.includes('src="data:image/png;base64,') && html.includes('signed on screen'));
 check('the card shows the companion and the relationship', html.includes('Spouse Signer') && html.includes('Spouse of main guest'));
 check('the card shows the purpose, the rent and the rules', html.includes('Business') && html.includes('Rent and payment') && html.includes('Rules &amp; policies'));
+check('the card carries the Stay360 logo', html.includes('aria-label="Stay360"'));
+const card = await ctx.newPage(); await card.goto(`${BASE}${P}/reservations/${b.id}/rooms/${b.line}/registration-card`);
+const pdf = await card.pdf({ format: 'A4', preferCSSPageSize: true });
+check('the card prints on one A4 page, signatures included', (pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length === 1);
 await browser.close(); if (fail.length) { console.log('FAILED', fail); process.exit(1); } console.log('all passed');
