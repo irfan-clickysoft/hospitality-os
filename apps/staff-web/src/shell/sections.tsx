@@ -81,13 +81,14 @@ export const SECTIONS: Section[] = [
     { id: 'posting', label: 'fin.posting', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinPosting') },
     { id: 'periods', label: 'fin.periods', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinPeriods') },
   ] },
-  { id: 'admin', path: '/admin', label: 'nav.admin', icon: 'admin', show: any('property.manage', 'integration.manage', 'rate.manage', 'tax.configure', 'tax.approve', 'paymentaccount.view', 'management.view', 'user.manage', 'data.import', 'fnb.manage'), tabs: [
+  { id: 'admin', path: '/admin', label: 'nav.admin', icon: 'admin', show: any('property.manage', 'property.guest_info', 'integration.manage', 'rate.manage', 'tax.configure', 'tax.approve', 'paymentaccount.view', 'management.view', 'user.manage', 'data.import', 'fnb.manage'), tabs: [
     { id: 'properties', label: 'nav.properties', show: any('property.manage'), Page: L(() => import('../pages/PropertyAdmin.js'), 'PropertiesTab') },
     { id: 'rooms', label: 'nav.rooms', show: any('property.manage'), Page: L(() => import('../desk/Rooms.js'), 'Rooms') },
     { id: 'menus', label: 'mn.nav', show: any('fnb.manage'), Page: L(() => import('../desk/Menus.js'), 'Menus') },
     { id: 'recipes', label: 'rc.nav', show: any('fnb.manage'), Page: L(() => import('../desk/Recipes.js'), 'Recipes') },
     { id: 'rates', label: 'nav.rates', show: any('rate.manage'), Page: L(() => import('../desk/Rates.js'), 'Rates') },
     { id: 'voice', label: 'va.nav', show: any('integration.manage'), Page: L(() => import('../desk/VoiceAgent.js'), 'VoiceAgent') },
+    { id: 'guestinfo', label: 'gi.nav', show: any('property.guest_info'), Page: L(() => import('../desk/GuestInfo.js'), 'GuestInfo') },
     { id: 'faq', label: 'fq.nav', show: any('property.manage'), Page: L(() => import('../desk/GuestFaq.js'), 'GuestFaq') },
     { id: 'seasons', label: 'sea.nav', show: any('rate.manage', 'rate.approve'), Page: L(() => import('../desk/Seasons.js'), 'Seasons') },
     { id: 'tax', label: 'nav.tax', show: any('tax.configure', 'tax.approve'), Page: L(() => import('../desk/Tax.js'), 'Tax') },

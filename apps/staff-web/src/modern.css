@@ -357,3 +357,11 @@ html[data-contrast="high"] .navitem.on { border: 2px solid var(--brand); }
 .cal-season { background: color-mix(in srgb, var(--accent, #0b5fd0) 12%, transparent); }
 .cal-ovr { background: color-mix(in srgb, #d98200 18%, transparent); }
 .cal-stop { background: color-mix(in srgb, #c0392b 18%, transparent); }
+
+/* guest page: what the branch tells its guests */
+.pre-line { white-space: pre-line; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .02em; }
+.gb-wifi { display: grid; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.gb-wifi:last-child { border-bottom: 0; }
+.grid3 { display: grid; grid-template-columns: 1fr 1.2fr 1.6fr; gap: 10px; align-items: end; }
+@media (max-width: 640px) { .grid3 { grid-template-columns: 1fr; } }

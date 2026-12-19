@@ -14,11 +14,13 @@ export const SENSITIVE_PERMISSIONS: ReadonlySet<string> = new Set([
 
 export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
   { key: 'group_owner', name: 'Group Owner', permissions: [
+    'property.guest_info',
     'feedback.manage',
     'tenant.manage', 'property.manage', 'integration.manage', 'property.view', 'user.manage', 'role.manage', 'audit.view', 'reservation.view', 'reservation.create',
     'reservation.modify', 'reservation.cancel', 'rate.manage', 'rate.approve', 'folio.view', 'folio.post', 'folio.adjust', 'payment.take',
     'payment.refund', 'cashier.operate', 'nightaudit.run', 'report.view', 'tax.configure', 'tax.approve', 'inventory.block', 'inventory.overbook', 'reservation.override_rate', 'reservation.waive_fee', 'guest.view', 'guest.manage', 'frontdesk.check_in', 'frontdesk.check_out', 'frontdesk.override_room', 'frontdesk.view_id', 'housekeeping.view', 'housekeeping.update', 'housekeeping.assign', 'payment.verify', 'cashier.review', 'folio.checkout_with_balance', 'nightaudit.override', 'nightaudit.close_early', 'nightaudit.reopen', 'invoice.issue', 'invoice.credit', 'company.view', 'company.manage', 'ar.bill', 'ar.override_credit', 'ar.receipt', 'ar.verify', 'management.view', 'ota.claim', 'ota.writeoff', 'data.import', 'maintenance.view', 'maintenance.manage', 'maintenance.work', 'compliance.view', 'compliance.manage', 'compliance.approve', 'compliance.task', 'paymentaccount.view', 'paymentaccount.manage', 'fnb.order', 'fnb.manage', 'recipe.approve', 'space.view', 'space.book', 'space.manage', 'cashier.handover', 'visitor.log', 'arrivals.view_masked', 'maintenance.request', 'maintenance.approve', 'maintenance.vendor', 'maintenance.pay', 'damage.report', 'damage.view', 'damage.manage', 'damage.charge', 'case.report', 'case.view', 'case.manage', 'case.restricted', 'report.schedule', 'reservation.approve_discount', 'finance.view', 'finance.prepare', 'finance.approve', 'finance.setup', 'finance.period', 'finance.bank_details'] },
   { key: 'general_manager', name: 'General Manager', permissions: [
+    'property.guest_info',
     'feedback.manage',
     'property.manage', 'integration.manage', 'property.view', 'user.manage', 'role.manage', 'audit.view', 'reservation.view', 'reservation.create', 'reservation.modify',
     'reservation.cancel', 'rate.manage', 'rate.approve', 'folio.view', 'folio.post', 'folio.adjust', 'payment.take', 'payment.refund',
@@ -33,12 +35,14 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
   { key: 'branch_finance_manager', name: 'Branch Finance Manager (one branch)', permissions: [...READ, 'finance.view', 'finance.prepare', 'finance.approve', 'cashier.operate', 'cashier.review'] },
   // Sunset staffing model (per property: manager, front desk/night auditor, housekeeping, kitchen, guards; central: GM, accountant, bookings)
   { key: 'group_gm', name: 'Group General Manager (central)', permissions: [
+    'property.guest_info',
     'feedback.manage',
     'property.manage', 'integration.manage', 'property.view', 'user.manage', 'role.manage', 'audit.view', 'reservation.view', 'reservation.create',
     'reservation.modify', 'reservation.cancel', 'reservation.waive_fee', 'guest.view', 'guest.manage', 'rate.manage', 'rate.approve', 'folio.view', 'folio.adjust', 'payment.refund', 'report.view',
     'housekeeping.view', 'fnb.manage', 'recipe.approve', 'frontdesk.view_id', 'payment.verify', 'cashier.review', 'invoice.issue', 'company.view', 'company.manage', 'ar.receipt', 'ar.verify', 'management.view', 'ota.claim', 'ota.writeoff', 'maintenance.view', 'maintenance.manage', 'compliance.view', 'compliance.manage', 'compliance.approve', 'paymentaccount.view', 'fnb.order', 'space.view', 'space.book', 'space.manage', 'cashier.handover', 'visitor.log', 'arrivals.view_masked', 'maintenance.request', 'maintenance.approve', 'maintenance.vendor', 'maintenance.pay', 'damage.report', 'damage.view', 'damage.manage', 'damage.charge', 'case.report', 'case.view', 'case.manage', 'case.restricted', 'report.schedule', 'reservation.approve_discount', 'finance.view'] },
   // Day-to-day administrator: runs the system after the super admin has done the initial setup (structure, tenant settings, tax). Cannot change property structure.
   { key: 'property_admin', name: 'Property Admin', permissions: [
+    'property.guest_info',
     'property.view', 'user.manage', 'reservation.view', 'reservation.create', 'reservation.modify', 'reservation.cancel', 'reservation.waive_fee', 'guest.view', 'guest.manage',
     'rate.manage', 'rate.approve', 'inventory.block', 'folio.view', 'folio.post', 'payment.take', 'cashier.operate', 'report.view',
     'frontdesk.check_in', 'frontdesk.check_out', 'frontdesk.override_room', 'frontdesk.view_id', 'housekeeping.view', 'housekeeping.update', 'housekeeping.assign', 'payment.verify', 'cashier.review', 'folio.checkout_with_balance', 'nightaudit.override', 'nightaudit.run', 'invoice.issue', 'invoice.credit', 'company.view', 'company.manage', 'ar.bill', 'ar.override_credit', 'ar.receipt', 'ar.verify', 'management.view', 'ota.claim', 'data.import', 'maintenance.view', 'maintenance.manage', 'maintenance.work', 'compliance.view', 'compliance.manage', 'compliance.approve', 'compliance.task', 'paymentaccount.view', 'fnb.order', 'fnb.manage', 'recipe.approve', 'space.view', 'space.book', 'space.manage', 'cashier.handover', 'visitor.log', 'arrivals.view_masked', 'maintenance.request', 'maintenance.approve', 'maintenance.vendor', 'maintenance.pay', 'damage.report', 'damage.view', 'damage.manage', 'damage.charge', 'case.report', 'case.view', 'case.manage', 'case.restricted', 'report.schedule', 'reservation.approve_discount', 'finance.view'] },

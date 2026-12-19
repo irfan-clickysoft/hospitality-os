@@ -8,6 +8,7 @@ import { fmt, type Trx } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { FolioService } from '../folio/folio.service.js';
 import { mediaUrl } from '../media/media.service.js';
+import { readGuestInfo } from '../property-setup/guest-info.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { TaxService } from '../tax/tax.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
@@ -108,7 +109,7 @@ export class GuestPortalService {
     return this.tdb.tx(async (trx) => {
       const r = await trx.selectFrom('reservation').selectAll().where('id', '=', reservationId).executeTakeFirstOrThrow();
       const [p, g, lines, reqs] = await Promise.all([
-        trx.selectFrom('property').select(['name', 'city', 'maps_url', 'check_in_time', 'check_out_time', 'terms_text']).where('id', '=', r.property_id).executeTakeFirstOrThrow(),
+        trx.selectFrom('property').select(['name', 'city', 'maps_url', 'check_in_time', 'check_out_time', 'terms_text', 'phone', 'address', 'guest_info']).where('id', '=', r.property_id).executeTakeFirstOrThrow(),
         trx.selectFrom('guest').select('full_name').where('id', '=', r.guest_id).executeTakeFirstOrThrow(),
         trx.selectFrom('reservation_room').selectAll().where('reservation_id', '=', reservationId).orderBy('line_no').execute(),
         trx.selectFrom('guest_request').selectAll().where('reservation_id', '=', reservationId).orderBy('created_at').execute(),
@@ -123,7 +124,12 @@ export class GuestPortalService {
       const fb = await trx.selectFrom('guest_feedback').select('id').where('reservation_id', '=', reservationId).executeTakeFirst();
       const live = lines.filter((l) => !['CANCELLED', 'NO_SHOW'].includes(l.status));
       const shown = live.length ? live : lines;
+      // what the branch tells its guests; the Wi-Fi only while someone on the booking is checked in
+      const info = readGuestInfo(p.guest_info); const inHouse = lines.some((l) => l.status === 'CHECKED_IN');
+      const stay = { callNumber: p.phone, whatsapp: info.whatsapp, address: p.address, mealTimes: info.mealTimes, houseRules: info.houseRules, parking: info.parking, goodToKnow: info.goodToKnow,
+        wifi: inHouse ? info.wifi.map((w) => ({ label: w.label || null, network: w.network, password: w.password || null })) : null, wifiAtCheckIn: !inHouse && info.wifi.length > 0 && OPEN.includes(r.status) };
       return {
+        stay,
         property: { name: p.name, city: p.city, mapsUrl: p.maps_url, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5), terms: p.terms_text },
         booking: { confirmationNo: r.confirmation_no, status: r.status, guestName: g.full_name, arrival: shown.map((l) => l.arrival).sort()[0] ?? null, departure: shown.map((l) => l.departure).sort().slice(-1)[0] ?? null,
           canRequest: OPEN.includes(r.status), specialRequests: r.special_requests },
