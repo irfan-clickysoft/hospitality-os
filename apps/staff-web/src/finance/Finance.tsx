@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
+import { BankSetupFields, type BankSetupValue } from '../desk/BankSetupFields.js';
 import { useAction } from '../lib/action.js';
 import { useStepUp } from '../lib/stepup.js';
 import { FIELDS, parseTable, tableToRows } from '../lib/table.js';
@@ -264,14 +265,12 @@ export function FinBanks() {
 }
 function BankSetup({ bank, branches, onClose, onSaved }: { bank: Bank; branches: Branch[]; onClose: () => void; onSaved: () => void }) {
   const { t } = useT(); const withStepUp = useStepUp(); const { busy, problem, run } = useAction();
-  const [type, setType] = useState(bank.accountType ?? 'CURRENT'); const [purpose, setPurpose] = useState(bank.purpose ?? 'COLLECTIONS'); const [sel, setSel] = useState<string[]>(bank.branches.map((x) => x.id));
+  const [v, setV] = useState<BankSetupValue>({ accountType: bank.accountType ?? 'CURRENT', purpose: bank.purpose ?? 'COLLECTIONS', branchIds: bank.branches.map((x) => x.id) });
   return (
     <Sheet title={bank.name} onClose={onClose}>
-      <label>{t('fin.accType')}<select value={type} onChange={(e) => setType(e.target.value)}>{['CURRENT', 'SAVINGS', 'OTHER'].map((x) => <option key={x} value={x}>{t(`fin.at.${x}` as never)}</option>)}</select></label>
-      <label>{t('fin.purpose')}<select value={purpose} onChange={(e) => setPurpose(e.target.value)}>{['COLLECTIONS', 'EXPENSES', 'BOTH', 'PAYROLL', 'REFUNDS', 'OTHER'].map((x) => <option key={x} value={x}>{t(`fin.pu.${x}` as never)}</option>)}</select></label>
-      <fieldset><legend>{t('fin.usedBy')}</legend>{branches.map((b) => <label key={b.id} className="check"><input type="checkbox" checked={sel.includes(b.id)} onChange={(e) => setSel(e.target.checked ? [...sel, b.id] : sel.filter((x) => x !== b.id))} /> {b.name}</label>)}</fieldset>
+      <BankSetupFields value={v} onChange={setV} branches={branches} />
       <ErrorLine code={problem?.code} detail={problem?.detail} />
-      <div className="actions"><button onClick={onClose}>{t('common.cancel')}</button><button className="primary" disabled={busy || sel.length === 0} onClick={async () => { if (await run(() => withStepUp(() => api('PUT', `/v1/finance/banks/${bank.id}`, { accountType: type, purpose, branchIds: sel })))) onSaved(); }}>{t('common.save')}</button></div>
+      <div className="actions"><button onClick={onClose}>{t('common.cancel')}</button><button className="primary" disabled={busy || v.branchIds.length === 0} onClick={async () => { if (await run(() => withStepUp(() => api('PUT', `/v1/finance/banks/${bank.id}`, v)))) onSaved(); }}>{t('common.save')}</button></div>
     </Sheet>
   );
 }

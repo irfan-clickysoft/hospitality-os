@@ -11,6 +11,7 @@ import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { FinanceService, type VType } from './finance.js';
 import { FinanceScope } from './scope.js';
+import { applyBankSetup, BankSetup } from './bank-setup.js';
 
 type Trx = Transaction<DB>;
 const ANY = { anyScope: true } as const;
@@ -20,7 +21,7 @@ const amount = z.string().trim().regex(/^\d{1,13}(\.\d{1,2})?$/, 'Use an amount 
 const uuid = z.string().uuid();
 const mask = (v: string | null) => (v ? `•••• ${v.replace(/[^0-9A-Za-z]/g, '').slice(-4)}` : null);
 
-const BankEdit = z.object({ accountType: z.enum(['CURRENT', 'SAVINGS', 'OTHER']), purpose: z.enum(['COLLECTIONS', 'EXPENSES', 'BOTH', 'PAYROLL', 'REFUNDS', 'OTHER']), branchIds: z.array(uuid).min(1).max(50) }).strict();
+const BankEdit = BankSetup;
 const Authorise = z.object({ note: z.string().trim().min(5).max(500) }).strict();
 const DrawerIn = z.object({ propertyId: uuid, kind: z.enum(['CASH', 'PETTY']), name: z.string().trim().min(2).max(80), custodianId: uuid.nullish(), openingFloat: amount.default('0'), maxLimit: amount.nullish() }).strict();
 const DrawerEdit = z.object({ name: z.string().trim().min(2).max(80).optional(), custodianId: uuid.nullish(), maxLimit: amount.nullish(), active: z.boolean().optional() }).strict();
@@ -68,10 +69,7 @@ export class BankingService {
   async editBank(userId: string, id: string, i: z.infer<typeof BankEdit>) {
     return this.tdb.tx(async (trx) => {
       if (!(await trx.selectFrom('payment_account').select('id').where('id', '=', id).where('kind', '=', 'BANK').executeTakeFirst())) throw err(404, 'NOT_FOUND', 'No such bank account');
-      for (const b of i.branchIds) if (!(await trx.selectFrom('property').select('id').where('id', '=', b).executeTakeFirst())) throw err(400, 'BRANCH_UNKNOWN', 'One of the branches does not exist');
-      await trx.updateTable('payment_account').set({ account_type: i.accountType, purpose: i.purpose } as never).where('id', '=', id).execute();
-      await trx.deleteFrom('payment_account_branch').where('payment_account_id', '=', id).execute();
-      await trx.insertInto('payment_account_branch').values(i.branchIds.map((b) => ({ tenant_id: currentTenant().tenantId, payment_account_id: id, property_id: b })) as never).execute();
+      await applyBankSetup(trx, id, i);
       await this.audit.record(trx, { action: 'finance.bank.setup', resourceType: 'payment_account', resourceId: id, after: { accountType: i.accountType, purpose: i.purpose, branches: i.branchIds.length } });
       return { saved: true };
     });
