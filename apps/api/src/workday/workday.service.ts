@@ -1,6 +1,8 @@
 import { HttpException, Inject, Injectable } from '@nestjs/common';
-import { sql } from 'kysely';
-import { Money } from '@hos/domain-types';
+import { sql, type Transaction } from 'kysely';
+import type { DB } from '@hos/db';
+import { Money, civilDateIn } from '@hos/domain-types';
+import { CLOCK, type ClockLike } from '../common/clock.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { FolioService } from '../folio/folio.service.js';
@@ -10,6 +12,10 @@ export type Level = 'BLOCKER' | 'ACTION' | 'INFO';
 export interface Blocker { code: string; level: Level; amount?: { amount: string; currency: string } }
 const fmt = (m: bigint | string | number, cur: string) => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
 const RANK: Record<Level, number> = { BLOCKER: 0, ACTION: 1, INFO: 2 };
+type Trx = Transaction<DB>;
+/** Tonight's night audit is due from this hour on the business day (local time); it can be run from 20:00. */
+const AUDIT_DUE_HOUR = 23;
+const AUDIT_STALL_MS = 5 * 60_000;
 
 export interface InboxItem { id: string; kind: string; level: Level; at: string | null; reservationId?: string; roomNumber?: string; guest?: string; amount?: { amount: string; currency: string }; count?: number; title?: string }
 
@@ -19,9 +25,26 @@ export interface InboxItem { id: string; kind: string; level: Level; at: string 
  */
 @Injectable()
 export class WorkdayService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(FolioService) private readonly folios: FolioService, @Inject(AuthorizationService) private readonly authz: AuthorizationService) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(FolioService) private readonly folios: FolioService, @Inject(AuthorizationService) private readonly authz: AuthorizationService,
+    @Inject(CLOCK) private readonly clock: ClockLike) {}
 
   private async can(userId: string, permission: string, propertyId: string) { return (await this.authz.check(userId, { permission, scope: { propertyId } })).effect === 'ALLOW'; }
+
+  /**
+   * Where closing the business day stands, by the branch's own clock: the days the night audit has been missed (the business date is behind the calendar),
+   * whether tonight's audit is due (from 23:00 on the business day), and whether a started audit has stopped (failed, or stalled for five minutes).
+   */
+  private async closing(trx: Trx, propertyId: string, bd: string) {
+    const p = await trx.selectFrom('property').select(['timezone', 'status']).where('id', '=', propertyId).executeTakeFirstOrThrow();
+    const now = this.clock.now();
+    const localDate = civilDateIn(p.timezone, now);
+    const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: p.timezone, hour: '2-digit', hour12: false }).format(new Date(now))) % 24;
+    const daysBehind = localDate > bd ? Math.round((Date.parse(`${localDate}T00:00:00Z`) - Date.parse(`${bd}T00:00:00Z`)) / 86_400_000) : 0;
+    const run = await trx.selectFrom('night_audit_run').select(['status', 'updated_at']).where('property_id', '=', propertyId).where('business_date', '=', bd).where('status', 'in', ['RUNNING', 'FAILED']).orderBy('started_at', 'desc').limit(1).executeTakeFirst();
+    const stopped = !!run && (run.status === 'FAILED' || now - new Date(run.updated_at).getTime() > AUDIT_STALL_MS);
+    const live = p.status === 'LIVE';
+    return { localDate, daysBehind: live ? daysBehind : 0, due: live && !run && daysBehind === 0 && localDate === bd && hour >= AUDIT_DUE_HOUR, stopped: live && stopped, running: !!run && !stopped };
+  }
 
   /** What the branch has sold and taken for one business day (today by default): room nights and other charges, then the money received by how it was paid.
    *  Room nights are the nights in house for that date at the prices on the bookings, so the figure is there during the day, before the night audit posts them. Before tax. */
@@ -137,17 +160,25 @@ export class WorkdayService {
         return { reservationId: d.reservation_id, lineId: d.line_id, confirmationNo: d.confirmation_no, status: d.status, guest: { name: d.guest, vip: d.vip }, roomType: { code: d.type_code }, room: d.room_no, departure: d.departure, balance: fmt(bal, cur), blockers };
       });
       const worst = (xs: Array<{ blockers: Blocker[] }>) => xs.filter((x) => x.blockers.some((b) => b.level !== 'INFO')).length;
-      return { businessDate: bd, summary: { arrivalsPending: arrivals.filter((a) => a.status === 'CONFIRMED').length, arrivalsDone: arrivals.filter((a) => a.status === 'CHECKED_IN').length, departuresPending: departures.filter((d) => d.status === 'CHECKED_IN').length,
+      const closing = await this.closing(trx, propertyId, bd);
+      return { businessDate: bd, closing, summary: { arrivalsPending: arrivals.filter((a) => a.status === 'CONFIRMED').length, arrivalsDone: arrivals.filter((a) => a.status === 'CHECKED_IN').length, departuresPending: departures.filter((d) => d.status === 'CHECKED_IN').length,
         departuresDone: departures.filter((d) => d.status === 'CHECKED_OUT').length, inHouse, noShowCandidates: noShows, arrivalsWithProblems: worst(arrivals.filter((a) => a.status === 'CONFIRMED')), departuresWithProblems: worst(departures.filter((d) => d.status === 'CHECKED_IN')) }, arrivals, departures };
     });
   }
 
   /** What is waiting on someone, drawn from the records themselves and limited to what this user may act on. Most urgent first. */
   async inbox(propertyId: string, userId: string) {
-    const [seeRes, seeFolio, verify, compliance, maint, rateApprove, takeBookings, hkLead, blocks] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block'].map((x) => this.can(userId, x, propertyId)));
+    const [seeRes, seeFolio, verify, compliance, maint, rateApprove, takeBookings, hkLead, blocks, runAudit, manage] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block', 'nightaudit.run', 'management.view'].map((x) => this.can(userId, x, propertyId)));
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const items: InboxItem[] = [];
+      // closing the day: a night audit that stopped, a night that was never closed (everything since is recorded on the old date), or tonight's audit now due
+      if (runAudit || manage) {
+        const c = await this.closing(trx, propertyId, bd);
+        if (c.stopped && runAudit) items.push({ id: `AUDIT_STOPPED:${bd}`, kind: 'AUDIT_STOPPED', level: 'BLOCKER', at: null, title: bd });
+        else if (c.daysBehind > 0 && !c.running) items.push({ id: `AUDIT_MISSED:${bd}`, kind: 'AUDIT_MISSED', level: 'BLOCKER', at: null, count: c.daysBehind, title: bd });
+        else if (c.due && runAudit) items.push({ id: `AUDIT_DUE:${bd}`, kind: 'AUDIT_DUE', level: 'ACTION', at: null, title: bd });
+      }
       if (seeRes) {
         const today = await this.today(propertyId);
         for (const a of today.arrivals.filter((x) => x.status === 'CONFIRMED')) {

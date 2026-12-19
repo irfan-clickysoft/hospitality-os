@@ -2,7 +2,7 @@ import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from '
 import { errorText, useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { shortDate, weekday } from '../lib/format.js';
-import { useAuth, useLive, useWork } from '../state.js';
+import { BUSINESS_DAY_CHANGED, useAuth, useLive, useWork } from '../state.js';
 import { DisplaySettings, ThemeToggle } from './DisplaySettings.js';
 import { LogoMark } from '../ui/Logo.js';
 import { Account } from '../desk/Account.js';
@@ -44,7 +44,7 @@ function Popover({ label, icon, badge, children, align = 'end' }: { label: strin
 
 function Frame() {
   const { t, locale, setLocale } = useT();
-  const { me, property, properties, setPropertyId, can, logout, offlineBoot } = useAuth();
+  const { me, property, properties, setPropertyId, can, logout, offlineBoot, refreshProperties } = useAuth();
   const work = useWork();
   const route = useRoute();
   const [account, setAccount] = useState(false); const [report, setReport] = useState(false); const [display, setDisplayOpen] = useState(false); const [palette, setPalette] = useState(false); const [help, setHelp] = useState(false); const [more, setMore] = useState(false);
@@ -54,6 +54,12 @@ function Frame() {
   const persona = personaOf(can);
   const base = property ? `/v1/properties/${property.id}` : null;
   const inbox = useLive<InboxData>(base ? `${base}/inbox` : null, 45_000, base ? `inbox-${property!.id}` : undefined);
+  // closing or reopening the day changes the business date: show it at once rather than at the next refresh
+  const reloadInbox = useRef(inbox.reload); reloadInbox.current = inbox.reload;
+  useEffect(() => {
+    const changed = () => { reloadInbox.current(); void refreshProperties().catch(() => undefined); };
+    window.addEventListener(BUSINESS_DAY_CHANGED, changed); return () => window.removeEventListener(BUSINESS_DAY_CHANGED, changed);
+  }, [refreshProperties]);
   const items = inbox.data?.summary;
   const attention = (items?.blockers ?? 0) + (items?.actions ?? 0);
 
@@ -113,7 +119,7 @@ function Frame() {
                 <h2 className="pop-title">{t('shell.alerts')}</h2>
                 {!inbox.data ? <Skeleton rows={2} /> : inbox.data.items.length === 0 ? <p className="muted">{t('inbox.clear')}</p> : (
                   <ul className="plain">{inbox.data.items.filter((i) => i.level !== 'INFO').slice(0, 5).map((i) => (
-                    <li key={i.id}><Link to={i.kind === 'PAYMENT_TO_VERIFY' ? '/reservations?tab=cashier' : i.kind.startsWith('RATE_') ? '/admin?tab=seasons' : i.kind === 'CALLBACK_REQUEST' ? '/reservations?tab=callbacks' : i.kind === 'ROOM_CLOSING' || i.kind === 'ROOM_REOPENING' ? '/housekeeping' : i.reservationId ? `/reservations/${i.reservationId}` : i.kind.startsWith('FEEDBACK_') ? `/feedback?id=${i.id.split(':')[1]}${i.kind === 'FEEDBACK_NEW' ? '&tab=queue' : ''}` : '/inbox'} onClick={close} className="alert-row"><Icon name={i.level === 'BLOCKER' ? 'stop' : 'alert'} size={16} /><span>{t(`ib.${i.kind}` as Key, { guest: i.guest ?? '', room: i.roomNumber ?? '', n: i.count ?? 0, title: i.title ?? '' })}</span></Link></li>))}</ul>)}
+                    <li key={i.id}><Link to={i.kind === 'PAYMENT_TO_VERIFY' ? '/reservations?tab=cashier' : i.kind.startsWith('RATE_') ? '/admin?tab=seasons' : i.kind === 'CALLBACK_REQUEST' ? '/reservations?tab=callbacks' : i.kind === 'ROOM_CLOSING' || i.kind === 'ROOM_REOPENING' ? '/housekeeping' : i.kind.startsWith('AUDIT_') ? '/reports?tab=nightaudit' : i.reservationId ? `/reservations/${i.reservationId}` : i.kind.startsWith('FEEDBACK_') ? `/feedback?id=${i.id.split(':')[1]}${i.kind === 'FEEDBACK_NEW' ? '&tab=queue' : ''}` : '/inbox'} onClick={close} className="alert-row"><Icon name={i.level === 'BLOCKER' ? 'stop' : 'alert'} size={16} /><span>{t(`ib.${i.kind}` as Key, { guest: i.guest ?? '', room: i.roomNumber ?? '', n: i.count ?? 0, title: i.title ?? '' })}</span></Link></li>))}</ul>)}
                 <Link to="/inbox" className="button" onClick={close}>{t('shell.openInbox')}</Link>
               </div>)}
           </Popover>
