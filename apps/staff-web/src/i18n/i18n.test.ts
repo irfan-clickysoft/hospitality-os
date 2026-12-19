@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { en } from './en.js';
 import { ur } from './ur.js';
@@ -29,6 +30,18 @@ describe('translations', () => {
     expect(translate('en', 'reo.b1.PAYMENTS', { n: 1, date: '2026-12-19' })).toBe('1 payment dated 2026-12-19');
     expect(translate('en', 'reo.b.PAYMENTS', { n: 4, date: '2026-12-19' })).toBe('4 payments dated 2026-12-19');
     expect(translate('en', 'reo.b1.CASHIER', { n: 1, date: '2026-12-19' })).toBe('1 cashier drawer opened on 2026-12-19');
+  });
+  it('every kind of cash a drawer reports has a label, including security deposits taken and returned', () => {
+    // the drawer lists payments by their kind, plus the security-deposit rows the API adds in cashier.service.ts
+    const api = readFileSync(new URL('../../../api/src/folio/cashier.service.ts', import.meta.url), 'utf8');
+    const extra = [...api.matchAll(/SELECT method, '([A-Z_]+)'/g)].map((m) => m[1]!);
+    expect(extra.sort()).toEqual(['DEPOSIT_HELD', 'DEPOSIT_RETURNED']);
+    for (const k of ['PAYMENT', 'DEPOSIT', 'REFUND', ...extra]) expect(`pay.k.${k}` in en, k).toBe(true);
+    expect(translate('en', 'pay.k.DEPOSIT_HELD', {})).toBe('Security deposit taken');
+  });
+  it('the drawer shows what the cashier wrote on closing, labelled apart from the review note', () => {
+    expect(translate('en', 'cash.closeNoteLabel', {})).toBe("Cashier's note when closing");
+    expect(translate('ur', 'cash.closeNoteLabel', {})).not.toBe(translate('ur', 'cash.reviewNoteLabel', {}));
   });
   it('Urdu is right-to-left, English is not; unknown error codes fall back to a generic message', () => {
     expect(isRtl('ur')).toBe(true); expect(isRtl('en')).toBe(false);
