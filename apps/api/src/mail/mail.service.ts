@@ -27,17 +27,34 @@ class SesTransport implements MailTransport {
   }
 }
 
+/** Development only: emails are written as lines of JSON to the file named in MAIL_DEV_OUTBOX instead of being sent, so a code or a message can be read locally. */
+class DevOutboxTransport implements MailTransport {
+  constructor(private readonly path: string) {}
+  async send(m: { from: string; fromName: string; replyTo: string | null; to: string; subject: string; text: string; html?: string }) {
+    const { appendFile } = await import('node:fs/promises');
+    const id = `dev-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    await appendFile(this.path, `${JSON.stringify({ id, at: new Date().toISOString(), to: m.to, subject: m.subject, text: m.text })}\n`);
+    return { id };
+  }
+}
+const devOutbox = (): MailTransport | null => {
+  const path = (process.env.MAIL_DEV_OUTBOX ?? '').trim();
+  if (!path) return null;
+  if (process.env.NODE_ENV === 'production') throw new Error('MAIL_DEV_OUTBOX must never be set in production');
+  return new DevOutboxTransport(path);
+};
+
 /** Sends the hotel's messages by email and keeps a record of each one. */
 @Injectable()
 export class MailService {
   /** Replaceable so tests (and any other provider) can stand in for SES. */
-  transport: MailTransport = new SesTransport();
+  transport: MailTransport = devOutbox() ?? new SesTransport();
   constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService) {}
 
   private from() { const f = (process.env.MAIL_FROM ?? '').trim(); return /^[^\s<>"@]+@[^\s<>"@]+\.[^\s<>"@]+$/.test(f) ? f : null; }
   status() { return { configured: !!this.from() && (!!process.env.SES_REGION || this.transport.constructor !== SesTransport), from: this.from() }; }
 
-  async send(propertyId: string, userId: string, i: z.infer<typeof S.Send> & { html?: string }) {
+  async send(propertyId: string, userId: string | null, i: z.infer<typeof S.Send> & { html?: string }) {
     const from = this.from();
     if (!this.status().configured || !from) throw fail(503, 'EMAIL_NOT_CONFIGURED', 'Email is not switched on for this system. Copy the message and send it from your own mail instead.');
     const tenantId = currentTenant().tenantId;
@@ -47,6 +64,7 @@ export class MailService {
       if (i.purpose === 'GUEST') { if (!(await trx.selectFrom('reservation').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' }); }
       else if (i.purpose === 'QUOTATION') { if (!(await trx.selectFrom('quotation').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Quotation not found' }); }
       else if (i.purpose === 'REPORT') { if (!(await trx.selectFrom('report_delivery').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Delivery not found' }); }
+      else if (i.purpose === 'SIGN_IN') { if (!(await trx.selectFrom('guest_login_code').select('id').where('id', '=', i.refId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Sign-in request not found' }); }
       else if (i.purpose === 'DIGEST') { if (!(await trx.selectFrom('owner_digest').select('id').where('id', '=', i.refId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Summary not found' }); }
       else if (i.purpose === 'BRIEF') { if (!(await trx.selectFrom('daily_brief').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Summary not found' }); }
       else if (i.purpose === 'PROPOSAL') { if (!(await trx.selectFrom('rate_proposal').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Proposal not found' }); }

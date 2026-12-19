@@ -11,6 +11,6 @@ import { TotpService } from './totp.service.js';
 @Module({
   controllers: [AuthController],
   providers: [SessionService, PasswordService, TotpService, IdentityService, RateLimiter, SessionPrincipalResolver],
-  exports: [SessionService, PasswordService, TotpService, IdentityService, SessionPrincipalResolver],
+  exports: [SessionService, PasswordService, TotpService, IdentityService, SessionPrincipalResolver, RateLimiter],
 })
 export class IdentityModule {}
