@@ -6,6 +6,7 @@ import '@fontsource-variable/inter/wght.css';
 import './styles.css';
 import './shell.css';
 import './modern.css';
+import './phone.css';
 
 initDisplay();
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

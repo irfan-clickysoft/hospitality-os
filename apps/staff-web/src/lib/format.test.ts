@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, dayRange, isNegative, isZero, money, nightsBetween, whatsappNumber } from './format.js';
+import { addDays, branchNames, dayRange, isNegative, isZero, money, nightsBetween, whatsappNumber } from './format.js';
 import { policyLines } from '../desk/policy.js';
 import { translate } from '../i18n/index.js';
 
@@ -29,5 +29,19 @@ describe('cancellation policy sentences', () => {
     expect(policyLines(t('en'), policy)).toEqual(['Free cancellation until 72 hours before arrival; after that 1 night(s).', 'No-show: 50%.', 'Deposit to guarantee: PKR 5,000.']);
     expect(policyLines(t('ur'), policy)[0]).toContain('72');
     expect(policyLines(t('en'), undefined)).toEqual([]);
+  });
+});
+
+describe('branchNames (the branch picker on a phone)', () => {
+  it('drops the words every branch shares', () => {
+    expect(branchNames(['Sunset BnB Boulevard', 'Sunset BnB Creek', 'Sunset BnB Ramna'])).toEqual(['Boulevard', 'Creek', 'Ramna']);
+  });
+  it('keeps the names when nothing is shared, or when there is one branch', () => {
+    expect(branchNames(['Boulevard Inn', 'Creek House'])).toEqual(['Boulevard Inn', 'Creek House']);
+    expect(branchNames(['Sunset BnB Boulevard'])).toEqual(['Sunset BnB Boulevard']);
+  });
+  it('never leaves a branch without a name', () => {
+    expect(branchNames(['Sunset BnB', 'Sunset BnB Creek'])).toEqual(['BnB', 'BnB Creek']);
+    expect(branchNames(['Sunset', 'Sunset'])).toEqual(['Sunset', 'Sunset']);
   });
 });

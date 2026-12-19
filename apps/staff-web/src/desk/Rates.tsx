@@ -47,7 +47,7 @@ function WeekendCard({ base }: { base: string }) {
   return (
     <div className="card inner stack">
       <strong>{t('rt.weekend')}</strong>
-      <div className="chips" role="group">{DAYS.map((n, i) => <button key={n} type="button" disabled={busy || !can('property.manage')} className={`chip${days.includes(i + 1) ? ' on' : ''}`} aria-pressed={days.includes(i + 1)} onClick={() => toggle(i + 1)}>{n}</button>)}</div>
+      <div className="chips wrap" role="group">{DAYS.map((n, i) => <button key={n} type="button" disabled={busy || !can('property.manage')} className={`chip${days.includes(i + 1) ? ' on' : ''}`} aria-pressed={days.includes(i + 1)} onClick={() => toggle(i + 1)}>{n}</button>)}</div>
       <span className="muted small">{t('rt.weekendHelp')}</span>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
     </div>

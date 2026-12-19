@@ -1,12 +1,12 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { errorText, useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
-import { shortDate, weekday } from '../lib/format.js';
+import { branchNames, shortDate, weekday } from '../lib/format.js';
 import { BUSINESS_DAY_CHANGED, useAuth, useLive, useWork } from '../state.js';
 import { DisplaySettings, ThemeToggle } from './DisplaySettings.js';
 import { LogoMark } from '../ui/Logo.js';
 import { Account } from '../desk/Account.js';
-import { SidePanel, Skeleton } from '../ui/ds.js';
+import { PHONE, SidePanel, Skeleton, useMedia } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
 import { CommandPalette } from './CommandPalette.js';
 import { CommandsProvider, InboxProvider, type InboxData } from './context.js';
@@ -50,6 +50,9 @@ function Frame() {
   const [account, setAccount] = useState(false); const [report, setReport] = useState(false); const [display, setDisplayOpen] = useState(false); const [palette, setPalette] = useState(false); const [help, setHelp] = useState(false); const [more, setMore] = useState(false);
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem(COLLAPSE) === '1'; } catch { return false; } });
   const sections = useMemo(() => SECTIONS.filter((s) => s.show(can)), [can]);
+  const phone = useMedia(PHONE);
+  // on a phone the branch picker shows only what tells the branches apart ("Boulevard", not "Sunset BnB Boulevard"), so it fits beside the bell
+  const shortNames = useMemo(() => branchNames(properties.map((p) => p.name)), [properties]);
   const section = sectionFor(route.path);
   const persona = personaOf(can);
   const base = property ? `/v1/properties/${property.id}` : null;
@@ -105,9 +108,9 @@ function Frame() {
         <Link to="/today" className="brandlink" aria-label="Stay360"><LogoMark size={26} /></Link>
         <div className="prop">
           {properties.length > 1
-            ? <select aria-label={t('property.choose')} value={property.id} onChange={(e) => { setPropertyId(e.target.value); navigate('/today'); }}>{properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+            ? <select aria-label={t('property.choose')} value={property.id} onChange={(e) => { setPropertyId(e.target.value); navigate('/today'); }}>{properties.map((p, i) => <option key={p.id} value={p.id}>{phone ? shortNames[i] : p.name}</option>)}</select>
             : <strong className="prop-name">{property.name}</strong>}
-          <span className="bizday" title={t('property.businessDate')}><Icon name="calendar" size={16} /><span><span className="muted-inv">{t('shell.businessDay')}</span> <strong>{weekday(businessDate, locale)} {shortDate(businessDate, locale)}</strong></span></span>
+          <span className="bizday" title={t('property.businessDate')}><Icon name="calendar" size={16} /><span><span className="muted-inv bizday-label">{t('shell.businessDay')}</span> <strong>{weekday(businessDate, locale)} {shortDate(businessDate, locale)}</strong></span></span>
           {dayChanged && <span className="st st-warn"><Icon name="alert" size={14} />{t('shell.dayChanged')}</span>}
         </div>
         <button className="searchbtn" onClick={() => setPalette(true)} aria-haspopup="dialog"><Icon name="search" size={18} /><span>{t('shell.search')}</span><kbd>Ctrl K</kbd></button>
@@ -123,8 +126,9 @@ function Frame() {
                 <Link to="/inbox" className="button" onClick={close}>{t('shell.openInbox')}</Link>
               </div>)}
           </Popover>
-          <Link to="/help" className="iconbtn" aria-label={t('help.title')} title={t('help.title')}><Icon name="info" /></Link>
-          <ThemeToggle />
+          {/* on a phone these two live in the profile menu (Help, Display), to leave room for the branch and the date */}
+          <Link to="/help" className="iconbtn roomy-only" aria-label={t('help.title')} title={t('help.title')}><Icon name="info" /></Link>
+          <span className="roomy-only"><ThemeToggle /></span>
           <Popover label={t('shell.profile')} icon="user">
             {(close) => (
               <div className="pop-body">
