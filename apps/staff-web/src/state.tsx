@@ -125,6 +125,10 @@ export function WorkProvider({ userId, children }: { userId: string; children: R
 }
 
 /** Polls a GET, keeps the last good answer (also on disk) so a screen still shows something with no signal. */
+/** Fired when this person closes or reopens the business day, so the header and the bell show the new date at once. */
+export const BUSINESS_DAY_CHANGED = 'hos:business-day-changed';
+export const businessDayChanged = (): void => { try { window.dispatchEvent(new Event(BUSINESS_DAY_CHANGED)); } catch { /* no window */ } };
+
 export function useLive<T>(path: string | null, intervalMs = 30_000, cacheKey?: string): { data: T | null; error: ApiError | null; offline: boolean; reload: () => void; loading: boolean; updatedAt: number | null } {
   const [data, setData] = useState<T | null>(() => { try { return cacheKey ? JSON.parse(localStorage.getItem(`hos.cache.${cacheKey}`) ?? 'null') : null; } catch { return null; } });
   const [error, setError] = useState<ApiError | null>(null);

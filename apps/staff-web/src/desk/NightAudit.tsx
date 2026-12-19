@@ -5,7 +5,7 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useStepUp } from '../lib/stepup.js';
-import { useAuth, useLive } from '../state.js';
+import { businessDayChanged, useAuth, useLive } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import type { Amount } from './types.js';
 
@@ -56,7 +56,7 @@ export function NightAudit() {
   const start = async () => {
     const overrides = need.map((e) => ({ kind: e.kind, reason: reasons[e.kind]!.trim() }));
     const r = await a.run(() => withStepUp(() => api<Run>('POST', `${base}/runs`, { overrides })));
-    if (r) { setRun(r); st.reload(); days.reload(); }
+    if (r) { setRun(r); st.reload(); days.reload(); if (r.status === 'COMPLETED') businessDayChanged(); }
   };
   return (
     <section>
@@ -93,7 +93,7 @@ export function NightAudit() {
       {days.data && days.data.items.length > 0 && (<>
         <h3>{t('au.reports')}</h3>
         <ul className="plain rows">{days.data.items.map((d) => <li key={d.businessDate}><button className="row-card" onClick={() => setReport(d.businessDate)}><span className="rc-main"><strong>{d.businessDate}</strong><span className="muted small">{d.roomsSold} {t('au.sold')} · {d.occupancyPct}%</span></span><span className="rc-side"><strong>{money(d.roomRevenue)}</strong></span></button></li>)}</ul></>)}
-      {can('nightaudit.reopen') && (s.lastCompleted || s.reopened) && <ReopenDay base={base} onDone={() => { st.reload(); days.reload(); setRun(null); }} />}
+      {can('nightaudit.reopen') && (s.lastCompleted || s.reopened) && <ReopenDay base={base} onDone={() => { st.reload(); days.reload(); setRun(null); businessDayChanged(); }} />}
       {report && <ReportSheet date={report} onClose={() => setReport(null)} />}
     </section>
   );

@@ -21,7 +21,7 @@ const Maintenance = lazy(() => import('../desk/Maintenance.js').then((m) => ({ d
 export interface Blocker { code: string; level: Level; amount?: Amount }
 interface Arrival { expectedArrival: string | null; reservationId: string; lineId: string; confirmationNo: string; status: string; guest: { name: string; vip: boolean }; roomType: { code: string; name: string }; adults: number; children: number; room: { id: string; number: string; hkStatus: string } | null; specialRequests: string | null; blockers: Blocker[]; nights: number }
 interface Departure { reservationId: string; lineId: string; confirmationNo: string; status: string; guest: { name: string; vip: boolean }; roomType: { code: string }; room: string | null; departure: string; balance: Amount; blockers: Blocker[] }
-interface TodayData { businessDate: string; summary: { arrivalsPending: number; arrivalsDone: number; departuresPending: number; departuresDone: number; inHouse: number; noShowCandidates: number; arrivalsWithProblems: number; departuresWithProblems: number }; arrivals: Arrival[]; departures: Departure[] }
+interface TodayData { businessDate: string; closing?: { localDate: string; daysBehind: number; due: boolean; stopped: boolean; running: boolean }; summary: { arrivalsPending: number; arrivalsDone: number; departuresPending: number; departuresDone: number; inHouse: number; noShowCandidates: number; arrivalsWithProblems: number; departuresWithProblems: number }; arrivals: Arrival[]; departures: Departure[] }
 
 const RANK: Record<Level, number> = { BLOCKER: 0, ACTION: 1, INFO: 2 };
 const worst = (b: Blocker[]) => b.reduce((m, x) => Math.min(m, RANK[x.level]), 3);
@@ -103,6 +103,16 @@ function StatCard({ on, onClick, icon, tone, n, label, done, total, flag }: { on
   );
 }
 
+/** Closing the business day: a stopped night audit, a night that was never closed (work is still recorded on the old date), or tonight's audit now due. */
+function ClosingBanner({ bd, c }: { bd: string; c: NonNullable<TodayData['closing']> }) {
+  const { t } = useT(); const { can } = useAuth();
+  const open = can('nightaudit.run') ? <Link className="button" to="/reports?tab=nightaudit">{t('nac.open')}</Link> : undefined;
+  if (c.stopped) return <Banner level="BLOCKER" title={t('nac.stopped.title', { date: bd })} action={open}>{t('nac.stopped')}{!open && ` ${t('nac.askManager')}`}</Banner>;
+  if (c.daysBehind > 0 && !c.running) return <Banner level="BLOCKER" title={t('nac.missed.title', { date: bd })} action={open}>{t('nac.missed', { date: bd, today: c.localDate })}{!open && ` ${t('nac.askManager')}`}</Banner>;
+  if (c.due && open) return <Banner level="ACTION" title={t('nac.due.title', { date: bd })} action={open}>{t('nac.due')}</Banner>;
+  return null;
+}
+
 function DeskToday() {
   const { t, locale } = useT();
   const { property, can, me } = useAuth(); const user = me!.user;
@@ -150,6 +160,7 @@ function DeskToday() {
       </header>
       {stale && <Banner level="ACTION" title={t('state.staleTitle')}>{t('state.staleText')}</Banner>}
       {today.error && !d && <Banner level="BLOCKER" title={t('state.errorTitle')} action={<button onClick={today.reload}>{t('common.retry')}</button>}>{t(`err.${today.error.code}` as Key) === `err.${today.error.code}` ? t('err.generic') : t(`err.${today.error.code}` as Key)}</Banner>}
+      {d?.closing && <ClosingBanner bd={d.businessDate} c={d.closing} />}
       {inbox.data && inbox.data.summary.blockers > 0 && can('management.view') && <Banner level="BLOCKER" title={t('today.mgrBlockers', { n: inbox.data.summary.blockers })} action={<Link className="button" to="/inbox">{t('shell.openInbox')}</Link>} />}
       {can('management.view') && <SalesToday />}
       {can('management.view') && <ManagerQueue />}
