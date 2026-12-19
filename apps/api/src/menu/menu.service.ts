@@ -107,15 +107,15 @@ export class MenuService {
       const rows = await trx.selectFrom('outlet').selectAll().where('property_id', '=', propertyId).orderBy('sort_order').orderBy('name').execute();
       const counts = await sql<{ outlet_id: string; menus: number; items: number }>`SELECT m.outlet_id, count(DISTINCT m.id)::int AS menus, count(i.id)::int AS items FROM menu m LEFT JOIN menu_category c ON c.tenant_id = m.tenant_id AND c.menu_id = m.id
         LEFT JOIN menu_item i ON i.tenant_id = c.tenant_id AND i.category_id = c.id AND i.active WHERE m.tenant_id = ${currentTenant().tenantId} GROUP BY m.outlet_id`.execute(trx);
-      return { items: rows.map((o) => ({ id: o.id, name: o.name, kind: o.kind, description: o.description, openingNote: o.opening_note, status: o.status, sortOrder: o.sort_order, menus: counts.rows.find((c) => c.outlet_id === o.id)?.menus ?? 0, items: counts.rows.find((c) => c.outlet_id === o.id)?.items ?? 0 })) };
+      return { items: rows.map((o) => ({ id: o.id, name: o.name, kind: o.kind, description: o.description, openingNote: o.opening_note, status: o.status, guestOrders: o.guest_orders, sortOrder: o.sort_order, menus: counts.rows.find((c) => c.outlet_id === o.id)?.menus ?? 0, items: counts.rows.find((c) => c.outlet_id === o.id)?.items ?? 0 })) };
     });
   }
   async createOutlet(propertyId: string, userId: string, i: z.infer<typeof S.CreateOutlet>) {
     return this.tdb.tx(async (trx) => {
       await this.prop(trx, propertyId);
       try {
-        const o = await trx.insertInto('outlet').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, name: i.name, kind: i.kind, description: i.description ?? null, opening_note: i.openingNote ?? null, sort_order: i.sortOrder } as never).returning('id').executeTakeFirstOrThrow();
-        await this.audit.record(trx, { action: 'menu.outlet_create', resourceType: 'outlet', resourceId: o.id, propertyId, after: { name: i.name, kind: i.kind } });
+        const o = await trx.insertInto('outlet').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, name: i.name, kind: i.kind, description: i.description ?? null, opening_note: i.openingNote ?? null, sort_order: i.sortOrder, guest_orders: i.guestOrders } as never).returning('id').executeTakeFirstOrThrow();
+        await this.audit.record(trx, { action: 'menu.outlet_create', resourceType: 'outlet', resourceId: o.id, propertyId, after: { name: i.name, kind: i.kind, guestOrders: i.guestOrders } });
         return { id: o.id };
       } catch (e) { return this.dup(e, 'An outlet'); }
     });
@@ -124,7 +124,7 @@ export class MenuService {
     return this.tdb.tx(async (trx) => {
       await this.outletRow(trx, propertyId, id);
       const m: Record<string, unknown> = {};
-      if (i.name !== undefined) m.name = i.name; if (i.kind !== undefined) m.kind = i.kind; if (i.description !== undefined) m.description = i.description; if (i.openingNote !== undefined) m.opening_note = i.openingNote; if (i.status !== undefined) m.status = i.status; if (i.sortOrder !== undefined) m.sort_order = i.sortOrder;
+      if (i.name !== undefined) m.name = i.name; if (i.kind !== undefined) m.kind = i.kind; if (i.description !== undefined) m.description = i.description; if (i.openingNote !== undefined) m.opening_note = i.openingNote; if (i.status !== undefined) m.status = i.status; if (i.sortOrder !== undefined) m.sort_order = i.sortOrder; if (i.guestOrders !== undefined) m.guest_orders = i.guestOrders;
       if (!Object.keys(m).length) throw fail(422, 'VALIDATION_FAILED', 'Nothing to change');
       try { await trx.updateTable('outlet').set(m as never).where('id', '=', id).execute(); } catch (e) { return this.dup(e, 'An outlet'); }
       await this.audit.record(trx, { action: 'menu.outlet_update', resourceType: 'outlet', resourceId: id, propertyId, after: m });
@@ -216,7 +216,7 @@ export class MenuService {
       ]) : [[], [], []];
       const t = currentTenant().tenantId;
       return {
-        outlet: { id: outlet.id, name: outlet.name, kind: outlet.kind, description: outlet.description, openingNote: outlet.opening_note, status: outlet.status }, currency: p.currency,
+        outlet: { id: outlet.id, name: outlet.name, kind: outlet.kind, description: outlet.description, openingNote: outlet.opening_note, status: outlet.status, guestOrders: outlet.guest_orders }, currency: p.currency,
         menus: menus.map((m) => ({
           id: m.id, name: m.name, days: m.days, availableFrom: m.available_from?.slice(0, 5) ?? null, availableTo: m.available_to?.slice(0, 5) ?? null, status: m.status,
           categories: cats.filter((c) => c.menu_id === m.id).map((c) => ({ id: c.id, name: c.name, nameUr: c.name_ur, description: c.description, sortOrder: c.sort_order,

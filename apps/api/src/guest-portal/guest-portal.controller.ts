@@ -4,6 +4,7 @@ import { Public, RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { GuestPortalService } from './guest-portal.service.js';
 import { PreCheckinBody, PreCheckinService } from './pre-checkin.js';
+import { GuestOrderBody, GuestRoomService } from './room-service.js';
 import * as S from './schemas.js';
 
 const P = { scope: (req: any) => ({ propertyId: req.params.propertyId }) };
@@ -77,5 +78,37 @@ export class GuestPreCheckinController {
   remove(@Param('token') token: string, @Param('fileId', new ParseUUIDPipe()) fileId: string, @Res({ passthrough: true }) reply: FastifyReply) {
     reply.header('Cache-Control', 'no-store');
     return this.portal.withToken(token, (id) => this.svc.removeFile(id, fileId));
+  }
+}
+
+/** Room service on the private booking link: the menu, one dish's choices, placing an order to the room, taking it back before the kitchen starts, and where the orders are. */
+@Controller('v1/guest/booking/:token/room-service')
+export class GuestRoomServiceController {
+  constructor(@Inject(GuestRoomService) private readonly svc: GuestRoomService, @Inject(GuestPortalService) private readonly portal: GuestPortalService) {}
+  @Public() @Get('menu')
+  menu(@Param('token') token: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    return this.portal.withToken(token, (id) => this.svc.menu(id));
+  }
+  @Public() @Get('items/:itemId')
+  item(@Param('token') token: string, @Param('itemId', new ParseUUIDPipe()) itemId: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    return this.portal.withToken(token, (id) => this.svc.item(id, itemId));
+  }
+  @Public() @Get('orders')
+  orders(@Param('token') token: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    return this.portal.withToken(token, (id) => this.svc.orders(id));
+  }
+  @Public() @Post('orders') @HttpCode(201)
+  order(@Param('token') token: string, @Body() body: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    const input = parse(GuestOrderBody, body);
+    return this.portal.withToken(token, (id) => this.svc.order(id, input));
+  }
+  @Public() @Post('orders/:orderId/cancel') @HttpCode(200)
+  cancel(@Param('token') token: string, @Param('orderId', new ParseUUIDPipe()) orderId: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    return this.portal.withToken(token, (id) => this.svc.cancel(id, orderId));
   }
 }

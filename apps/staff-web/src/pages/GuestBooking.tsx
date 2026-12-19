@@ -7,6 +7,7 @@ import { clock12 } from '../lib/confirmation.js';
 import { addDays, isNegative, isZero, money, shortDate, whatsappNumber } from '../lib/format.js';
 import { GuestSlipUpload } from '../desk/Documents.js';
 import { PreCheckinBlock, type PreState } from './PreCheckin.js';
+import { RoomServiceBlock, type RoomServiceState } from './RoomService.js';
 
 interface Room {
   roomType: { name: string; description: string | null; bedConfig: string | null; sizeSqm: string | null; maxOccupancy: number }; adults: number; children: number; arrival: string; departure: string; status: string;
@@ -23,7 +24,7 @@ interface Req { id: string; kind: string; neededOn: string | null; neededTime: s
 interface Stay { callNumber: string | null; whatsapp: string | null; address: string | null; mealTimes: string | null; houseRules: string | null; parking: string | null; goodToKnow: string | null;
   wifi: Array<{ label: string | null; network: string; password: string | null }> | null; wifiAtCheckIn: boolean }
 interface Page {
-  stay?: Stay; preCheckin?: PreState; account?: { code: string; business: string } | null;
+  stay?: Stay; preCheckin?: PreState; roomService?: RoomServiceState | null; account?: { code: string; business: string } | null;
   property: { name: string; city: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; terms: string | null };
   booking: { confirmationNo: string; status: string; guestName: string; arrival: string | null; departure: string | null; canRequest: boolean; specialRequests: string | null };
   feedback?: { canGive: boolean; given: boolean }; pricing?: Pricing | null; rooms: Room[]; requests: Req[]; slips?: Array<{ id: string; status: string; claimed: { amount: string; currency: string } | null; reference: string | null; rejectReason: string | null; submittedAt: string }>;
@@ -71,6 +72,7 @@ export function GuestBooking({ token }: { token: string }) {
 
       {page.preCheckin && !cancelled && <PreCheckinBlock token={token} pre={page.preCheckin} guestName={b.guestName} onChange={(x) => setPage({ ...page, preCheckin: x })} />}
       {page.stay && !cancelled && <StayBlock s={page.stay} />}
+      {page.roomService && !cancelled && <RoomServiceBlock token={token} rs={page.roomService} upcoming={b.status === 'CONFIRMED' || b.status === 'OPTION'} onChange={(x) => setPage((p) => (p ? { ...p, roomService: x } : p))} />}
 
       {page.rooms.map((r, i) => (
         <section key={i} className="gb-room" aria-label={r.roomType.name}>
