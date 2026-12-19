@@ -50,6 +50,12 @@ export class FrontDeskController {
   movePrice(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Query('roomId', uuid()) roomId: string) { return this.svc.movePricePreview(pid, id, line, roomId); }
   @Get('reservations/:id/rooms/:lineId/extend-preview') @RequirePermission('frontdesk.check_in', P)
   extendPreview(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Query('departure') departure: string) { return this.svc.extendPreview(pid, id, line, parse(S.ExtendStay, { departure }).departure); }
+  @Get('reservations/:id/rooms/:lineId/stay-on-preview') @RequirePermission('reservation.create', P)
+  stayOnPreview(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Query() q: unknown) { return this.svc.stayOnPreview(pid, id, line, me(), parse(S.StayOnPreview, q)); }
+  @Post('reservations/:id/rooms/:lineId/stay-on') @RequirePermission('reservation.create', P) @HttpCode(201)
+  stayOn(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Body() body: unknown) { return this.svc.stayOn(pid, id, line, me(), parse(S.StayOn, body)); }
+  @Post('reservations/:id/rooms/:lineId/changeover') @RequirePermission('frontdesk.check_in', P) @HttpCode(200)
+  changeover(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Body() body: unknown) { return this.svc.changeover(pid, id, line, me(), parse(S.Changeover, body ?? {})); }
   @Post('reservations/:id/rooms/:lineId/extend') @RequirePermission('frontdesk.check_in', P) @HttpCode(200)
   extend(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string, @Body() body: unknown) { return this.svc.extendStay(pid, id, line, me(), parse(S.ExtendStay, body)); }
   /** A discount for the rest of a checked-in stay (from a chosen night to departure). Same limits as a booking discount. */

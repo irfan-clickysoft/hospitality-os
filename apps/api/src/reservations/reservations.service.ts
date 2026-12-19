@@ -238,7 +238,19 @@ export class ReservationsService {
       trx.selectFrom('room_type').select(['id', 'code', 'name']).where('id', 'in', lines.map((l) => l.room_type_id)).execute(),
     ]);
     const total = lines.filter((l) => isActive(l.status) || l.status === 'CHECKED_OUT').reduce((a, l) => a + BigInt(l.total_minor), 0n);
+    // a group booking, and the bookings of a guest who stays on after it (each continues one room line of the group booking, in the same room)
+    const group = res.group_id ? await trx.selectFrom('reservation_group').select(['id', 'seq', 'name']).where('id', '=', res.group_id).executeTakeFirst() : undefined;
+    const links = await sql<{ line_id: string; other_line: string; reservation_id: string; confirmation_no: string; status: string; arrival: string; departure: string; dir: 'NEXT' | 'PREV' }>`
+      SELECT l.continues_line_id AS line_id, l.id AS other_line, l.reservation_id, r.confirmation_no, l.status, l.arrival::text, l.departure::text, 'NEXT' AS dir
+        FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id
+        WHERE l.tenant_id = ${currentTenant().tenantId} AND l.continues_line_id = ANY(${lines.map((l) => l.id)}::uuid[]) AND l.status IN ('OPTION','CONFIRMED','CHECKED_IN','CHECKED_OUT')
+      UNION ALL
+      SELECT m.id AS line_id, p.id AS other_line, p.reservation_id, r.confirmation_no, p.status, p.arrival::text, p.departure::text, 'PREV' AS dir
+        FROM reservation_room m JOIN reservation_room p ON p.tenant_id = m.tenant_id AND p.id = m.continues_line_id JOIN reservation r ON r.tenant_id = p.tenant_id AND r.id = p.reservation_id
+        WHERE m.tenant_id = ${currentTenant().tenantId} AND m.id = ANY(${lines.map((l) => l.id)}::uuid[])`.execute(trx);
+    const link = (lineId: string, dir: 'NEXT' | 'PREV') => { const x = links.rows.find((r) => r.line_id === lineId && r.dir === dir); return x ? { reservationId: x.reservation_id, lineId: x.other_line, confirmationNo: x.confirmation_no, status: x.status, arrival: x.arrival, departure: x.departure } : null; };
     return {
+      group: group ? { id: group.id, code: `GRP-${String(group.seq).padStart(4, '0')}`, name: group.name } : null,
       id: res.id, confirmationNo: res.confirmation_no, status: res.status, source: res.source, channel: res.channel, marketSegment: res.market_segment, externalRef: res.external_ref, companyId: res.company_id,
       residency: res.residency, guest: { id: guest.id, fullName: guest.full_name, phone: guest.phone, email: guest.email, nationality: guest.nationality, vip: guest.vip },
       guarantee: { type: res.guarantee_type, atRisk: res.at_risk, deadline: res.guarantee_deadline, depositRequired: fmt(res.deposit_required_minor, cur), depositPaid: fmt(res.deposit_paid_minor, cur), reconfirmedAt: res.reconfirmed_at },
@@ -250,6 +262,7 @@ export class ReservationsService {
         return { id: l.id, lineNo: l.line_no, status: l.status, roomType: types.find((t) => t.id === l.room_type_id), ratePlan: plan.find((p) => p.id === l.rate_plan_id), arrival: l.arrival, departure: l.departure,
           nights: nightsOf(l.arrival, l.departure).length, adults: l.adults, children: l.children, extraBeds: l.extra_beds, subtotal: fmt(l.subtotal_minor, cur), discount: { pct: Number(l.discount_pct), amount: fmt(l.discount_minor, cur) },
           total: fmt(l.total_minor, cur), depositDue: fmt(l.deposit_due_minor, cur), policy: l.policy, version: l.version, assignedRoom: live ? { id: live.room_id, number: live.number } : null,
+          stayOn: link(l.id, 'NEXT'), continues: link(l.id, 'PREV'),
           assignmentHistory: a.map((x) => ({ roomNumber: x.number, status: x.status, endedAt: x.ended_at, endReason: x.end_reason })), allowedActions: allowedActions(l.status),
           nightPrices: nights.filter((n) => n.reservation_room_id === l.id).map((n) => ({ date: n.business_date, source: n.source, total: fmt(n.total_minor, cur).amount,
             gross: fmt(BigInt(n.room_minor) + BigInt(n.extras_minor), cur).amount, discount: fmt(n.discount_minor, cur).amount })) };

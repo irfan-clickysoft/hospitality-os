@@ -53,7 +53,7 @@ export class RoomingListService {
     const types = await trx.selectFrom('room_type').select(['id', 'code']).where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').execute();
     const blocks = await trx.selectFrom('group_block').selectAll().where('group_id', '=', groupId).where('released_at', 'is', null).orderBy('arrival').orderBy('id').execute();
     const nightRows = blocks.length ? await trx.selectFrom('group_block_night').select(['block_id', 'business_date', 'rooms', 'picked']).where('block_id', 'in', blocks.map((b) => b.id)).execute() : [];
-    const sim = blocks.map((b) => ({ id: b.id, typeId: b.room_type_id, arrival: String(b.arrival).slice(0, 10), departure: String(b.departure).slice(0, 10), left: new Map(nightRows.filter((n) => n.block_id === b.id).map((n) => [String(n.business_date).slice(0, 10), n.rooms - n.picked])) }));
+    const sim = blocks.map((b) => ({ id: b.id, typeId: b.room_type_id, arrival: String(b.arrival).slice(0, 10), departure: String(b.departure).slice(0, 10), held: new Map(nightRows.filter((n) => n.block_id === b.id).map((n) => [String(n.business_date).slice(0, 10), n.rooms])), left: new Map(nightRows.filter((n) => n.block_id === b.id).map((n) => [String(n.business_date).slice(0, 10), n.rooms - n.picked])) }));
     const rooms = await trx.selectFrom('room').select(['id', 'number', 'room_type_id', 'status']).where('property_id', '=', propertyId).execute();
     const wantRooms = rows.some((r) => r.room);
     const fromTo = (() => { const ds = rows.flatMap((r) => [isoDate(r.arrival), isoDate(r.departure)]).filter((x): x is string => !!x).concat(blocks.flatMap((b) => [String(b.arrival).slice(0, 10), String(b.departure).slice(0, 10)])); return ds.length ? [ds.sort()[0]!, ds.sort().reverse()[0]!] as const : null; })();
@@ -92,11 +92,11 @@ export class RoomingListService {
         else if (taken.rows.some((t) => t.room_id === p.room!.id && overlap(t.a.slice(0, 10), t.d.slice(0, 10)))) errors.push('ROOM_NOT_FREE');
         else if (claimed.some((c) => c.roomId === p.room!.id && overlap(c.a, c.d))) errors.push('ROOM_DUPLICATE_IN_FILE');
       }
-      if (!errors.length && p.type && p.arrival && p.departure) {                                  // take a room from the block the way booking will: the first block that covers every night with a room left
+      if (!errors.length && p.type && p.arrival && p.departure) {                                  // take a room the way booking will: each night from the first block of this type with a room left that night
         const nights = nightsOf(p.arrival, p.departure); const mine = sim.filter((b) => b.typeId === p.type!.id);
-        const hit = mine.find((b) => nights.every((d) => (b.left.get(d) ?? 0) >= 1));
-        if (hit) for (const d of nights) hit.left.set(d, hit.left.get(d)! - 1);
-        else errors.push(!mine.length ? 'ROOM_TYPE_NOT_IN_BLOCK' : mine.some((b) => nights.every((d) => b.left.has(d))) ? 'BLOCK_FULL' : 'DATES_OUTSIDE_BLOCK');
+        const hits = nights.map((d) => mine.find((b) => (b.left.get(d) ?? 0) >= 1));
+        if (hits.every(Boolean)) nights.forEach((d, k) => hits[k]!.left.set(d, hits[k]!.left.get(d)! - 1));
+        else errors.push(!mine.length ? 'ROOM_TYPE_NOT_IN_BLOCK' : nights.every((d) => mine.some((b) => (b.held.get(d) ?? 0) > 0)) ? 'BLOCK_FULL' : 'DATES_OUTSIDE_BLOCK');
       }
       if (!errors.length && p.room && p.arrival && p.departure) claimed.push({ roomId: p.room.id, a: p.arrival, d: p.departure, row: p.i + 1 });          // a room is only held for later rows once this row is good
       if (errors.length) { out.push({ row: p.i + 1, status: 'INVALID', errors }); continue; }
