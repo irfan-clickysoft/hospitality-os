@@ -128,11 +128,12 @@ export const taxes: Def = {
 /** Things that do not add up or were done outside the normal path. Each line says what and where. */
 export const exceptions: Def = {
   id: 'financial-exceptions', name: 'Financial exceptions', category: 'finance', kind: 'audit', permissions: ['report.view'], roles: ['manager', 'accounts'],
-  purpose: 'Bills that do not add up, closed bills that still owe money, cash taken outside a cashier shift, receipts waiting too long to be verified, and shifts that closed with a cash difference.',
+  purpose: 'Bills that do not add up, closed bills that still owe money, cash taken outside a cashier shift, receipts waiting too long to be verified, shifts that closed with a cash difference, and shifts that opened with different cash than the last shift at the same desk left in the drawer.',
   basis: [{ id: 'business', label: 'Business date' }], range: 'month',
   definitions: [
     { term: 'Bill does not add up', text: 'The balance stored on the bill differs from the total of its postings.' }, { term: 'Closed with balance', text: 'A bill that was closed while it still showed an amount owing or a credit.' }, { term: 'Cash outside a shift', text: 'A cash receipt or refund with no cashier shift, so it cannot be counted in a cash drawer.' },
     { term: 'Waiting to be verified', text: 'A bank transfer or slip entered more than two days ago and still not verified.' }, { term: 'Cash difference', text: 'A closed shift where the counted cash differs from what was expected.' },
+    { term: 'Float differs', text: 'A shift that opened with different cash than the last shift at the same desk left in the drawer, so cash came or went between shifts without a record.' },
   ],
   async run(c) {
     const out: Row[] = [];
@@ -148,10 +149,18 @@ export const exceptions: Def = {
     for (const x of b.rows) out.push({ _res: x.rid, bd: x.bd, kind: x.status === 'PENDING_VERIFICATION' ? 'Waiting to be verified' : 'Cash outside a shift', sev: x.status === 'PENDING_VERIFICATION' ? 'Medium' : 'High', what: x.receipt_no ?? x.folio_no, conf: x.conf ?? '', guest: x.guest ?? '', amount: x.kind === 'REFUND' ? (-BigInt(x.amt)).toString() : x.amt, detail: `${x.kind === 'REFUND' ? 'Refund' : 'Receipt'} entered by ${x.by ?? 'unknown'}` });
     const d = await sql<Record<string, any>>`SELECT s.opened_business_date::text AS bd, s.register_name AS reg, s.variance_minor::text AS v, u.full_name AS cashier, s.close_note FROM cashier_session s JOIN staff_user u ON u.id = s.user_id WHERE s.tenant_id = ${c.tenantId} AND s.property_id = ${c.propertyId} AND s.status <> 'OPEN' AND coalesce(s.variance_minor, 0) <> 0 AND s.opened_business_date BETWEEN ${c.from}::date AND ${c.to}::date`.execute(c.trx);
     for (const x of d.rows) out.push({ bd: x.bd, kind: 'Cash difference', sev: 'Medium', what: x.reg, conf: '', guest: '', amount: x.v, detail: `Cashier ${x.cashier}${x.close_note ? `: ${x.close_note}` : ''}` });
+    // a closed drawer's envelope takes out everything but its float, so the next drawer at that desk should open with the same float
+    const fl = await sql<Record<string, any>>`SELECT s.opened_business_date::text AS bd, s.register_name AS reg, s.opening_float_minor::text AS opened, x.left_minor::text AS left, u.full_name AS cashier, s.open_note
+      FROM cashier_session s JOIN staff_user u ON u.id = s.user_id
+      CROSS JOIN LATERAL (SELECT p.opening_float_minor AS left_minor FROM cashier_session p WHERE p.tenant_id = s.tenant_id AND p.property_id = s.property_id AND lower(btrim(p.register_name)) = lower(btrim(s.register_name))
+        AND p.id <> s.id AND p.status <> 'OPEN' AND p.closed_at <= s.opened_at ORDER BY p.closed_at DESC LIMIT 1) x
+      WHERE s.tenant_id = ${c.tenantId} AND s.property_id = ${c.propertyId} AND s.opening_float_minor <> x.left_minor AND s.opened_business_date BETWEEN ${c.from}::date AND ${c.to}::date`.execute(c.trx);
+    for (const x of fl.rows) out.push({ bd: x.bd, kind: 'Float differs', sev: 'High', what: x.reg, conf: '', guest: '', amount: (BigInt(x.opened) - BigInt(x.left)).toString(), detail: `Opened with ${dec(x.opened)}; the last shift at this desk left ${dec(x.left)}. Cashier ${x.cashier}${x.open_note ? `: ${x.open_note}` : ''}` });
     out.sort((p, q) => String(q.bd).localeCompare(String(p.bd)));
     const n = (k: string) => out.filter((x) => x.kind === k).length;
     return { kpis: [{ key: 'n', label: 'Exceptions', value: out.length, type: 'int', tone: out.length ? 'bad' : 'ok', definition: 'Items that need a look.' }, { key: 'bill', label: 'Bills not adding up', value: n('Bill does not add up'), type: 'int', tone: n('Bill does not add up') ? 'bad' : 'ok', definition: 'Stored balance differs from postings.' },
-        { key: 'closed', label: 'Closed with balance', value: n('Closed with balance'), type: 'int', definition: 'Bills closed with money owing or a credit.' }, { key: 'cash', label: 'Cash outside a shift', value: n('Cash outside a shift'), type: 'int', definition: 'Cash with no cashier shift.' }],
+        { key: 'closed', label: 'Closed with balance', value: n('Closed with balance'), type: 'int', definition: 'Bills closed with money owing or a credit.' }, { key: 'cash', label: 'Cash outside a shift', value: n('Cash outside a shift'), type: 'int', definition: 'Cash with no cashier shift.' },
+        { key: 'float', label: 'Float differs', value: n('Float differs'), type: 'int', tone: n('Float differs') ? 'bad' : 'ok', definition: 'Shifts that opened with different cash than the last one left.' }],
       columns: [{ key: 'bd', label: 'Date', type: 'date' }, { key: 'kind', label: 'Exception', type: 'badge' }, { key: 'sev', label: 'Level' }, { key: 'what', label: 'Bill, receipt or register' }, { key: 'conf', label: 'Booking' }, { key: 'guest', label: 'Guest' }, { key: 'amount', label: 'Amount', type: 'money' }, { key: 'detail', label: 'What happened' }],
       rows: out, notes: ['“Does not add up” checks every bill at the property today, whatever the dates. The other checks use the dates chosen. Reopened bills, write-offs and payment-gateway differences are not recorded by the system yet.'] };
   },
