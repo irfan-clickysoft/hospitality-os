@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { adminPool, appPool } from './helpers.js';
 
-/** Tables intentionally without tenant_id. Adding a table here needs a security review. */
-const GLOBAL_ALLOWLIST = new Set(['permission', 'schema_migrations']);
+/** Tables intentionally without tenant_id. Adding a table here needs a security review.
+ *  oauth_client and oauth_request (0089): a voice agent's registration and its sign-in attempts in progress exist before anyone logs in and so
+ *  before any business is chosen; they hold no guest or hotel data. The one-time code issued after approval (oauth_code) is tenant data, with RLS. */
+const GLOBAL_ALLOWLIST = new Set(['permission', 'schema_migrations', 'oauth_client', 'oauth_request']);
 /** Platform table: no tenant_id column but must still have RLS. */
 const SELF_SCOPED = new Set(['tenant']);
 
