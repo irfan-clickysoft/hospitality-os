@@ -530,7 +530,8 @@ export class FrontDeskService {
   }
 
   // ───────────── extend an in-house stay ─────────────
-  /** Works out an extension without changing anything: the extra nights at the rates in force now, whether the guest's own room is free for them, and whether the room type has room. */
+  /** Works out an extension without changing anything: the extra nights at the rates in force now and at the guest's own price (the share off the rate their last night has),
+   *  whether the guest's own room is free for them, and whether the room type has room. */
   private async extendPlan(trx: Trx, propertyId: string, id: string, lineId: string, departure: string, lock: boolean) {
     const p = await this.res.prop(trx, propertyId);
     const { res, lines } = await this.res.load(trx, propertyId, id, lock);
@@ -548,6 +549,11 @@ export class FrontDeskService {
     if (real.length) throw new HttpException({ code: 'NOT_SELLABLE', message: 'These nights cannot be sold on this rate', reasons: real }, 409);
     const added = quote.nights.filter((n) => n.date >= from).map((n) => ({ date: n.date, source: n.source, room: n.roomMinor, extras: n.totalMinor - n.roomMinor }));
     const subtotal = added.reduce((a, n) => a + n.room + n.extras, 0n);
+    // the guest's price: the share off the rate their last night has. A guest given 7,000 off a 14,000 room keeps paying 7,000 a night; at another rate, the same share off it.
+    const last = await trx.selectFrom('stay_night').select(['room_minor', 'extras_minor', 'discount_minor']).where('reservation_room_id', '=', lineId).where('business_date', '<', from).orderBy('business_date', 'desc').limit(1).executeTakeFirst();
+    const lastGross = last ? BigInt(last.room_minor) + BigInt(last.extras_minor) : 0n, lastCut = last ? BigInt(last.discount_minor) : 0n;
+    const carry = lastGross > 0n && lastCut > 0n ? { gross: lastGross, cut: lastCut, pct: Number((lastCut * 10000n) / lastGross) / 100 } : null;
+    const guestCuts = added.map((n) => (carry ? ((n.room + n.extras) * carry.cut) / carry.gross : 0n));
     // the guest's own room: free for the extra nights?
     const cur = await this.liveAssignment(trx, lineId);
     let roomFree = true; let conflictFrom: string | null = null; let blocked = false;
@@ -556,20 +562,36 @@ export class FrontDeskService {
       if (other.rows[0]) { roomFree = false; conflictFrom = other.rows[0].from; }
       blocked = !!(await trx.selectFrom('room_block').select('id').where('room_id', '=', cur.room_id).where('cancelled_at', 'is', null).where('start_date', '<', departure).where('end_date', '>', from).executeTakeFirst());
     }
-    return { p, res, line, from, added, subtotal, cur, roomFree, conflictFrom, blocked };
+    return { p, res, line, from, added, subtotal, carry, guestCuts, cur, roomFree, conflictFrom, blocked };
   }
   async extendPreview(propertyId: string, id: string, lineId: string, departure: string) {
     return this.tdb.tx(async (trx) => {
       const x = await this.extendPlan(trx, propertyId, id, lineId, departure, false);
       const cur = x.res.currency;
-      return { currentDeparture: x.line.departure, newDeparture: departure, nights: x.added.map((n) => ({ date: n.date, price: fmt(n.room + n.extras, cur) })), subtotal: fmt(x.subtotal, cur), previousTotal: fmt(BigInt(x.line.total_minor), cur), newTotal: fmt(BigInt(x.line.total_minor) + x.subtotal, cur),
+      const kept = x.guestCuts.reduce((a, c) => a + c, 0n);
+      return { currentDeparture: x.line.departure, newDeparture: departure, nights: x.added.map((n, k) => ({ date: n.date, price: fmt(n.room + n.extras, cur), guestPrice: fmt(n.room + n.extras - x.guestCuts[k]!, cur) })), subtotal: fmt(x.subtotal, cur), previousTotal: fmt(BigInt(x.line.total_minor), cur), newTotal: fmt(BigInt(x.line.total_minor) + x.subtotal, cur),
+        // what the guest pays now: the extra nights at that price, unless the desk chooses today's rate
+        guest: x.carry ? { discountPct: x.carry.pct, rate: fmt(x.carry.gross, cur), discount: fmt(x.carry.cut, cur), price: fmt(x.carry.gross - x.carry.cut, cur), subtotal: fmt(x.subtotal - kept, cur), newTotal: fmt(BigInt(x.line.total_minor) + x.subtotal - kept, cur) } : null,
         room: x.cur ? { number: x.cur.number, free: x.roomFree && !x.blocked, conflictFrom: x.conflictFrom, blocked: x.blocked } : null };
     });
   }
   async extendStay(propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.ExtendStay>) {
     return this.tdb.tx(async (trx) => {
       const probe = await this.extendPlan(trx, propertyId, id, lineId, i.departure, true);
-      const { p, res, line, from, added, subtotal, cur } = probe;
+      const { p, res, line, from, added, carry, cur } = probe;
+      // what each extra night is charged: a discount given now, else the guest's own price carried on, else today's rate
+      let bp = 0n, off = 0n;
+      if (i.discount) {
+        if (i.discount.kind === 'PCT') { const v = Number(i.discount.value); if (!(v > 0 && v <= 100)) throw fail(422, 'VALIDATION_FAILED', 'A percentage is between 0 and 100', { field: 'discount' }); bp = BigInt(Math.round(v * 100)); }
+        else { off = Money.parse(i.discount.value, res.currency).minor; if (off <= 0n) throw fail(422, 'VALIDATION_FAILED', 'Give the amount taken off each night', { field: 'discount' }); }
+      }
+      const how: 'DISCOUNT' | 'GUEST' | 'RATE' = i.discount ? 'DISCOUNT' : i.keepPrice && carry ? 'GUEST' : 'RATE';
+      const cuts = added.map((n, k) => { const g = n.room + n.extras; return how === 'DISCOUNT' ? (bp > 0n ? (g * bp) / 10000n : off > g ? g : off) : how === 'GUEST' ? probe.guestCuts[k]! : 0n; });
+      const topPct = Math.max(0, ...added.map((n, k) => (n.room + n.extras > 0n ? Number((cuts[k]! * 10000n) / (n.room + n.extras)) / 100 : 0)));
+      if (topPct > 0) {          // the same limits as any discount: carrying the guest's discount onto more nights is giving it again
+        const d = await this.authz.check(userId, { permission: 'reservation.modify', scope: { propertyId }, discountPct: topPct });
+        if (d.effect !== 'ALLOW') throw fail(403, 'APPROVAL_REQUIRED', how === 'GUEST' ? `This guest pays ${carry!.pct}% less than the rate. Keeping that price for more nights is above what you may give: ask a manager to extend the stay, or extend it at today's rate.` : 'This discount is above what you may give. Ask a manager to give it.', { discountPct: topPct });
+      }
       const f = await this.folios.ensureGuestFolio(trx, propertyId, id); await this.folios.folioRow(trx, propertyId, f.id, true);       // the night audit waits while the stay changes
       if (!probe.roomFree) throw fail(409, 'ROOM_NOT_FREE_FOR_EXTENSION', `Room ${cur!.number} is booked by someone else from ${probe.conflictFrom}. Move the guest to a room that is free for the extra nights first, then extend.`, { conflictFrom: probe.conflictFrom });
       if (probe.blocked) throw fail(409, 'ROOM_BLOCKED', `Room ${cur!.number} is out of order / out of service on some of the extra nights. Move the guest to another room first.`);
@@ -581,17 +603,22 @@ export class FrontDeskService {
         await trx.updateTable('room_assignment').set({ stay_range: sql`daterange(lower(stay_range), ${i.departure}::date)` as never }).where('id', '=', cur.assignmentId).execute()
           .catch((e) => { if ((e as { code?: string }).code === '23P01') throw fail(409, 'ROOM_NOT_FREE_FOR_EXTENSION', `Room ${cur.number} is booked by someone else for some of the extra nights. Move the guest first.`); throw e; });
       }
-      await trx.insertInto('stay_night').values(added.map((n) => ({ tenant_id: currentTenant().tenantId, property_id: propertyId, reservation_room_id: lineId, business_date: n.date, source: n.source, room_minor: n.room.toString(), extras_minor: n.extras.toString(), discount_minor: '0', total_minor: (n.room + n.extras).toString() }))).execute();
+      await trx.insertInto('stay_night').values(added.map((n, k) => ({ tenant_id: currentTenant().tenantId, property_id: propertyId, reservation_room_id: lineId, business_date: n.date, source: n.source, room_minor: n.room.toString(), extras_minor: n.extras.toString(), discount_minor: cuts[k]!.toString(), total_minor: (n.room + n.extras - cuts[k]!).toString() }))).execute();
       const sums = (await sql<{ gross: string; disc: string; total: string }>`SELECT coalesce(sum(room_minor + extras_minor),0)::text AS gross, coalesce(sum(discount_minor),0)::text AS disc, coalesce(sum(total_minor),0)::text AS total FROM stay_night WHERE reservation_room_id = ${lineId}`.execute(trx)).rows[0]!;
-      await trx.updateTable('reservation_room').set({ departure: i.departure, subtotal_minor: sums.gross, discount_minor: sums.disc, total_minor: sums.total, version: sql`version + 1` as never } as never).where('id', '=', lineId).execute();
+      const gross = BigInt(sums.gross), disc = BigInt(sums.disc);
+      await trx.updateTable('reservation_room').set({ departure: i.departure, subtotal_minor: sums.gross, discount_minor: sums.disc, total_minor: sums.total, discount_pct: String(gross > 0n ? Number((disc * 10000n) / gross) / 100 : 0),
+        ...(how === 'DISCOUNT' && cuts.some((c) => c > 0n) ? { discount_code: i.discount!.reason.code, discount_note: i.discount!.reason.note ?? null, discount_given_by: userId, discount_approved_by: null, discount_approved_at: null, discount_approval_id: null } : {}),
+        version: sql`version + 1` as never } as never).where('id', '=', lineId).execute();
       await trx.updateTable('reservation').set({ version: sql`version + 1` as never } as never).where('id', '=', id).execute();
       const before = { departure: line.departure, total: fmt(BigInt(line.total_minor), res.currency).amount }; const after = { departure: i.departure, total: fmt(BigInt(sums.total), res.currency).amount };
-      await this.res.history(trx, propertyId, id, { lineId, action: 'STAY_EXTENDED', from: line.status, to: line.status, reason: `Extended from ${line.departure} to ${i.departure} (${added.length} night${added.length === 1 ? '' : 's'})`, details: { before, after, added: added.map((n) => ({ date: n.date, price: fmt(n.room + n.extras, res.currency).amount })) } });
-      await this.audit.record(trx, { action: 'frontdesk.extend_stay', resourceType: 'reservation', resourceId: id, propertyId, before, after, note: `${added.length} night(s) at the rates in force` });
+      const priced = how === 'GUEST' ? `at the guest's price (${carry!.pct}% off, as before)` : how === 'DISCOUNT' ? (bp > 0n ? `${i.discount!.value}% off the rate` : `${i.discount!.value} off each night`) : 'at the rates in force';
+      await this.res.history(trx, propertyId, id, { lineId, action: 'STAY_EXTENDED', from: line.status, to: line.status, reason: `Extended from ${line.departure} to ${i.departure} (${added.length} night${added.length === 1 ? '' : 's'}), ${priced}${how === 'DISCOUNT' && i.discount!.reason.note ? `: ${i.discount!.reason.note}` : ''}`,
+        details: { before, after, price: how, ...(how === 'DISCOUNT' ? { kind: i.discount!.kind, value: i.discount!.value, code: i.discount!.reason.code } : {}), added: added.map((n, k) => ({ date: n.date, price: fmt(n.room + n.extras, res.currency).amount, discount: fmt(cuts[k]!, res.currency).amount })) } });
+      await this.audit.record(trx, { action: 'frontdesk.extend_stay', resourceType: 'reservation', resourceId: id, propertyId, before, after, ...(how === 'DISCOUNT' ? { reasonCode: i.discount!.reason.code } : {}), note: `${added.length} night(s) ${priced}` });
       await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType: 'ReservationModified', propertyId, businessDate: p.business_date, payload: { reservationId: id, lineId, before, after } });
       await this.outbox.publish(trx, { aggregateType: 'room_type', aggregateId: line.room_type_id, eventType: 'InventoryChanged', propertyId, payload: { reason: 'stay_extended' } });
       const difference = BigInt(sums.total) - BigInt(line.total_minor);
-      return { reservation: await this.res.detail(trx, propertyId, id), change: { previousTotal: fmt(BigInt(line.total_minor), res.currency), newTotal: fmt(BigInt(sums.total), res.currency), difference: fmt(difference, res.currency), nights: added.length, firstNewNight: from } };
+      return { reservation: await this.res.detail(trx, propertyId, id), change: { previousTotal: fmt(BigInt(line.total_minor), res.currency), newTotal: fmt(BigInt(sums.total), res.currency), difference: fmt(difference, res.currency), nights: added.length, firstNewNight: from, price: how } };
     });
   }
 

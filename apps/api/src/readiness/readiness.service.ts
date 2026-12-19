@@ -2,6 +2,7 @@ import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import { sql } from 'kysely';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { TenantDb } from '../db/tenant-db.js';
+import { usableAt } from '../payment-accounts/payment-accounts.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 
 export type Status = 'OK' | 'ACTION' | 'NOTE';
@@ -55,7 +56,7 @@ export class ReadinessService {
         const zeroExtras = types.rows.filter((x) => x.amount && x.extra_adult !== null && BigInt(x.extra_adult) === 0n).length;
         add({ code: 'EXTRAS', status: zeroExtras === 0 ? 'OK' : 'NOTE', count: zeroExtras, ...base });
 
-        const accts = (await sql<{ n: string }>`SELECT count(*)::text AS n FROM payment_account WHERE tenant_id = ${t} AND (property_id = ${p.id} OR property_id IS NULL) AND status = 'ACTIVE'`.execute(trx)).rows[0]!.n;
+        const accts = (await sql<{ n: string }>`SELECT count(*)::text AS n FROM payment_account WHERE tenant_id = ${t} AND ${usableAt(p.id)} AND status = 'ACTIVE'`.execute(trx)).rows[0]!.n;
         add({ code: 'PAYMENT_ACCOUNTS', status: Number(accts) > 0 ? 'OK' : 'ACTION', ...base });
         const menu = (await sql<{ n: string }>`SELECT count(*)::text AS n FROM menu_item WHERE tenant_id = ${t} AND property_id = ${p.id} AND active`.execute(trx)).rows[0]!.n;
         add({ code: 'MENU', status: Number(menu) > 0 ? 'OK' : 'NOTE', ...base });

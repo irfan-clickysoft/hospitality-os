@@ -163,6 +163,7 @@ a:not([class]) { color: var(--info-fg); }
 .gb-media { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; } .gb-media img, .gb-media video { height: 180px; border-radius: 10px; scroll-snap-align: start; flex: 0 0 auto; max-width: 85%; object-fit: cover; }
 .gb-kinds { display: flex; flex-wrap: wrap; gap: 8px; } .gb-terms { white-space: pre-wrap; } .gb-reqrow { padding: 6px 0; border-bottom: 1px solid var(--line-strong); } .gb-reqrow .st { margin-inline-start: 8px; }
 .gb-foot { text-align: center; } .print-only { display: none; }
+.gb-price .num { white-space: nowrap; } .gb-price th { vertical-align: top; }
 .okbox { background: var(--ok-bg, #e6f4ea); border-radius: 8px; padding: 8px 12px; margin: 0; font-weight: 600; }
 @media print { .noprint { display: none !important; } .print-only { display: block; } .gb { max-width: none; padding: 0; } .gb-media video { display: none; } .gb-room, .gb-block, .gb-ticket { break-inside: avoid; } body { background: #fff; color: #000; } }
 
@@ -171,3 +172,15 @@ a:not([class]) { color: var(--info-fg); }
 .mt-list { display: grid; gap: 4px; align-content: start; } .mt-list .pick.on { outline: 2px solid var(--focus, currentColor); }
 .split { display: grid; grid-template-columns: minmax(220px, 280px) 1fr; gap: 16px; } @media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
 .docs > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .span2 { grid-column: 1 / -1; }
+/* Finance → Transfers to approve: one card per hotel bank account, each line read like the bank statement (date, who, reference, amount) */
+.tv-banks th.num, .tv-banks td.num { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; } .tv-banks tfoot th, .tv-banks tfoot td { font-weight: 700; }
+.tv-banks tr.on th, .tv-banks tr.on td { background: var(--warn-bg); }
+.tv-head { gap: 2px; } .tv-name { font-size: 1.1rem; }
+.tv-sum { display: grid; justify-items: end; gap: 2px; text-align: end; } .tv-sum strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.tv-items { display: grid; } .tv-item { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+.tv-line { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 12px; align-items: baseline; }
+.tv-date { font-weight: 600; white-space: nowrap; } .tv-ref { display: block; } .tv-amt { white-space: nowrap; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.tv-item.out .tv-amt { color: var(--danger-fg); }
+.tv-item .row input.tv-note { flex: 1 1 220px; width: auto; min-width: 0; }
+.tv-pick { white-space: nowrap; text-align: start; }
+@media (max-width: 599px) { .tv-banks .tv-detail { display: none; } .tv-banks th, .tv-banks td { padding-inline: 4px; } .tv-line { grid-template-columns: 1fr auto; } .tv-date { grid-column: 1 / -1; } }

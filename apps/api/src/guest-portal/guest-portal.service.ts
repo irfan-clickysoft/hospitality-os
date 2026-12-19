@@ -1,11 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import type { Selectable } from 'kysely';
 import type { z } from 'zod';
+import type { DB } from '@hos/db';
 import { AuditService } from '../audit/audit.service.js';
-import { fmt } from '../companies/companies.service.js';
+import { fmt, type Trx } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
+import { FolioService } from '../folio/folio.service.js';
 import { mediaUrl } from '../media/media.service.js';
 import { OutboxService } from '../outbox/outbox.service.js';
+import { TaxService } from '../tax/tax.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
 
@@ -14,10 +18,65 @@ const TOKEN = /^[0-9a-f]{32}-[0-9a-f]{32}$/;
 const toUuid = (h: string) => `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 const MAX_REQUESTS = 20, MAX_PER_HOUR = 6;
 const OPEN = ['CONFIRMED', 'OPTION', 'CHECKED_IN'];
+const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
 @Injectable()
 export class GuestPortalService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(OutboxService) private readonly outbox: OutboxService) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(OutboxService) private readonly outbox: OutboxService,
+    @Inject(TaxService) private readonly tax: TaxService, @Inject(FolioService) private readonly folios: FolioService) {}
+
+  /**
+   * What the stay costs the guest: each room's rate per night (nights at the same rate shown together), its discount, the taxes worked out the way the bill will charge them,
+   * what has been paid and what is still owed. A stay billed to a company shows only that, since its rates are agreed with the company.
+   */
+  private async pricing(trx: Trx, r: Selectable<DB['reservation']>, live: Array<Selectable<DB['reservation_room']>>) {
+    if (!live.length) return null;
+    const cur = r.currency;
+    if (r.company_id) {
+      const c = await trx.selectFrom('company').select('name').where('id', '=', r.company_id).executeTakeFirst();
+      return { billedTo: 'COMPANY' as const, company: c?.name ?? null };
+    }
+    const [nights, plans, folio] = await Promise.all([
+      trx.selectFrom('stay_night').selectAll().where('reservation_room_id', 'in', live.map((l) => l.id)).orderBy('business_date').execute(),
+      trx.selectFrom('rate_plan').select(['id', 'name', 'meal_plan']).where('id', 'in', [...new Set(live.map((l) => l.rate_plan_id))]).execute(),
+      trx.selectFrom('folio').select('id').where('reservation_id', '=', r.id).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').executeTakeFirst(),
+    ]);
+    const taxBy = new Map<string, { code: string; rateBp: number; taxMinor: bigint }>();
+    for (const n of nights) {
+      const t = await this.tax.previewIn(trx, r.property_id, { date: n.business_date, residency: r.residency, lines: [{ txnCode: 'ROOM', netMinor: BigInt(n.room_minor) }, { txnCode: 'ROOM_EXTRAS', netMinor: BigInt(n.extras_minor) }, { txnCode: 'ROOM', netMinor: -BigInt(n.discount_minor) }] });
+      for (const e of t.byCode) { const k = `${e.code}:${e.rateBp}`; const x = taxBy.get(k) ?? { code: e.code, rateBp: e.rateBp, taxMinor: 0n }; x.taxMinor += e.taxMinor; taxBy.set(k, x); }
+    }
+    const taxes = [...taxBy.values()].filter((e) => e.taxMinor !== 0n);
+    const names = taxes.length ? await trx.selectFrom('tax_code').select(['code', 'name']).where('code', 'in', taxes.map((e) => e.code)).execute() : [];
+    const rooms = live.map((l) => {
+      const ns = nights.filter((n) => n.reservation_room_id === l.id); const plan = plans.find((p) => p.id === l.rate_plan_id);
+      const periods: Array<{ from: string; to: string; nights: number; rate: bigint }> = [];
+      for (const n of ns) {
+        const rate = BigInt(n.room_minor) + BigInt(n.extras_minor); const d = String(n.business_date).slice(0, 10); const last = periods[periods.length - 1];
+        if (last && last.rate === rate && last.to === d) { last.to = nextDay(d); last.nights++; } else periods.push({ from: d, to: nextDay(d), nights: 1, rate });
+      }
+      const sum = (f: (n: (typeof ns)[number]) => bigint) => ns.reduce((a, n) => a + f(n), 0n);
+      const discount = sum((n) => BigInt(n.discount_minor));
+      return { ratePlan: plan?.name ?? null, mealPlan: plan?.meal_plan ?? null, periods: periods.map((p) => ({ from: p.from, to: p.to, nights: p.nights, rate: fmt(p.rate, cur), amount: fmt(p.rate * BigInt(p.nights), cur) })),
+        subtotal: fmt(sum((n) => BigInt(n.room_minor) + BigInt(n.extras_minor)), cur), discount: discount > 0n ? fmt(discount, cur) : null, total: fmt(sum((n) => BigInt(n.total_minor)), cur) };
+    });
+    const roomTotal = nights.reduce((a, n) => a + BigInt(n.total_minor), 0n); const taxTotal = taxes.reduce((a, e) => a + e.taxMinor, 0n);
+    const pays = folio ? await trx.selectFrom('payment').select(['kind', 'status', 'amount_minor']).where('folio_id', '=', folio.id).where('status', 'in', ['CAPTURED', 'PENDING_VERIFICATION']).execute() : [];
+    const paid = pays.filter((p) => p.status === 'CAPTURED').reduce((a, p) => a + (p.kind === 'REFUND' ? -BigInt(p.amount_minor) : BigInt(p.amount_minor)), 0n);
+    const checking = pays.filter((p) => p.status === 'PENDING_VERIFICATION' && p.kind !== 'REFUND').reduce((a, p) => a + BigInt(p.amount_minor), 0n);
+    const balance = await this.folios.bookingOwedIn(trx, r.property_id, r.id, r.residency);
+    const other = balance - (roomTotal + taxTotal - paid);                  // charges added to the bill during the stay, and any corrections to it
+    const depositRequired = BigInt(r.deposit_required_minor);
+    // the advance still needed to guarantee the booking: never more than what is missing once every payment so far is counted
+    const outstanding = depositRequired - (paid > BigInt(r.deposit_paid_minor) ? paid : BigInt(r.deposit_paid_minor));
+    return {
+      billedTo: 'GUEST' as const, currency: cur, rooms,
+      roomTotal: fmt(roomTotal, cur), taxes: taxes.map((e) => ({ name: names.find((x) => x.code === e.code)?.name ?? e.code, ratePercent: e.rateBp / 100, amount: fmt(e.taxMinor, cur) })), taxTotal: fmt(taxTotal, cur), total: fmt(roomTotal + taxTotal, cur),
+      other: other !== 0n ? fmt(other, cur) : null, paid: fmt(paid, cur), checking: checking > 0n ? fmt(checking, cur) : null, balance: fmt(balance, cur),
+      deposit: !(depositRequired > 0n && ['CONFIRMED', 'OPTION'].includes(r.status)) ? null : BigInt(r.deposit_paid_minor) >= depositRequired ? { required: fmt(depositRequired, cur), outstanding: null, received: true, dueBy: null }
+        : r.at_risk && outstanding > 0n ? { required: fmt(depositRequired, cur), outstanding: fmt(outstanding, cur), received: false, dueBy: r.guarantee_deadline } : null,
+    };
+  }
 
   /** The private link's secret for staff to put in the message. Made on first use for bookings that pre-date the page. */
   async tokenFor(propertyId: string, reservationId: string) {
@@ -69,6 +128,7 @@ export class GuestPortalService {
         booking: { confirmationNo: r.confirmation_no, status: r.status, guestName: g.full_name, arrival: shown.map((l) => l.arrival).sort()[0] ?? null, departure: shown.map((l) => l.departure).sort().slice(-1)[0] ?? null,
           canRequest: OPEN.includes(r.status), specialRequests: r.special_requests },
         feedback: { canGive: lines.some((l) => l.status === 'CHECKED_OUT'), given: !!fb },
+        pricing: await this.pricing(trx, r, live),
         rooms: shown.map((l) => {
           const t = types.find((x) => x.id === l.room_type_id)!; const a = assigns.find((x) => x.assignment_ref === l.id);
           return {

@@ -54,8 +54,13 @@ export const CheckOut = z.object({
 export const TimingFeeDecision = z.object({ kind: z.enum(['EARLY_CHECKIN', 'LATE_CHECKOUT']), action: z.enum(['CHARGE', 'WAIVE']), amount: money.optional(), reason: z.string().trim().max(300).optional() }).strict();
 export const TimingFeeQuery = z.object({ kind: z.enum(['EARLY_CHECKIN', 'LATE_CHECKOUT']) });
 export const UndoCheckIn = z.object({ reason: z.string().min(3).max(300) });
-/** Keep an in-house guest longer: the new departure date. The extra nights are priced at the rates now in force. */
-export const ExtendStay = z.object({ departure: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
+/** More nights for a guest in the house: the new departure date. The extra nights keep the guest's price: the same share off the rate as their last night had (a guest given
+ *  7,000 off a 14,000 room pays 7,000 a night for the extra nights too). keepPrice false charges today's rate instead. A discount given here
+ *  (a percentage, or an amount off each night) prices the extra nights instead, in the same step as the extension: both happen or neither does. */
+export const ExtendStay = z.object({
+  departure: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), keepPrice: z.boolean().default(true),
+  discount: z.object({ kind: z.enum(['PCT', 'OFF']), value: z.string().trim().regex(/^\d{1,9}(\.\d{1,2})?$/, 'a number'), reason: DiscountReason }).strict().optional(),
+}).strict();
 export const MoveRoom = z.object({ roomId: uuid, reason: z.string().min(3).max(300), allowNotReady: z.boolean().default(false), changeRoomType: z.boolean().default(false) });
 /** A price change for the rest of a checked-in stay: every night from `from` to departure gets a percentage off (PCT), is charged an agreed
  *  nightly price, higher or lower than the rate (PRICE), has an amount taken off each night (OFF), or is raised by a percentage (RAISE_PCT; a manager only). After a move to another room type: ADD / LESS put an amount on / take an amount off the price each night now has; NEW_RATE charges the new room type's own rate (value = % off it); NEW_RATE_OFF the same with an amount off. It replaces any discount those nights had; 0% takes it off again. Nights already on the bill are corrected there. */

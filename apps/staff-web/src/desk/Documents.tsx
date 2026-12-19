@@ -100,11 +100,12 @@ export function AttachSlip({ paymentId, onDone }: { paymentId: string; onDone?: 
 }
 
 /** For whoever verifies: the pictures that came with a transfer. */
-export function SlipLinks({ paymentId, count }: { paymentId: string; count: number }) {
-  const { t } = useT(); const { property } = useAuth();
-  const l = useLive<{ items: Array<{ id: string; source: string }> }>(count > 0 ? `/v1/properties/${property!.id}/payments/${paymentId}/slips` : null, 600_000);
+/** The guest's transfer slips, each opening in a new tab. `propertyId` is the payment's branch when it is not the one being worked in. */
+export function SlipLinks({ paymentId, count, propertyId }: { paymentId: string; count: number; propertyId?: string }) {
+  const { t } = useT(); const { property } = useAuth(); const pid = propertyId ?? property!.id;
+  const l = useLive<{ items: Array<{ id: string; source: string }> }>(count > 0 ? `/v1/properties/${pid}/payments/${paymentId}/slips` : null, 600_000);
   if (!count) return null;
-  return <span className="row">{(l.data?.items ?? []).map((s, i) => <a key={s.id} className="button" href={`/v1/properties/${property!.id}/payment-slips/${s.id}/file`} target="_blank" rel="noreferrer">{t('doc.viewSlip')}{count > 1 ? ` ${i + 1}` : ''}</a>)}</span>;
+  return <span className="row">{(l.data?.items ?? []).map((s, i) => <a key={s.id} className="button" href={`/v1/properties/${pid}/payment-slips/${s.id}/file`} target="_blank" rel="noreferrer">{t('doc.viewSlip')}{count > 1 ? ` ${i + 1}` : ''}</a>)}</span>;
 }
 
 /** On the guest's booking page: send the picture or PDF of the transfer, and see what the hotel did with it. */
