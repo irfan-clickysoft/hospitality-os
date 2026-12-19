@@ -20,7 +20,7 @@ export interface Card {
 }
 interface Category { id: string; name: string; nameUr: string | null; items: Card[] }
 interface MenuT { id: string; name: string; days: number[]; availableFrom: string | null; availableTo: string | null; status: string; categories: Category[] }
-export interface Tree { outlet: { id: string; name: string; kind: string; status: string; description: string | null; openingNote: string | null }; currency: string; menus: MenuT[] }
+export interface Tree { outlet: { id: string; name: string; kind: string; status: string; description: string | null; openingNote: string | null; guestOrders?: boolean }; currency: string; menus: MenuT[] }
 interface Outlet { id: string; name: string; kind: string; status: string; menus: number; items: number }
 interface Group { id: string; name: string; minSelect: number; maxSelect: number; active: boolean; options: Array<{ id: string; name: string; priceDelta: Amount; active: boolean }> }
 interface Detail extends Card {
@@ -83,7 +83,12 @@ export function Menus() {
   const reload = () => { outlets.reload(); tree.reload(); };
   const [editing, setEditing] = useState<{ id: string | null; categoryId: string } | null>(null);
   const [newMenu, setNewMenu] = useState(false);
+  // the guest-orders switch shows the new setting at once, until the outlet comes back with it
+  const [guestsAsked, setGuestsAsked] = useState<boolean | null>(null);
+  useEffect(() => { if (guestsAsked !== null && tree.data?.outlet.guestOrders === guestsAsked) setGuestsAsked(null); }, [tree.data, guestsAsked]);
+  useEffect(() => setGuestsAsked(null), [cur]);
   if (!outlets.data) return <Spinner />;
+  const guestOrders = async (on: boolean) => { setGuestsAsked(on); if (await run(() => api('PATCH', `${b}/outlets/${cur}`, { guestOrders: on }))) reload(); else setGuestsAsked(null); };
   const toggleOutlet = async () => { if (tree.data && await run(() => api('PATCH', `${b}/outlets/${cur}`, { status: tree.data!.outlet.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' }))) reload(); };
   return (
     <section className="stack">
@@ -99,6 +104,8 @@ export function Menus() {
           <div className="row between"><strong>{tree.data.outlet.name} · {t(`mn.kind.${tree.data.outlet.kind}` as Key)}</strong>
             <button disabled={busy} onClick={toggleOutlet}>{tree.data.outlet.status === 'ACTIVE' ? t('mn.closeOutlet') : t('mn.openOutlet')}</button></div>
           {tree.data.outlet.description && <span className="muted">{tree.data.outlet.description}</span>}
+          <label className="row"><input type="checkbox" checked={guestsAsked ?? !!tree.data.outlet.guestOrders} disabled={busy} onChange={(e) => guestOrders(e.target.checked)} /> {t('mn.guestOrders')}</label>
+          <span className="muted small">{t('mn.guestOrdersHint')}</span>
         </div>
         {tree.data.menus.map((m) => <MenuBlock key={m.id} b={b} m={m} locale={locale} onChange={reload} onEdit={(id, categoryId) => setEditing({ id, categoryId })} />)}
         <div className="actions"><button className="primary" onClick={() => setNewMenu(true)}>{t('mn.addMenu')}</button></div>
@@ -113,13 +120,14 @@ export function Menus() {
 
 function OutletSheet({ b, onDone, onClose }: { b: string; onDone: (id: string) => void; onClose: () => void }) {
   const { t } = useT(); const { busy, problem, run } = useAction();
-  const [name, setName] = useState(''); const [kind, setKind] = useState<string>('RESTAURANT'); const [desc, setDesc] = useState('');
-  const go = async () => { const r = await run(() => api<{ id: string }>('POST', `${b}/outlets`, { name: name.trim(), kind, ...(desc.trim() ? { description: desc.trim() } : {}) })); if (r) onDone(r.id); };
+  const [name, setName] = useState(''); const [kind, setKind] = useState<string>('RESTAURANT'); const [desc, setDesc] = useState(''); const [guests, setGuests] = useState(false);
+  const go = async () => { const r = await run(() => api<{ id: string }>('POST', `${b}/outlets`, { name: name.trim(), kind, guestOrders: guests, ...(desc.trim() ? { description: desc.trim() } : {}) })); if (r) onDone(r.id); };
   return (
     <Sheet title={t('mn.addOutlet')} onClose={onClose}>
       <label>{t('mn.name')}<input value={name} onChange={(e) => setName(e.target.value)} /></label>
       <label>{t('mn.kindLabel')}<select value={kind} onChange={(e) => setKind(e.target.value)}>{OUTLET_KINDS.map((k) => <option key={k} value={k}>{t(`mn.kind.${k}` as Key)}</option>)}</select></label>
       <label>{t('mn.about')}<input value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
+      <label className="row"><input type="checkbox" checked={guests} onChange={(e) => setGuests(e.target.checked)} /> {t('mn.guestOrders')}</label>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       <div className="actions"><button className="primary" disabled={busy || name.trim().length < 2} onClick={go}>{t('common.save')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
     </Sheet>

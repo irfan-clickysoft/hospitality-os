@@ -12,7 +12,7 @@ import { RecipeCard } from './Recipes.js';
 import { DocButtons } from './Documents.js';
 
 interface OrderLine { id: string; menuItemId: string; name: string; variant: string | null; modifiers: Array<{ name: string }>; removed: string[]; quantity: number; total: Amount; note: string | null }
-interface Order { id: string; number: string; payDigitally: boolean; status: string; room: string; guest: string; note: string | null; total: Amount; createdAt: string; cancelReason: string | null; lines: OrderLine[] }
+interface Order { id: string; number: string; source?: 'STAFF' | 'GUEST'; payDigitally: boolean; status: string; room: string; guest: string; note: string | null; total: Amount; createdAt: string; cancelReason: string | null; lines: OrderLine[] }
 interface Stay { reservationRoomId: string; room: string; guest: string }
 const tone = (s: string) => (s === 'READY' ? 'clean' : s === 'PREPARING' ? 'cleaning' : s === 'DELIVERED' ? 'inspected' : s === 'CANCELLED' ? 'neutral' : 'warn') as 'clean' | 'cleaning' | 'inspected' | 'neutral' | 'warn';
 const age = (iso: string) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
@@ -37,7 +37,7 @@ export function Kitchen() {
       {!queue.data ? <Spinner /> : queue.data.items.length === 0 ? <Empty text={view === 'queue' ? t('kt.nothing') : t('common.none')} /> : (
         <ul className="plain">{queue.data.items.map((o) => (
           <li key={o.id} className="card stack small">
-            <div className="row between"><strong>{t('d.room')} {o.room} · {o.guest}</strong><Badge tone={tone(o.status)}>{t(`kt.s.${o.status}` as Key)}</Badge></div>
+            <div className="row between"><strong>{t('d.room')} {o.room} · {o.guest}</strong><span className="row">{o.source === 'GUEST' && <Badge tone="neutral">{t('kt.fromGuest')}</Badge>}<Badge tone={tone(o.status)}>{t(`kt.s.${o.status}` as Key)}</Badge></span></div>
             <span className="muted">{o.number} · {t('kt.minutes', { n: age(o.createdAt) })} · {money(o.total)}{o.payDigitally ? ` · ${t('kt.digital')}` : ''}</span>
             <ul className="plain">{o.lines.map((l) => <li key={l.id}><strong>{l.quantity} ×</strong> {l.name}{l.variant ? ` (${l.variant})` : ''}{l.modifiers.length ? ` + ${l.modifiers.map((m) => m.name).join(', ')}` : ''}{l.removed.length ? ` — ${t('kt.no')} ${l.removed.join(', ')}` : ''}{l.note ? <span className="muted"> — {l.note}</span> : null} <button className="link" onClick={() => setCard({ itemId: l.menuItemId, name: l.name })}>{t('rc.howTo')}</button></li>)}</ul>
             <DocButtons kind="order" refId={o.id} labels={{ open: 'doc.printSlip' }} />

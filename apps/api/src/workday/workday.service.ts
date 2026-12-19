@@ -170,7 +170,7 @@ export class WorkdayService {
 
   /** What is waiting on someone, drawn from the records themselves and limited to what this user may act on. Most urgent first. */
   async inbox(propertyId: string, userId: string) {
-    const [seeRes, seeFolio, verify, compliance, maint, rateApprove, takeBookings, hkLead, blocks, runAudit, manage] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block', 'nightaudit.run', 'management.view'].map((x) => this.can(userId, x, propertyId)));
+    const [seeRes, seeFolio, verify, compliance, maint, rateApprove, takeBookings, hkLead, blocks, runAudit, manage, kitchen] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block', 'nightaudit.run', 'management.view', 'fnb.order'].map((x) => this.can(userId, x, propertyId)));
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const items: InboxItem[] = [];
@@ -230,6 +230,12 @@ export class WorkdayService {
           if (b.start_date === bd) items.push({ id: `ROOM_CLOSING:${b.id}`, kind: 'ROOM_CLOSING', level: 'INFO', at: b.created_at.toISOString(), roomNumber: b.number, title: `${b.reason.slice(0, 120)} (back in service ${b.end_date})` });
           if (b.end_date === bd) items.push({ id: `ROOM_REOPENING:${b.id}`, kind: 'ROOM_REOPENING', level: hkLead ? 'ACTION' : 'INFO', at: null, roomNumber: b.number, title: b.reason.slice(0, 120) });
         }
+      }
+      // room service a guest ordered on their own link, until the kitchen starts on it
+      if (kitchen) {
+        const rs = await sql<{ id: string; number: string; room_number: string; guest_name: string; reservation_id: string; created_at: Date }>`SELECT id, number, room_number, guest_name, reservation_id, created_at FROM fnb_order
+          WHERE tenant_id = ${t} AND property_id = ${propertyId} AND source = 'GUEST' AND status = 'NEW' ORDER BY created_at LIMIT 20`.execute(trx);
+        for (const o of rs.rows) items.push({ id: `ROOM_SERVICE_ORDER:${o.id}`, kind: 'ROOM_SERVICE_ORDER', level: 'ACTION', at: o.created_at.toISOString(), roomNumber: o.room_number, guest: o.guest_name, title: o.number });
       }
       // guests who asked the voice agent to call them back, until someone has called
       if (takeBookings) {
