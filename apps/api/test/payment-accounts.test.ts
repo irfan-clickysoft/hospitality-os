@@ -170,3 +170,31 @@ describe('bank account details and QR code', () => {
     expect((await upload(a.id, PNG, as(T.tenantId, u, { mfa: true }))).statusCode).toBe(403);
   });
 });
+
+describe('a bank account set up for the books in the same step', () => {
+  it('the branches and purpose chosen when the account is added are what Finance → Banks shows; editing changes them; without the finance right they are refused', async () => {
+    const a = await sunset(); const b = await sunset();
+    const made = await ok(acct({ name: `Bank Al Falah ${++n}`, setup: { accountType: 'CURRENT', purpose: 'COLLECTIONS', branchIds: [a.pid, b.pid] } }), 201);
+    const banks = (await ok(call('GET', '/v1/finance/banks', O))).items; const bank = banks.find((x: any) => x.id === made.id);
+    expect(bank).toMatchObject({ accountType: 'CURRENT', purpose: 'COLLECTIONS', status: 'READY' }); expect(bank.branches.map((x: any) => x.id).sort()).toEqual([a.pid, b.pid].sort());
+    const listed = (await ok(call('GET', '/v1/payment-accounts', O))).items.find((x: any) => x.id === made.id);
+    expect(listed).toMatchObject({ accountType: 'CURRENT', purpose: 'COLLECTIONS' }); expect(listed.branchIds.sort()).toEqual([a.pid, b.pid].sort());
+    // one branch only, for expenses
+    await ok(call('PATCH', `/v1/payment-accounts/${made.id}`, OM, { version: made.version, setup: { accountType: 'SAVINGS', purpose: 'EXPENSES', branchIds: [b.pid] } }));
+    const after = (await ok(call('GET', '/v1/finance/banks', O))).items.find((x: any) => x.id === made.id);
+    expect(after).toMatchObject({ accountType: 'SAVINGS', purpose: 'EXPENSES' }); expect(after.branches.map((x: any) => x.id)).toEqual([b.pid]);
+    // without it, the account is added but left for finance to set up
+    const plain = await ok(acct({ name: `Plain ${++n}` }), 201);
+    expect((await ok(call('GET', '/v1/finance/banks', O))).items.find((x: any) => x.id === plain.id).status).toBe('NEEDS_SETUP');
+    // a role that may add accounts but not set up the books: the account is fine, the branches are refused
+    await adminDb.insertInto('role').values({ tenant_id: T.tenantId, key: 'accounts_clerk', name: 'Accounts clerk', is_system: false }).onConflict((oc) => oc.doNothing()).execute();
+    const role = await adminDb.selectFrom('role').select('id').where('tenant_id', '=', T.tenantId).where('key', '=', 'accounts_clerk').executeTakeFirstOrThrow();
+    await adminDb.insertInto('role_permission').values([{ tenant_id: T.tenantId, role_id: role.id, permission_key: 'paymentaccount.manage' }, { tenant_id: T.tenantId, role_id: role.id, permission_key: 'paymentaccount.view' }]).onConflict((oc) => oc.doNothing()).execute();
+    const clerk = await addUser(T.tenantId, `pac${++n}@pacc.test`); await assignRole(T.tenantId, clerk, 'accounts_clerk', 'TENANT', null);
+    await code(acct({ setup: { accountType: 'CURRENT', purpose: 'COLLECTIONS', branchIds: [a.pid] } }, as(T.tenantId, clerk, { mfa: true })), 403, 'PERMISSION_DENIED');
+    await ok(acct({}, as(T.tenantId, clerk, { mfa: true })), 201);
+    // branches and purpose are only for bank accounts; an unknown branch is refused
+    expect((await acct({ kind: 'WALLET', setup: { accountType: 'CURRENT', purpose: 'COLLECTIONS', branchIds: [a.pid] } })).statusCode).toBe(400);
+    await code(acct({ setup: { accountType: 'CURRENT', purpose: 'COLLECTIONS', branchIds: ['00000000-0000-4000-8000-000000000000'] } }), 400, 'BRANCH_UNKNOWN');
+  });
+});

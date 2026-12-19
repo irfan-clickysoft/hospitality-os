@@ -9,9 +9,10 @@ import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
 import { Field } from '../ui/ds.js';
 import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { BankSetupFields, type BankSetupValue } from './BankSetupFields.js';
 import type { Amount } from './types.js';
 
-interface Account { branch: string | null; branchCode: string | null; branchAddress: string | null; iban: string | null; accountNumber: string | null; swiftCode: string | null; hasQr: boolean; id: string; propertyId: string | null; kind: string; name: string; bankName: string | null; accountTitle: string | null; last4: string | null; ownerType: string; ownerName: string | null; flagged: boolean; status: string; note: string | null; version: number; count: number; in: Amount; out: Amount; net: Amount }
+interface Account { accountType?: string | null; purpose?: string | null; branchIds?: string[]; branch: string | null; branchCode: string | null; branchAddress: string | null; iban: string | null; accountNumber: string | null; swiftCode: string | null; hasQr: boolean; id: string; propertyId: string | null; kind: string; name: string; bankName: string | null; accountTitle: string | null; last4: string | null; ownerType: string; ownerName: string | null; flagged: boolean; status: string; note: string | null; version: number; count: number; in: Amount; out: Amount; net: Amount }
 interface Summary { from: string; to: string; items: Account[]; totalIn: Amount; nonCompany: { accounts: number; in: Amount; net: Amount }; unassigned: { count: number; in: Amount; out: Amount } }
 const KINDS = ['BANK', 'CARD_CLEARING', 'WALLET', 'GATEWAY'];
 const zero = (a: Amount) => /^-?0+(\.0+)?$/.test(a.amount);
@@ -43,7 +44,7 @@ export function Accounts() {
         <ul className="plain rows">{s.items.map((a) => (
           <li key={a.id}><button className="row-card" onClick={() => setEdit(a)}>
             <span className="rc-main"><strong>{a.name}{a.last4 ? ` ····${a.last4}` : ''}</strong><span className="muted small">{t(`pa.k.${a.kind}` as Key)}{a.bankName ? ` · ${a.bankName}` : ''} · {a.ownerType === 'COMPANY' ? t('pa.owner.COMPANY') : `${t(`pa.owner.${a.ownerType}` as Key)}: ${a.ownerName}`}</span></span>
-            <span className="rc-side"><strong className={a.flagged ? 'error' : ''}>{money(a.in)}</strong>{!zero(a.out) && <span className="muted small">− {money(a.out)}</span>}{a.flagged && <Badge tone="dirty">{t('pa.notCompany')}</Badge>}{a.status === 'CLOSED' && <Badge tone="neutral">{t('pa.closed')}</Badge>}</span>
+            <span className="rc-side"><strong className={a.flagged ? 'error' : ''}>{money(a.in)}</strong>{!zero(a.out) && <span className="muted small">− {money(a.out)}</span>}{a.flagged && <Badge tone="dirty">{t('pa.notCompany')}</Badge>}{a.kind === 'BANK' && a.status === 'ACTIVE' && (a.branchIds?.length ?? 0) === 0 && <Badge tone="warn">{t('pa.noBranches')}</Badge>}{a.status === 'CLOSED' && <Badge tone="neutral">{t('pa.closed')}</Badge>}</span>
           </button></li>))}</ul>)}
       {edit && <AccountSheet account={edit === 'new' ? null : edit} onDone={() => { setEdit(null); reload(); }} onClose={() => setEdit(null)} />}
     </section>
@@ -52,20 +53,23 @@ export function Accounts() {
 
 function AccountSheet({ account, onDone, onClose }: { account: Account | null; onDone: () => void; onClose: () => void }) {
   const { t } = useT();
-  const { can } = useAuth();
+  const { can, properties } = useAuth();
   const withStepUp = useStepUp();
-  const manage = can('paymentaccount.manage');
+  const manage = can('paymentaccount.manage'); const canSetup = can('finance.setup');
+  // a bank account is set up for the books in the same step: which branches use it and what for (all branches ticked to start with)
+  const [setup, setSetup] = useState<BankSetupValue>({ accountType: account?.accountType ?? 'CURRENT', purpose: account?.purpose ?? 'COLLECTIONS', branchIds: account?.branchIds?.length ? account.branchIds : properties.map((p) => p.id) });
   const [f, setF] = useState({ name: account?.name ?? '', kind: account?.kind ?? 'BANK', bankName: account?.bankName ?? '', accountTitle: account?.accountTitle ?? '', branch: account?.branch ?? '', branchCode: account?.branchCode ?? '', branchAddress: account?.branchAddress ?? '', iban: account?.iban ? groupIban(account.iban) : '', accountNumber: account?.accountNumber ?? '', swiftCode: account?.swiftCode ?? '', ownerType: account?.ownerType ?? 'COMPANY', ownerName: account?.ownerName ?? '', note: account?.note ?? '', reason: '' });
   const { busy, problem, run } = useAction();
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const body = () => ({ name: f.name.trim(), kind: f.kind, bankName: f.bankName.trim() || null, accountTitle: f.accountTitle.trim() || null, branch: f.branch.trim() || null, branchCode: f.branchCode.trim() || null, branchAddress: f.branchAddress.trim() || null, iban: f.iban.trim() ? tidyIban(f.iban) : null, accountNumber: f.accountNumber.trim() || null, swiftCode: f.swiftCode.trim() ? f.swiftCode.replace(/\s+/g, '').toUpperCase() : null, ownerType: f.ownerType, ownerName: f.ownerType === 'COMPANY' ? null : f.ownerName.trim(), note: f.note.trim() || null });
-  const save = async () => { if (await run(() => withStepUp(() => account ? api('PATCH', `/v1/payment-accounts/${account.id}`, { ...body(), version: account.version }) : api('POST', '/v1/payment-accounts', body())))) onDone(); };
+  const full = () => ({ ...body(), ...(f.kind === 'BANK' && canSetup ? { setup } : {}) });
+  const save = async () => { if (await run(() => withStepUp(() => account ? api('PATCH', `/v1/payment-accounts/${account.id}`, { ...full(), version: account.version }) : api('POST', '/v1/payment-accounts', full())))) onDone(); };
   const close = async () => { if (await run(() => withStepUp(() => api('POST', `/v1/payment-accounts/${account!.id}/close`, { version: account!.version, reason: f.reason.trim() })))) onDone(); };
-  const valid = f.name.trim().length >= 2 && (f.ownerType === 'COMPANY' || f.ownerName.trim().length >= 2) && (!f.iban.trim() || ibanValid(f.iban)) && (!f.swiftCode.trim() || swiftValid(f.swiftCode));
+  const valid = (f.kind !== 'BANK' || !canSetup || setup.branchIds.length > 0) && f.name.trim().length >= 2 && (f.ownerType === 'COMPANY' || f.ownerName.trim().length >= 2) && (!f.iban.trim() || ibanValid(f.iban)) && (!f.swiftCode.trim() || swiftValid(f.swiftCode));
   return (
     <Sheet title={account?.name ?? t('pa.new')} onClose={onClose}>
       <fieldset disabled={!manage} className="stack" style={{ border: 0, padding: 0 }}>
-        <label>{t('cmp.name')}<input value={f.name} onChange={set('name')} /></label>
+        <label>{t('pa.name')}<input value={f.name} onChange={set('name')} /></label>
         <label>{t('pa.kind')}<select value={f.kind} onChange={set('kind')}>{KINDS.map((k) => <option key={k} value={k}>{t(`pa.k.${k}` as Key)}</option>)}</select></label>
         <div className="grid2"><label>{t('pa.bankName')}<input value={f.bankName} onChange={set('bankName')} /></label><label>{t('pa.title')}<input value={f.accountTitle} onChange={set('accountTitle')} /></label></div>
         {f.kind === 'BANK' && (<>
@@ -78,6 +82,9 @@ function AccountSheet({ account, onDone, onClose }: { account: Account | null; o
         <label>{t('pa.ownedBy')}<select value={f.ownerType} onChange={set('ownerType')}>{['COMPANY', 'PERSONAL', 'OTHER'].map((o) => <option key={o} value={o}>{t(`pa.owner.${o}` as Key)}</option>)}</select></label>
         {f.ownerType !== 'COMPANY' && <><label>{t('pa.ownerName')}<input value={f.ownerName} onChange={set('ownerName')} /></label><p className="warnbox">{t('pa.flagNote', { owner: f.ownerName })}</p></>}
         <label>{t('pa.remarks')}<input value={f.note} onChange={set('note')} /></label>
+        {f.kind === 'BANK' && (canSetup
+          ? <section className="card inner stack" aria-label={t('pa.forBooks')}><strong>{t('pa.forBooks')}</strong><p className="muted small">{t('pa.forBooksHelp')}</p><BankSetupFields value={setup} onChange={setSetup} branches={properties} /></section>
+          : <p className="muted small">{t('pa.setupByFinance')}</p>)}
       </fieldset>
       {account && f.kind === 'BANK' && <QrCode account={account} manage={manage} onChanged={onDone} />}
       {!account && f.kind === 'BANK' && <p className="muted small">{t('pa.qrAfterSave')}</p>}
