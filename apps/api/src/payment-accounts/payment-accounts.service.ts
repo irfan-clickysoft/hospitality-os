@@ -1,7 +1,9 @@
-import { HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { sql } from 'kysely';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
+import { AuthorizationService } from '../authz/authorization.service.js';
+import { applyBankSetup, type BankSetupInput } from '../finance/bank-setup.js';
 import { fmt, type Trx } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
@@ -23,7 +25,27 @@ export const usableAt = (propertyId: string) => sql<boolean>`(CASE
 
 @Injectable()
 export class PaymentAccountsService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(AuthorizationService) private readonly authz: AuthorizationService) {}
+
+  /** Setting branches and purpose is the books' business: the finance set-up right, as in Finance → Banks. */
+  private async mayDoBankSetup(userId: string) {
+    if ((await this.authz.check(userId, { permission: 'finance.setup' })).effect !== 'ALLOW') throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Choosing branches and purpose for a bank account needs the finance set-up right. Leave them out, and finance sets them under Finance, Banks.' });
+  }
+  private async setupDone(trx: Trx, userId: string, id: string, i: BankSetupInput) {
+    await applyBankSetup(trx, id, i);
+    await this.audit.record(trx, { action: 'finance.bank.setup', resourceType: 'payment_account', resourceId: id, after: { accountType: i.accountType, purpose: i.purpose, branches: i.branchIds.length } });
+  }
+  private setupOf(a: { id: string; kind: string; account_type: string | null; purpose: string | null }, maps: Map<string, string[]>) {
+    return a.kind === 'BANK' ? { accountType: a.account_type, purpose: a.purpose, branchIds: maps.get(a.id) ?? [] } : {};
+  }
+  /** Branches, type and purpose of each bank account, for the list and the edit form. */
+  private async setups(trx: Trx, ids: string[]) {
+    if (!ids.length) return new Map<string, string[]>();
+    const rows = await trx.selectFrom('payment_account_branch').select(['payment_account_id', 'property_id']).where('payment_account_id', 'in', ids).execute();
+    const m = new Map<string, string[]>();
+    for (const r of rows) m.set(r.payment_account_id, [...(m.get(r.payment_account_id) ?? []), r.property_id]);
+    return m;
+  }
 
   private view(a: { branch?: string | null; branch_code?: string | null; branch_address?: string | null; iban?: string | null; account_number?: string | null; swift_code?: string | null; qr_file?: string | null; id: string; property_id: string | null; kind: string; name: string; bank_name: string | null; account_title: string | null; last4: string | null; owner_type: string; owner_name: string | null; currency: string; status: string; note: string | null; version: number }) {
     return { id: a.id, propertyId: a.property_id, kind: a.kind, name: a.name, bankName: a.bank_name, accountTitle: a.account_title, last4: a.last4, ownerType: a.owner_type, ownerName: a.owner_name, flagged: a.owner_type !== 'COMPANY', currency: a.currency, status: a.status, note: a.note, version: a.version,
@@ -34,20 +56,24 @@ export class PaymentAccountsService {
       let q = trx.selectFrom('payment_account').selectAll().orderBy('kind').orderBy('name');
       if (!includeClosed) q = q.where('status', '=', 'ACTIVE');
       if (propertyId) q = q.where(usableAt(propertyId));
-      return { items: (await q.execute()).map((a) => this.view(a as never)) };
+      const rows = await q.execute(); const maps = await this.setups(trx, rows.map((a) => a.id));
+      return { items: rows.map((a) => ({ ...this.view(a as never), ...this.setupOf(a, maps) })) };
     });
   }
   async create(userId: string, i: z.infer<typeof S.CreateAccount>) {
+    if (i.setup) await this.mayDoBankSetup(userId);
     return this.tdb.tx(async (trx) => {
       if (i.propertyId && !(await trx.selectFrom('property').select('id').where('id', '=', i.propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Property not found' });
       let a;
       try { a = await trx.insertInto('payment_account').values({ tenant_id: currentTenant().tenantId, property_id: i.propertyId ?? null, kind: i.kind, name: i.name, bank_name: i.bankName ?? null, account_title: i.accountTitle ?? null, last4: i.last4 ?? (i.accountNumber ? i.accountNumber.replace(/[^0-9A-Za-z]/g, '').slice(-4) : null), branch: i.branch ?? null, branch_code: i.branchCode ?? null, branch_address: i.branchAddress ?? null, iban: i.iban ?? null, account_number: i.accountNumber ?? null, swift_code: i.swiftCode ?? null, owner_type: i.ownerType, owner_name: i.ownerName ?? null, note: i.note ?? null, created_by: userId } as never).returningAll().executeTakeFirstOrThrow(); }
       catch (e) { if ((e as { code?: string }).code === '23505') throw fail(409, 'DUPLICATE', `An account called "${i.name}" already exists`); throw e; }
       await this.audit.record(trx, { action: 'payment_account.create', resourceType: 'payment_account', resourceId: a.id, after: { name: i.name, kind: i.kind, ownerType: i.ownerType, ownerName: i.ownerName ?? null }, reasonCode: i.ownerType === 'COMPANY' ? undefined : 'NON_COMPANY_ACCOUNT' });
+      if (i.setup) await this.setupDone(trx, userId, a.id, i.setup);
       return this.view(a as never);
     });
   }
   async update(userId: string, id: string, i: z.infer<typeof S.UpdateAccount>) {
+    if (i.setup) await this.mayDoBankSetup(userId);
     return this.tdb.tx(async (trx) => {
       const cur = await trx.selectFrom('payment_account').selectAll().where('id', '=', id).forUpdate().executeTakeFirst();
       if (!cur) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Payment account not found' });
@@ -61,6 +87,7 @@ export class PaymentAccountsService {
       try { a = await trx.updateTable('payment_account').set({ ...m, version: sql`version + 1` } as never).where('id', '=', id).returningAll().executeTakeFirstOrThrow(); }
       catch (e) { const c = (e as { code?: string }).code; if (c === '23505') throw fail(409, 'DUPLICATE', 'Another account already has that name'); if (c === '23514') throw fail(422, 'OWNER_REQUIRED', 'Say whose account this is'); throw e; }
       await this.audit.record(trx, { action: 'payment_account.update', resourceType: 'payment_account', resourceId: id, before: this.view(cur as never), after: this.view(a as never), reasonCode: a.owner_type !== 'COMPANY' || cur.owner_type !== a.owner_type ? 'NON_COMPANY_ACCOUNT' : undefined });
+      if (i.setup) { if (a.kind !== 'BANK') throw fail(422, 'NOT_A_BANK', 'Branches and purpose are for bank accounts'); await this.setupDone(trx, userId, id, i.setup); }
       return this.view(a as never);
     });
   }
@@ -126,7 +153,8 @@ export class PaymentAccountsService {
         const e = byAcc.get(r.account_id) ?? { in: 0n, out: 0n, n: 0, sources: {} };
         e.in += BigInt(r.money_in); e.out += BigInt(r.money_out); e.n += r.n; e.sources[r.source] = (e.sources[r.source] ?? 0n) + BigInt(r.money_in); byAcc.set(r.account_id, e);
       }
-      const items = accounts.filter((a) => a.status === 'ACTIVE' || byAcc.has(a.id)).map((a) => { const e = byAcc.get(a.id); return { ...this.view(a as never), count: e?.n ?? 0, in: fmt(e?.in ?? 0n), out: fmt(e?.out ?? 0n), net: fmt((e?.in ?? 0n) - (e?.out ?? 0n)), bySource: Object.fromEntries(Object.entries(e?.sources ?? {}).map(([k, v]) => [k, fmt(v)])) }; });
+      const maps = await this.setups(trx, accounts.map((a) => a.id));
+      const items = accounts.filter((a) => a.status === 'ACTIVE' || byAcc.has(a.id)).map((a) => { const e = byAcc.get(a.id); return { ...this.view(a as never), ...this.setupOf(a, maps), count: e?.n ?? 0, in: fmt(e?.in ?? 0n), out: fmt(e?.out ?? 0n), net: fmt((e?.in ?? 0n) - (e?.out ?? 0n)), bySource: Object.fromEntries(Object.entries(e?.sources ?? {}).map(([k, v]) => [k, fmt(v)])) }; });
       const flagged = items.filter((i) => i.flagged);
       const un = byAcc.get(null);
       return { from: start, to: end, items, totalIn: fmt(items.reduce((s, i) => s + BigInt(i.in.amount.replace('.', '')), 0n)),
