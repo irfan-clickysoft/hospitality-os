@@ -11,6 +11,7 @@ import { checkOccupant, formatId, gapsFor, type Matrix, type OccErrors, type Occ
 import { PurposeField, RelationshipField } from '../desk/RegExtras.js';
 import { OccupantDocs } from '../desk/OccupantDocs.js';
 import { IdOnFileOffer, IdOnFileUsed, useIdOnFile } from '../desk/IdOnFile.js';
+import { PreCheckinOffer, PreIdUsed, type PreView } from '../desk/PreCheckinDesk.js';
 import { TimingFeeBox } from '../desk/TimingFee.js';
 import { RoomPicker } from '../desk/RoomPicker.js';
 import type { ReservationDetail } from '../desk/types.js';
@@ -26,7 +27,7 @@ const LABEL: Record<keyof Errors, Key> = { fullName: 'ci.name', idType: 'ci.idTy
 
 const draftKey = (lineId: string) => `hos.draft.checkin.v1.${lineId}`;
 /** The draft lives on this device. ID numbers are never written to it: they are sensitive, and a shared desk PC is not a safe place for them. */
-const loadDraft = (lineId: string): Occupant[] | null => { try { const d = JSON.parse(localStorage.getItem(draftKey(lineId)) ?? 'null') as { occupants: Omit<Occupant, 'idNumber'>[] } | null; return d ? d.occupants.map((o) => ({ ...blankOccupant(), ...o, idNumber: '', onFile: false })) : null; } catch { return null; } };
+const loadDraft = (lineId: string): Occupant[] | null => { try { const d = JSON.parse(localStorage.getItem(draftKey(lineId)) ?? 'null') as { occupants: Omit<Occupant, 'idNumber'>[] } | null; return d ? d.occupants.map((o) => ({ ...blankOccupant(), ...o, idNumber: '', onFile: false, pre: undefined })) : null; } catch { return null; } };
 
 /** Full-page check-in inside the workspace: room, guests, confirm. The context rail stays on screen; problems are shown where they are and before anything is submitted. */
 export function CheckIn({ stay }: { stay: Stay }) {
@@ -37,6 +38,7 @@ export function CheckIn({ stay }: { stay: Stay }) {
   const res = r!, ln = line!;
   const foreign = res.residency === 'NON_RESIDENT';
   const [purpose, setPurpose] = useState(''); const onFile = useIdOnFile(res.guest.id);
+  const pre = useLive<PreView>(`/v1/properties/${property!.id}/reservations/${res.id}/pre-checkin`, 120_000);
   const [occ, setOcc] = useState<Occupant[]>(() => loadDraft(ln.id) ?? [blankOccupant(res.guest.fullName, foreign)]);
   const matrix = useLive<Matrix>(`/v1/properties/${property!.id}/registration/requirements`, 600_000).data ?? null;
   const [picked, setPicked] = useState<{ id: string; hk: string } | null>(null); const [changeRoom, setChangeRoom] = useState(false); const [pickerKey, setPickerKey] = useState(0);
@@ -117,6 +119,13 @@ export function CheckIn({ stay }: { stay: Stay }) {
       <section className="step" aria-labelledby="s-guests"><h3 id="s-guests"><span className="stepno">2</span> {t('ci.guests')}</h3>
         {foreign && <p className="hint">{t('ci.foreignNote')}</p>}
         {!res.guest.phone && <PhoneCapture guestId={res.guest.id} onSaved={stay.refresh} />}
+        {pre.data?.sent && !occ.some((o) => o.pre !== undefined) && <PreCheckinOffer data={pre.data} reservationId={res.id} onUse={() => {
+          const d = pre.data!; if (!d.sent) return;
+          edited.current = true;
+          setOcc(d.guests.map((g) => ({ ...blankOccupant(g.fullName, foreign), ageGroup: g.ageGroup, nationality: g.nationality ?? (foreign ? '' : 'PK'), idType: g.idType ?? (foreign ? 'PASSPORT' : 'CNIC'),
+            idNumber: g.hasId ? g.idMasked ?? '' : '', idExpiry: g.idExpiry ?? '', relationship: g.relationship ?? '', pre: g.hasId ? g.index : undefined })));
+          if (d.purposeOfVisit && !purpose) setPurpose(d.purposeOfVisit);
+        }} />}
         {occ.map((o, i) => {
           const e = errors[i]!; const show = (k: keyof Errors) => (attempted || touched[`${i}.${k}`]) && e[k] ? t(e[k]!) : undefined;
           const blur = (k: string) => setTouched((x) => ({ ...x, [`${i}.${k}`]: true }));
@@ -124,8 +133,9 @@ export function CheckIn({ stay }: { stay: Stay }) {
             <fieldset className="guestcard" key={i}><legend>{i === 0 ? t('ci.primary') : t('ci.companion', { n: i })}</legend>
               <Field label={t('ci.name')} required error={show('fullName')}>{(p) => <input {...p} value={o.fullName} readOnly={!!o.onFile} onChange={(x) => set(i, { fullName: x.target.value })} onBlur={() => blur('fullName')} autoComplete="off" />}</Field>
               {i > 0 && <RelationshipField id={`c${i}`} value={o.relationship} onChange={(v) => set(i, { relationship: v })} />}
-              {i === 0 && onFile?.found && !o.onFile && <IdOnFileOffer info={onFile} onUse={() => set(0, { fullName: onFile.fullName ?? o.fullName, idType: onFile.idType ?? o.idType, idNumber: onFile.masked ?? '', nationality: onFile.nationality ?? o.nationality, idExpiry: onFile.expiry ?? '', onFile: true })} />}
-              {o.onFile ? <IdOnFileUsed type={o.idType} masked={o.idNumber} onClear={() => set(i, { onFile: false, idNumber: '', idExpiry: '' })} /> : <div className="grid2">
+              {i === 0 && onFile?.found && !o.onFile && o.pre === undefined && <IdOnFileOffer info={onFile} onUse={() => set(0, { fullName: onFile.fullName ?? o.fullName, idType: onFile.idType ?? o.idType, idNumber: onFile.masked ?? '', nationality: onFile.nationality ?? o.nationality, idExpiry: onFile.expiry ?? '', onFile: true })} />}
+              {o.pre !== undefined ? <PreIdUsed type={o.idType} masked={o.idNumber} onClear={() => set(i, { pre: undefined, idNumber: '', idExpiry: '' })} />
+                : o.onFile ? <IdOnFileUsed type={o.idType} masked={o.idNumber} onClear={() => set(i, { onFile: false, idNumber: '', idExpiry: '' })} /> : <div className="grid2">
                 <Field label={t('ci.idType')} required error={show('idType')}>{(p) => <select {...p} value={o.idType} onChange={(x) => set(i, { idType: x.target.value })} onBlur={() => blur('idType')}>{ID_TYPES.map((k) => <option key={k} value={k}>{t(`ci.id.${k}` as Key)}</option>)}</select>}</Field>
                 <Field label={t('ci.idNumber')} required={i === 0} hint={i === 0 ? (o.idType === 'CNIC' ? t('ci.cnicHint') : undefined) : o.ageGroup === 'CHILD' ? t('ci.h.childNoId') : t('ci.h.sharedId')} error={show('idNumber')}>{(p) => <input {...p} value={o.idNumber} dir="ltr" inputMode={o.idType === 'CNIC' || o.idType === 'NICOP' ? 'numeric' : 'text'} placeholder={o.idType === 'CNIC' ? '35202-1234567-1' : ''} autoComplete="off" onChange={(x) => set(i, { idNumber: x.target.value })} onBlur={() => { set(i, { idNumber: formatId(o.idType, o.idNumber) }); blur('idNumber'); }} />}</Field>
               </div>}

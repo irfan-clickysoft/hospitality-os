@@ -91,7 +91,7 @@ Check-in: {{check_in_date_time}}
 Check-out: {{check_out_date_time}}
 Location: {{maps_link}}
 
-View your reservation, directions and terms, or ask us for a service: {{secure_link}}
+Check in faster: send your details and ID before you arrive, see directions and terms, or ask us for a service: {{secure_link}}
 
 We look forward to welcoming you. If you need any assistance before your arrival, please reply to this message.
 ${SIGN}`,

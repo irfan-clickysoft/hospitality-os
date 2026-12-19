@@ -25,6 +25,7 @@ import { toCsv } from '../reports/csv.js';
 import { TimingFeesService } from './timing-fees.service.js';
 import { DEFAULT_RULES } from './registration-card.js';
 import { idHash, last4, maskId, normaliseIdNumber, type IdType } from './id-documents.js';
+import { PreCheckinService } from '../guest-portal/pre-checkin.js';
 import { parseRule, percentFor, share } from './short-stay.js';
 import type * as S from './schemas.js';
 
@@ -53,6 +54,7 @@ export class FrontDeskService {
     @Inject(ComplianceService) private readonly compliance: ComplianceService,
     @Inject(CLOCK) private readonly clock: ClockLike,
     @Inject(AuthorizationService) private readonly authz: AuthorizationService,
+    @Inject(PreCheckinService) private readonly pre: PreCheckinService,
   ) {}
 
   private aad(lineId: string) { return `${currentTenant().tenantId}:${lineId}`; }
@@ -137,7 +139,7 @@ export class FrontDeskService {
     if (bd >= line.departure) throw fail(422, 'STAY_ENDED', `This booking's departure date (${line.departure}) has passed. Extend the stay first.`);
     const guest = await this.guestOf(trx, res.guest_id);
     if (guest.do_not_rent) throw fail(422, 'GUEST_BLOCKED', 'This guest is flagged "do not rent". Ask a manager.');
-    const occupants = this.checkOccupants(await this.applyIdOnFile(trx, res.guest_id, p.business_date, i.occupants), line, res.residency, p.business_date);
+    const occupants = this.checkOccupants(await this.applyPreCheckin(trx, id, userId, await this.applyIdOnFile(trx, res.guest_id, p.business_date, i.occupants)), line, res.residency, p.business_date);
     const registration = this.evaluateRegistration(occupants, !!res.company_id, p.nicop_alone_ok);
     if (p.registration_strict && !registration.complete) throw fail(422, 'REGISTRATION_INCOMPLETE', `The registration card is incomplete: ${registration.people.filter((x) => x.missing.length).map((x) => x.name).join(', ')}. Complete it, or ask a manager to switch off strict registration.`, { registration });
 
@@ -212,6 +214,18 @@ export class FrontDeskService {
       if (row.full_name.trim().toLowerCase() !== o.fullName.trim().toLowerCase()) throw fail(422, 'ID_ON_FILE_NAME', `The ID on file belongs to ${row.full_name}. Use the same name, or enter this guest’s own ID.`);
       return { ...o, idType: row.id_type, idNumber: this.box.open(row.sealed, this.aad(row.line_id)), idExpiry: o.idExpiry ?? row.expiry, nationality: o.nationality ?? row.nationality } as Occupant;
     }));
+  }
+
+  /** People the desk took from the guest's pre-check-in: the ID number they sent is filled in here, on the server, so the full number never travels to the desk's screen. */
+  private async applyPreCheckin(trx: Trx, reservationId: string, userId: string, occupants: Occupant[]): Promise<Occupant[]> {
+    const wanted = occupants.flatMap((o) => (o.fromPreCheckin !== null && o.fromPreCheckin !== undefined && !o.idNumber && !o.useIdOnFile ? [o.fromPreCheckin] : []));
+    if (!wanted.length) return occupants;
+    if (new Set(wanted).size !== wanted.length) throw fail(422, 'ID_INVALID', 'The same person from the guest\'s details is on the card twice');
+    const ids = await this.pre.idsForCheckIn(trx, reservationId, wanted, userId);
+    return occupants.map((o) => {
+      const x = o.fromPreCheckin !== null && o.fromPreCheckin !== undefined && !o.idNumber && !o.useIdOnFile ? ids.get(o.fromPreCheckin) : undefined;
+      return x ? { ...o, idType: x.idType, idNumber: x.idNumber, nationality: o.nationality ?? x.nationality, idExpiry: o.idExpiry ?? x.idExpiry } as Occupant : o;
+    });
   }
 
   private async guestOf(trx: Trx, guestId: string) {
