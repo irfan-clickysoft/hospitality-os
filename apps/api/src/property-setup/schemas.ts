@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { patchOf } from '../common/validate.js';
 import { isBusinessDate } from '@hos/domain-types';
 
 export const uuid = z.string().uuid();
@@ -34,7 +35,7 @@ const roomTypeBase = z.object({
   sortOrder: z.number().int().default(0),
 });
 export const CreateRoomType = roomTypeBase.refine((v) => v.baseOccupancy <= v.maxOccupancy, { message: 'baseOccupancy cannot exceed maxOccupancy' });
-export const UpdateRoomType = roomTypeBase.partial().extend({ status: z.enum(['ACTIVE', 'ARCHIVED']).optional(), version: z.number().int() });
+export const UpdateRoomType = patchOf(roomTypeBase).extend({ status: z.enum(['ACTIVE', 'ARCHIVED']).optional(), version: z.number().int() });
 
 const roomNumber = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 -]{0,11}$/, 'room number: 1–12 letters, digits, space or dash');
 export const CreateRoom = z.object({

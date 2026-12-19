@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { patchOf } from '../common/validate.js';
 
 /** An IBAN passes when its check digits work out (the standard mod-97 test), so a mistyped number is caught as it is entered. */
 export function ibanValid(iban: string): boolean {
@@ -27,7 +28,7 @@ const Base = z.object({
 });
 export const CreateAccount = Base.refine((v) => v.ownerType === 'COMPANY' || (v.ownerName?.trim().length ?? 0) >= 2, { message: 'Say whose account this is', path: ['ownerName'] })
   .refine((v) => !v.setup || v.kind === 'BANK', { message: 'Branches and purpose are for bank accounts', path: ['setup'] });
-export const UpdateAccount = Base.partial().extend({ version: z.number().int() });
+export const UpdateAccount = patchOf(Base).extend({ version: z.number().int() });
 export const CloseAccount = z.object({ version: z.number().int(), reason: z.string().trim().min(3).max(300) });
 export const SummaryQuery = z.object({ from: businessDate.optional(), to: businessDate.optional() });
 export const ListQuery = z.object({ includeClosed: z.enum(['true', 'false']).default('false').transform((v) => v === 'true') });

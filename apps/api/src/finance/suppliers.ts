@@ -5,7 +5,7 @@ import type { DB } from '@hos/db';
 import { Money } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
 import { RequirePermission } from '../authz/decorators.js';
-import { parse } from '../common/validate.js';
+import { parse, patchOf } from '../common/validate.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { BankingService } from './banking.js';
@@ -23,7 +23,7 @@ const mask = (v: string | null) => (v ? `•••• ${v.replace(/[^0-9A-Za-z]/
 const iban = z.string().trim().transform((v) => v.replace(/\s+/g, '').toUpperCase()).refine((v) => /^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(v), 'This IBAN is not valid');
 
 const SupplierIn = z.object({ name: z.string().trim().min(2).max(120), legalName: text(160).optional(), contactName: text(120).optional(), phone: text(40).optional(), email: text(160).optional(), ntn: text(30).optional(), paymentTermsDays: z.number().int().min(0).max(365).default(30), note: text(300).optional() }).strict();
-const SupplierEdit = SupplierIn.partial().extend({ status: z.enum(['ACTIVE', 'INACTIVE']).optional() }).strict();
+const SupplierEdit = patchOf(SupplierIn).extend({ status: z.enum(['ACTIVE', 'INACTIVE']).optional() }).strict();
 const BankIn = z.object({ bankName: text(80).nullish(), accountTitle: text(120).nullish(), iban: iban.nullish(), accountNumber: z.string().trim().regex(/^[0-9A-Za-z -]{4,34}$/, 'Enter the account number as printed').nullish() }).strict();
 const BillIn = z.object({ supplierId: uuid, branchId: uuid, billNo: z.string().trim().min(1).max(60), billDate: date, dueDate: date.optional(), narration: z.string().trim().min(3).max(500), lines: z.array(z.object({ account: z.string().regex(/^[0-9]{4,8}$/), amount, description: text(300).optional() }).strict()).min(1).max(50) }).strict();
 const PayIn = z.object({ supplierId: uuid, branchId: uuid, date, reference: text(120).optional(), money: z.object({ kind: z.enum(['CASH', 'PETTY', 'BANK']), bankId: uuid.nullish() }).strict(), allocations: z.array(z.object({ billId: uuid, amount }).strict()).min(1).max(50) }).strict();

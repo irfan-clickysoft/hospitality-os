@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { patchOf } from '../common/validate.js';
 import { money } from '../folio/schemas.js';
 import { businessDate, uuid } from '../property-setup/schemas.js';
 
@@ -25,7 +26,7 @@ export const CreateVendor = z.object({
   contractRef: z.string().trim().max(80).nullish(), contractStart: businessDate.nullish(), contractEnd: businessDate.nullish(),
   slaResponseHours: z.number().int().min(1).max(720).nullish(), slaFixHours: z.number().int().min(1).max(2160).nullish(), notes: z.string().trim().max(1000).nullish(),
 });
-export const UpdateVendor = CreateVendor.partial().extend({ status: z.enum(['ACTIVE', 'INACTIVE']).optional() });
+export const UpdateVendor = patchOf(CreateVendor).extend({ status: z.enum(['ACTIVE', 'INACTIVE']).optional() });
 export const SummaryQuery = z.object({ by: z.enum(['kind', 'vendor', 'technician', 'category']).default('kind') });
 export const Wait = z.object({ reason: note });
 export const Done = z.object({ note, cost: money.optional(), vendor: z.string().trim().max(120).nullish() });

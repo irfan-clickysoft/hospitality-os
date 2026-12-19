@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { patchOf } from '../common/validate.js';
 import { businessDate, uuid } from '../property-setup/schemas.js';
 
 /** Money on the wire is a decimal string ("12500.00"), never a float. */
@@ -26,7 +27,7 @@ const planBase = z.object({
 export const CreatePlan = planBase.refine((v) => !v.maxLos || v.maxLos >= v.minLos, 'maxLos must be ≥ minLos')
   .refine((v) => !v.validFrom || !v.validTo || v.validTo >= v.validFrom, 'validTo must be on/after validFrom')
   ;
-export const UpdatePlan = planBase.partial().extend({ status: z.enum(['ACTIVE', 'INACTIVE']).optional(), version: z.number().int() });
+export const UpdatePlan = patchOf(planBase).extend({ status: z.enum(['ACTIVE', 'INACTIVE']).optional(), version: z.number().int() });
 
 export const SetBaseRates = z.object({ items: z.array(z.object({
   roomTypeId: uuid, amount: money, weekendAmount: money.nullish(), extraAdult: money.default('0'), extraChild: money.default('0'),

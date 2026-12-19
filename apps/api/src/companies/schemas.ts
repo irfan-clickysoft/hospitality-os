@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { patchOf } from '../common/validate.js';
 import { businessDate, uuid } from '../property-setup/schemas.js';
 import { money } from '../folio/schemas.js';
 
@@ -11,7 +12,7 @@ export const CreateCompany = z.object({
   creditLimit: money.default('0'), termsDays: z.number().int().min(0).max(365).default(30), notes: text(500).nullish(),
 });
 /** Changing the credit limit or the payment terms is a second-factor action. */
-export const UpdateCompany = CreateCompany.partial();
+export const UpdateCompany = patchOf(CreateCompany);
 export const SetStatus = z.object({ status: z.enum(['ACTIVE', 'ON_HOLD', 'ARCHIVED']), reason: reason.optional() })
   .refine((v) => v.status === 'ACTIVE' || !!v.reason, { message: 'Give a reason', path: ['reason'] });
 export const ListCompanies = z.object({ q: z.string().trim().max(80).optional(), status: z.enum(['ACTIVE', 'ON_HOLD', 'ARCHIVED']).optional(), limit: z.coerce.number().int().min(1).max(200).default(100) });

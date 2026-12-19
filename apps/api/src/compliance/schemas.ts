@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { patchOf } from '../common/validate.js';
 import { businessDate, uuid } from '../property-setup/schemas.js';
 
 const iso2 = z.string().regex(/^[A-Za-z]{2}$/, 'two-letter country code like PK').transform((v) => v.toUpperCase());
@@ -15,7 +16,7 @@ const Base = z.object({
 });
 const check = (v: z.infer<typeof Base>) => (v.action !== 'REQUIRE_DOCUMENT' || v.documentTypes.length > 0) && (v.action !== 'REQUIRE_TASK' || !!v.taskTitle?.trim()) && (!v.effectiveFrom || !v.effectiveTo || v.effectiveTo >= v.effectiveFrom);
 export const CreateRule = Base.refine(check, { message: 'A document rule needs the accepted ID types; a task rule needs a task title; the end date cannot be before the start' });
-export const UpdateRule = Base.partial().extend({ version: z.number().int() });
+export const UpdateRule = patchOf(Base).extend({ version: z.number().int() });
 export const SetStatus = z.object({ status: z.enum(['ACTIVE', 'DISABLED']), version: z.number().int() });
 export const Approval = z.object({ reason: z.string().trim().min(3).max(300) });
 export const Check = z.object({ propertyId: uuid, stage: z.enum(['BOOKING', 'CHECK_IN']).default('BOOKING'), nationality: iso2.nullish(), residency: z.enum(['RESIDENT', 'NON_RESIDENT']).optional(), guests: z.number().int().min(1).max(50).default(1), nights: z.number().int().min(1).max(365).default(1) });

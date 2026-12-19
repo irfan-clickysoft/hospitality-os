@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { patchOf } from '../common/validate.js';
 import { money } from '../folio/schemas.js';
 import { uuid } from '../property-setup/schemas.js';
 
@@ -10,7 +11,7 @@ export const CreateSpace = z.object({
   name: z.string().trim().min(2).max(120), nameUr: z.string().trim().max(120).nullish(), capacity: z.number().int().min(1).max(2000).nullish(),
   bufferMinutes: z.number().int().min(0).max(240).default(30), hourly: rate, halfDay: rate, fullDay: rate,
 });
-export const UpdateSpace = CreateSpace.partial().extend({ active: z.boolean().optional(), version: z.number().int() });
+export const UpdateSpace = patchOf(CreateSpace).extend({ active: z.boolean().optional(), version: z.number().int() });
 
 export const CreateBooking = z.object({
   spaceId: uuid, eventName: z.string().trim().min(2).max(160), hostName: z.string().trim().min(2).max(160), hostPhone: z.string().trim().max(30).nullish(), attendees: z.number().int().min(1).max(2000).nullish(),
