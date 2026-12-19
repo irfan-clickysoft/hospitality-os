@@ -32,6 +32,31 @@ export class CashierService {
     if (!s) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Cashier session not found' });
     return s;
   }
+  /**
+   * What the last drawer at this desk left in it: the opening float of the latest closed drawer with the same register name
+   * (ignoring case and spaces), because a closed drawer's envelope takes out everything but that float. Null when the desk has no closed drawer yet.
+   */
+  private async leftAtDesk(trx: Trx, propertyId: string, registerName: string) {
+    const r = await sql<{ left: string }>`SELECT opening_float_minor::text AS left FROM cashier_session WHERE tenant_id = ${currentTenant().tenantId} AND property_id = ${propertyId}
+      AND lower(btrim(register_name)) = lower(btrim(${registerName})) AND status <> 'OPEN' ORDER BY closed_at DESC LIMIT 1`.execute(trx);
+    return r.rows[0]?.left ?? null;
+  }
+  /** The same, for drawers already open or closed: what the drawer before each of them left at its desk. */
+  private async leftBefore(trx: Trx, rows: Array<{ id: string; property_id: string; register_name: string; opened_at: Date }>) {
+    const out = new Map<string, string | null>();
+    if (!rows.length) return out;
+    const r = await sql<{ id: string; left: string | null }>`SELECT s.id, (SELECT p.opening_float_minor::text FROM cashier_session p WHERE p.tenant_id = s.tenant_id AND p.property_id = s.property_id
+        AND lower(btrim(p.register_name)) = lower(btrim(s.register_name)) AND p.id <> s.id AND p.status <> 'OPEN' AND p.closed_at <= s.opened_at ORDER BY p.closed_at DESC LIMIT 1) AS left
+      FROM cashier_session s WHERE s.tenant_id = ${currentTenant().tenantId} AND s.id = ANY(${rows.map((x) => x.id)}::uuid[])`.execute(trx);
+    for (const x of r.rows) out.set(x.id, x.left);
+    return out;
+  }
+  /** Each desk's last closed drawer and what it left, so the person opening the next one can see what should be there. */
+  private async desks(trx: Trx, propertyId: string, cur: string) {
+    const r = await sql<{ name: string; left: string; closed_at: Date }>`SELECT DISTINCT ON (lower(btrim(register_name))) register_name AS name, opening_float_minor::text AS left, closed_at
+      FROM cashier_session WHERE tenant_id = ${currentTenant().tenantId} AND property_id = ${propertyId} AND status <> 'OPEN' ORDER BY lower(btrim(register_name)), closed_at DESC`.execute(trx);
+    return r.rows.map((x) => ({ name: x.name, left: fmt(x.left, cur), closedAt: x.closed_at }));
+  }
   /** Everything that moved in this session, by tender. */
   private async figures(trx: Trx, sessionId: string, openingFloat: string) {
     const rows = await sql<{ method: string; kind: string; n: number; total: string }>`SELECT method, kind, count(*)::int AS n, sum(amount_minor)::text AS total FROM payment
@@ -46,9 +71,11 @@ export class CashierService {
     const expected = BigInt(openingFloat) + cashIn - cashOut - drops;
     return { tenders: rows.rows, cashIn, cashOut, drops, expected, dropCount: (await trx.selectFrom('cash_drop').select('id').where('cashier_session_id', '=', sessionId).execute()).length };
   }
-  private view(s: Awaited<ReturnType<CashierService['load']>>, cur: string, reveal: boolean, f?: Awaited<ReturnType<CashierService['figures']>>) {
+  private view(s: Awaited<ReturnType<CashierService['load']>>, cur: string, reveal: boolean, f: Awaited<ReturnType<CashierService['figures']>> | undefined, left: string | null) {
     const base = { id: s.id, registerName: s.register_name, userId: s.user_id, status: s.status, openedAt: s.opened_at, openedBusinessDate: s.opened_business_date, openingFloat: fmt(s.opening_float_minor, cur), closedAt: s.closed_at,
-      reviewedBy: s.reviewed_by, reviewedAt: s.reviewed_at, reviewNote: s.review_note, closeNote: s.close_note };
+      reviewedBy: s.reviewed_by, reviewedAt: s.reviewed_at, reviewNote: s.review_note, closeNote: s.close_note, openNote: s.open_note,
+      // what the drawer before it left at this desk; when the two differ, cash came or went between drawers and the manager is told
+      floatLeftBefore: left === null ? null : fmt(left, cur), floatDiffers: left !== null && BigInt(left) !== BigInt(s.opening_float_minor) };
     const closed = s.status !== 'OPEN';
     return {
       ...base,
@@ -63,23 +90,26 @@ export class CashierService {
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId);
       const float = Money.parse(i.openingFloat, p.currency).minor;
+      const left = await this.leftAtDesk(trx, propertyId, i.registerName);
+      if (left !== null && BigInt(left) !== float && !i.note) throw fail(422, 'FLOAT_NOTE_REQUIRED', 'The last session at this desk left a different amount in the drawer. Count again, or write why the cash is different.', { left: fmt(left, p.currency) });
       let s;
       try {
         s = await trx.insertInto('cashier_session').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, register_name: i.registerName, user_id: userId, opened_business_date: p.business_date,
-          opening_float_minor: float.toString() } as never).returningAll().executeTakeFirstOrThrow();
+          opening_float_minor: float.toString(), open_note: i.note ?? null } as never).returningAll().executeTakeFirstOrThrow();
       } catch (e) {
         if ((e as { code?: string }).code === '23505') throw fail(409, 'SESSION_ALREADY_OPEN', 'You already have an open cashier session at this property. Close it first.');
         throw e;
       }
-      await this.audit.record(trx, { action: 'cashier.open', resourceType: 'cashier_session', resourceId: s.id, propertyId, after: { float: float.toString(), register: i.registerName } });
-      return this.view(s, p.currency, false, await this.figures(trx, s.id, s.opening_float_minor));
+      await this.audit.record(trx, { action: 'cashier.open', resourceType: 'cashier_session', resourceId: s.id, propertyId, after: { float: float.toString(), register: i.registerName, leftBefore: left }, note: i.note ?? undefined });
+      return this.view(s, p.currency, false, await this.figures(trx, s.id, s.opening_float_minor), left);
     });
   }
   async current(propertyId: string, userId: string) {
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId);
       const s = await trx.selectFrom('cashier_session').selectAll().where('property_id', '=', propertyId).where('user_id', '=', userId).where('status', '=', 'OPEN').executeTakeFirst();
-      return { session: s ? this.view(s, p.currency, false, await this.figures(trx, s.id, s.opening_float_minor)) : null };
+      if (s) return { session: this.view(s, p.currency, false, await this.figures(trx, s.id, s.opening_float_minor), (await this.leftBefore(trx, [s])).get(s.id) ?? null) };
+      return { session: null, registers: await this.desks(trx, propertyId, p.currency) };
     });
   }
   async drop(propertyId: string, id: string, userId: string, i: z.infer<typeof S.CashDrop>) {
@@ -110,7 +140,7 @@ export class CashierService {
         .where('id', '=', id).returningAll().executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'cashier.close', resourceType: 'cashier_session', resourceId: id, propertyId, after: { counted: counted.toString(), expected: f.expected.toString(), variance: variance.toString(), closedBy: userId }, note: i.note ?? undefined });
       await this.outbox.publish(trx, { aggregateType: 'cashier_session', aggregateId: id, eventType: 'CashierSessionClosed', propertyId, payload: { sessionId: id, userId: s.user_id, varianceMinor: variance.toString(), currency: p.currency } });
-      return this.view(upd, p.currency, true, f);
+      return this.view(upd, p.currency, true, f, (await this.leftBefore(trx, [upd])).get(id) ?? null);
     });
   }
   async review(propertyId: string, id: string, userId: string, i: z.infer<typeof S.ReviewSession>) {
@@ -119,10 +149,12 @@ export class CashierService {
       const s = await this.load(trx, propertyId, id, true);
       if (s.status !== 'CLOSED') throw fail(409, 'NOT_REVIEWABLE', 'Only a closed session can be reviewed');
       if (s.user_id === userId) throw fail(403, 'SELF_REVIEW', 'A manager other than the cashier must review the session');
-      if (BigInt(s.variance_minor ?? '0') !== 0n && !i.note) throw fail(422, 'NOTE_REQUIRED', 'This session has a cash variance. Write what you found.');
+      const left = (await this.leftBefore(trx, [s])).get(id) ?? null;
+      const floatDiffers = left !== null && BigInt(left) !== BigInt(s.opening_float_minor);
+      if ((BigInt(s.variance_minor ?? '0') !== 0n || floatDiffers) && !i.note) throw fail(422, 'NOTE_REQUIRED', floatDiffers ? 'This session opened with different cash than the last session at this desk left in the drawer. Write what you found.' : 'This session has a cash variance. Write what you found.');
       const upd = await trx.updateTable('cashier_session').set({ status: 'REVIEWED', reviewed_by: userId, reviewed_at: new Date(this.clock.now()), review_note: i.note ?? null }).where('id', '=', id).returningAll().executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'cashier.review', resourceType: 'cashier_session', resourceId: id, propertyId, after: { variance: s.variance_minor }, note: i.note ?? undefined });
-      return this.view(upd, p.currency, true, await this.figures(trx, id, s.opening_float_minor));
+      return this.view(upd, p.currency, true, await this.figures(trx, id, s.opening_float_minor), left);
     });
   }
   async get(propertyId: string, id: string, userId: string) {
@@ -131,7 +163,7 @@ export class CashierService {
       const s = await this.load(trx, propertyId, id);
       const reviewer = await this.canReview(userId, propertyId);
       if (s.user_id !== userId && !reviewer) throw fail(403, 'PERMISSION_DENIED', 'You can only see your own cashier sessions');
-      return this.view(s, p.currency, reviewer && s.user_id !== userId, await this.figures(trx, id, s.opening_float_minor));
+      return this.view(s, p.currency, reviewer && s.user_id !== userId, await this.figures(trx, id, s.opening_float_minor), (await this.leftBefore(trx, [s])).get(id) ?? null);
     });
   }
   async list(propertyId: string, userId: string, q: z.infer<typeof S.SessionsQuery>) {
@@ -143,7 +175,8 @@ export class CashierService {
       if (q.status) b = b.where('status', '=', q.status);
       if (q.date) b = b.where('opened_business_date', '=', q.date);
       const rows = await b.execute();
-      return { items: rows.map((s) => this.view(s, p.currency, false)) };
+      const left = await this.leftBefore(trx, rows);
+      return { items: rows.map((s) => this.view(s, p.currency, false, undefined, left.get(s.id) ?? null)) };
     });
   }
 }

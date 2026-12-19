@@ -264,6 +264,45 @@ describe('cancellation fees on the folio', () => {
 });
 
 describe('cashier sessions', () => {
+  it('a drawer that opens with different cash than the last drawer at that desk left needs a reason, and the manager is told', async () => {
+    const w = await sunset(); await setBd(w, '2026-11-05');
+    const fd = await staff(w, 'front_desk_agent'); const fd2 = await staff(w, 'front_desk_agent'); const mgr = await staff(w, 'property_admin');
+    // the first drawer at a desk has nothing to compare with
+    const a = await ok(call('POST', u(w, 'cashier/sessions'), fd.h, { openingFloat: '2000', registerName: 'Lobby' }), 201);
+    expect(a).toMatchObject({ floatLeftBefore: null, floatDiffers: false, openNote: null });
+    await ok(call('POST', u(w, `cashier/sessions/${a.id}/close`), fd.h, { counted: '2000' }));
+    // before opening, the cashier is shown what each desk's last drawer left in it
+    const cur = await ok(call('GET', u(w, 'cashier/sessions/current'), fd2.h));
+    expect(cur.session).toBeNull();
+    expect(cur.registers).toEqual([expect.objectContaining({ name: 'Lobby', left: expect.objectContaining({ amount: '2000.00' }) })]);
+    // the same cash, by another cashier, and the desk name matched whatever its case or spaces: nothing to explain
+    const b = await ok(call('POST', u(w, 'cashier/sessions'), fd2.h, { openingFloat: '2000', registerName: ' lobby ' }), 201);
+    expect(b).toMatchObject({ floatLeftBefore: { amount: '2000.00' }, floatDiffers: false });
+    await ok(call('POST', u(w, `cashier/sessions/${b.id}/close`), fd2.h, { counted: '2000' }));
+    // different cash: the cashier must say why, and the drawer is not opened until they do
+    const e = await code(call('POST', u(w, 'cashier/sessions'), fd.h, { openingFloat: '0', registerName: 'Lobby' }), 422, 'FLOAT_NOTE_REQUIRED');
+    expect(e.left).toMatchObject({ amount: '2000.00' });
+    expect((await ok(call('GET', u(w, 'cashier/sessions/current'), fd.h))).session).toBeNull();
+    const c = await ok(call('POST', u(w, 'cashier/sessions'), fd.h, { openingFloat: '0', registerName: 'Lobby', note: 'The manager took the float to the safe' }), 201);
+    expect(c).toMatchObject({ openingFloat: { amount: '0.00' }, floatLeftBefore: { amount: '2000.00' }, floatDiffers: true, openNote: 'The manager took the float to the safe' });
+    // another desk keeps its own float
+    const d = await ok(call('POST', u(w, 'cashier/sessions'), fd2.h, { openingFloat: '500', registerName: 'Bar' }), 201);
+    expect(d).toMatchObject({ floatLeftBefore: null, floatDiffers: false });
+    // the count matches, but the manager still has to write what they found
+    await ok(call('POST', u(w, `cashier/sessions/${c.id}/close`), fd.h, { counted: '0' }));
+    const seen = await ok(call('GET', u(w, `cashier/sessions/${c.id}`), mgr.h));
+    expect(seen).toMatchObject({ variance: { amount: '0.00' }, floatDiffers: true, floatLeftBefore: { amount: '2000.00' }, openNote: 'The manager took the float to the safe' });
+    expect((await ok(call('GET', u(w, 'cashier/sessions'), mgr.h))).items.find((x: any) => x.id === c.id)).toMatchObject({ floatDiffers: true });
+    await code(call('POST', u(w, `cashier/sessions/${c.id}/review`), mgr.h, {}), 422, 'NOTE_REQUIRED');
+    await ok(call('POST', u(w, `cashier/sessions/${c.id}/review`), mgr.h, { note: 'Confirmed with the manager' }));
+    // and the financial exceptions report lists it, with what the cashier wrote
+    const ex = await ok(call('GET', u(w, 'insights/financial-exceptions?from=2026-11-01&to=2026-11-30'), O));
+    const fl = ex.rows.filter((r: any) => r.kind === 'Float differs');
+    expect(fl).toEqual([expect.objectContaining({ bd: '2026-11-05', what: 'Lobby', amount: '-200000', sev: 'High' })]);
+    expect(fl[0].detail).toContain('Opened with 0.00; the last shift at this desk left 2000.00');
+    expect(fl[0].detail).toContain('The manager took the float to the safe');
+    expect(ex.kpis.find((k: any) => k.key === 'float')).toMatchObject({ value: 1 });
+  });
   it('one open session per person; blind close; variance goes to a manager who is not the cashier', async () => {
     const w = await sunset(); const b = await book(w); await setBd(w, '2026-11-05'); await checkIn(w, b, '101');
     const fd = await staff(w, 'front_desk_agent'); const mgr = await staff(w, 'property_admin');

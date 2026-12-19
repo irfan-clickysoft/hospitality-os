@@ -23,7 +23,7 @@ export const RefundPayment = z.object({
   amount: money, reason, method: z.enum(['CASH', 'BANK_TRANSFER', 'CARD_SLIP', 'WALLET']).optional(),
   counterparty: z.string().trim().max(120).nullish(), reference: z.string().trim().max(80).nullish(), paymentAccountId: z.string().uuid().nullish(),
 });
-export const OpenSession = z.object({ openingFloat: money.default('0'), registerName: z.string().trim().min(1).max(60).default('Front desk') });
+export const OpenSession = z.object({ openingFloat: money.default('0'), registerName: z.string().trim().min(1).max(60).default('Front desk'), note: z.string().trim().min(1).max(300).nullish() });
 export const CashDrop = z.object({ amount: money, note: z.string().max(200).nullish() });
 export const CloseSession = z.object({ counted: money, note: z.string().max(300).nullish() });
 export const ReviewSession = z.object({ note: z.string().trim().max(300).nullish() });
