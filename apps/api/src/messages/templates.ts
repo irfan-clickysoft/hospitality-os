@@ -11,7 +11,7 @@ const MONEY = ['currency', 'amount', 'balance'] as const;
 /** The placeholders each kind of message may use. A template naming anything else is refused when saved. */
 export const VARIABLES: Record<MessageEvent, readonly string[]> = {
   RESERVATION_CONFIRMED: [...COMMON, ...STAY],
-  CHECK_IN: [...COMMON, ...STAY],
+  CHECK_IN: [...COMMON, ...STAY, 'wifi'],
   PAYMENT_RECEIVED: [...COMMON, ...MONEY, 'payment_method', 'payment_date', 'receipt_number', 'document_link', 'room_number', 'payment_description', 'paid_by'],
   SERVICE_ORDER: [...COMMON, ...MONEY, 'service_name', 'order_number', 'service_details', 'service_time'],
   CHECK_OUT: [...COMMON, ...MONEY, 'check_out_date_time', 'document_link'],
@@ -101,6 +101,7 @@ Welcome to {{property_name}}. Your check-in has been completed successfully.
 
 Booking reference: {{booking_reference}}
 Check-out: {{check_out_date_time}}
+Wi-Fi: {{wifi}}
 
 View your stay details: {{secure_link}}
 

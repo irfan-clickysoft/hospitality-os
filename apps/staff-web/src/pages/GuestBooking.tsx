@@ -4,7 +4,7 @@ import { policyLines } from '../desk/policy.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { clock12 } from '../lib/confirmation.js';
-import { addDays, isNegative, isZero, money, shortDate } from '../lib/format.js';
+import { addDays, isNegative, isZero, money, shortDate, whatsappNumber } from '../lib/format.js';
 import { GuestSlipUpload } from '../desk/Documents.js';
 
 interface Room {
@@ -19,7 +19,10 @@ type Pricing = { billedTo: 'COMPANY'; company: string | null } | {
   deposit: { required: Amt; outstanding: Amt | null; received: boolean; dueBy: string | null } | null;
 };
 interface Req { id: string; kind: string; neededOn: string | null; neededTime: string | null; flightNo: string | null; passengers: number | null; note: string | null; status: string; staffNote: string | null }
+interface Stay { callNumber: string | null; whatsapp: string | null; address: string | null; mealTimes: string | null; houseRules: string | null; parking: string | null; goodToKnow: string | null;
+  wifi: Array<{ label: string | null; network: string; password: string | null }> | null; wifiAtCheckIn: boolean }
 interface Page {
+  stay?: Stay;
   property: { name: string; city: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; terms: string | null };
   booking: { confirmationNo: string; status: string; guestName: string; arrival: string | null; departure: string | null; canRequest: boolean; specialRequests: string | null };
   feedback?: { canGive: boolean; given: boolean }; pricing?: Pricing | null; rooms: Room[]; requests: Req[]; slips?: Array<{ id: string; status: string; claimed: { amount: string; currency: string } | null; reference: string | null; rejectReason: string | null; submittedAt: string }>;
@@ -64,6 +67,8 @@ export function GuestBooking({ token }: { token: string }) {
           <div><dt>{t('gp.stay')}</dt><dd>{t('d.nights', { n: nights })} · {t('gp.guests', { n: guests })}</dd></div>
         </dl>
       </section>
+
+      {page.stay && !cancelled && <StayBlock s={page.stay} />}
 
       {page.rooms.map((r, i) => (
         <section key={i} className="gb-room" aria-label={r.roomType.name}>
@@ -212,6 +217,32 @@ function FeedbackBlock({ token, given, onDone }: { token: string; given: boolean
         {err && <p className="warnbox" role="alert">{t(`err.${err}` as Key) === `err.${err}` ? t('err.generic') : t(`err.${err}` as Key)}</p>}
         <div className="actions"><button className="primary" disabled={busy || !r.overall} onClick={() => void send()}>{t('gp.fb.send')}</button></div>
       </div>)}
+    </section>
+  );
+}
+
+/** What the branch tells its guests: the Wi-Fi (once checked in), how to reach the front desk, meal times, parking, house rules. Shown only where filled in. */
+function StayBlock({ s }: { s: Stay }) {
+  const { t } = useT();
+  const [copied, setCopied] = useState<number | null>(null);
+  const copy = async (k: number, v: string) => { try { await navigator.clipboard.writeText(v); setCopied(k); } catch { /* the password is on the screen to type */ } };
+  const wa = whatsappNumber(s.whatsapp);
+  const texts = ([['mealTimes', s.mealTimes], ['parking', s.parking], ['houseRules', s.houseRules], ['goodToKnow', s.goodToKnow]] as const).filter(([, v]) => !!v);
+  if (!s.wifi?.length && !s.wifiAtCheckIn && !s.callNumber && !wa && !texts.length) return null;
+  return (
+    <section className="gb-block" aria-labelledby="gb-stay"><h2 id="gb-stay">{t('gp.stayInfo')}</h2>
+      {s.wifi && s.wifi.length > 0 && (<div className="stack"><h3>{t('gp.wifi')}</h3>
+        <ul className="plain">{s.wifi.map((w, k) => (
+          <li key={k} className="gb-wifi">{w.label && <span className="muted small">{w.label}</span>}
+            <div><span className="muted small">{t('gp.wifiNetwork')}</span> <strong dir="ltr">{w.network}</strong></div>
+            <div>{w.password ? <><span className="muted small">{t('gp.wifiPassword')}</span> <strong dir="ltr" className="mono">{w.password}</strong> <button className="link noprint" onClick={() => copy(k, w.password!)}>{copied === k ? t('gp.copied') : t('gp.copy')}</button></> : <span className="muted small">{t('gp.wifiOpen')}</span>}</div>
+          </li>))}</ul></div>)}
+      {s.wifiAtCheckIn && <p className="muted small">{t('gp.wifiAtCheckIn')}</p>}
+      {(s.callNumber || wa) && <div className="actions noprint">
+        {s.callNumber && <a className="button" href={`tel:${s.callNumber.replace(/[^0-9+]/g, '')}`}>{t('gp.call')} <span dir="ltr">{s.callNumber}</span></a>}
+        {wa && <a className="button" href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer">{t('gp.whatsapp')}</a>}
+      </div>}
+      {texts.map(([k, v]) => <div key={k}><h3>{t(`gp.${k}` as Key)}</h3><p className="pre-line">{v}</p></div>)}
     </section>
   );
 }
