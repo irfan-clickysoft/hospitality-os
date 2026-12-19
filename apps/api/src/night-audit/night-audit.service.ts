@@ -35,6 +35,7 @@ const BATCH = 25;
 export const STEPS = ['NO_SHOWS', 'OPTIONS', 'ROOM_CHARGES', 'TAXES', 'CLOSE_DAY'] as const;
 type Step = (typeof STEPS)[number];
 
+export interface ReopenNoShow { reservationId: string; lineId: string; confirmationNo: string; guest: string; roomType: string; arrival: string; departure: string; fee: { amount: string; currency: string } }
 export interface AuditException { kind: Kind; severity: 'BLOCKING' | 'WARNING'; overridable: boolean; count: number; items: Array<Record<string, unknown>>; message: string }
 
 @Injectable()
@@ -107,10 +108,13 @@ export class NightAuditService {
     const pre = await this.precheck(propertyId);
     return this.tdb.tx(async (trx) => {
       const last = await trx.selectFrom('night_audit_run').selectAll().where('property_id', '=', propertyId).where('status', '=', 'COMPLETED').orderBy('business_date', 'desc').limit(1).executeTakeFirst();
-      const cur = await trx.selectFrom('night_audit_run').selectAll().where('property_id', '=', propertyId).where('business_date', '=', pre.businessDate).where('status', '<>', 'COMPLETED').orderBy('started_at', 'desc').limit(1).executeTakeFirst();
+      const cur = await trx.selectFrom('night_audit_run').selectAll().where('property_id', '=', propertyId).where('business_date', '=', pre.businessDate).where('status', 'in', ['RUNNING', 'FAILED']).orderBy('started_at', 'desc').limit(1).executeTakeFirst();
+      const reopened = await trx.selectFrom('night_audit_run as n').leftJoin('staff_user as u', 'u.id', 'n.reopened_by').select(['n.reopened_at', 'n.reopen_reason', 'u.full_name'])
+        .where('n.property_id', '=', propertyId).where('n.business_date', '=', pre.businessDate).where('n.status', '=', 'REOPENED').orderBy('n.reopened_at', 'desc').limit(1).executeTakeFirst();
       const blocking = pre.exceptions.filter((e) => e.severity === 'BLOCKING');
       return { businessDate: pre.businessDate, lastCompleted: last ? { businessDate: last.business_date, completedAt: last.completed_at, runId: last.id } : null,
         currentRun: cur ? { id: cur.id, status: cur.status, startedAt: cur.started_at, error: cur.error } : null,
+        reopened: reopened ? { at: reopened.reopened_at, by: reopened.full_name, reason: reopened.reopen_reason } : null,
         exceptions: pre.exceptions, canStart: !blocking.some((e) => !e.overridable), needsOverride: blocking.filter((e) => e.overridable).map((e) => e.kind) };
     });
   }
@@ -266,13 +270,16 @@ export class NightAuditService {
         (SELECT count(DISTINCT b.room_id)::int FROM room_block b JOIN room r2 ON r2.id = b.room_id WHERE b.tenant_id = ${t} AND b.property_id = ${propertyId} AND r2.status = 'ACTIVE' AND b.block_type = 'OUT_OF_ORDER' AND b.cancelled_at IS NULL AND ${bd}::date >= b.start_date AND ${bd}::date < b.end_date) AS ooo
       FROM room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'ACTIVE'`.execute(trx)).rows[0]!;
     const available = rooms.total - rooms.ooo;
+    // a no-show or cancellation that was undone afterwards (reinstated, or the day reopened) does not count
+    const notUndone = sql`NOT EXISTS (SELECT 1 FROM reservation_history u WHERE u.tenant_id = h.tenant_id AND u.reservation_id = h.reservation_id AND u.action = 'REINSTATE' AND u.occurred_at > h.occurred_at
+      AND (h.reservation_room_id IS NULL OR u.reservation_room_id IS NULL OR u.reservation_room_id = h.reservation_room_id))`;
     const counts = (await sql<Record<string, number>>`SELECT
         (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status IN ('CHECKED_IN','CHECKED_OUT') AND arrival <= ${bd}::date AND departure > ${bd}::date) AS sold,
         (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_in_business_date = ${bd}::date) AS arrivals,
         (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_out_business_date = ${bd}::date) AS departures,
         (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'CHECKED_IN') AS in_house,
-        (SELECT count(*)::int FROM reservation_history WHERE tenant_id = ${t} AND property_id = ${propertyId} AND action = 'NO_SHOW' AND occurred_at > ${since}) AS no_shows,
-        (SELECT count(*)::int FROM reservation_history WHERE tenant_id = ${t} AND property_id = ${propertyId} AND action = 'CANCEL' AND occurred_at > ${since}) AS cancellations`.execute(trx)).rows[0]!;
+        (SELECT count(*)::int FROM reservation_history h WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.action = 'NO_SHOW' AND h.occurred_at > ${since} AND ${notUndone}) AS no_shows,
+        (SELECT count(*)::int FROM reservation_history h WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.action = 'CANCEL' AND h.occurred_at > ${since} AND ${notUndone}) AS cancellations`.execute(trx)).rows[0]!;
     const rev = await sql<{ txn_code: string; room_type_id: string | null; source: string | null; n: number; amount: string }>`
       SELECT p.txn_code, l.room_type_id, r.source, count(*)::int AS n, sum(p.amount_minor)::text AS amount
       FROM folio_posting p LEFT JOIN reservation_room l ON l.tenant_id = p.tenant_id AND l.id = p.reservation_room_id
@@ -300,7 +307,7 @@ export class NightAuditService {
         WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.status = 'CHECKED_IN' ORDER BY rm.number`.execute(trx)).rows,
       arrivals: (await sql`SELECT g.full_name AS guest, r.confirmation_no AS "confirmationNo", r.source FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.checked_in_business_date = ${bd}::date ORDER BY r.confirmation_no`.execute(trx)).rows,
       departures: (await sql`SELECT g.full_name AS guest, r.confirmation_no AS "confirmationNo" FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.checked_out_business_date = ${bd}::date ORDER BY r.confirmation_no`.execute(trx)).rows,
-      noShows: (await sql`SELECT DISTINCT g.full_name AS guest, r.confirmation_no AS "confirmationNo" FROM reservation_history h JOIN reservation r ON r.id = h.reservation_id JOIN guest g ON g.id = r.guest_id WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.action = 'NO_SHOW' AND h.occurred_at > ${since}`.execute(trx)).rows,
+      noShows: (await sql`SELECT DISTINCT g.full_name AS guest, r.confirmation_no AS "confirmationNo" FROM reservation_history h JOIN reservation r ON r.id = h.reservation_id JOIN guest g ON g.id = r.guest_id WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.action = 'NO_SHOW' AND h.occurred_at > ${since} AND ${notUndone}`.execute(trx)).rows,
       outstandingFolios: (await sql`SELECT f.folio_no AS "folioNo", r.confirmation_no AS "confirmationNo", g.full_name AS guest, f.balance_minor::text AS balance FROM folio f LEFT JOIN reservation r ON r.id = f.reservation_id LEFT JOIN guest g ON g.id = f.guest_id
         WHERE f.tenant_id = ${t} AND f.property_id = ${propertyId} AND f.status = 'OPEN' AND f.balance_minor <> 0 ORDER BY f.balance_minor DESC LIMIT 200`.execute(trx)).rows,
     };
@@ -313,6 +320,110 @@ export class NightAuditService {
     return { roomsSold: sold, roomsAvailable: available, occupancyBp: occ, roomRevenue: room, adr, revpar, arrivals: counts.arrivals ?? 0, departures: counts.departures ?? 0, inHouse: counts.in_house ?? 0, noShows: counts.no_shows ?? 0, guestLedger: BigInt(ledger.owed), tax: taxTotal };
   }
 
+  // ───────────── reopening the last closed day ─────────────
+  /**
+   * What reopening the most recent closed day would do, and what stands in the way. A day can be reopened only while nothing has been recorded on the
+   * day after it (no bill entries, payments, check-ins or check-outs, cashier drawers, deposits or orders), so nothing dated on that day has to move.
+   */
+  async reopenCheck(propertyId: string) { return this.tdb.tx((trx) => this.reopenPlan(trx, propertyId, false)); }
+
+  private async reopenPlan(trx: Trx, propertyId: string, lock: boolean) {
+    const p = await this.prop(trx, propertyId, lock);
+    const t = currentTenant().tenantId;
+    const run = await trx.selectFrom('night_audit_run as n').innerJoin('staff_user as u', 'u.id', 'n.started_by').select(['n.id', 'n.business_date', 'n.started_at', 'n.completed_at', 'n.summary', 'u.full_name'])
+      .where('n.property_id', '=', propertyId).where('n.status', '=', 'COMPLETED').orderBy('n.business_date', 'desc').limit(1).executeTakeFirst();
+    const blockers: Array<{ kind: string; count: number }> = [];
+    if (!run) return { canReopen: false, businessDate: p.business_date, run: null, blockers: [{ kind: 'NOTHING_CLOSED', count: 0 }], noShows: [] as ReopenNoShow[] };
+    const day = run.business_date, next = p.business_date;
+    if (next !== addDays(day, 1)) blockers.push({ kind: 'NOT_THE_LAST_DAY', count: 0 });
+    const c = (await sql<Record<string, number>>`SELECT
+        (SELECT count(*)::int FROM folio_posting WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${next}::date) AS postings,
+        (SELECT count(*)::int FROM payment WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${next}::date) AS payments,
+        (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_in_business_date = ${next}::date) AS check_ins,
+        (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_out_business_date = ${next}::date) AS check_outs,
+        (SELECT count(*)::int FROM cashier_session WHERE tenant_id = ${t} AND property_id = ${propertyId} AND (opened_business_date = ${next}::date OR status = 'OPEN')) AS cashier,
+        (SELECT count(*)::int FROM cash_handover WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${next}::date) AS handovers,
+        (SELECT count(*)::int FROM security_deposit_event WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${next}::date) AS deposits,
+        (SELECT count(*)::int FROM fnb_order WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${next}::date AND status <> 'CANCELLED') AS orders,
+        (SELECT count(*)::int FROM night_audit_run WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${next}::date AND status <> 'REOPENED') AS runs`.execute(trx)).rows[0]!;
+    for (const [kind, key] of [['POSTINGS', 'postings'], ['PAYMENTS', 'payments'], ['CHECK_INS', 'check_ins'], ['CHECK_OUTS', 'check_outs'], ['CASHIER', 'cashier'], ['HANDOVERS', 'handovers'], ['DEPOSITS', 'deposits'], ['ORDERS', 'orders'], ['AUDIT_RUN', 'runs']] as const) {
+      if (c[key]) blockers.push({ kind, count: c[key]! });
+    }
+    // the bookings this audit marked as no-shows and that are still no-shows: reopening brings them back as arrivals and takes their no-show fee off
+    const ns = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; guest: string; arrival: string; departure: string; room_type: string }>`
+      SELECT l.reservation_id, l.id AS line_id, r.confirmation_no, g.full_name AS guest, l.arrival::text AS arrival, l.departure::text AS departure, rt.name AS room_type
+      FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id JOIN room_type rt ON rt.tenant_id = l.tenant_id AND rt.id = l.room_type_id
+      WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.status = 'NO_SHOW' AND l.cancel_code = 'DID_NOT_ARRIVE' AND l.cancel_initiator = 'SYSTEM'
+        AND (SELECT h.action FROM reservation_history h WHERE h.tenant_id = l.tenant_id AND h.reservation_room_id = l.id ORDER BY h.occurred_at DESC LIMIT 1) = 'NO_SHOW'
+        AND EXISTS (SELECT 1 FROM reservation_history h WHERE h.tenant_id = l.tenant_id AND h.reservation_room_id = l.id AND h.action = 'NO_SHOW' AND h.occurred_at >= ${run.started_at})
+      ORDER BY r.confirmation_no, l.arrival`.execute(trx);
+    const fees = await this.runFees(trx, propertyId, day, run, [...new Set(ns.rows.map((x) => x.reservation_id))]);
+    const noShows: ReopenNoShow[] = ns.rows.map((x) => ({ reservationId: x.reservation_id, lineId: x.line_id, confirmationNo: x.confirmation_no, guest: x.guest, roomType: x.room_type, arrival: x.arrival, departure: x.departure,
+      fee: fmt(fees.filter((f) => f.reservation_id === x.reservation_id).reduce((a, f) => a + BigInt(f.amount_minor), 0n), p.currency) }));
+    return { canReopen: blockers.length === 0, businessDate: next, reopensTo: day,
+      run: { id: run.id, businessDate: day, closedAt: run.completed_at, closedBy: run.full_name, summary: run.summary }, blockers, noShows };
+  }
+
+  /** The no-show fees this run charged (not yet taken back), by reservation. */
+  private async runFees(trx: Trx, propertyId: string, day: string, run: { started_at: Date | string }, reservationIds: string[]) {
+    if (!reservationIds.length) return [];
+    return trx.selectFrom('folio_posting as fp').innerJoin('folio as f', 'f.id', 'fp.folio_id').select(['fp.id', 'fp.amount_minor', 'f.reservation_id'])
+      .where('fp.property_id', '=', propertyId).where('f.reservation_id', 'in', reservationIds).where('fp.source_type', '=', 'PENALTY').where('fp.txn_code', '=', 'NOSHOW_FEE').where('fp.posting_type', '=', 'CHARGE')
+      .where('fp.business_date', '=', day).where('fp.posted_at', '>=', new Date(run.started_at as never))
+      .where(({ not, exists, selectFrom }) => not(exists(selectFrom('folio_posting as rv').select('rv.id').whereRef('rv.reverses_posting_id', '=', 'fp.id')))).execute() as Promise<Array<{ id: string; amount_minor: string; reservation_id: string }>>;
+  }
+
+  /**
+   * Reopens the most recent closed day: the business date goes back to it, the bookings the audit marked as no-shows come back as arrivals (their no-show
+   * fee taken off), and the day's figures are removed so that closing it again works them out afresh. Room charges the audit posted for that night stay:
+   * they are right for every guest still in the house, closing again does not charge them twice, and a guest who now leaves early has that night taken off.
+   */
+  async reopen(propertyId: string, userId: string, i: z.infer<typeof S.ReopenDay>) {
+    return this.tdb.tx(async (trx) => {
+      const plan = await this.reopenPlan(trx, propertyId, true);                                   // exclusive lock on the property: no posting can slip in meanwhile
+      if (!plan.run) throw fail(409, 'NOTHING_TO_REOPEN', 'No day has been closed yet.');
+      if (plan.run.id !== i.runId) throw fail(409, 'STALE_REOPEN', 'Another day has been closed since you looked. Look again.');
+      if (!plan.canReopen) throw fail(409, 'REOPEN_BLOCKED', `Things have already been recorded on ${plan.businessDate}, so ${plan.reopensTo} cannot be reopened.`, { blockers: plan.blockers });
+      const day = plan.reopensTo!, next = plan.businessDate;
+      const run = await trx.selectFrom('night_audit_run').selectAll().where('id', '=', plan.run.id).executeTakeFirstOrThrow();
+      const now = new Date(this.clock.now());
+      await trx.updateTable('night_audit_run').set({ status: 'REOPENED', reopened_at: now, reopened_by: userId, reopen_reason: i.reason, updated_at: now }).where('id', '=', run.id).where('status', '=', 'COMPLETED').execute();
+      const lines = await trx.deleteFrom('daily_revenue_line').where('run_id', '=', run.id).executeTakeFirst();
+      const stats = await trx.deleteFrom('daily_property_stats').where('run_id', '=', run.id).executeTakeFirst();
+      const back = await trx.updateTable('property').set({ business_date: day, version: sql`version + 1` as never }).where('id', '=', propertyId).where('business_date', '=', next).returning('id').executeTakeFirst();   // compare-and-set
+      if (!back) throw fail(409, 'STALE_BUSINESS_DATE', 'The business date has changed. Look again.');
+
+      // the audit's no-shows come back as arrivals; one that cannot (the room has been sold since) stays a no-show and is listed
+      const reinstated: string[] = []; const notReinstated: Array<{ confirmationNo: string; reason: string }> = []; let feesTakenOff = 0n;
+      const byRes = new Map<string, ReopenNoShow[]>();
+      for (const n of plan.noShows) byRes.set(n.reservationId, [...(byRes.get(n.reservationId) ?? []), n]);
+      for (const [resId, ls] of byRes) {
+        await sql`SAVEPOINT reopen_line`.execute(trx);
+        try {
+          await this.res.transition(trx, propertyId, resId, 'REINSTATE', { reason: `Day ${day} reopened: ${i.reason}`, lineIds: ls.map((l) => l.lineId), userId });
+          for (const fee of await this.runFees(trx, propertyId, day, run, [resId])) {           // not already taken back by the reinstatement (another room on the booking may still be cancelled)
+            await this.folios.reversePostingIn(trx, propertyId, fee.id, userId, `Day ${day} reopened: ${i.reason}`, 'DAY_REOPENED');
+            await sql`UPDATE reservation SET penalty_minor = greatest(penalty_minor - ${fee.amount_minor}::bigint, 0) WHERE tenant_id = ${currentTenant().tenantId} AND id = ${resId}`.execute(trx);
+          }
+          await sql`UPDATE reservation SET penalty_reason = NULL, penalty_waived = false WHERE tenant_id = ${currentTenant().tenantId} AND id = ${resId} AND penalty_minor = 0`.execute(trx);
+          await sql`RELEASE SAVEPOINT reopen_line`.execute(trx);
+          reinstated.push(ls[0]!.confirmationNo);
+          feesTakenOff += Money.parse(ls[0]!.fee.amount, ls[0]!.fee.currency).minor;                    // the fee is the booking's, shown on each of its rooms
+        } catch (e) {
+          await sql`ROLLBACK TO SAVEPOINT reopen_line`.execute(trx);
+          if (!(e instanceof HttpException)) throw e;
+          notReinstated.push({ confirmationNo: ls[0]!.confirmationNo, reason: e.message });
+        }
+      }
+      const p = await this.prop(trx, propertyId);
+      const result = { reopenedDay: day, from: next, noShowsBack: reinstated, noShowsKept: notReinstated, noShowFeesTakenOff: fmt(feesTakenOff, p.currency).amount, revenueLinesRemoved: Number(lines.numDeletedRows), statsRemoved: Number(stats.numDeletedRows) };
+      await trx.updateTable('night_audit_run').set({ reopen_result: JSON.stringify(result) }).where('id', '=', run.id).execute();
+      await this.audit.record(trx, { action: 'night_audit.reopen', resourceType: 'night_audit_run', resourceId: run.id, propertyId, before: { businessDate: next, summary: run.summary }, after: { businessDate: day, ...result }, reasonCode: 'DAY_REOPENED', note: i.reason });
+      await this.outbox.publish(trx, { aggregateType: 'property', aggregateId: propertyId, eventType: 'BusinessDayReopened', propertyId, businessDate: day, payload: { runId: run.id, to: day, reason: i.reason, ...result } });
+      return { businessDate: day, ...result };
+    });
+  }
+
   // ───────────── reading ─────────────
   async runView(propertyId: string, runId: string) {
     return this.tdb.tx(async (trx) => {
@@ -320,14 +431,15 @@ export class NightAuditService {
       if (!run) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Night audit run not found' });
       const steps = await trx.selectFrom('night_audit_step').selectAll().where('run_id', '=', runId).orderBy('seq').execute();
       return { id: run.id, businessDate: run.business_date, status: run.status, startedBy: run.started_by, startedAt: run.started_at, completedAt: run.completed_at, resumedCount: run.resumed_count, overrides: run.overrides, error: run.error, summary: run.summary,
+        reopened: run.reopened_at ? { at: run.reopened_at, by: run.reopened_by, reason: run.reopen_reason, result: run.reopen_result } : null,
         steps: steps.map((s) => ({ key: s.step_key, status: s.status, attempts: s.attempts, startedAt: s.started_at, finishedAt: s.finished_at, result: s.result, error: s.error })) };
     });
   }
   async runs(propertyId: string, limit: number) {
     return this.tdb.tx(async (trx) => {
       await this.prop(trx, propertyId);
-      const rows = await trx.selectFrom('night_audit_run').select(['id', 'business_date', 'status', 'started_at', 'completed_at', 'resumed_count', 'error']).where('property_id', '=', propertyId).orderBy('business_date', 'desc').orderBy('started_at', 'desc').limit(limit).execute();
-      return { items: rows.map((r) => ({ id: r.id, businessDate: r.business_date, status: r.status, startedAt: r.started_at, completedAt: r.completed_at, resumedCount: r.resumed_count, error: r.error })) };
+      const rows = await trx.selectFrom('night_audit_run').select(['id', 'business_date', 'status', 'started_at', 'completed_at', 'resumed_count', 'error', 'reopened_at', 'reopen_reason']).where('property_id', '=', propertyId).orderBy('business_date', 'desc').orderBy('started_at', 'desc').limit(limit).execute();
+      return { items: rows.map((r) => ({ id: r.id, businessDate: r.business_date, status: r.status, startedAt: r.started_at, completedAt: r.completed_at, resumedCount: r.resumed_count, error: r.error, reopenedAt: r.reopened_at, reopenReason: r.reopen_reason })) };
     });
   }
   async report(propertyId: string, date: string) {

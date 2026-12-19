@@ -221,6 +221,7 @@ export class FrontDeskService {
       nextStatus(line.status, 'UNDO_CHECK_IN');
       if (line.checked_in_business_date !== p.business_date) throw fail(422, 'TOO_LATE', 'A check-in can only be undone on the day it happened');
       await this.res.transition(trx, propertyId, id, 'UNDO_CHECK_IN', { reason, lineIds: [lineId], userId });
+      await this.folios.reverseNightsFromIn(trx, propertyId, id, lineId, line.arrival, userId, `Check-in undone: ${reason}`);   // only after a reopened day: a night the audit already charged
       await trx.updateTable('room_assignment').set({ status: 'ASSIGNED' }).where('assignment_ref', '=', lineId).where('status', '=', 'IN_HOUSE').execute();
       await trx.updateTable('stay_guest').set({ voided_at: new Date(this.clock.now()) }).where('reservation_room_id', '=', lineId).where('voided_at', 'is', null).execute();
       await trx.updateTable('reservation_room').set({ checked_in_at: null, checked_in_business_date: null }).where('id', '=', lineId).execute();
@@ -276,6 +277,7 @@ export class FrontDeskService {
       let shortInfo: { mode: string; percent: number; hours: number; charged: string; waived: string } | null = null;
       if (early) {
         await trx.deleteFrom('stay_night').where('reservation_room_id', '=', lineId).where('business_date', '>=', newDeparture).execute();
+        await this.folios.reverseNightsFromIn(trx, propertyId, id, lineId, newDeparture, userId, `Left on ${bd}: night not stayed`);   // only after a reopened day: a night the audit already charged
         const ss = await this.shortStay(trx, propertyId, line as never, bd);
         if (ss.eligible) {
           const mode = i.shortStay?.mode ?? (ss.rule ? 'RULE' : 'FULL_NIGHT');
@@ -286,6 +288,8 @@ export class FrontDeskService {
             if (target < 0n || target > ss.total) throw fail(422, 'VALIDATION_FAILED', 'The charge cannot be more than the night', { field: 'amount' });
           }
           const cut = ss.total - target;
+          if (cut > 0n && (await trx.selectFrom('folio_posting').select('id').where('source_type', '=', 'ROOM_NIGHT').where('source_ref', '=', `${lineId}:${line.arrival}`).executeTakeFirst()))
+            throw fail(409, 'NIGHT_ALREADY_CHARGED', `The night of ${line.arrival} was already charged when the day was closed. Check the guest out with the full night, then take the difference off on the bill.`);
           if (cut > 0n) await trx.updateTable('stay_night').set({ discount_minor: (BigInt(ss.night.discount_minor) + cut).toString(), total_minor: target.toString(), source: 'SHORT_STAY' }).where('reservation_room_id', '=', lineId).where('business_date', '=', line.arrival).execute();
           shortInfo = { mode, percent: mode === 'RULE' ? ss.percent : mode === 'FULL_NIGHT' ? 100 : Number((target * 10000n / (ss.total || 1n))) / 100, hours: Math.round(ss.hours * 10) / 10, charged: target.toString(), waived: cut.toString() };
         }

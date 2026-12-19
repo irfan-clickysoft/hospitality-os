@@ -1,6 +1,6 @@
 import { PmsPostingService } from '../finance/pms-posting.js';
 import { ConflictException, ForbiddenException, HttpException, Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import { sql, type Transaction } from 'kysely';
+import { sql, type Selectable, type Transaction } from 'kysely';
 import type { z } from 'zod';
 import type { DB } from '@hos/db';
 import { Money } from '@hos/domain-types';
@@ -242,28 +242,68 @@ export class FolioService {
       const orig = await trx.selectFrom('folio_posting').selectAll().where('id', '=', postingId).where('folio_id', '=', folioId).executeTakeFirst();
       if (!orig) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Posting not found' });
       if (['PAYMENT', 'DEPOSIT_RECEIVED', 'REFUND', 'REVERSAL'].includes(orig.posting_type)) throw fail(422, 'USE_PAYMENT_FLOW', 'Payments are cancelled by voiding or refunding the payment, not by reversing the posting');
-      // the posting and everything that hangs off it, however deep (a discount's own tax hangs off the discount, which hangs off the charge)
-      const all = [orig]; const parentOf = new Map<string, string | null>([[orig.id, null]]);
-      for (let k = 0; k < all.length; k++) {
-        const kids = await trx.selectFrom('folio_posting').selectAll().where('parent_posting_id', '=', all[k]!.id).execute();
-        for (const kid of kids) { all.push(kid); parentOf.set(kid.id, all[k]!.id); }
-      }
-      const already = await trx.selectFrom('folio_posting').select('reverses_posting_id').where('reverses_posting_id', 'in', all.map((x) => x.id)).execute();
-      const doneIds = new Set(already.map((x) => x.reverses_posting_id));
-      if (doneIds.has(orig.id)) throw fail(409, 'ALREADY_REVERSED', 'This posting was already reversed');
-      const ids: string[] = []; const reversalOf = new Map<string, string>();
-      for (const x of all) {
-        if (doneIds.has(x.id)) continue;
-        const parentReversal = parentOf.get(x.id) ? reversalOf.get(parentOf.get(x.id)!) : undefined;
-        const rid = await this.post(trx, { folioId, propertyId, currency: f.currency, type: 'REVERSAL', txnCode: x.txn_code, amount: -BigInt(x.amount_minor), businessDate: p.business_date, sourceType: 'REVERSAL',
-          reversesId: x.id, parentId: parentReversal, description: `Reversal: ${x.description ?? x.txn_code}`, reasonCode: 'REVERSAL', note: reason, userId, lineId: x.reservation_room_id ?? undefined,
-          ...(x.tax_code ? { tax: { code: x.tax_code, versionId: x.tax_version_id, rateBp: x.tax_rate_bp, taxableMinor: x.taxable_minor === null ? null : -BigInt(x.taxable_minor) } } : {}) });
-        ids.push(rid); reversalOf.set(x.id, rid);
-      }
+      const ids = await this.reverseTreeIn(trx, p.business_date, f, orig, userId, reason, 'REVERSAL');
       await this.audit.record(trx, { action: 'folio.reverse', resourceType: 'folio', resourceId: folioId, propertyId, before: { postingId, txnCode: orig.txn_code, amount: orig.amount_minor }, after: { reversals: ids }, reasonCode: 'REVERSAL', note: reason });
       await this.outbox.publish(trx, { aggregateType: 'folio', aggregateId: folioId, eventType: 'FolioPostingReversed', propertyId, businessDate: p.business_date, payload: { folioId, postingId, reversals: ids, reason } });
       return { reversals: ids, balance: fmt((await this.folioRow(trx, propertyId, folioId)).balance_minor, f.currency) };
     });
+  }
+
+  /** Reverses a posting and everything that hangs off it, however deep (a discount's own tax hangs off the discount, which hangs off the charge). Parts already reversed are skipped. */
+  private async reverseTreeIn(trx: Trx, businessDate: string, f: { id: string; property_id: string; currency: string }, orig: Selectable<DB['folio_posting']>, userId: string, reason: string, reasonCode: string): Promise<string[]> {
+    const all = [orig]; const parentOf = new Map<string, string | null>([[orig.id, null]]);
+    for (let k = 0; k < all.length; k++) {
+      const kids = await trx.selectFrom('folio_posting').selectAll().where('parent_posting_id', '=', all[k]!.id).execute();
+      for (const kid of kids) { all.push(kid); parentOf.set(kid.id, all[k]!.id); }
+    }
+    const already = await trx.selectFrom('folio_posting').select('reverses_posting_id').where('reverses_posting_id', 'in', all.map((x) => x.id)).execute();
+    const doneIds = new Set(already.map((x) => x.reverses_posting_id));
+    if (doneIds.has(orig.id)) throw fail(409, 'ALREADY_REVERSED', 'This posting was already reversed');
+    const ids: string[] = []; const reversalOf = new Map<string, string>();
+    for (const x of all) {
+      if (doneIds.has(x.id)) continue;
+      const parentReversal = parentOf.get(x.id) ? reversalOf.get(parentOf.get(x.id)!) : undefined;
+      const rid = await this.post(trx, { folioId: f.id, propertyId: f.property_id, currency: f.currency, type: 'REVERSAL', txnCode: x.txn_code, amount: -BigInt(x.amount_minor), businessDate, sourceType: 'REVERSAL',
+        reversesId: x.id, parentId: parentReversal, description: `Reversal: ${x.description ?? x.txn_code}`, reasonCode, note: reason, userId, lineId: x.reservation_room_id ?? undefined,
+        ...(x.tax_code ? { tax: { code: x.tax_code, versionId: x.tax_version_id, rateBp: x.tax_rate_bp, taxableMinor: x.taxable_minor === null ? null : -BigInt(x.taxable_minor) } } : {}) });
+      ids.push(rid); reversalOf.set(x.id, rid);
+    }
+    return ids;
+  }
+
+  /** Reverses one posting (and what hangs off it) inside the caller's transaction, dated today. Used when a closed day is reopened. */
+  async reversePostingIn(trx: Trx, propertyId: string, postingId: string, userId: string, reason: string, reasonCode: string): Promise<string[]> {
+    const orig = await trx.selectFrom('folio_posting').selectAll().where('id', '=', postingId).where('property_id', '=', propertyId).executeTakeFirst();
+    if (!orig) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Posting not found' });
+    const p = await this.property(trx, propertyId);
+    const f = await this.folioRow(trx, propertyId, orig.folio_id, true);
+    if (f.status === 'CLOSED') await trx.updateTable('folio').set({ status: 'OPEN', closed_at: null }).where('id', '=', f.id).execute();
+    return this.reverseTreeIn(trx, p.business_date, f, orig, userId, reason, reasonCode);
+  }
+
+  /**
+   * Takes off the bill the room charges (with their discounts and tax) for nights of a stay line from `from` onwards. Normally there are none: the night audit
+   * charges a night only once it is over. They exist only when a closed day was reopened and the guest then left early or the check-in was undone.
+   */
+  async reverseNightsFromIn(trx: Trx, propertyId: string, reservationId: string, lineId: string, from: string, userId: string, reason: string): Promise<{ nights: string[]; total: bigint }> {
+    const f = await trx.selectFrom('folio').selectAll().where('reservation_id', '=', reservationId).where('property_id', '=', propertyId).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').executeTakeFirst();
+    if (!f) return { nights: [], total: 0n };
+    const posted = await trx.selectFrom('folio_posting').selectAll().where('folio_id', '=', f.id).where('source_type', '=', 'ROOM_NIGHT').where('posting_type', 'in', ['CHARGE', 'DISCOUNT'])
+      .where('source_ref', 'like', `${lineId}:%`).orderBy('seq').execute();
+    const late = posted.filter((x) => (x.source_ref ?? '').slice(lineId.length + 1) >= from);
+    if (!late.length) return { nights: [], total: 0n };
+    const done = new Set((await trx.selectFrom('folio_posting').select('reverses_posting_id').where('reverses_posting_id', 'in', late.map((x) => x.id)).execute()).map((x) => x.reverses_posting_id));
+    const p = await this.property(trx, propertyId);
+    await this.folioRow(trx, propertyId, f.id, true);
+    if (f.status === 'CLOSED') await trx.updateTable('folio').set({ status: 'OPEN', closed_at: null }).where('id', '=', f.id).execute();
+    const nights = new Set<string>(); let total = 0n;
+    for (const x of late) {
+      if (done.has(x.id)) continue;
+      await this.reverseTreeIn(trx, p.business_date, f, x, userId, reason, 'NIGHT_NOT_STAYED');
+      nights.add((x.source_ref ?? '').slice(lineId.length + 1)); total += BigInt(x.amount_minor);
+    }
+    if (nights.size) await this.audit.record(trx, { action: 'folio.nights_not_stayed', resourceType: 'folio', resourceId: f.id, propertyId, after: { lineId, nights: [...nights].sort(), total: total.toString() }, reasonCode: 'NIGHT_NOT_STAYED', note: reason });
+    return { nights: [...nights].sort(), total };
   }
 
   // ───────────── close / reopen ─────────────
@@ -301,8 +341,11 @@ export class FolioService {
     const f = await this.ensureGuestFolio(trx, propertyId, reservationId);
     await this.folioRow(trx, propertyId, f.id, true);
     if (f.status === 'CLOSED') await trx.updateTable('folio').set({ status: 'OPEN', closed_at: null }).where('id', '=', f.id).execute();      // a late fee can follow a settled booking
+    // a fee charged again after an earlier one was taken back (reinstated, or the day reopened) is a new charge, not a retry of the old one
+    const undone = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM folio_posting x WHERE x.tenant_id = ${currentTenant().tenantId} AND x.folio_id = ${f.id} AND x.source_type = 'PENALTY' AND x.txn_code = ${kind}
+      AND EXISTS (SELECT 1 FROM folio_posting r WHERE r.tenant_id = x.tenant_id AND r.reverses_posting_id = x.id)`.execute(trx)).rows[0]!.n;
     await this.post(trx, { folioId: f.id, propertyId, currency: f.currency, type: 'CHARGE', txnCode: kind, amount, businessDate: p.business_date, sourceType: 'PENALTY',
-      idempotencyKey: `penalty:${reservationId}:${kind}:${cumulative}`, description: SYSTEM_CODES[kind], userId });
+      idempotencyKey: `penalty:${reservationId}:${kind}:${cumulative}${undone ? `:after${undone}` : ''}`, description: SYSTEM_CODES[kind], userId });
   }
   async reversePenalties(trx: Trx, propertyId: string, reservationId: string, userId: string, reason: string) {
     const f = await trx.selectFrom('folio').selectAll().where('reservation_id', '=', reservationId).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').executeTakeFirst();

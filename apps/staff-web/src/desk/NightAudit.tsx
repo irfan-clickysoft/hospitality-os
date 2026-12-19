@@ -10,7 +10,10 @@ import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import type { Amount } from './types.js';
 
 interface Exc { kind: string; severity: 'BLOCKING' | 'WARNING'; overridable: boolean; count: number; items: Array<Record<string, unknown>>; message: string }
-interface Status { businessDate: string; lastCompleted: { businessDate: string; completedAt: string } | null; currentRun: { id: string; status: string; error: string | null } | null; exceptions: Exc[]; canStart: boolean; needsOverride: string[] }
+interface Status { businessDate: string; lastCompleted: { businessDate: string; completedAt: string } | null; currentRun: { id: string; status: string; error: string | null } | null; reopened?: { at: string; by: string | null; reason: string } | null; exceptions: Exc[]; canStart: boolean; needsOverride: string[] }
+interface ReopenNoShow { reservationId: string; confirmationNo: string; guest: string; roomType: string; arrival: string; fee: Amount }
+interface ReopenCheck { canReopen: boolean; businessDate: string; reopensTo?: string; run: { id: string; businessDate: string; closedAt: string; closedBy: string } | null; blockers: Array<{ kind: string; count: number }>; noShows: ReopenNoShow[] }
+interface ReopenResult { businessDate: string; noShowsBack: string[]; noShowsKept: Array<{ confirmationNo: string; reason: string }>; noShowFeesTakenOff: string }
 interface Run { id: string; businessDate: string; status: string; resumedCount: number; steps: Array<{ key: string; status: string; error: string | null }>; summary?: { roomsSold: number; occupancyPct: number; roomRevenue: Amount; nextBusinessDate: string } }
 interface Report {
   businessDate: string; occupancy: { roomsAvailable: number; roomsSold: number; occupancyPct: number }; revenue: { room: Amount; fees: Amount; other: Amount; adr: Amount; revPar: Amount };
@@ -18,6 +21,7 @@ interface Report {
 }
 
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
+const when = (iso: string, locale: 'en' | 'ur') => new Date(iso).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 /** One readable line per item, in the staff member's language where we wrote the words. */
 function describe(t: (k: Key, v?: Record<string, string | number>) => string, kind: string, it: Record<string, unknown>): string {
   switch (kind) {
@@ -34,7 +38,7 @@ function describe(t: (k: Key, v?: Record<string, string | number>) => string, ki
 
 /** Closing the day: what is in the way, what a manager can override, the run itself, and the finished days' reports. */
 export function NightAudit() {
-  const { t } = useT();
+  const { t, locale } = useT();
   const { property, can } = useAuth();
   const base = `/v1/properties/${property!.id}/night-audit`;
   const st = useLive<Status>(`${base}/status`, 20_000);
@@ -62,6 +66,7 @@ export function NightAudit() {
         <div className="row between"><span>{t('property.businessDate')}</span><strong className="big">{s.businessDate}</strong></div>
         <p className="muted small">{s.lastCompleted ? t('au.last', { date: s.lastCompleted.businessDate }) : t('au.never')}</p>
         {s.currentRun && s.currentRun.status !== 'COMPLETED' && <p className="warnbox">{t('au.unfinished')} {s.currentRun.error ?? ''}</p>}
+        {s.reopened && <p className="warnbox">{t('reo.wasReopened', { date: s.businessDate, by: s.reopened.by ?? '', when: when(s.reopened.at, locale) })} “{s.reopened.reason}”</p>}
       </div>
       {notYet && <div className="card ok stack"><strong>{t('au.notYet.title')}</strong><span>{t('au.notYet', { date: s.businessDate })}</span></div>}
       {s.exceptions.length === 0 && <p className="ok">✓ {t('au.allClear')}</p>}
@@ -88,6 +93,7 @@ export function NightAudit() {
       {days.data && days.data.items.length > 0 && (<>
         <h3>{t('au.reports')}</h3>
         <ul className="plain rows">{days.data.items.map((d) => <li key={d.businessDate}><button className="row-card" onClick={() => setReport(d.businessDate)}><span className="rc-main"><strong>{d.businessDate}</strong><span className="muted small">{d.roomsSold} {t('au.sold')} · {d.occupancyPct}%</span></span><span className="rc-side"><strong>{money(d.roomRevenue)}</strong></span></button></li>)}</ul></>)}
+      {can('nightaudit.reopen') && (s.lastCompleted || s.reopened) && <ReopenDay base={base} onDone={() => { st.reload(); days.reload(); setRun(null); }} />}
       {report && <ReportSheet date={report} onClose={() => setReport(null)} />}
     </section>
   );
@@ -113,4 +119,49 @@ function ReportSheet({ date, onClose }: { date: string; onClose: () => void }) {
       <div className="card inner stack small">{Object.entries(d.paymentsByTender).map(([k, v]) => row(t(`au.tender.${k}` as Key) === `au.tender.${k}` ? k : t(`au.tender.${k}` as Key), money(v)))}</div>
     </>)}
   </Sheet>);
+}
+
+/** Undoing the most recent night audit (owner or General Manager): what it changes, what stands in the way, and a reason. */
+function ReopenDay({ base, onDone }: { base: string; onDone: () => void }) {
+  const { t, locale } = useT();
+  const [open, setOpen] = useState(false); const [reason, setReason] = useState(''); const [done, setDone] = useState<ReopenResult | null>(null);
+  const chk = useLive<ReopenCheck>(open ? `${base}/reopen` : null, 30_000);
+  const withStepUp = useStepUp();
+  const a = useAction();
+  const c = chk.data;
+  const go = async () => {
+    if (!c?.run) return;
+    const r = await a.run(() => withStepUp(() => api<ReopenResult>('POST', `${base}/reopen`, { runId: c.run!.id, reason: reason.trim() })));
+    if (r) { setDone(r); setReason(''); chk.reload(); onDone(); }
+  };
+  return (
+    <details className="card inner" open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary><strong>{t('reo.title')}</strong></summary>
+      <p className="muted small">{t('reo.help')}</p>
+      {done && <div className="card ok stack small"><strong>{t('reo.done', { date: done.businessDate })}</strong>
+        {done.noShowsBack.length > 0 && <span>{t('reo.doneBack', { list: done.noShowsBack.join(', '), fee: money(done.noShowFeesTakenOff) })}</span>}
+        {done.noShowsKept.map((k) => <span key={k.confirmationNo} className="error">{t('reo.kept', { conf: k.confirmationNo })} {k.reason}</span>)}
+        <span>{t('reo.closeAgain')}</span></div>}
+      {open && !c && <Spinner />}
+      {c && !done && (c.run ? (<>
+        <p>{t('reo.which', { date: c.run.businessDate, by: c.run.closedBy, when: when(c.run.closedAt, locale) })}</p>
+        {c.blockers.length > 0 ? (
+          <div className="card inner blocking stack small"><strong>{t('reo.blocked', { date: c.businessDate })}</strong>
+            <ul className="plain">{c.blockers.map((b) => <li key={b.kind}>{t(`reo.b.${b.kind}` as Key, { n: b.count, date: c.businessDate })}</li>)}</ul></div>
+        ) : (<>
+          <ul className="small">
+            <li>{t('reo.will.date', { date: c.run.businessDate })}</li>
+            <li>{c.noShows.length ? t('reo.will.noShows', { n: c.noShows.length }) : t('reo.will.noNoShows')}</li>
+            <li>{t('reo.will.report')}</li>
+            <li>{t('reo.will.charges')}</li>
+            <li>{t('reo.will.emails')}</li>
+          </ul>
+          {c.noShows.length > 0 && <ul className="plain small">{c.noShows.map((n) => <li key={n.reservationId + n.arrival} className="row between"><span>{n.guest} · {n.confirmationNo} · {n.roomType}</span><span>{t('reo.feeOff', { fee: money(n.fee) })}</span></li>)}</ul>}
+          <label>{t('reo.reason')}<textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={t('reo.reasonHint')} /></label>
+          <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
+          <div className="actions"><button className="danger" disabled={a.busy || reason.trim().length < 5} onClick={go}>{t('reo.go', { date: c.run.businessDate })}</button></div>
+        </>)}
+      </>) : <p className="muted small">{t('reo.nothing')}</p>)}
+    </details>
+  );
 }

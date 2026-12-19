@@ -1,0 +1,40 @@
+// Browser test: the owner closes the day by mistake (a guest is marked a no-show), then reopens it from Night audit: the business date goes back and the guest is an arrival again with no fee. Run after scripts/reset-dev.sh, with the API started with STEP_UP_DISABLED=1.
+import { chromium } from 'playwright';
+import { session, BASE, book } from './lib.mjs';
+const browser = await chromium.launch({ ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}), args: ['--no-sandbox'] });
+const fail = [];
+const check = (name, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + name); if (!cond) fail.push(name); };
+const stamp = Date.now().toString().slice(-6);
+const owner = await session('owner@sunset.local');
+const pid = (await owner.get('/v1/me/properties')).items.find((p) => p.name.endsWith('Boulevard')).id; const P = `/v1/properties/${pid}`;
+const st = await owner.get(`${P}/night-audit/status`); const bd = st.businessDate;
+const late = await book(owner, pid, { name: `Late Guest ${stamp}`, phone: `0301${stamp}7`, arrival: bd, type: 'STD', nights: 1 });
+const overrides = st.needsOverride.map((kind) => ({ kind, reason: 'e2e: closing for the reopen test' }));
+const run = await owner.post(`${P}/night-audit/runs`, { overrides });
+check('the day closed and the guest became a no-show', run.status === 'COMPLETED' && (await owner.get(`${P}/reservations/${late.id}`)).status === 'NO_SHOW');
+
+const page = await (await browser.newContext({ viewport: { width: 1280, height: 1300 } })).newPage();
+page.on('pageerror', (e) => { console.log('PAGEERROR', e.message); fail.push('pageerror ' + e.message); });
+await page.goto(BASE);
+await page.getByLabel(/Company code/).fill('sunset'); await page.getByLabel(/^Email/).fill('owner@sunset.local'); await page.getByLabel(/^Password/).fill(process.env.E2E_PASSWORD ?? 'sunset-demo-passphrase');
+await page.locator('form button.primary').click(); await page.getByRole('navigation').first().waitFor({ timeout: 15000 });
+const sel = page.getByLabel(/Choose a property|Property/).first(); if (await sel.count()) await sel.selectOption({ label: 'Sunset BnB Boulevard' }).catch(() => {});
+await page.evaluate(() => { window.location.hash = '/reports?tab=nightaudit'; });
+await page.getByText('Reopen the last closed day', { exact: true }).click();
+check('it says which day would reopen and who closed it', await page.getByText(new RegExp(`The last closed day is ${bd}, closed by`)).waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
+check('it lists the no-show that will come back, with the fee taken off', await page.getByText(new RegExp(`Late Guest ${stamp} · ${late.confirmationNo}`)).waitFor({ timeout: 10000 }).then(() => true).catch(() => false)
+  && (await page.getByText(/Fee taken off:/).count()) > 0);
+const go = page.getByRole('button', { name: `Reopen ${bd}` });
+check('reopening needs a reason', await go.isDisabled());
+await page.getByLabel('Why are you reopening the day?').fill('Guest arrived right after the audit');
+await go.click();
+check('the day is open again', await page.getByText(`${bd} is open again.`).waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
+check('the screen shows the business date back on the reopened day and who reopened it', await page.getByText(new RegExp(`${bd} was reopened by`)).waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
+const after = await owner.get(`${P}/reservations/${late.id}`);
+check('the guest is an arrival again', after.status === 'CONFIRMED');
+const folio = await owner.get(`${P}/reservations/${late.id}/folio`);
+check('with nothing to pay', folio.folio.balance.amount === '0.00');
+check('and the business date went back', (await owner.get(`${P}/night-audit/status`)).businessDate === bd);
+await page.screenshot({ path: process.env.SHOT ?? '/tmp/reopenday.png', fullPage: true }).catch(() => {});
+await browser.close();
+if (fail.length) { console.log('\nFAILED:', fail.join('; ')); process.exit(1); } else console.log('\nAll checks passed');

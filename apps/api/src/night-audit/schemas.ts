@@ -9,3 +9,5 @@ export const StartRun = z.object({
 export const RunsQuery = z.object({ limit: z.coerce.number().int().min(1).max(60).default(15) });
 export const ReportsQuery = z.object({ from: businessDate.optional(), to: businessDate.optional(), limit: z.coerce.number().int().min(1).max(366).default(31) });
 export const RunParam = z.object({ id: uuid });
+/** Reopening the last closed day: the run being reopened (as the person saw it) and why. */
+export const ReopenDay = z.object({ runId: uuid, reason: z.string().trim().min(5).max(500) }).strict();
