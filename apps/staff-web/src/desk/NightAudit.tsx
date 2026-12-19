@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
-import type { Key } from '../i18n/en.js';
+import { en, type Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useStepUp } from '../lib/stepup.js';
 import { businessDayChanged, useAuth, useLive } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import type { Amount } from './types.js';
+
+/** What stops a reopen, in words: "1 payment", not "1 payments" (the counted kinds have their own text for one). */
+const blockerKey = (kind: string, n: number): Key => (n === 1 && `reo.b1.${kind}` in en ? `reo.b1.${kind}` : `reo.b.${kind}`) as Key;
 
 interface Exc { kind: string; severity: 'BLOCKING' | 'WARNING'; overridable: boolean; count: number; items: Array<Record<string, unknown>>; message: string }
 interface Status { businessDate: string; lastCompleted: { businessDate: string; completedAt: string } | null; currentRun: { id: string; status: string; error: string | null } | null; reopened?: { at: string; by: string | null; reason: string } | null; exceptions: Exc[]; canStart: boolean; needsOverride: string[] }
@@ -147,11 +150,11 @@ function ReopenDay({ base, onDone }: { base: string; onDone: () => void }) {
         <p>{t('reo.which', { date: c.run.businessDate, by: c.run.closedBy, when: when(c.run.closedAt, locale) })}</p>
         {c.blockers.length > 0 ? (
           <div className="card inner blocking stack small"><strong>{t('reo.blocked', { date: c.businessDate })}</strong>
-            <ul className="plain">{c.blockers.map((b) => <li key={b.kind}>{t(`reo.b.${b.kind}` as Key, { n: b.count, date: c.businessDate })}</li>)}</ul></div>
+            <ul className="plain">{c.blockers.map((b) => <li key={b.kind}>{t(blockerKey(b.kind, b.count), { n: b.count, date: c.businessDate })}</li>)}</ul></div>
         ) : (<>
           <ul className="small">
             <li>{t('reo.will.date', { date: c.run.businessDate })}</li>
-            <li>{c.noShows.length ? t('reo.will.noShows', { n: c.noShows.length }) : t('reo.will.noNoShows')}</li>
+            <li>{c.noShows.length ? t(c.noShows.length === 1 ? 'reo.will.noShowsOne' : 'reo.will.noShows', { n: c.noShows.length }) : t('reo.will.noNoShows')}</li>
             <li>{t('reo.will.report')}</li>
             <li>{t('reo.will.charges')}</li>
             <li>{t('reo.will.emails')}</li>

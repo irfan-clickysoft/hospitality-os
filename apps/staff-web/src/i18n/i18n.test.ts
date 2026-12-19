@@ -22,6 +22,14 @@ describe('translations', () => {
     expect(translate('ur', 'banner.pending', { n: 3 })).toContain('3');
     expect(translate('en', 'task.rework', {})).toBe('Do again: {note}');
   });
+  it('reopen-day blockers that carry a count have their own text for one ("1 payment", not "1 payments")', () => {
+    const ones = Object.keys(en).filter((k) => k.startsWith('reo.b1.')).map((k) => k.slice('reo.b1.'.length)).sort();
+    expect(ones).toEqual(['CASHIER', 'CHECK_INS', 'CHECK_OUTS', 'DEPOSITS', 'HANDOVERS', 'ORDERS', 'PAYMENTS', 'POSTINGS']);
+    for (const k of ones) expect(`reo.b.${k}` in en, k).toBe(true);
+    expect(translate('en', 'reo.b1.PAYMENTS', { n: 1, date: '2026-12-19' })).toBe('1 payment dated 2026-12-19');
+    expect(translate('en', 'reo.b.PAYMENTS', { n: 4, date: '2026-12-19' })).toBe('4 payments dated 2026-12-19');
+    expect(translate('en', 'reo.b1.CASHIER', { n: 1, date: '2026-12-19' })).toBe('1 cashier drawer opened on 2026-12-19');
+  });
   it('Urdu is right-to-left, English is not; unknown error codes fall back to a generic message', () => {
     expect(isRtl('ur')).toBe(true); expect(isRtl('en')).toBe(false);
     expect(errorText('en', 'NOT_YOUR_TASK')).toMatch(/someone else/);
