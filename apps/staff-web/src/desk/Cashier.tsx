@@ -12,7 +12,7 @@ import type { Amount } from './types.js';
 import { TransferList } from '../finance/Transfers.js';
 
 interface Session {
-  id: string; registerName: string; userId: string; status: 'OPEN' | 'CLOSED' | 'REVIEWED'; openedAt: string; openingFloat: Amount; closedAt: string | null; counted?: Amount | null; expected?: Amount | null; variance?: Amount | null;
+  id: string; registerName: string; userId: string; status: 'OPEN' | 'CLOSED' | 'REVIEWED'; closeNote?: string | null; openedAt: string; openingFloat: Amount; closedAt: string | null; counted?: Amount | null; expected?: Amount | null; variance?: Amount | null;
   tenders?: Array<{ method: string; kind: string; count: number; total?: Amount }>; cash?: { receipts: Amount; refunds: Amount; drops: Amount }; dropCount?: number; reviewNote: string | null;
 }
 
@@ -108,7 +108,8 @@ function SessionSheet({ id, onReview, onClose }: { id: string; onReview?: () => 
         {d.variance && <div className="row between"><span>{t('cash.variance')}</span><strong className={d.variance.amount !== '0.00' ? 'error' : 'ok'}>{money(d.variance)}</strong></div>}
       </div>
       <ul className="plain small">{(d.tenders ?? []).map((x) => <li key={`${x.method}${x.kind}`} className="row between"><span>{t(`pay.m.${x.method}` as Key)} · {t(`pay.k.${x.kind}` as Key)}</span><span>{x.count}{x.total ? ` · ${money(x.total)}` : ''}</span></li>)}</ul>
-      {d.reviewNote && <p className="small">{d.reviewNote}</p>}
+      {d.closeNote && <p className="small"><span className="muted">{t('cash.closeNoteLabel')}:</span> {d.closeNote}</p>}
+      {d.reviewNote && <p className="small"><span className="muted">{t('cash.reviewNoteLabel')}:</span> {d.reviewNote}</p>}
       {onReview && d.status === 'CLOSED' && <div className="actions"><button className="primary" onClick={onReview}>{t('cash.review')}</button></div>}
     </>)}
   </Sheet>);
@@ -119,6 +120,7 @@ function ReviewSheet({ s, onDone, onClose }: { s: Session; onDone: () => void; o
   const go = async () => { const r = await a.run(() => withStepUp(() => api('POST', `/v1/properties/${property!.id}/cashier/sessions/${s.id}/review`, { note: note.trim() || undefined }))); if (r) { onDone(); onClose(); } };
   return (<Sheet title={t('cash.review')} onClose={onClose}>
     <p className="muted">{s.registerName}</p>
+    {s.closeNote && <p className="small"><span className="muted">{t('cash.closeNoteLabel')}:</span> {s.closeNote}</p>}
     <label>{t('cash.reviewNote')}<input value={note} onChange={(e) => setNote(e.target.value)} autoFocus /></label>
     <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
     <div className="actions"><button className="primary" disabled={a.busy} onClick={go}>{t('cash.review')}</button><button onClick={onClose}>{t('common.cancel')}</button></div></Sheet>);
