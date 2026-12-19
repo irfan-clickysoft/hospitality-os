@@ -78,10 +78,19 @@ describe('the voice agent MCP server', () => {
     expect(cb.isError).toBeFalsy(); expect(cb.structuredContent.reference).toMatch(/^[0-9A-F]{8}$/);
     expect((await tool(key, 'request_callback', { name: 'Ali Raza', phone: '03001234567', topic: 'again' })).structuredContent.duplicate).toBe(true);
     expect((await tool(key, 'request_callback', { name: 'X', phone: 'call me', topic: 'hi' })).isError).toBe(true);
+    // no number said: the number the guest is calling from (Vapi's X-Customer-Number), read back by its last digits; none shown → the agent is told to ask
+    const withId = await rpc(key, 'tools/call', { name: 'request_callback', arguments: { name: 'Sara Khan', topic: 'Airport pickup for Friday' } }, { 'x-customer-number': '+923211234567' });
+    expect(withId.json().result.isError).toBeFalsy(); expect(withId.json().result.content[0].text).toContain('ending 4567');
+    const noId = (await tool(key, 'request_callback', { name: 'Omar', topic: 'Group booking' })); expect(noId.isError).toBe(true); expect(noId.content[0].text).toContain('not shown');
+    const said = await rpc(key, 'tools/call', { name: 'request_callback', arguments: { name: 'Hina', phone: '0333 7654321', topic: 'Wedding rooms' } }, { 'x-customer-number': '+923211234567' });
+    expect(said.json().result.content[0].text).toContain('ending 4321');                                                                   // the number the guest says wins
     const bell = (await ok(call('GET', `/v1/properties/${a.pid}/inbox`, as(T.tenantId, fd)))).items.filter((x: any) => x.kind === 'CALLBACK_REQUEST');
-    expect(bell).toHaveLength(1); expect(bell[0].title).toContain('03001234567');
-    const list = (await ok(call('GET', `/v1/properties/${a.pid}/callbacks`, as(T.tenantId, fd)))).items; expect(list[0]).toMatchObject({ name: 'Ali Raza', status: 'NEW', preferredTime: 'after 5 pm' });
-    await ok(call('POST', `/v1/properties/${a.pid}/callbacks/${list[0].id}/done`, as(T.tenantId, fd), { outcome: 'Booked 3 rooms' }));
+    expect(bell).toHaveLength(3); expect(bell.map((x: any) => x.title).join(' ')).toContain('03001234567');
+    const list = (await ok(call('GET', `/v1/properties/${a.pid}/callbacks`, as(T.tenantId, fd)))).items;
+    expect(list.find((x: any) => x.name === 'Ali Raza')).toMatchObject({ status: 'NEW', preferredTime: 'after 5 pm', phoneSource: 'GIVEN' });
+    expect(list.find((x: any) => x.name === 'Sara Khan')).toMatchObject({ phone: '+923211234567', phoneSource: 'CALLER_ID' });
+    expect(list.find((x: any) => x.name === 'Hina')).toMatchObject({ phone: '03337654321', phoneSource: 'GIVEN' });
+    for (const x of list) await ok(call('POST', `/v1/properties/${a.pid}/callbacks/${x.id}/done`, as(T.tenantId, fd), { outcome: 'Called' }));
     expect((await ok(call('GET', `/v1/properties/${a.pid}/inbox`, as(T.tenantId, fd)))).items.filter((x: any) => x.kind === 'CALLBACK_REQUEST')).toHaveLength(0);
 
     // usage is counted without what was asked; disconnecting stops the key at once

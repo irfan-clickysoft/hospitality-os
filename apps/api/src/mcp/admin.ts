@@ -63,9 +63,9 @@ export class CallbacksService {
   list(propertyId: string) {
     return this.tdb.tx(async (trx) => {
       const rows = await trx.selectFrom('callback_request as c').leftJoin('staff_user as u', (j) => j.onRef('u.id', '=', 'c.done_by').onRef('u.tenant_id', '=', 'c.tenant_id'))
-        .select(['c.id', 'c.name', 'c.phone', 'c.topic', 'c.preferred_time', 'c.arrival', 'c.departure', 'c.guests', 'c.language', 'c.status', 'c.outcome', 'c.created_at', 'c.done_at', 'u.full_name as doneBy'])
+        .select(['c.id', 'c.name', 'c.phone', 'c.phone_source', 'c.topic', 'c.preferred_time', 'c.arrival', 'c.departure', 'c.guests', 'c.language', 'c.status', 'c.outcome', 'c.created_at', 'c.done_at', 'u.full_name as doneBy'])
         .where('c.property_id', '=', propertyId).where((eb) => eb.or([eb('c.status', '=', 'NEW'), eb('c.created_at', '>', sql<Date>`now() - interval '14 days'`)])).orderBy('c.created_at', 'desc').limit(200).execute();
-      return { items: rows.map((r) => ({ id: r.id, reference: r.id.slice(0, 8).toUpperCase(), name: r.name, phone: r.phone, topic: r.topic, preferredTime: r.preferred_time, arrival: r.arrival, departure: r.departure, guests: r.guests, language: r.language, status: r.status, outcome: r.outcome, createdAt: r.created_at, doneAt: r.done_at, doneBy: r.doneBy })) };
+      return { items: rows.map((r) => ({ id: r.id, reference: r.id.slice(0, 8).toUpperCase(), name: r.name, phone: r.phone, phoneSource: r.phone_source, topic: r.topic, preferredTime: r.preferred_time, arrival: r.arrival, departure: r.departure, guests: r.guests, language: r.language, status: r.status, outcome: r.outcome, createdAt: r.created_at, doneAt: r.done_at, doneBy: r.doneBy })) };
     });
   }
   async close(userId: string, propertyId: string, id: string, status: 'DONE' | 'CANCELLED', outcome?: string) {

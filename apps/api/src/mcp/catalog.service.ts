@@ -9,7 +9,7 @@ import { parseTimingRule } from '../front-desk/timing-fees.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { RatesService } from '../rates/rates.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
-import { GuestFacingError, type Reach } from './reach.js';
+import { GuestFacingError, type CallInfo, type Reach } from './reach.js';
 
 type Trx = Transaction<DB>;
 const money = (minor: bigint | string | number, cur: string) => `${cur} ${Number(Money.ofMinor(BigInt(minor), cur).toDecimalString()).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
@@ -145,22 +145,26 @@ export class CatalogService {
     return { answers: scored.map((x) => ({ question: x.r.question_en, answer: x.r.answer_en })), found: scored.length > 0 };
   }
 
-  /** A guest asks to be called back. The same phone at the same branch within 15 minutes is the same request. */
-  async callback(reach: Reach, i: { branch?: string | null; name: string; phone: string; topic: string; preferredTime?: string | null; arrival?: string | null; departure?: string | null; guests?: number | null; language?: 'en' | 'ur' | null }) {
+  /** A guest asks to be called back. The number they say wins; otherwise the number they are calling from, when the platform shows it.
+   *  The same phone at the same branch within 15 minutes is the same request. */
+  async callback(reach: Reach, call: CallInfo, i: { branch?: string | null; name: string; phone?: string | null; topic: string; preferredTime?: string | null; arrival?: string | null; departure?: string | null; guests?: number | null; language?: 'en' | 'ur' | null }) {
     const b = await this.branch(reach, i.branch);
-    const phone = normalisePhone(i.phone);
-    if (!phone) throw new GuestFacingError('Please give a phone number with the country or area code, for example 0300 1234567.');
+    const given = i.phone?.trim() ? normalisePhone(i.phone) : null;
+    if (i.phone?.trim() && !given) throw new GuestFacingError('That number does not look right. Please give a phone number with the area or country code, for example 0300 1234567.');
+    const phone = given ?? call.callerNumber;
+    if (!phone) throw new GuestFacingError('The number you are calling from is not shown. Please tell me a phone number to call you back on.');
+    const source = given ? 'GIVEN' as const : 'CALLER_ID' as const;
     if (i.arrival && i.departure && i.departure <= i.arrival) throw new GuestFacingError('The departure date must be after the arrival date.');
     return this.tdb.tx(async (trx) => {
       const recent = await trx.selectFrom('callback_request').select(['id']).where('property_id', '=', b.id).where('phone', '=', phone).where('status', '=', 'NEW').where('created_at', '>', sql<Date>`now() - interval '15 minutes'`).executeTakeFirst();
-      if (recent) return { reference: recent.id.slice(0, 8).toUpperCase(), branch: short(b), duplicate: true };
+      if (recent) return { reference: recent.id.slice(0, 8).toUpperCase(), branch: short(b), duplicate: true, phoneEnding: phone.slice(-4), phoneSource: source };
       const lastHour = await trx.selectFrom('callback_request').select(sql<number>`count(*)::int`.as('n')).where('connection_id', '=', reach.connectionId).where('created_at', '>', sql<Date>`now() - interval '1 hour'`).executeTakeFirstOrThrow();
       if (lastHour.n >= 30) throw new GuestFacingError('We could not take the request right now. Please call the branch directly.');
-      const row = await trx.insertInto('callback_request').values({ tenant_id: currentTenant().tenantId, property_id: b.id, connection_id: reach.connectionId, name: clean(i.name, 120), phone, topic: clean(i.topic, 500),
+      const row = await trx.insertInto('callback_request').values({ tenant_id: currentTenant().tenantId, property_id: b.id, connection_id: reach.connectionId, name: clean(i.name, 120), phone, phone_source: source, topic: clean(i.topic, 500),
         preferred_time: i.preferredTime ? clean(i.preferredTime, 120) : null, arrival: i.arrival ?? null, departure: i.departure ?? null, guests: i.guests ?? null, language: i.language ?? null }).returning(['id']).executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'callback.request', resourceType: 'callback_request', resourceId: row.id, propertyId: b.id, after: { connectionId: reach.connectionId } });
       await this.outbox.publish(trx, { aggregateType: 'callback_request', aggregateId: row.id, eventType: 'CallbackRequested', propertyId: b.id, payload: { callbackId: row.id } });
-      return { reference: row.id.slice(0, 8).toUpperCase(), branch: short(b), duplicate: false };
+      return { reference: row.id.slice(0, 8).toUpperCase(), branch: short(b), duplicate: false, phoneEnding: phone.slice(-4), phoneSource: source };
     });
   }
 }

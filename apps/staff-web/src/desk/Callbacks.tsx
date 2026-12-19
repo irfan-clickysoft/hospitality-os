@@ -6,7 +6,7 @@ import { shortDate, whatsappNumber } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { ErrorLine, Spinner } from '../ui/kit.js';
 
-interface Cb { id: string; reference: string; name: string; phone: string; topic: string; preferredTime: string | null; arrival: string | null; departure: string | null; guests: number | null; language: string | null; status: 'NEW' | 'DONE' | 'CANCELLED'; outcome: string | null; createdAt: string; doneAt: string | null; doneBy: string | null }
+interface Cb { id: string; reference: string; name: string; phone: string; phoneSource?: 'GIVEN' | 'CALLER_ID'; topic: string; preferredTime: string | null; arrival: string | null; departure: string | null; guests: number | null; language: string | null; status: 'NEW' | 'DONE' | 'CANCELLED'; outcome: string | null; createdAt: string; doneAt: string | null; doneBy: string | null }
 
 /** Guests who asked the voice agent to call them back. Each stays in the bell until someone has called and noted what happened. */
 export function Callbacks() {
@@ -31,6 +31,7 @@ export function Callbacks() {
             <span>{c.topic}</span>
             <span className="small">{[c.preferredTime && t('cbk.when', { time: c.preferredTime }), c.arrival && `${shortDate(c.arrival, locale)}${c.departure ? ` → ${shortDate(c.departure, locale)}` : ''}`, c.guests && t('cbk.guests', { n: c.guests }), c.language === 'ur' && t('cbk.urdu')].filter(Boolean).join(' · ')}</span>
             <div className="actions"><a className="button primary" href={`tel:${c.phone}`} dir="ltr">{c.phone}</a>{wa && <a className="button" href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer">WhatsApp</a>}</div>
+            {c.phoneSource === 'CALLER_ID' && <span className="muted small">{t('cbk.callerId')}</span>}
             {can('reservation.create') && <>
               <label>{t('cbk.outcome')}<input value={note[c.id] ?? ''} onChange={(e) => setNote({ ...note, [c.id]: e.target.value })} placeholder={t('cbk.outcomeHint')} /></label>
               <div className="actions"><button className="primary" disabled={busy} onClick={() => void close(c, 'done')}>{t('cbk.done')}</button><button disabled={busy} onClick={() => void close(c, 'cancel')}>{t('cbk.cancel')}</button></div></>}
