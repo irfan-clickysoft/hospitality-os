@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { adminPool, appPool } from './helpers.js';
 
-/** Tables intentionally without tenant_id. Adding a table here needs a security review. */
-const GLOBAL_ALLOWLIST = new Set(['permission', 'schema_migrations']);
+/** Tables intentionally without tenant_id. Adding a table here needs a security review: say why no business's data can be in it. */
+const GLOBAL_ALLOWLIST = new Set([
+  'permission',          // global reference data: the permission keys every business's roles draw from (0001)
+  'schema_migrations',   // the migration runner's own record
+  // 0089 "Connect" login for outside apps (OAuth 2.1, MCP authorization). Both are written by public endpoints before anyone has signed in, so no business is
+  // known yet; the business is fixed only when a signed-in manager approves, and what that creates (integration_connection, oauth_code, integration_token)
+  // carries tenant_id with forced RLS.
+  'oauth_client',        // an app registering itself (dynamic client registration, no secret): only the name and return addresses it gives
+  'oauth_request',       // a parked sign-in request (app, return address, PKCE challenge, scopes asked) for 10 minutes until a manager approves or denies it
+]);
 /** Platform table: no tenant_id column but must still have RLS. */
 const SELF_SCOPED = new Set(['tenant']);
 
