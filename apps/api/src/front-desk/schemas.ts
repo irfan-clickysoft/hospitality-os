@@ -61,6 +61,20 @@ export const ExtendStay = z.object({
   departure: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), keepPrice: z.boolean().default(true),
   discount: z.object({ kind: z.enum(['PCT', 'OFF']), value: z.string().trim().regex(/^\d{1,9}(\.\d{1,2})?$/, 'a number'), reason: DiscountReason }).strict().optional(),
 }).strict();
+/**
+ * A guest whose group booking ends stays on in a booking of their own: from the last day of the group booking to `departure`, in the same room, on their own bill.
+ * The group booking stays as it was. The nights start at today's rate; `price: 'GROUP'` charges what the guest paid a night in the group instead,
+ * and a discount (a percentage, or an amount off each night) can be given instead of either, within the person's discount limit.
+ */
+const StayOnPrice = z.enum(['RATE', 'GROUP']);
+const Amount = z.string().trim().regex(/^\d{1,9}(\.\d{1,2})?$/, 'a number');
+export const StayOn = z.object({
+  departure: businessDate, price: StayOnPrice.default('RATE'),
+  discount: z.object({ kind: z.enum(['PCT', 'OFF']), value: Amount, reason: DiscountReason }).strict().optional(),
+}).strict();
+export const StayOnPreview = z.object({ departure: businessDate, price: StayOnPrice.default('RATE'), discountKind: z.enum(['PCT', 'OFF']).optional(), discountValue: Amount.optional() }).strict();
+/** On the last day of a group booking, the guest moves onto the booking of their own that continues it, in the same room: the group room is checked out and the new booking checked in, in one step. */
+export const Changeover = z.object({ complianceApproval: z.object({ reason: z.string().trim().min(3).max(300) }).optional() }).strict();
 export const MoveRoom = z.object({ roomId: uuid, reason: z.string().min(3).max(300), allowNotReady: z.boolean().default(false), changeRoomType: z.boolean().default(false) });
 /** A price change for the rest of a checked-in stay: every night from `from` to departure gets a percentage off (PCT), is charged an agreed
  *  nightly price, higher or lower than the rate (PRICE), has an amount taken off each night (OFF), or is raised by a percentage (RAISE_PCT; a manager only). After a move to another room type: ADD / LESS put an amount on / take an amount off the price each night now has; NEW_RATE charges the new room type's own rate (value = % off it); NEW_RATE_OFF the same with an amount off. It replaces any discount those nights had; 0% takes it off again. Nights already on the bill are corrected there. */
