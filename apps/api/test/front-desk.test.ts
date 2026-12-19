@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { zonedToUtcMs } from '@hos/domain-types';
+import { sql } from 'kysely';
 import { normaliseIdNumber, maskId, last4 } from '../src/front-desk/id-documents.js';
 import { addUser, adminDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
 
@@ -776,5 +777,30 @@ describe('planning a room out of service for dates ahead', () => {
     const pv = await ok(call('POST', `/v1/properties/${w.pid}/closures/preview`, O, plan)); expect(pv.rooms[0].oversoldDates).toEqual(['2026-11-10']);
     expect((await call('POST', `/v1/properties/${w.pid}/closures`, O, plan)).statusCode).toBeGreaterThanOrEqual(400);                                          // refused: the guests who booked would have no room
     expect((await ok(call('GET', `/v1/properties/${w.pid}/closures`, O))).items).toHaveLength(0);
+  });
+});
+
+describe('day review', () => {
+  it('shows a past day as it happened: who arrived, who left, who was in house, cancellations, and the day\'s sales; a future day is refused', async () => {
+    const w = await sunset(); await setBd(w, '2026-11-05');
+    const a = await book(w, { arrival: '2026-11-05', departure: '2026-11-07' }); await ok(checkIn(w, a, '101'));
+    const b = await book(w, { arrival: '2026-11-05', departure: '2026-11-06' }); await ok(checkIn(w, b, '102'));
+    const c = await book(w, { arrival: '2026-11-20', departure: '2026-11-22' });
+    await ok(call('POST', `/v1/properties/${w.pid}/reservations/${c.id}/cancel`, O, { reason: 'Guest changed plans' }));
+    await setBd(w, '2026-11-06');
+    await ok(call('POST', url(w, b.id, b.line, 'check-out'), OM, { balanceReason: 'test: settled elsewhere' }));
+    const day = (d: string) => call('GET', `/v1/properties/${w.pid}/day-review?date=${d}`, O);
+    const d5 = await ok(day('2026-11-05'));
+    expect(d5).toMatchObject({ date: '2026-11-05', closed: true, counts: { arrived: 2, left: 0, inHouse: 2 } });
+    expect(d5.arrived.map((x: any) => x.room).sort()).toEqual(['101', '102']); expect(d5.counts.occupancyPct).toBeGreaterThan(0);
+    expect(d5.sales.rooms.amount).toBe('24000.00'); expect(d5.waitingForVerification).toBeNull();                               // two rooms at 12,000 that night
+    const d6 = await ok(day('2026-11-06'));
+    expect(d6.counts).toMatchObject({ arrived: 0, left: 1, inHouse: 1 }); expect(d6.left[0].confirmationNo).toBe(b.res.confirmationNo);
+    // the cancellation is on the day it was made (in the branch's own time)
+    const when = await adminDb.selectFrom('reservation').select(sql<string>`(cancelled_at AT TIME ZONE 'Asia/Karachi')::date::text`.as('d')).where('id', '=', c.id).executeTakeFirstOrThrow();
+    if (when.d <= '2026-11-06') expect((await ok(day(when.d))).cancelled.map((x: any) => x.confirmationNo)).toContain(c.res.confirmationNo);
+    expect((await day('2026-11-07')).json().code).toBe('FUTURE_DATE');
+    const fd = await addUser(T.tenantId, `fdr${++n}@fd.test`); await assignRole(T.tenantId, fd, 'front_desk_agent', 'PROPERTY', w.pid);
+    expect((await call('GET', `/v1/properties/${w.pid}/day-review?date=2026-11-05`, as(T.tenantId, fd))).statusCode).toBe(403);
   });
 });

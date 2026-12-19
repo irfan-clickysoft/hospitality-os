@@ -18,6 +18,9 @@ export class WorkdayController {
   /** Sales and money received for a day: what the managers watch while the day is open. */
   @Get('sales-summary') @RequirePermission('management.view', P)
   sales(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { return this.svc.salesSummary(pid, parse(z.object({ date: businessDate.optional() }), q).date); }
+  /** One day at the branch, today or any earlier day: arrivals, departures, in house, no-shows, cancellations, bookings taken, sales and money. */
+  @Get('day-review') @RequirePermission('management.view', P)
+  dayReview(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { return this.svc.dayReview(pid, parse(z.object({ date: businessDate }), q).date); }
   /** What is waiting on this person at this property; each item appears only if they hold the permission to act on it. */
   @Get('inbox') @Authenticated()
   inbox(@Param('propertyId', uuid()) pid: string) { return this.svc.inbox(pid, currentTenant().actorId!); }
