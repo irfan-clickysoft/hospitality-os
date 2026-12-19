@@ -1,0 +1,80 @@
+/* ───────────────────────── phones ─────────────────────────
+   Staff run the hotel from their phones until the app is ready. Loaded last, so these rules win on small screens.
+   Three things a real iPhone does that a desktop browser's phone view does not show:
+   · tapping a field whose text is under 16px zooms the whole page in, and it stays zoomed after the field is left;
+   · the bottom 34px belong to the home bar (env(safe-area-inset-bottom)), so anything pinned to the bottom must sit above it;
+   · added to the home screen, the page can run under the clock and the Dynamic Island (env(safe-area-inset-top)). */
+:root { --nav-h: 63px; --bottom-h: calc(var(--nav-h) + env(safe-area-inset-bottom)); }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation; }   /* no double-tap zoom; pinching still zooms */
+
+/* a box that only scrolls itself: reaching its end does not drag the page behind it */
+.sheet, .panel-body, .cp-list, .morenav, .pop-panel, .tabbar, .chips { overscroll-behavior: contain; }
+
+/* Admin → Guest messages: the row of {{placeholders}} scrolls inside the editor instead of stretching it (and the page) to 2,400px, on any screen */
+.split > * { min-width: 0; }
+
+/* the screens of a section, offered as one list on a phone (see SectionPage) */
+.tabpick { display: flex; align-items: center; gap: 10px; margin: 8px 0 16px; font-size: .9rem; font-weight: 600; color: var(--muted); }
+.tabpick select { flex: 1; min-width: 0; margin: 0; min-height: 48px; font-weight: 700; color: var(--ink); }
+
+/* the weekend days on Rates: seven days do not fit in one row on a phone, so they wrap instead of hiding Saturday and Sunday off the edge */
+.chips.wrap { flex-wrap: wrap; overflow: visible; }
+
+@media (max-width: 899px), (pointer: coarse) {
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]), select, textarea { font-size: max(16px, 1em) !important; }
+}
+
+/* below the width where the side navigation appears: the bottom navigation is on screen, and everything pinned to the bottom sits above it */
+@media (max-width: 899px) {
+  /* a grid column may shrink below its widest word or field instead of pushing the page sideways */
+  .grid2 > *, .grid3 > * { min-width: 0; }
+  .page-head > a { display: inline-flex; align-items: center; min-height: 44px; }   /* "Help with this screen": big enough for a thumb */
+  .main { padding-bottom: calc(var(--bottom-h) + 24px); padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  .bottomnav { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+  .actionbar { bottom: var(--bottom-h); padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  .flow { padding-bottom: 200px; }   /* room to scroll the last step clear of the action bar */
+  .morenav { bottom: var(--bottom-h); max-height: calc(100dvh - var(--bottom-h) - 80px); }
+  .topbar { padding-top: calc(8px + env(safe-area-inset-top)); padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+}
+
+/* a phone held upright: the top bar is one row (logo, branch and business day, search, alerts, profile) instead of three */
+@media (max-width: 599px) {
+  .topbar { flex-wrap: nowrap; gap: 2px; padding-top: calc(6px + env(safe-area-inset-top)); padding-bottom: 6px; padding-left: max(8px, env(safe-area-inset-left)); padding-right: max(4px, env(safe-area-inset-right)); min-height: 0; }
+  .topbar .brandlink { flex: none; display: inline-grid; place-items: center; min-width: 40px; min-height: 44px; }
+  .prop { flex: 1 1 0; min-width: 0; flex-direction: column; flex-wrap: nowrap; align-items: flex-start; gap: 0; }
+  .prop > select { max-width: 100%; min-height: 34px; padding-block: 0; padding-inline: 12px; font-weight: 700; text-overflow: ellipsis; }
+  .prop-name { font-size: 1rem; max-width: 100%; }
+  .bizday { font-size: .8rem; gap: 4px; white-space: nowrap; padding-inline-start: 12px; max-width: 100%; overflow: hidden; }
+  .bizday .icon-svg { width: 13px; height: 13px; }
+  .bizday-label, .searchbtn span, .searchbtn kbd { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .prop .st { font-size: .75rem; padding: 0 8px; }
+  .searchbtn { order: 0; flex: none; width: 44px; min-height: 44px; padding: 0; justify-content: center; border-radius: 999px; background: transparent; }
+  .top-right { gap: 0; margin-inline-start: 0; }
+  .roomy-only, .sys-online { display: none !important; }
+  /* alerts and the profile menu open across the screen under the top bar, not hanging off the left edge from the bell */
+  .topbar .pop { position: static; }
+  .topbar .pop-panel { inset-inline: 8px; width: auto; top: calc(100% + 4px); max-height: calc(100dvh - 150px - env(safe-area-inset-bottom)); overflow: auto; }
+}
+
+/* the bottom navigation: five equal places that never push "More" off a small phone (375px), long names shortened with "…" */
+.bottomnav .navitem { flex: 1 1 0; min-width: 0; padding-inline: 2px; }
+.bottomnav .navitem > span:not(.count) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 380px) { .bottomnav .navitem { font-size: .68rem; } .bottomnav .navitem.on .icon-svg { padding-inline: 12px; } }
+
+/* a touch screen has no pointer resting on things: after a tap, a hover colour would stay on the button as if it were still pressed */
+@media (hover: none) {
+  .navitem:hover:not(.on) { background: transparent; color: inherit; }
+  .bottomnav .navitem:hover:not(.on) { color: var(--muted); }
+  .iconbtn:hover { background: transparent; }
+  .tab:hover:not(.on) { background: transparent; }
+}
+
+/* wide tables (finance, budgets, the roster, the reports) scroll sideways inside their own box on a phone, instead of dragging the
+   whole page sideways; the table itself keeps being a table for screen readers */
+@media (max-width: 899px) {
+  /* position: the hidden column names for screen readers (.sr-only) are placed against this box, not the page, so they scroll with the table */
+  :is(div, section, article, details, li, form, fieldset):has(> table.nighttable, > table.bill) { overflow-x: auto; max-width: 100%; position: relative; }
+  .mt-list .pick { flex-wrap: wrap; text-align: start; }
+  /* in a form (take payment: cash, card, wallet, bank transfer…) every choice is in sight: the row wraps instead of scrolling sideways */
+  [role=dialog] .chips { flex-wrap: wrap; overflow: visible; }
+}

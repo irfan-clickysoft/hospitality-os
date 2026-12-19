@@ -109,14 +109,34 @@ export function Field({ label, hint, error, required, children }: { label: strin
 }
 
 /** Tabs with the keyboard behaviour screen-reader users expect: arrows move, Home/End jump, only the current tab is in the tab order. */
+/** True while the screen matches a media query (for example a phone held upright), and follows it as the screen turns or resizes. */
+export function useMedia(query: string): boolean {
+  const [on, setOn] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(query).matches);
+  useEffect(() => {
+    const m = window.matchMedia?.(query); if (!m) return;
+    const change = () => setOn(m.matches); change();
+    m.addEventListener('change', change); return () => m.removeEventListener('change', change);
+  }, [query]);
+  return on;
+}
+/** A phone held upright: one column, the bottom navigation, short labels. */
+export const PHONE = '(max-width: 599px)';
+
 export function Tabs<T extends string>({ tabs, value, onChange, label }: { tabs: Array<{ id: T; label: string; badge?: number }>; value: T; onChange: (id: T) => void; label: string }) {
+  const bar = useRef<HTMLDivElement>(null);
+  // on a narrow screen the row of tabs scrolls sideways: keep the chosen one in sight (only sideways, so the page itself does not jump)
+  useEffect(() => {
+    const b = bar.current; const el = b?.querySelector<HTMLElement>('[aria-selected="true"]'); if (!b || !el || b.scrollWidth <= b.clientWidth) return;
+    const br = b.getBoundingClientRect(), er = el.getBoundingClientRect();
+    if (er.left < br.left) b.scrollLeft -= br.left - er.left + 24; else if (er.right > br.right) b.scrollLeft += er.right - br.right + 24;
+  }, [value]);
   const key = (e: React.KeyboardEvent) => {
     const i = tabs.findIndex((x) => x.id === value); let n = i;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') n = (i + 1) % tabs.length; else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') n = (i - 1 + tabs.length) % tabs.length; else if (e.key === 'Home') n = 0; else if (e.key === 'End') n = tabs.length - 1; else return;
     e.preventDefault(); onChange(tabs[n]!.id); requestAnimationFrame(() => document.getElementById(`tab-${tabs[n]!.id}`)?.focus());
   };
   return (
-    <div className="tabbar" role="tablist" aria-label={label} onKeyDown={key}>
+    <div ref={bar} className="tabbar" role="tablist" aria-label={label} onKeyDown={key}>
       {tabs.map((x) => <button key={x.id} id={`tab-${x.id}`} role="tab" aria-selected={x.id === value} aria-controls={`panel-${x.id}`} tabIndex={x.id === value ? 0 : -1} className={`tab${x.id === value ? ' on' : ''}`} onClick={() => onChange(x.id)}>{x.label}{!!x.badge && <span className="count">{x.badge}</span>}</button>)}
     </div>
   );

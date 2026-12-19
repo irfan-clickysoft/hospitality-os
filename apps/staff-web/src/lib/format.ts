@@ -28,3 +28,11 @@ export function whatsappNumber(phone: string | null | undefined): string | null 
   return null;
 }
 export const newKey = (): string => `ui-${crypto.randomUUID()}`;
+
+/** Branch names without the words they all share: ["Sunset BnB Boulevard", "Sunset BnB Creek"] → ["Boulevard", "Creek"]. Unchanged when that would leave nothing. */
+export function branchNames(names: string[]): string[] {
+  if (names.length < 2) return names;
+  const words = names.map((n) => n.trim().split(/\s+/));
+  let k = 0; while (words.every((w) => k < w.length - 1 && w[k] === words[0]![k])) k++;
+  return k ? words.map((w) => w.slice(k).join(' ')) : names;
+}
