@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpException, Inject, Injectable } from '@nestjs/common';
 import { sql } from 'kysely';
 import { Money } from '@hos/domain-types';
 import { AuthorizationService } from '../authz/authorization.service.js';
@@ -46,6 +46,46 @@ export class WorkdayService {
         collected: { cash: fmt(by('CASH'), cur), card: fmt(by('CARD_SLIP'), cur), bankTransfer: fmt(by('BANK_TRANSFER'), cur), wallet: fmt(by('WALLET'), cur), total: fmt(collected, cur), refunds: fmt(BigInt(refunds.v ?? '0'), cur), net: fmt(collected - BigInt(refunds.v ?? '0'), cur) },
         billedToCompany: { amount: fmt(BigInt(credit.v ?? '0'), cur), count: Number(credit.n ?? 0) },
         waitingForVerification: { amount: fmt(BigInt(pending.v ?? '0'), cur), count: Number(pending.n ?? 0) } };
+    });
+  }
+
+  /** One day at a branch, today or any day before: who arrived and left, who was in house, no-shows, cancellations, new bookings taken, and the day's sales and money. */
+  async dayReview(propertyId: string, date: string) {
+    const sales = await this.salesSummary(propertyId, date);
+    return this.tdb.tx(async (trx) => {
+      const p = await this.folios.property(trx, propertyId); const t = currentTenant().tenantId; const cur = p.currency;
+      const tz = (await trx.selectFrom('property').select('timezone').where('id', '=', propertyId).executeTakeFirstOrThrow()).timezone;
+      if (date > p.business_date) throw new HttpException({ code: 'FUTURE_DATE', message: `Pick ${p.business_date} or an earlier day` }, 422);
+      const room = sql`(SELECT rm.number FROM room_assignment a JOIN room rm ON rm.id = a.room_id WHERE a.assignment_ref = l.id ORDER BY a.created_at DESC LIMIT 1)`;
+      const base = sql`FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id AND r.tenant_id = l.tenant_id JOIN guest g ON g.id = r.guest_id AND g.tenant_id = r.tenant_id JOIN room_type rt ON rt.id = l.room_type_id`;
+      type Line = { reservation_id: string; confirmation_no: string; guest: string; room_type: string; room: string | null; arrival: string; departure: string; source: string; original_departure: string | null };
+      const cols = sql`l.reservation_id, r.confirmation_no, g.full_name AS guest, rt.name AS room_type, ${room} AS room, l.arrival::text, l.departure::text, r.source, l.original_departure::text`;
+      const arrived = (await sql<Line>`SELECT ${cols} ${base} WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.checked_in_business_date = ${date}::date ORDER BY l.checked_in_at LIMIT 200`.execute(trx)).rows;
+      const left = (await sql<Line>`SELECT ${cols} ${base} WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.checked_out_business_date = ${date}::date ORDER BY l.checked_out_at LIMIT 200`.execute(trx)).rows;
+      const noShows = (await sql<Line>`SELECT ${cols} ${base} WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.status = 'NO_SHOW' AND l.arrival = ${date}::date ORDER BY g.full_name LIMIT 200`.execute(trx)).rows;
+      const cancelled = (await sql<{ reservation_id: string; confirmation_no: string; guest: string; arrival: string; departure: string; reason: string | null; penalty: string }>`
+        SELECT r.id AS reservation_id, r.confirmation_no, g.full_name AS guest, min(l.arrival)::text AS arrival, max(l.departure)::text AS departure, r.cancel_reason AS reason, r.penalty_minor::text AS penalty
+        FROM reservation r JOIN guest g ON g.id = r.guest_id AND g.tenant_id = r.tenant_id JOIN reservation_room l ON l.reservation_id = r.id AND l.tenant_id = r.tenant_id
+        WHERE r.tenant_id = ${t} AND r.property_id = ${propertyId} AND r.cancelled_at IS NOT NULL AND (r.cancelled_at AT TIME ZONE ${tz})::date = ${date}::date
+        GROUP BY r.id, r.confirmation_no, g.full_name, r.cancel_reason, r.penalty_minor, r.cancelled_at ORDER BY r.cancelled_at LIMIT 200`.execute(trx)).rows;
+      const booked = (await sql<{ n: number; rooms: number; nights: number; value: string; source: string }>`
+        SELECT count(DISTINCT r.id)::int AS n, count(l.id)::int AS rooms, coalesce(sum(l.departure - l.arrival), 0)::int AS nights, coalesce(sum(l.total_minor), 0)::text AS value, r.source
+        FROM reservation r JOIN reservation_room l ON l.reservation_id = r.id AND l.tenant_id = r.tenant_id
+        WHERE r.tenant_id = ${t} AND r.property_id = ${propertyId} AND (r.created_at AT TIME ZONE ${tz})::date = ${date}::date GROUP BY r.source ORDER BY 1 DESC`.execute(trx)).rows;
+      const occ = (await sql<{ sold: number; rooms: number; blocked: number }>`SELECT
+        (SELECT count(*)::int FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id WHERE n.tenant_id = ${t} AND n.property_id = ${propertyId} AND n.business_date = ${date}::date AND l.status IN ('CHECKED_IN','CHECKED_OUT')) AS sold,
+        (SELECT count(*)::int FROM room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'ACTIVE') AS rooms,
+        (SELECT count(DISTINCT room_id)::int FROM room_block WHERE tenant_id = ${t} AND property_id = ${propertyId} AND cancelled_at IS NULL AND start_date <= ${date}::date AND end_date > ${date}::date) AS blocked`.execute(trx)).rows[0]!;
+      const sellable = Math.max(0, occ.rooms - occ.blocked);
+      const line = (x: Line) => ({ reservationId: x.reservation_id, confirmationNo: x.confirmation_no, guest: x.guest, roomType: x.room_type, room: x.room, arrival: x.arrival, departure: x.departure, source: x.source });
+      return {
+        date, businessDate: p.business_date, closed: date < p.business_date, currency: cur,
+        counts: { arrived: arrived.length, left: left.length, inHouse: occ.sold, sellable, occupancyPct: sellable ? Math.round((occ.sold * 1000) / sellable) / 10 : 0, noShows: noShows.length, cancelled: cancelled.length, booked: booked.reduce((a, b) => a + b.n, 0) },
+        arrived: arrived.map(line), left: left.map((x) => ({ ...line(x), early: !!x.original_departure && x.original_departure > date })), noShows: noShows.map(line),
+        cancelled: cancelled.map((x) => ({ reservationId: x.reservation_id, confirmationNo: x.confirmation_no, guest: x.guest, arrival: x.arrival, departure: x.departure, reason: x.reason, penalty: fmt(x.penalty, cur) })),
+        booked: { bookings: booked.reduce((a, b) => a + b.n, 0), rooms: booked.reduce((a, b) => a + b.rooms, 0), nights: booked.reduce((a, b) => a + b.nights, 0), value: fmt(booked.reduce((a, b) => a + BigInt(b.value), 0n), cur), bySource: booked.map((b) => ({ source: b.source, bookings: b.n, value: fmt(b.value, cur) })) },
+        sales: sales.sales, collected: sales.collected, billedToCompany: sales.billedToCompany, waitingForVerification: date === p.business_date ? sales.waitingForVerification : null,
+      };
     });
   }
 
