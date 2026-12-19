@@ -106,8 +106,9 @@ export class HousekeepingService {
           if (!open && await this.insertTask(trx, propertyId, { roomId: a.room_id, type: 'ARRIVAL_PREP', date: bd, priority: pr, sourceKey: `ARRIVAL_PREP:${a.room_id}:${bd}`, userId })) out.arrivalPrep++;
         }
       }
-      const back = await trx.selectFrom('room_block').select('room_id').where('property_id', '=', propertyId).where('cancelled_at', 'is', null).where('block_type', '=', 'OUT_OF_ORDER').where('end_date', '=', bd).execute();
-      for (const b of back) if (await this.insertTask(trx, propertyId, { roomId: b.room_id, type: 'DEEP_CLEAN', date: bd, priority: 3, sourceKey: `DEEP_CLEAN:${b.room_id}:${bd}`, notes: 'Back from out-of-order', userId })) { out.deepClean++; await this.setRoomHk(trx, propertyId, b.room_id, 'DIRTY', 'BACK_IN_SERVICE'); }
+      // a room back from a closure (a repair, a renovation, a repaint or a short hold) is cleaned before it is sold again; with inspection on, also inspected
+      const back = await trx.selectFrom('room_block').select(['room_id', 'block_type', 'reason']).where('property_id', '=', propertyId).where('cancelled_at', 'is', null).where('end_date', '=', bd).execute();
+      for (const b of back) if (await this.insertTask(trx, propertyId, { roomId: b.room_id, type: 'DEEP_CLEAN', date: bd, priority: 3, sourceKey: `DEEP_CLEAN:${b.room_id}:${bd}`, notes: `Back in service after: ${b.reason}`.slice(0, 300), userId })) { out.deepClean++; await this.setRoomHk(trx, propertyId, b.room_id, 'DIRTY', 'BACK_IN_SERVICE'); }
       await this.audit.record(trx, { action: 'housekeeping.generate', resourceType: 'property', resourceId: propertyId, propertyId, after: out });
       return { businessDate: bd, ...out };
     }
