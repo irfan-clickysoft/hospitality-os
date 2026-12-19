@@ -804,3 +804,22 @@ describe('day review', () => {
     expect((await call('GET', `/v1/properties/${w.pid}/day-review?date=2026-11-05`, as(T.tenantId, fd))).statusCode).toBe(403);
   });
 });
+
+describe('room closures and housekeeping', () => {
+  it('housekeeping is told the day a room closes and the day it comes back; a room back from a short hold is cleaned too, with the reason on the task', async () => {
+    const w = await sunset(); await setBd(w, '2026-11-05');
+    const sup = await addUser(T.tenantId, `sup${++n}@fd.test`); await assignRole(T.tenantId, sup, 'housekeeping_supervisor', 'PROPERTY', w.pid);
+    const fdu = await addUser(T.tenantId, `fdc${++n}@fd.test`); await assignRole(T.tenantId, fdu, 'front_desk_agent', 'PROPERTY', w.pid);
+    await ok(call('POST', `/v1/properties/${w.pid}/closures`, O, { roomIds: [w.room['103']], type: 'OUT_OF_SERVICE', startDate: '2026-11-05', endDate: '2026-11-07', reason: 'Repainting' }), 201);
+    const bell = async (h: Record<string, string>) => (await ok(call('GET', `/v1/properties/${w.pid}/inbox`, h))).items.filter((x: any) => x.kind.startsWith('ROOM_C') || x.kind.startsWith('ROOM_R'));
+    const today = await bell(as(T.tenantId, sup)); expect(today).toHaveLength(1); expect(today[0]).toMatchObject({ kind: 'ROOM_CLOSING', roomNumber: '103' }); expect(today[0].title).toContain('Repainting');
+    expect(await bell(as(T.tenantId, fdu))).toHaveLength(0);                                                       // the front desk does not run housekeeping
+    // the day it comes back: the morning run asks for a clean, says why, and housekeeping is told
+    await setBd(w, '2026-11-07');
+    await ok(call('POST', `/v1/properties/${w.pid}/housekeeping/generate`, as(T.tenantId, sup)));
+    const task = await adminDb.selectFrom('housekeeping_task').select(['task_type', 'notes', 'business_date']).where('room_id', '=', w.room['103']).where('task_type', '=', 'DEEP_CLEAN').executeTakeFirstOrThrow();
+    expect(task.notes).toContain('Repainting');
+    expect((await adminDb.selectFrom('room').select('hk_status').where('id', '=', w.room['103']).executeTakeFirstOrThrow()).hk_status).toBe('DIRTY');
+    const back = await bell(as(T.tenantId, sup)); expect(back).toHaveLength(1); expect(back[0]).toMatchObject({ kind: 'ROOM_REOPENING', level: 'ACTION', roomNumber: '103' });
+  });
+});

@@ -144,7 +144,7 @@ export class WorkdayService {
 
   /** What is waiting on someone, drawn from the records themselves and limited to what this user may act on. Most urgent first. */
   async inbox(propertyId: string, userId: string) {
-    const [seeRes, seeFolio, verify, compliance, maint, rateApprove, takeBookings] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create'].map((x) => this.can(userId, x, propertyId)));
+    const [seeRes, seeFolio, verify, compliance, maint, rateApprove, takeBookings, hkLead, blocks] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block'].map((x) => this.can(userId, x, propertyId)));
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const items: InboxItem[] = [];
@@ -188,6 +188,15 @@ export class WorkdayService {
       for (const r of rc.rows) {
         if (r.status === 'PENDING') { if (rateApprove && r.created_by !== userId) items.push({ id: `RATE_TO_APPROVE:${r.id}`, kind: 'RATE_TO_APPROVE', level: 'ACTION', at: r.at.toISOString(), title: r.summary }); }
         else if (r.created_by === userId) items.push({ id: `RATE_DECIDED:${r.id}`, kind: r.status === 'APPROVED' ? 'RATE_APPROVED' : 'RATE_REJECTED', level: r.status === 'APPROVED' ? 'INFO' : 'ACTION', at: r.at.toISOString(), title: `${r.summary}${r.note ? ` · ${r.note}` : ''}` });
+      }
+      // rooms closing today or coming back into service today, for whoever runs housekeeping and whoever plans closures
+      if (hkLead || blocks) {
+        const cl = await sql<{ id: string; number: string; reason: string; start_date: string; end_date: string; created_at: Date }>`SELECT b.id, r.number, b.reason, b.start_date::text, b.end_date::text, b.created_at FROM room_block b JOIN room r ON r.id = b.room_id
+          WHERE b.tenant_id = ${t} AND b.property_id = ${propertyId} AND b.cancelled_at IS NULL AND (b.start_date = ${bd}::date OR b.end_date = ${bd}::date) ORDER BY r.number LIMIT 40`.execute(trx);
+        for (const b of cl.rows) {
+          if (b.start_date === bd) items.push({ id: `ROOM_CLOSING:${b.id}`, kind: 'ROOM_CLOSING', level: 'INFO', at: b.created_at.toISOString(), roomNumber: b.number, title: `${b.reason.slice(0, 120)} (back in service ${b.end_date})` });
+          if (b.end_date === bd) items.push({ id: `ROOM_REOPENING:${b.id}`, kind: 'ROOM_REOPENING', level: hkLead ? 'ACTION' : 'INFO', at: null, roomNumber: b.number, title: b.reason.slice(0, 120) });
+        }
       }
       // guests who asked the voice agent to call them back, until someone has called
       if (takeBookings) {
