@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { LocaleProvider } from './i18n/index.js';
 import { Login } from './screens/Login.js';
 import { Invite } from './screens/Invite.js';
@@ -9,6 +9,7 @@ import { AppShell } from './shell/AppShell.js';
 
 const GuestBooking = lazy(() => import('./pages/GuestBooking.js').then((m) => ({ default: m.GuestBooking })));
 const Connect = lazy(() => import('./pages/Connect.js').then((m) => ({ default: m.Connect })));
+const GuestApp = lazy(() => import('./pages/GuestApp.js').then((m) => ({ default: m.GuestApp })));
 
 function Gate() {
   const { status, me } = useAuth();
@@ -22,8 +23,14 @@ function Gate() {
 }
 /** The guest's own booking page opens from a link and needs no sign-in, so it never touches the staff session. */
 const guestToken = () => /^#\/b\/([0-9a-f]{32}-[0-9a-f]{32})$/.exec(window.location.hash)?.[1] ?? null;
+/** The guest app (sign in, your stays) for one business, by its company code. Also needs no staff session. */
+const guestAppCode = () => /^#\/my\/([a-z0-9][a-z0-9-]{1,62})\/?$/i.exec(window.location.hash)?.[1] ?? null;
 export function App() {
-  const token = guestToken();
-  if (token) return <LocaleProvider><Suspense fallback={<Spinner />}><GuestBooking token={token} /></Suspense></LocaleProvider>;
+  // the guest pages move between each other by the address alone (your stays → one booking → back), so follow the address
+  const [, setHash] = useState(window.location.hash);
+  useEffect(() => { const f = () => setHash(window.location.hash); window.addEventListener('hashchange', f); return () => window.removeEventListener('hashchange', f); }, []);
+  const token = guestToken(); const code = guestAppCode();
+  if (token) return <LocaleProvider><Suspense fallback={<Spinner />}><GuestBooking key={token} token={token} /></Suspense></LocaleProvider>;
+  if (code) return <LocaleProvider><Suspense fallback={<Spinner />}><GuestApp code={code} /></Suspense></LocaleProvider>;
   return <AuthProvider><Gate /></AuthProvider>;
 }

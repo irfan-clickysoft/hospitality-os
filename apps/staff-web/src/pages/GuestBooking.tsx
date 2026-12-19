@@ -23,7 +23,7 @@ interface Req { id: string; kind: string; neededOn: string | null; neededTime: s
 interface Stay { callNumber: string | null; whatsapp: string | null; address: string | null; mealTimes: string | null; houseRules: string | null; parking: string | null; goodToKnow: string | null;
   wifi: Array<{ label: string | null; network: string; password: string | null }> | null; wifiAtCheckIn: boolean }
 interface Page {
-  stay?: Stay; preCheckin?: PreState;
+  stay?: Stay; preCheckin?: PreState; account?: { code: string; business: string } | null;
   property: { name: string; city: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; terms: string | null };
   booking: { confirmationNo: string; status: string; guestName: string; arrival: string | null; departure: string | null; canRequest: boolean; specialRequests: string | null };
   feedback?: { canGive: boolean; given: boolean }; pricing?: Pricing | null; rooms: Room[]; requests: Req[]; slips?: Array<{ id: string; status: string; claimed: { amount: string; currency: string } | null; reference: string | null; rejectReason: string | null; submittedAt: string }>;
@@ -121,6 +121,7 @@ export function GuestBooking({ token }: { token: string }) {
         {page.rooms.some((r) => policyLines(t, r.policy).length > 0) && <ul>{[...new Set(page.rooms.flatMap((r) => policyLines(t, r.policy)))].map((l) => <li key={l}>{l}</li>)}</ul>}
         {p.terms ? <p className="gb-terms">{p.terms}</p> : <p className="muted small">{t('gp.noTerms')}</p>}
       </section>
+      {page.account && <p className="center noprint"><a href={`#/my/${page.account.code}`}>{t('ga.allStays', { business: page.account.business })}</a></p>}
       <footer className="muted small gb-foot">{where} · {t('gp.footer')}</footer>
     </main>
   );

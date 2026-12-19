@@ -129,7 +129,9 @@ export class GuestPortalService {
       const info = readGuestInfo(p.guest_info); const inHouse = lines.some((l) => l.status === 'CHECKED_IN');
       const stay = { callNumber: p.phone, whatsapp: info.whatsapp, address: p.address, mealTimes: info.mealTimes, houseRules: info.houseRules, parking: info.parking, goodToKnow: info.goodToKnow,
         wifi: inHouse ? info.wifi.map((w) => ({ label: w.label || null, network: w.network, password: w.password || null })) : null, wifiAtCheckIn: !inHouse && info.wifi.length > 0 && OPEN.includes(r.status) };
+      const business = await trx.selectFrom('tenant').select(['slug', 'name']).where('id', '=', tenantId).executeTakeFirst();
       return {
+        account: business ? { code: String(business.slug), business: business.name } : null,
         stay, preCheckin: await this.pre.forGuest(trx, reservationId),
         property: { name: p.name, city: p.city, mapsUrl: p.maps_url, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5), terms: p.terms_text },
         booking: { confirmationNo: r.confirmation_no, status: r.status, guestName: g.full_name, arrival: shown.map((l) => l.arrival).sort()[0] ?? null, departure: shown.map((l) => l.departure).sort().slice(-1)[0] ?? null,
