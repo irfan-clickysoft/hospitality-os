@@ -19,6 +19,12 @@ export class NightAuditController {
   /** Starts the audit for the current business date, or resumes a failed one. Runs to the end before it answers. */
   @Post('runs') @RequirePermission('nightaudit.run', P) @HttpCode(200)
   start(@Param('propertyId', uuid()) pid: string, @Body() body: unknown) { return this.svc.start(pid, currentTenant().actorId!, parse(S.StartRun, body ?? {})); }
+  /** Whether the most recent closed day can be reopened, what stands in the way, and which no-shows would come back. */
+  @Get('reopen') @RequirePermission('nightaudit.run', P)
+  reopenCheck(@Param('propertyId', uuid()) pid: string) { return this.svc.reopenCheck(pid); }
+  /** Reopens the most recent closed day (owner or General Manager, second factor, with a reason). */
+  @Post('reopen') @RequirePermission('nightaudit.reopen', P) @HttpCode(200)
+  reopen(@Param('propertyId', uuid()) pid: string, @Body() body: unknown) { return this.svc.reopen(pid, currentTenant().actorId!, parse(S.ReopenDay, body ?? {})); }
   @Get('runs') @RequirePermission('report.view', P)
   runs(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { return this.svc.runs(pid, parse(S.RunsQuery, q).limit); }
   @Get('runs/:runId') @RequirePermission('report.view', P)
