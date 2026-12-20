@@ -17,6 +17,8 @@ import type * as S from './schemas.js';
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
 type Row = Awaited<ReturnType<MaintenanceService['row']>>;
 const ACTIVE = ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'WAITING'];
+/** The steps of a job raised from a complaint that are written into the complaint's history too. */
+const TO_CASE = new Set(['ASSIGN', 'APPROVE', 'REJECT', 'START', 'WAIT', 'DONE', 'VERIFY', 'REOPEN', 'CANCEL']);
 
 /** A fault becomes a job: owner, status, cost and — if the room cannot be sold — an out-of-order block, released when someone other than the repairer has checked the work. */
 @Injectable()
@@ -54,11 +56,12 @@ export class MaintenanceService {
     const ids = [r.assigned_to, r.reported_by, r.done_by, r.verified_by, r.approved_by].filter((x): x is string => !!x);
     if (ids.length) for (const u of await trx.selectFrom('staff_user').select(['id', 'full_name']).where('id', 'in', ids).execute()) names.set(u.id, u.full_name);
     const room = r.room_id ? await trx.selectFrom('room').select(['number']).where('id', '=', r.room_id).executeTakeFirst() : undefined;
+    const fromCase = r.case_id ? await trx.selectFrom('case_record').select(['ref']).where('id', '=', r.case_id).executeTakeFirst() : undefined;
     const vendor = r.vendor_id ? await trx.selectFrom('maintenance_vendor').select(['name', 'phone', 'sla_response_hours', 'sla_fix_hours']).where('id', '=', r.vendor_id).executeTakeFirst() : undefined;
     const sla = vendor && r.assigned_at ? this.slaOf(vendor, r) : null;
     const overdue = !!bd && !!r.due_date && ACTIVE.includes(r.status) && r.due_date < bd;
     return { id: r.id, number: r.number, propertyId: r.property_id, title: r.title, description: r.description, category: r.category, priority: r.priority, status: r.status, roomId: r.room_id, room: room?.number ?? null, area: r.area,
-      assignedTo: r.assigned_to, assignee: r.assigned_to ? names.get(r.assigned_to) ?? null : null, reporter: names.get(r.reported_by) ?? null, issueId: r.issue_id, blockId: r.block_id, dueDate: r.due_date, overdue,
+      assignedTo: r.assigned_to, assignee: r.assigned_to ? names.get(r.assigned_to) ?? null : null, reporter: names.get(r.reported_by) ?? null, issueId: r.issue_id, caseId: r.case_id, caseRef: fromCase?.ref ?? null, blockId: r.block_id, dueDate: r.due_date, overdue,
       cost: fmt(r.cost_minor), vendor: r.vendor, createdAt: r.created_at, startedAt: r.started_at, doneAt: r.done_at, doneNote: r.done_note, doneBy: r.done_by ? names.get(r.done_by) ?? null : null, verifiedBy: r.verified_by ? names.get(r.verified_by) ?? null : null, version: r.version,
       kind: r.kind, estimatedCost: r.estimated_cost_minor === null ? null : fmt(r.estimated_cost_minor), vendorId: r.vendor_id, contractor: vendor?.name ?? null, contractorPhone: vendor?.phone ?? null,
       approvedBy: r.approved_by ? names.get(r.approved_by) ?? null : null, approvedAt: r.approved_at, rejectedReason: r.rejected_reason, assignedAt: r.assigned_at, sla };
@@ -107,6 +110,13 @@ export class MaintenanceService {
         if (!iss) throw fail(404, 'NOT_FOUND', 'Issue not found');
         if (iss.status !== 'OPEN') throw fail(409, 'ISSUE_CLOSED', 'That issue is already resolved');
       }
+      let roomId = i.roomId ?? null;
+      if (i.caseId) {                                                             // a repair for a complaint: the complaint must be open, and visible to whoever raises it
+        const c = await trx.selectFrom('case_record').select(['id', 'status', 'room_id', 'confidentiality']).where('id', '=', i.caseId).where('property_id', '=', propertyId).forUpdate().executeTakeFirst();
+        if (!c || (c.confidentiality === 'RESTRICTED' && !(await this.can(userId, 'case.restricted', propertyId)))) throw fail(404, 'NOT_FOUND', 'Complaint not found');
+        if (!['OPEN', 'IN_PROGRESS'].includes(c.status)) throw fail(409, 'CASE_NOT_OPEN', 'This complaint is already resolved. Reopen it first.');
+        if (!roomId) roomId = c.room_id;
+      }
       if (i.assignedTo) await this.assertTechnician(i.assignedTo, propertyId);
       if (i.vendorId) await this.assertVendor(trx, i.vendorId);
       const seq = (await sql<{ v: string }>`INSERT INTO property_counter (tenant_id, property_id, name, value) VALUES (${currentTenant().tenantId}, ${propertyId}, 'workorder', 1)
@@ -114,16 +124,23 @@ export class MaintenanceService {
       let blockId: string | null = null;
       const assigned = !!(i.assignedTo || i.vendorId);
       const startStatus = !approver ? 'REQUESTED' : assigned ? 'ASSIGNED' : 'OPEN';
-      if (i.outOfOrder) blockId = await this.takeOut(trx, propertyId, userId, i.roomId ?? null, i.outOfOrder, i.title, `${p.code}-WO${seq.padStart(5, '0')}`);
+      if (i.outOfOrder) blockId = await this.takeOut(trx, propertyId, userId, roomId, i.outOfOrder, i.title, `${p.code}-WO${seq.padStart(5, '0')}`);
       let r: Row;
       try {
-        r = await trx.insertInto('work_order').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, number: `${p.code}-WO${seq.padStart(5, '0')}`, room_id: i.roomId ?? null, area: i.area ?? null, category: i.category, title: i.title,
+        r = await trx.insertInto('work_order').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, number: `${p.code}-WO${seq.padStart(5, '0')}`, room_id: roomId, area: i.area ?? null, case_id: i.caseId ?? null, category: i.category, title: i.title,
           description: i.description ?? null, priority: i.priority, kind: i.kind, estimated_cost_minor: i.estimatedCost ? Money.parse(i.estimatedCost, 'PKR').minor.toString() : null, status: startStatus, assigned_to: i.assignedTo ?? null, vendor_id: i.vendorId ?? null, assigned_at: assigned ? new Date(this.clock.now()) : null, approved_by: approver ? userId : null, approved_at: approver ? new Date(this.clock.now()) : null, issue_id: i.issueId ?? null, block_id: blockId, due_date: i.dueDate ?? null, reported_by: userId } as never).returningAll().executeTakeFirstOrThrow();
-      } catch (e) { if ((e as { code?: string }).code === '23505') throw fail(409, 'ISSUE_HAS_ORDER', 'A work order already exists for that issue'); throw e; }
+      } catch (e) {
+        if ((e as { code?: string }).code === '23505') throw (e as { constraint?: string }).constraint === 'work_order_one_live_per_case' ? fail(409, 'CASE_HAS_JOB', 'This complaint already has a repair job under way') : fail(409, 'ISSUE_HAS_ORDER', 'A work order already exists for that issue');
+        throw e;
+      }
       await this.event(trx, r.id, 'CREATE', userId, { to: r.status, note: i.description ?? i.title });
+      if (i.caseId) {                                                             // the complaint is now being dealt with, and its history says how
+        await trx.updateTable('case_record').set({ status: 'IN_PROGRESS', version: sql`version + 1` } as never).where('id', '=', i.caseId).where('status', '=', 'OPEN').execute();
+        await this.toCase(trx, r, 'WORK_CREATE', userId, i.title);
+      }
       if (!approver) await this.outbox.publish(trx, { aggregateType: 'work_order', aggregateId: r.id, eventType: 'WorkOrderRequested', propertyId, businessDate: p.business_date, payload: { workOrderId: r.id, number: r.number, kind: i.kind, priority: i.priority } });
-      await this.audit.record(trx, { action: 'maintenance.create', resourceType: 'work_order', resourceId: r.id, propertyId, after: { number: r.number, category: i.category, priority: i.priority, roomId: i.roomId ?? null, blockId } });
-      await this.outbox.publish(trx, { aggregateType: 'work_order', aggregateId: r.id, eventType: 'WorkOrderCreated', propertyId, businessDate: p.business_date, payload: { workOrderId: r.id, number: r.number, roomId: i.roomId ?? null, priority: i.priority, outOfOrder: !!blockId } });
+      await this.audit.record(trx, { action: 'maintenance.create', resourceType: 'work_order', resourceId: r.id, propertyId, after: { number: r.number, category: i.category, priority: i.priority, roomId, blockId, caseId: i.caseId ?? null } });
+      await this.outbox.publish(trx, { aggregateType: 'work_order', aggregateId: r.id, eventType: 'WorkOrderCreated', propertyId, businessDate: p.business_date, payload: { workOrderId: r.id, number: r.number, roomId, priority: i.priority, outOfOrder: !!blockId } });
       return this.view(trx, r, p.business_date);
     });
   }
@@ -144,10 +161,18 @@ export class MaintenanceService {
       const out = await fn(trx, r, p.business_date, manager);
       const u = await this.set(trx, r, out.to, out.patch);
       await this.event(trx, id, action, userId, { from: r.status, to: out.to, note: out.note, amount: out.amount });
+      if (TO_CASE.has(action)) await this.toCase(trx, u, `WORK_${action}`, userId, out.note ?? null);
       await this.audit.record(trx, { action: `maintenance.${action.toLowerCase()}`, resourceType: 'work_order', resourceId: id, propertyId, before: { status: r.status }, after: { status: out.to }, note: out.note ?? undefined });
       await this.outbox.publish(trx, { aggregateType: 'work_order', aggregateId: id, eventType: 'WorkOrderChanged', propertyId, businessDate: p.business_date, payload: { workOrderId: id, number: r.number, from: r.status, to: out.to, action } });
       return this.view(trx, u, p.business_date);
     });
+  }
+  /** A step of a job raised from a complaint, written into the complaint's history (without the note when the complaint is restricted). */
+  private async toCase(trx: Trx, r: Row, action: string, userId: string, note: string | null) {
+    if (!r.case_id) return;
+    const c = await trx.selectFrom('case_record').select('confidentiality').where('id', '=', r.case_id).executeTakeFirst();
+    await trx.insertInto('case_event').values({ tenant_id: currentTenant().tenantId, case_id: r.case_id, action, note: c?.confidentiality === 'RESTRICTED' ? null : note,
+      details: JSON.stringify({ workOrderId: r.id, number: r.number, status: r.status }), actor_id: userId } as never).execute();
   }
   private bad(r: Row, allowed: string[]) { if (!allowed.includes(r.status)) throw fail(409, 'WRONG_STATE', `A work order that is ${r.status.toLowerCase().replace('_', ' ')} cannot be changed this way`); }
 

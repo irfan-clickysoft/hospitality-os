@@ -93,10 +93,14 @@ export class CaseService {
           (SELECT full_name FROM staff_user WHERE id = ${r.owner_id}) AS owner, (SELECT full_name FROM staff_user WHERE id = ${r.resolved_by}) AS resolver`.execute(trx)).rows[0]!;
       const events = await sql<Record<string, any>>`SELECT e.id, e.action, e.note, e.details, e.at, u.full_name AS who FROM case_event e LEFT JOIN staff_user u ON u.id = e.actor_id WHERE e.case_id = ${id} ORDER BY e.at, e.id`.execute(trx);
       const photos = await trx.selectFrom('case_media').select('id').where('case_id', '=', id).orderBy('created_at').execute();
+      // repair jobs raised from this complaint, with who has them and where they stand
+      const jobs = await sql<Record<string, any>>`SELECT w.id, w.number, w.title, w.status, w.priority, w.created_at, w.done_at, u.full_name AS technician, v.name AS contractor FROM work_order w
+        LEFT JOIN staff_user u ON u.id = w.assigned_to LEFT JOIN maintenance_vendor v ON v.id = w.vendor_id WHERE w.case_id = ${id} ORDER BY w.created_at`.execute(trx);
       return { id: r.id, ref: r.ref, type: r.type, category: r.category, severity: r.severity, restricted: r.confidentiality === 'RESTRICTED', status: r.status, occurredAt: r.occurred_at, reportedAt: r.reported_at, channel: r.channel, guestMessage: r.guest_message, guestMessageAt: r.guest_message_at, reporterName: r.reporter_name, reportedBy: n.reporter, owner: n.owner, ownerId: r.owner_id, slaDueAt: r.sla_due_at,
         overdue: ['OPEN', 'IN_PROGRESS'].includes(r.status) && r.sla_due_at.getTime() < Date.now(), description: r.description, immediateAction: r.immediate_action, rootCause: r.root_cause, correctiveAction: r.corrective_action, preventiveAction: r.preventive_action, compensationNote: r.compensation_note,
         compensation: r.compensation_minor === null ? null : fmt(r.compensation_minor, p.currency), resolvedAt: r.resolved_at, resolvedBy: n.resolver, resolutionNote: r.resolution_note, followupAt: r.followup_at, followupNote: r.followup_note, room: n.room, guest: n.guest, confirmationNo: n.conf, reservationId: r.reservation_id, version: r.version,
-        events: events.rows.map((e) => ({ id: e.id, action: e.action, note: e.note, details: e.details, at: e.at, by: e.who ?? (e.details?.byGuest ? r.reporter_name : null) })), photos: photos.map((x) => ({ id: x.id })) };
+        events: events.rows.map((e) => ({ id: e.id, action: e.action, note: e.note, details: e.details, at: e.at, by: e.who ?? (e.details?.byGuest ? r.reporter_name : null) })),
+        repairs: jobs.rows.map((w) => ({ id: w.id, number: w.number, title: w.title, status: w.status, priority: w.priority, createdAt: w.created_at, doneAt: w.done_at, assignee: w.technician ?? w.contractor ?? null })), photos: photos.map((x) => ({ id: x.id })) };
     });
   }
 

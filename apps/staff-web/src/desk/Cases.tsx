@@ -5,7 +5,7 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
-import { useRoute } from '../shell/router.js';
+import { Link, useRoute } from '../shell/router.js';
 import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { BookingPick, Photos, Timeline, stamp, type Event } from './CaseBits.js';
 import type { Amount } from './types.js';
@@ -16,6 +16,7 @@ interface Row { id: string; ref: string; type: string; category: string | null; 
 interface Detail extends Row {
   reportedAt: string; channel: string; reporterName: string | null; reportedBy: string | null; ownerId: string | null; immediateAction: string | null; rootCause: string | null; correctiveAction: string | null; preventiveAction: string | null; compensationNote: string | null; resolvedAt: string | null; resolvedBy: string | null; resolutionNote: string | null;
   followupAt: string | null; followupNote: string | null; confirmationNo: string | null; version: number; events: Event[]; photos: Array<{ id: string }>; guestMessage?: string | null; guestMessageAt?: string | null;
+  repairs?: Array<{ id: string; number: string; title: string; status: string; priority: number; createdAt: string; doneAt: string | null; assignee: string | null }>;
 }
 const FILTERS: Record<string, string> = { open: 'OPEN,IN_PROGRESS', resolved: 'RESOLVED,CLOSED', all: '' };
 const sevTone = (s: string) => (s === 'CRITICAL' ? 'urgent' : s === 'HIGH' ? 'high' : s === 'MEDIUM' ? 'warn' : 'neutral') as 'urgent' | 'high' | 'warn' | 'neutral';
@@ -117,6 +118,7 @@ function DetailSheet({ base, id, onChanged, onClose }: { base: string; id: strin
             : (<><label>{t('cs.toGuestLabel')}<textarea rows={3} maxLength={500} value={reply} onChange={(e) => setReply(e.target.value)} /></label>
               <div className="actions"><button className="primary" disabled={busy} onClick={async () => { if (await run(() => api('PATCH', `${base}/${id}`, { guestMessage: reply.trim() || null }))) { setReply(null); live.reload(); onChanged(); } }}>{t('cs.toGuestSend')}</button><button onClick={() => setReply(null)}>{t('common.cancel')}</button></div></>)}
         </div>)}
+      <RepairJobs d={d} onChanged={() => { live.reload(); onChanged(); }} />
       <h3>{t('cb.evidence')}</h3><Photos base={`${base}/${id}`} ids={d.photos} canAdd={can('case.report') && d.status !== 'CLOSED'} onAdded={live.reload} />
       <div className="actions">
         {manage && d.status !== 'CLOSED' && !edit && <button onClick={startEdit}>{t('cs.work')}</button>}
@@ -146,5 +148,48 @@ function DetailSheet({ base, id, onChanged, onClose }: { base: string; id: strin
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       <h3>{t('dm.history')}</h3><Timeline events={d.events} label={(x) => t(`cs.e.${x}` as Key)} />
     </Sheet>
+  );
+}
+
+/** What a complaint's own category suggests for the repair; staff can change it. */
+const JOB_CATEGORY: Record<string, string> = { 'AC / heating': 'AC', 'Hot water / plumbing': 'PLUMBING', 'Lights / power': 'ELECTRICAL', 'TV / Wi-Fi': 'APPLIANCE', 'Door / lock': 'FURNITURE', Cleaning: 'CLEANLINESS' };
+const JOB_CATEGORIES = ['PLUMBING', 'ELECTRICAL', 'AC', 'FURNITURE', 'APPLIANCE', 'CLEANLINESS', 'SAFETY', 'FUMIGATION', 'OTHER'] as const;
+const LIVE_JOB = ['REQUESTED', 'OPEN', 'ASSIGNED', 'IN_PROGRESS', 'WAITING'];
+const jobTone = (s: string) => (s === 'DONE' || s === 'VERIFIED' ? 'clean' : s === 'CANCELLED' || s === 'REJECTED' ? 'neutral' : 'warn') as 'clean' | 'neutral' | 'warn';
+
+/** The repair jobs raised from a complaint, and raising one: the room, the kind of repair and how urgent it is come from the complaint. */
+function RepairJobs({ d, onChanged }: { d: Detail; onChanged: () => void }) {
+  const { t } = useT(); const { property, can } = useAuth(); const { busy, problem, run } = useAction();
+  const [f, setF] = useState<{ title: string; category: string; priority: string; description: string } | null>(null);
+  const canRaise = can('maintenance.request') || can('maintenance.approve') || can('maintenance.manage');
+  const active = d.status === 'OPEN' || d.status === 'IN_PROGRESS';
+  const jobs = d.repairs ?? []; const live = jobs.some((j) => LIVE_JOB.includes(j.status));
+  if (!jobs.length && !(canRaise && active)) return null;
+  const start = () => setF({ title: [d.category ?? t(`cs.t.${d.type}` as Key), d.room ? `${t('common.room')} ${d.room}` : null].filter(Boolean).join(' · ').slice(0, 160),
+    category: JOB_CATEGORY[d.category ?? ''] ?? 'OTHER', priority: d.severity === 'CRITICAL' ? '1' : d.severity === 'HIGH' ? '2' : '3', description: d.description.slice(0, 2000) });
+  const send = async () => {
+    if (!f) return;
+    if (await run(() => api('POST', `/v1/properties/${property!.id}/work-orders`, { title: f.title.trim(), category: f.category, priority: Number(f.priority), ...(f.description.trim() ? { description: f.description.trim() } : {}), caseId: d.id }))) { setF(null); onChanged(); }
+  };
+  return (
+    <div className="card inner stack" role="group" aria-label={t('cs.repairs')}>
+      <strong>{t('cs.repairs')}</strong>
+      {jobs.length ? <ul className="plain">{jobs.map((j) => (
+        <li key={j.id} className="row between"><Link to={`/tasks?tab=maintenance&id=${j.id}`}>{j.number} · {j.title}</Link>
+          <span className="row">{j.assignee && <span className="muted small">{j.assignee}</span>}<Badge tone={jobTone(j.status)}>{t(`mt.s.${j.status}` as Key)}</Badge></span></li>))}</ul>
+        : <span className="muted small">{t('cs.repairsNone')}</span>}
+      {canRaise && active && !live && !f && <div className="actions"><button onClick={start}>{t('cs.raiseRepair')}</button></div>}
+      {f && (<>
+        <span className="muted small">{t('cs.repairHint')}</span>
+        <label>{t('mt.title')}<input value={f.title} maxLength={160} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
+        <label>{t('mw.details')}<textarea rows={3} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></label>
+        <div className="grid2">
+          <label>{t('mt.category')}<select value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{JOB_CATEGORIES.map((c) => <option key={c} value={c}>{t(`mt.c.${c}` as Key)}</option>)}</select></label>
+          <label>{t('mt.priority')}<select value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value })}>{[1, 2, 3, 4].map((p) => <option key={p} value={p}>{t(`mt.p.${p}` as Key)}</option>)}</select></label>
+        </div>
+        <div className="actions"><button className="primary" disabled={busy || f.title.trim().length < 3} onClick={send}>{t('cs.sendRepair')}</button><button onClick={() => setF(null)}>{t('common.cancel')}</button></div>
+      </>)}
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+    </div>
   );
 }

@@ -5,12 +5,14 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { addDays, money, whatsappNumber } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
+import { Link, useRoute } from '../shell/router.js';
 import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import type { Amount } from './types.js';
 import { BillsOverview, Bills, Gallery, SchedulesSheet, type BillsBlock, type MediaItem } from './MaintenanceExtras.js';
 
 interface Sla { responseHours: number | null; fixHours: number | null; respondedAfter: number | null; fixedAfter: number | null; responseBreached: boolean; fixBreached: boolean }
 interface Order {
+  caseId?: string | null; caseRef?: string | null;
   id: string; number: string; title: string; description: string | null; category: string; kind: 'CORRECTIVE' | 'PREVENTIVE'; priority: number; status: string; roomId: string | null; room: string | null; area: string | null;
   assignedTo: string | null; assignee: string | null; vendorId: string | null; contractor: string | null; reporter: string | null; dueDate: string | null; overdue: boolean; cost: Amount; estimatedCost: Amount | null;
   vendor: string | null; doneNote: string | null; doneBy: string | null; blockId: string | null; approvedBy: string | null; rejectedReason: string | null; sla: Sla | null;
@@ -31,7 +33,9 @@ export function Maintenance() {
   const approver = can('maintenance.approve'); const manager = can('maintenance.manage');
   const [filter, setFilter] = useState<Filter>(manager || approver ? 'ACTIVE' : 'MINE');
   const [by, setBy] = useState<By>('none'); const [pick, setPick] = useState<{ by: By; key: string } | null>(null);
-  const [open, setOpen] = useState<string | null>(null); const [creating, setCreating] = useState(false); const [vendors, setVendors] = useState(false); const [billsOpen, setBillsOpen] = useState(false); const [sched, setSched] = useState(false);
+  const [open, setOpen] = useState<string | null>(null); const [creating, setCreating] = useState(false);
+  const asked = useRoute().query.get('id');                                     // opened from a complaint or a link: show that job
+  useEffect(() => { if (asked) setOpen(asked); }, [asked]); const [vendors, setVendors] = useState(false); const [billsOpen, setBillsOpen] = useState(false); const [sched, setSched] = useState(false);
   const seeBills = manager || approver || can('maintenance.pay');
   const params = new URLSearchParams(); params.set('status', filter === 'REQUESTED' ? 'REQUESTED' : filter === 'DONE' ? 'DONE' : 'ACTIVE'); if (filter === 'MINE') params.set('mine', 'true');
   if (pick) params.set(pick.by === 'kind' ? 'kind' : pick.by === 'vendor' ? 'vendorId' : pick.by === 'technician' ? 'assignedTo' : 'category', pick.key);
@@ -148,6 +152,7 @@ function OrderSheet({ base, id, onChanged, onClose }: { base: string; id: string
         <div className="card inner stack small">
           <div className="row between"><span>{o.room ? `${t('d.room')} ${o.room}` : o.area ?? ''}</span><Badge tone={tone(o.status)}>{t(`mt.s.${o.status}` as Key)}</Badge></div>
           <span className="muted">{t(`mw.k.${o.kind}` as Key)} · {t(`mt.c.${o.category}` as Key)} · {t(`mt.p.${o.priority}` as Key)}{o.dueDate ? ` · ${t('ar.due', { date: o.dueDate })}` : ''}</span>
+          {o.caseRef && <span className="small">{t('mt.fromCase')}: <Link to={`/tasks?tab=cases&id=${o.caseId}`}>{o.caseRef}</Link></span>}
           {o.description && <span>{o.description}</span>}
           <span className="muted">{o.contractor ? `${t('mw.contractor')}: ${o.contractor}` : o.assignee ? `${t('mt.assignTo')}: ${o.assignee}` : t('mt.unassigned')}{o.reporter ? ` · ${t('mw.askedBy')} ${o.reporter}` : ''}{o.approvedBy ? ` · ${t('mw.approvedBy')} ${o.approvedBy}` : ''}</span>
           {o.estimatedCost && <span>{t('mw.estimate')}: {money(o.estimatedCost)}</span>}

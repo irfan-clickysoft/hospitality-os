@@ -170,7 +170,7 @@ export class WorkdayService {
 
   /** What is waiting on someone, drawn from the records themselves and limited to what this user may act on. Most urgent first. */
   async inbox(propertyId: string, userId: string) {
-    const [seeRes, seeFolio, verify, compliance, maint, rateApprove, takeBookings, hkLead, blocks, runAudit, manage, kitchen, seeCases] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block', 'nightaudit.run', 'management.view', 'fnb.order', 'case.view'].map((x) => this.can(userId, x, propertyId)));
+    const [seeRes, seeFolio, verify, compliance, maint, rateApprove, takeBookings, hkLead, blocks, runAudit, manage, kitchen, seeCases, manageCases, seeRestricted] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block', 'nightaudit.run', 'management.view', 'fnb.order', 'case.view', 'case.manage', 'case.restricted'].map((x) => this.can(userId, x, propertyId)));
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const items: InboxItem[] = [];
@@ -237,6 +237,17 @@ export class WorkdayService {
           SELECT c.id, c.category, c.severity, c.reported_at, c.reservation_id, rm.number AS room, c.reporter_name AS guest FROM case_record c LEFT JOIN room rm ON rm.id = c.room_id
           WHERE c.tenant_id = ${t} AND c.property_id = ${propertyId} AND c.channel = 'GUEST_LINK' AND c.status = 'OPEN' AND c.confidentiality = 'NORMAL' ORDER BY (c.severity = 'CRITICAL') DESC, c.reported_at LIMIT 20`.execute(trx);
         for (const c of gp.rows) items.push({ id: `GUEST_PROBLEM:${c.id}`, kind: c.severity === 'CRITICAL' ? 'GUEST_PROBLEM_URGENT' : 'GUEST_PROBLEM', level: c.severity === 'CRITICAL' ? 'BLOCKER' : 'ACTION', at: c.reported_at.toISOString(), roomNumber: c.room ?? undefined, guest: c.guest ?? undefined, title: c.category ?? '' });
+      }
+      // a repair raised from a complaint is finished: check with the guest and resolve the complaint (while nothing else is being repaired for it)
+      if (manageCases) {
+        const wd = await sql<{ id: string; ref: string; category: string | null; room: string | null; guest: string | null; done_at: Date }>`
+          SELECT c.id, c.ref, c.category, rm.number AS room, coalesce(g.full_name, c.reporter_name) AS guest, max(w.done_at) AS done_at
+          FROM case_record c JOIN work_order w ON w.tenant_id = c.tenant_id AND w.case_id = c.id AND w.status IN ('DONE','VERIFIED')
+          LEFT JOIN room rm ON rm.id = c.room_id LEFT JOIN guest g ON g.id = c.guest_id
+          WHERE c.tenant_id = ${t} AND c.property_id = ${propertyId} AND c.status IN ('OPEN','IN_PROGRESS') ${seeRestricted ? sql`` : sql`AND c.confidentiality = 'NORMAL'`}
+            AND NOT EXISTS (SELECT 1 FROM work_order x WHERE x.tenant_id = c.tenant_id AND x.case_id = c.id AND x.status IN ('REQUESTED','OPEN','ASSIGNED','IN_PROGRESS','WAITING'))
+          GROUP BY c.tenant_id, c.id, rm.number, g.full_name ORDER BY max(w.done_at) LIMIT 20`.execute(trx);
+        for (const c of wd.rows) items.push({ id: `CASE_WORK_DONE:${c.id}`, kind: 'CASE_WORK_DONE', level: 'ACTION', at: c.done_at ? new Date(c.done_at).toISOString() : null, roomNumber: c.room ?? undefined, guest: c.guest ?? undefined, title: [c.ref, c.category].filter(Boolean).join(' · ') });
       }
       // room service a guest ordered on their own link, until the kitchen starts on it
       if (kitchen) {
