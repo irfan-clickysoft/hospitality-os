@@ -21,6 +21,12 @@ Sign in with company code `sunset` and:
 Start from a clean slate any time with `scripts/reset-dev.sh` (local dev database only).
 Open it on your phone via your Mac's LAN address (`http://<mac-ip>:3001`) — "Add to Home Screen" installs it.
 
+## On a phone, as an app
+- **Installing:** profile → **Install the app**. On Android (Chrome) and computers (Chrome, Edge) this asks the browser's own install question; on an iPhone, which has none, it shows the steps (Safari → Share → Add to Home Screen). The same steps are in Help. Chrome's automatic install pop-up is held back, because guests open their booking pages on this same site.
+- **Icons:** `public/apple-touch-icon.png` (iPhone, which cannot use the SVG), `icon-192.png`, `icon-512.png` and `icon-maskable-512.png` (Android) are made from `public/icon.svg` by `node scripts/make-app-icons.mjs`; run it again after changing the logo.
+- **Full screen:** opened from the home screen there is no browser bar; the top bar keeps clear of the status bar and the bottom buttons of the iPhone home bar (`src/phone.css`). An iPhone keeps the app's sign-in apart from Safari's, so staff sign in once more inside the app.
+- **New versions:** an installed app has no reload button, so when it comes back to the front (and every half hour) it compares its script with the server's and offers **Reload** (`src/lib/update.ts`). It never reloads by itself; work waiting to be sent is kept on the phone through a reload.
+
 ## How it works offline
 - Every action (start, finish, put back, skip, do-not-disturb, report a problem, lost & found) is sent at once; with no signal it is saved on the phone **with the time it really happened** and sent, in order, when the signal returns.
 - The server treats repeats as no-ops, so a retry or double tap never double-counts. If someone else changed the room meanwhile, the action is dropped and the person is told.
@@ -36,6 +42,7 @@ node apps/staff-web/e2e/desk.mjs ./shots       # front office: book, check in, p
 node apps/staff-web/e2e/flows.mjs ./shots      # the three workflows (late check-in, moving a guest, check-out with a balance) with their exceptions, plus roles, phone, Urdu, keyboard (run after scripts/reset-dev.sh)
 node apps/staff-web/e2e/a11y.mjs               # axe-core audit of the shell and workflow pages (run after flows.mjs); fails on serious/critical findings
 node apps/staff-web/e2e/office.mjs ./shots     # owner: every tab opens, conference room (space, hire, overlap refused, done, invoice), kitchen menu, grouped tabs on a phone (run after scripts/reset-dev.sh)
+node apps/staff-web/e2e/install.mjs ./shots    # as an app: installable (manifest, icons), install steps on iPhone / Android / Urdu, full screen, new-version reload (against `pnpm build && pnpm preview`)
 ```
 Translations live in `src/i18n/en.ts` and `ur.ts`; Urdu must define exactly the English keys (compiler + test enforce it). **The Urdu wording is a first draft and needs a native-speaker review before go-live.**
 

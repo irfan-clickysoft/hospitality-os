@@ -118,6 +118,7 @@ IDs (D-01…) are referenced from other documents.
 | Offline needs | Mixed | Staff app needs SQLite queue; guest app doesn't |
 
 - **ALTERNATIVES.** Single app; native Swift/Kotlin; Flutter.
+- **[REV2, Dec 2026] What happened.** The staff app was built as an installable web app (`apps/staff-web`), not an Expo app, and now covers the whole hotel (front desk, housekeeping, cashier, finance, reports). No native app has been started. Where we are and the options for store apps (web push, a Capacitor shell, the Expo apps): [`../mobile-apps.md`](../mobile-apps.md).
 - **FUTURE IMPACT.** Guests rarely install an app for a 1–2-night stay ⇒ PWA-first is commercially right for Pakistan (WhatsApp deep links, low storage phones).
 
 ## D-13 Web: Next.js apps sharing a design system; staff web app is an SPA-style client with server-verified data

@@ -9,6 +9,9 @@ import { Account } from '../desk/Account.js';
 import { PHONE, SidePanel, Skeleton, useMedia } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
 import { CommandPalette } from './CommandPalette.js';
+import { InstallSheet } from './Install.js';
+import { promptInstall, useInstall } from '../lib/install.js';
+import { useNewVersion } from '../lib/update.js';
 import { CommandsProvider, InboxProvider, type InboxData } from './context.js';
 import { Link, lastIn, navigate, useRememberPlace, useRoute, useScrollMemory } from './router.js';
 import { personaOf, SECTIONS, sectionFor } from './sections.js';
@@ -47,7 +50,8 @@ function Frame() {
   const { me, property, properties, setPropertyId, can, logout, offlineBoot, refreshProperties } = useAuth();
   const work = useWork();
   const route = useRoute();
-  const [account, setAccount] = useState(false); const [report, setReport] = useState(false); const [display, setDisplayOpen] = useState(false); const [palette, setPalette] = useState(false); const [help, setHelp] = useState(false); const [more, setMore] = useState(false);
+  const [account, setAccount] = useState(false); const [report, setReport] = useState(false); const [display, setDisplayOpen] = useState(false); const [palette, setPalette] = useState(false); const [help, setHelp] = useState(false); const [more, setMore] = useState(false); const [install, setInstall] = useState(false);
+  const inst = useInstall(); const newVersion = useNewVersion();
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem(COLLAPSE) === '1'; } catch { return false; } });
   const sections = useMemo(() => SECTIONS.filter((s) => s.show(can)), [can]);
   const phone = useMedia(PHONE);
@@ -136,6 +140,7 @@ function Frame() {
                 <p><span className="st st-neutral"><Icon name="user" size={14} />{t(`role.${persona}` as Key)}</span></p>
                 <button onClick={() => { setLocale(locale === 'ur' ? 'en' : 'ur'); close(); }}>{t('nav.language')}</button>
                 <button onClick={() => { setDisplayOpen(true); close(); }}>{t('dsp.title')}</button>
+                {!inst.standalone && !inst.installedHere && <button onClick={() => { close(); void (inst.canPrompt ? promptInstall() : Promise.resolve('unavailable')).then((r) => { if (r === 'unavailable') setInstall(true); }); }}>{t('inst.menu')}</button>}
                 <button onClick={() => { setAccount(true); close(); }}>{t('acct.title')}</button>
                 <Link to="/help" className="button" onClick={close}>{t('help.title')}</Link>
                 <button onClick={() => { setReport(true); close(); }}>{t('shell.feedback')}</button>
@@ -148,7 +153,9 @@ function Frame() {
       {account && <Account onClose={() => setAccount(false)} />}
       {report && <ReportSheet onClose={() => setReport(false)} />}
       {display && <DisplaySettings onClose={() => setDisplayOpen(false)} />}
+      {install && <InstallSheet onClose={() => setInstall(false)} />}
       <div className="sysbanners">
+        {newVersion && <div className="banner" role="status">{t('upd.ready')} <button className="link" onClick={() => window.location.reload()}>{t('upd.reload')}</button></div>}
         {(!work.online || offlineBoot) && <div className="banner warn" role="status">{t('banner.offline')}</div>}
         {work.pending.length > 0 && <div className="banner" role="status">{t('banner.pending', { n: work.pending.length })}</div>}
         {work.notices.length > 0 && <div className="banner warn" role="alert">{t('banner.dropped', { n: work.notices.length })} <small>({[...new Set(work.notices.map((n) => errorText(locale, n.code)))].join(' ')})</small> <button className="link" onClick={work.clearNotices}>{t('common.close')}</button></div>}

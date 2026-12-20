@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
 import { initDisplay } from './lib/display.js';
+import { watchInstall } from './lib/install.js';
 import '@fontsource-variable/inter/wght.css';
 import './styles.css';
 import './shell.css';
@@ -9,5 +10,6 @@ import './modern.css';
 import './phone.css';
 
 initDisplay();
+watchInstall();
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
 if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('/sw.js').catch(() => undefined);
