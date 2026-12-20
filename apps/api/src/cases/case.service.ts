@@ -16,6 +16,16 @@ type Trx = Parameters<Parameters<TenantDb['tx']>[0]>[0];
 export const SLA_HOURS = { CRITICAL: 4, HIGH: 24, MEDIUM: 72, LOW: 168 } as const;
 const RESTRICTED_TYPES = ['SAFETY', 'SECURITY', 'MEDICAL'];
 
+/** What a guest can report from their booking link, how it is filed, and the name staff see for it. */
+export const GUEST_PROBLEMS = {
+  AC: { label: 'AC / heating', type: 'SERVICE_FAILURE' }, WATER: { label: 'Hot water / plumbing', type: 'SERVICE_FAILURE' }, POWER: { label: 'Lights / power', type: 'SERVICE_FAILURE' },
+  TV_WIFI: { label: 'TV / Wi-Fi', type: 'SERVICE_FAILURE' }, LOCK: { label: 'Door / lock', type: 'SERVICE_FAILURE' }, CLEANING: { label: 'Cleaning', type: 'SERVICE_FAILURE' },
+  SUPPLIES: { label: 'Towels / toiletries', type: 'SERVICE_FAILURE' }, NOISE: { label: 'Noise', type: 'GUEST_COMPLAINT' }, OTHER: { label: 'Something else', type: 'GUEST_COMPLAINT' },
+} as const;
+export type GuestProblem = keyof typeof GUEST_PROBLEMS;
+/** A guest's report is answered within a day; one they mark urgent (a leak, no power, feeling unsafe) within four hours. */
+const GUEST_SEVERITY = (urgent: boolean) => (urgent ? 'CRITICAL' : 'HIGH') as 'CRITICAL' | 'HIGH';
+
 @Injectable()
 export class CaseService {
   constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuthorizationService) private readonly authz: AuthorizationService, @Inject(AuditService) private readonly audit: AuditService, @Inject(MediaService) private readonly media: MediaService) {}
@@ -32,7 +42,7 @@ export class CaseService {
     if (!r || (r.confidentiality === 'RESTRICTED' && !(await this.can(userId, 'case.restricted', propertyId)))) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Case not found' });
     return r;
   }
-  private async event(trx: Trx, id: string, action: string, userId: string, note?: string | null, details?: object) {
+  private async event(trx: Trx, id: string, action: string, userId: string | null, note?: string | null, details?: object) {
     await trx.insertInto('case_event').values({ tenant_id: currentTenant().tenantId, case_id: id, action, note: note ?? null, details: details ? JSON.stringify(details) : null, actor_id: userId } as never).execute();
   }
 
@@ -40,12 +50,12 @@ export class CaseService {
     const restricted = await this.can(userId, 'case.restricted', propertyId);
     return this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId); const t = currentTenant().tenantId; const st = q.status ? q.status.split(',') : null; const ty = q.type ? q.type.split(',') : null; const needle = q.q ? `%${q.q.toLowerCase()}%` : null;
-      const r = await sql<Record<string, any>>`SELECT c.id, c.ref, c.type, c.category, c.severity, c.confidentiality, c.status, c.occurred_at, c.reported_at, c.sla_due_at, c.description, c.resolved_at, c.reservation_id, rm.number AS room, g.full_name AS guest, o.full_name AS owner, c.owner_id, c.compensation_minor::text AS comp,
+      const r = await sql<Record<string, any>>`SELECT c.id, c.ref, c.type, c.category, c.severity, c.confidentiality, c.status, c.channel, c.occurred_at, c.reported_at, c.sla_due_at, c.description, c.resolved_at, c.reservation_id, rm.number AS room, g.full_name AS guest, o.full_name AS owner, c.owner_id, c.compensation_minor::text AS comp,
           (c.status IN ('OPEN','IN_PROGRESS') AND c.sla_due_at < now()) AS overdue
         FROM case_record c LEFT JOIN room rm ON rm.id = c.room_id LEFT JOIN guest g ON g.id = c.guest_id LEFT JOIN staff_user o ON o.id = c.owner_id
         WHERE c.tenant_id = ${t} AND c.property_id = ${propertyId} ${restricted ? sql`` : sql`AND c.confidentiality = 'NORMAL'`} ${st ? sql`AND c.status IN (${sql.join(st)})` : sql``} ${ty ? sql`AND c.type IN (${sql.join(ty)})` : sql``}
           ${needle ? sql`AND (lower(c.ref) LIKE ${needle} OR lower(c.description) LIKE ${needle} OR lower(coalesce(g.full_name, '')) LIKE ${needle} OR coalesce(rm.number, '') LIKE ${needle})` : sql``} ORDER BY (c.status IN ('OPEN','IN_PROGRESS')) DESC, c.sla_due_at LIMIT ${q.limit}`.execute(trx);
-      return { restrictedAccess: restricted, items: r.rows.map((x) => ({ id: x.id, ref: x.ref, type: x.type, category: x.category, severity: x.severity, restricted: x.confidentiality === 'RESTRICTED', status: x.status, occurredAt: x.occurred_at, reportedAt: x.reported_at, slaDueAt: x.sla_due_at, overdue: !!x.overdue,
+      return { restrictedAccess: restricted, items: r.rows.map((x) => ({ id: x.id, ref: x.ref, type: x.type, category: x.category, severity: x.severity, restricted: x.confidentiality === 'RESTRICTED', status: x.status, fromGuest: x.channel === 'GUEST_LINK', occurredAt: x.occurred_at, reportedAt: x.reported_at, slaDueAt: x.sla_due_at, overdue: !!x.overdue,
         description: x.description, room: x.room, guest: x.guest, owner: x.owner, ownerId: x.owner_id, reservationId: x.reservation_id, resolvedAt: x.resolved_at, compensation: x.comp === null ? null : fmt(x.comp, p.currency) })) };
     });
   }
@@ -83,10 +93,10 @@ export class CaseService {
           (SELECT full_name FROM staff_user WHERE id = ${r.owner_id}) AS owner, (SELECT full_name FROM staff_user WHERE id = ${r.resolved_by}) AS resolver`.execute(trx)).rows[0]!;
       const events = await sql<Record<string, any>>`SELECT e.id, e.action, e.note, e.details, e.at, u.full_name AS who FROM case_event e LEFT JOIN staff_user u ON u.id = e.actor_id WHERE e.case_id = ${id} ORDER BY e.at, e.id`.execute(trx);
       const photos = await trx.selectFrom('case_media').select('id').where('case_id', '=', id).orderBy('created_at').execute();
-      return { id: r.id, ref: r.ref, type: r.type, category: r.category, severity: r.severity, restricted: r.confidentiality === 'RESTRICTED', status: r.status, occurredAt: r.occurred_at, reportedAt: r.reported_at, channel: r.channel, reporterName: r.reporter_name, reportedBy: n.reporter, owner: n.owner, ownerId: r.owner_id, slaDueAt: r.sla_due_at,
+      return { id: r.id, ref: r.ref, type: r.type, category: r.category, severity: r.severity, restricted: r.confidentiality === 'RESTRICTED', status: r.status, occurredAt: r.occurred_at, reportedAt: r.reported_at, channel: r.channel, guestMessage: r.guest_message, guestMessageAt: r.guest_message_at, reporterName: r.reporter_name, reportedBy: n.reporter, owner: n.owner, ownerId: r.owner_id, slaDueAt: r.sla_due_at,
         overdue: ['OPEN', 'IN_PROGRESS'].includes(r.status) && r.sla_due_at.getTime() < Date.now(), description: r.description, immediateAction: r.immediate_action, rootCause: r.root_cause, correctiveAction: r.corrective_action, preventiveAction: r.preventive_action, compensationNote: r.compensation_note,
         compensation: r.compensation_minor === null ? null : fmt(r.compensation_minor, p.currency), resolvedAt: r.resolved_at, resolvedBy: n.resolver, resolutionNote: r.resolution_note, followupAt: r.followup_at, followupNote: r.followup_note, room: n.room, guest: n.guest, confirmationNo: n.conf, reservationId: r.reservation_id, version: r.version,
-        events: events.rows.map((e) => ({ id: e.id, action: e.action, note: e.note, details: e.details, at: e.at, by: e.who })), photos: photos.map((x) => ({ id: x.id })) };
+        events: events.rows.map((e) => ({ id: e.id, action: e.action, note: e.note, details: e.details, at: e.at, by: e.who ?? (e.details?.byGuest ? r.reporter_name : null) })), photos: photos.map((x) => ({ id: x.id })) };
     });
   }
 
@@ -100,13 +110,18 @@ export class CaseService {
       put('rootCause', 'root_cause', i.rootCause); put('correctiveAction', 'corrective_action', i.correctiveAction); put('preventiveAction', 'preventive_action', i.preventiveAction); put('compensationNote', 'compensation_note', i.compensationNote);
       if (i.compensation !== undefined) put('compensation', 'compensation_minor', i.compensation === null ? null : Money.parse(i.compensation, p.currency).minor.toString());
       put('followupNote', 'followup_note', i.followupNote); if (i.followupAt !== undefined) put('followupAt', 'followup_at', i.followupAt);
+      if (i.guestMessage !== undefined) {
+        if (r.channel !== 'GUEST_LINK') throw fail(422, 'NOT_FROM_GUEST', 'Only a problem the guest reported on their booking link has a message for the guest');
+        put('guestMessage', 'guest_message', i.guestMessage || null); if (changed.includes('guestMessage')) set.guest_message_at = sql`now()`;
+      }
       if (i.status && i.status !== r.status && r.status !== 'RESOLVED') { set.status = i.status; changed.push('status'); }
       if (i.ownerId && !(await trx.selectFrom('staff_user').select('id').where('id', '=', i.ownerId).executeTakeFirst())) throw fail(404, 'NOT_FOUND', 'That staff member was not found');
       if (set.severity && ['OPEN', 'IN_PROGRESS'].includes(r.status)) set.sla_due_at = sql`${r.reported_at} + make_interval(hours => ${SLA_HOURS[set.severity as keyof typeof SLA_HOURS]})`;
       if (!changed.length) return { id };
-      if (!set.status && r.status === 'OPEN' && (changed.includes('ownerId') || changed.includes('rootCause') || changed.includes('correctiveAction'))) { set.status = 'IN_PROGRESS'; }
+      if (!set.status && r.status === 'OPEN' && (changed.includes('ownerId') || changed.includes('rootCause') || changed.includes('correctiveAction') || (changed.includes('guestMessage') && set.guest_message))) { set.status = 'IN_PROGRESS'; }
       await trx.updateTable('case_record').set({ ...set, version: sql`version + 1` } as never).where('id', '=', id).execute();
-      await this.event(trx, id, changed.includes('ownerId') ? 'ASSIGNED' : 'UPDATED', userId, null, { fields: changed, before: r.confidentiality === 'RESTRICTED' ? undefined : before });
+      if (changed.includes('guestMessage')) await this.event(trx, id, 'GUEST_MESSAGE', userId, (set.guest_message as string | null) ?? null);
+      if (changed.some((f) => f !== 'guestMessage')) await this.event(trx, id, changed.includes('ownerId') ? 'ASSIGNED' : 'UPDATED', userId, null, { fields: changed.filter((f) => f !== 'guestMessage'), before: r.confidentiality === 'RESTRICTED' ? undefined : before });
       await this.audit.record(trx, { action: 'case.update', resourceType: 'case_record', resourceId: id, propertyId, after: { fields: changed } });
       return { id };
     });
@@ -125,6 +140,28 @@ export class CaseService {
   resolve(pid: string, id: string, userId: string, note: string) { return this.move(pid, id, userId, ['OPEN', 'IN_PROGRESS'], 'RESOLVED', 'RESOLVED', note, { resolved_at: sql`now()`, resolved_by: userId, resolution_note: note }); }
   close(pid: string, id: string, userId: string) { return this.move(pid, id, userId, ['RESOLVED'], 'CLOSED', 'CLOSED', null); }
   reopen(pid: string, id: string, userId: string, reason: string) { return this.move(pid, id, userId, ['RESOLVED', 'CLOSED'], 'IN_PROGRESS', 'REOPENED', reason, { resolved_at: null, resolved_by: null }); }
+  // ───────── from the guest's booking link ─────────
+  /** A problem the guest reports while staying. Filed as a complaint case with the guest as its reporter, due within a day (four hours when urgent). */
+  async reportFromGuest(trx: Trx, x: { propertyId: string; reservationId: string; roomId: string; guestId: string; guestName: string; kind: GuestProblem; description: string; urgent: boolean }) {
+    const p = await this.prop(trx, x.propertyId); const t = currentTenant().tenantId; const g = GUEST_PROBLEMS[x.kind]; const severity = GUEST_SEVERITY(x.urgent);
+    const seq = (await sql<{ v: string }>`INSERT INTO property_counter (tenant_id, property_id, name, value) VALUES (${t}, ${x.propertyId}, 'case', 1) ON CONFLICT (tenant_id, property_id, name) DO UPDATE SET value = property_counter.value + 1 RETURNING value::text AS v`.execute(trx)).rows[0]!.v;
+    const ref = `CASE-${p.code}-${seq.padStart(4, '0')}`; const hours = SLA_HOURS[severity];
+    const row = await trx.insertInto('case_record').values({ tenant_id: t, property_id: x.propertyId, ref, type: g.type, category: g.label, severity, confidentiality: 'NORMAL', reservation_id: x.reservationId, room_id: x.roomId, guest_id: x.guestId,
+      channel: 'GUEST_LINK', reporter_name: x.guestName, reported_by: null, sla_due_at: sql`now() + make_interval(hours => ${hours})`, description: x.description } as never).returning('id').executeTakeFirstOrThrow();
+    await this.event(trx, row.id, 'REPORTED', null, x.description, { type: g.type, severity, slaHours: hours, byGuest: true });
+    await this.audit.record(trx, { action: 'case.report', resourceType: 'case_record', resourceId: row.id, propertyId: x.propertyId, after: { ref, type: g.type, severity, channel: 'GUEST_LINK' } });
+    return { id: row.id, ref };
+  }
+  /** The guest says a problem marked resolved is still not right: it opens again, with what they said. */
+  async reopenByGuest(trx: Trx, reservationId: string, id: string, note: string) {
+    const r = await trx.selectFrom('case_record').selectAll().where('id', '=', id).where('reservation_id', '=', reservationId).where('channel', '=', 'GUEST_LINK').forUpdate().executeTakeFirst();
+    if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Report not found' });
+    if (r.status !== 'RESOLVED') throw fail(409, 'NOT_RESOLVED', r.status === 'CLOSED' ? 'This report is closed. Please report the problem again.' : 'We are still working on this');
+    await trx.updateTable('case_record').set({ status: 'IN_PROGRESS', resolved_at: null, resolved_by: null, version: sql`version + 1` } as never).where('id', '=', id).execute();
+    await this.event(trx, id, 'REOPENED', null, note, { byGuest: true });
+    await this.audit.record(trx, { action: 'case.reopened', resourceType: 'case_record', resourceId: id, propertyId: r.property_id, before: { status: r.status }, after: { status: 'IN_PROGRESS', by: 'GUEST' } });
+  }
+
   async addNote(pid: string, id: string, userId: string, note: string) {
     return this.tdb.tx(async (trx) => { const r = await this.row(trx, pid, id, userId); await this.event(trx, id, 'NOTE', userId, r.confidentiality === 'RESTRICTED' ? null : note, r.confidentiality === 'RESTRICTED' ? { restrictedNote: note } : undefined); return { id }; });
   }
