@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res, StreamableFile } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { Public, RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
@@ -128,6 +128,18 @@ export class GuestProblemsController {
     reply.header('Cache-Control', 'no-store');
     const input = parse(ProblemBody, body);
     return this.portal.withToken(token, (id) => this.svc.report(id, input));
+  }
+  @Public() @Post(':caseId/photos') @HttpCode(201)
+  async addPhoto(@Param('token') token: string, @Param('caseId', new ParseUUIDPipe()) caseId: string, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    const { data } = await upload(req);
+    return this.portal.withToken(token, (id) => this.svc.addPhoto(id, caseId, data));
+  }
+  @Public() @Get(':caseId/photos/:photoId')
+  async photo(@Param('token') token: string, @Param('caseId', new ParseUUIDPipe()) caseId: string, @Param('photoId', new ParseUUIDPipe()) photoId: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    const f = await this.portal.withToken(token, (id) => this.svc.photo(id, caseId, photoId));
+    reply.header('Content-Type', f.type).header('Cache-Control', 'private, no-store').header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'no-referrer');
+    return new StreamableFile(f.data);
   }
   @Public() @Post(':caseId/still-wrong') @HttpCode(200)
   stillWrong(@Param('token') token: string, @Param('caseId', new ParseUUIDPipe()) caseId: string, @Body() body: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
