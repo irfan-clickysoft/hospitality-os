@@ -9,7 +9,9 @@ export const KINDS = ['CORRECTIVE', 'PREVENTIVE'] as const;
 export const TRADES = ['GENERAL', 'PLUMBING', 'ELECTRICAL', 'AC', 'FURNITURE', 'APPLIANCE', 'CLEANLINESS', 'SAFETY', 'FUMIGATION', 'OTHER'] as const;
 export const CreateOrder = z.object({
   title: z.string().trim().min(3).max(160), description: z.string().trim().max(2000).nullish(), category: z.enum(CATEGORIES), kind: z.enum(KINDS).default('CORRECTIVE'), estimatedCost: money.nullish(), priority: z.number().int().min(1).max(4).default(3),
-  roomId: uuid.nullish(), area: z.string().trim().max(80).nullish(), issueId: uuid.nullish(), dueDate: businessDate.nullish(), assignedTo: uuid.nullish(), vendorId: uuid.nullish(),
+  roomId: uuid.nullish(), area: z.string().trim().max(80).nullish(), issueId: uuid.nullish(),
+  /** The complaint this repair answers: the room comes from it when none is given, and the job's progress shows on the complaint. */
+  caseId: uuid.nullish(), dueDate: businessDate.nullish(), assignedTo: uuid.nullish(), vendorId: uuid.nullish(),
   /** The room cannot be sold while this is open: takes it out of order for these dates (the end date is the day it is expected back). */
   outOfOrder: z.object({ startDate: businessDate, endDate: businessDate, type: z.enum(['OUT_OF_ORDER', 'OUT_OF_SERVICE']).default('OUT_OF_ORDER'), acknowledgeOversell: z.boolean().default(false) }).optional(),
 }).refine((v) => !v.outOfOrder || !!v.roomId, { message: 'Choose the room to take out of order', path: ['roomId'] });
