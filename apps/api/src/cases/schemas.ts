@@ -35,5 +35,7 @@ export const CaseUpdate = z.object({
   category: text(60).nullish(), severity: z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']).optional(), ownerId: uuid.nullish(), description: text(3000, 3).optional(), immediateAction: text(1000).nullish(),
   rootCause: text(1000).nullish(), correctiveAction: text(1000).nullish(), preventiveAction: text(1000).nullish(), compensationNote: text(300).nullish(), compensation: money.nullish(),
   followupAt: when.nullable(), followupNote: text(500).nullish(), status: z.enum(['OPEN', 'IN_PROGRESS']).optional(),
+  /** For a problem the guest reported on their booking link: what the guest reads there. */
+  guestMessage: text(500).nullish(),
 }).strict();
 export const CaseList = z.object({ status: z.string().max(200).optional(), type: z.string().max(200).optional(), q: z.string().max(80).optional(), limit: z.coerce.number().int().min(1).max(500).default(200) });

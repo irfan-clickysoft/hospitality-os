@@ -4,6 +4,7 @@ import { Public, RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { GuestPortalService } from './guest-portal.service.js';
 import { PreCheckinBody, PreCheckinService } from './pre-checkin.js';
+import { GuestProblemService, ProblemBody, StillWrong } from './problems.js';
 import { GuestOrderBody, GuestRoomService } from './room-service.js';
 import * as S from './schemas.js';
 
@@ -110,5 +111,28 @@ export class GuestRoomServiceController {
   cancel(@Param('token') token: string, @Param('orderId', new ParseUUIDPipe()) orderId: string, @Res({ passthrough: true }) reply: FastifyReply) {
     reply.header('Cache-Control', 'no-store');
     return this.portal.withToken(token, (id) => this.svc.cancel(id, orderId));
+  }
+}
+
+/** "Something not right?" on the private booking link: report a problem during the stay, see where reports stand, and say one is still not right. */
+@Controller('v1/guest/booking/:token/problems')
+export class GuestProblemsController {
+  constructor(@Inject(GuestProblemService) private readonly svc: GuestProblemService, @Inject(GuestPortalService) private readonly portal: GuestPortalService) {}
+  @Public() @Get()
+  mine(@Param('token') token: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    return this.portal.withToken(token, (id) => this.svc.mine(id));
+  }
+  @Public() @Post() @HttpCode(201)
+  report(@Param('token') token: string, @Body() body: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    const input = parse(ProblemBody, body);
+    return this.portal.withToken(token, (id) => this.svc.report(id, input));
+  }
+  @Public() @Post(':caseId/still-wrong') @HttpCode(200)
+  stillWrong(@Param('token') token: string, @Param('caseId', new ParseUUIDPipe()) caseId: string, @Body() body: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    const input = parse(StillWrong, body);
+    return this.portal.withToken(token, (id) => this.svc.stillWrong(id, caseId, input.note));
   }
 }

@@ -170,7 +170,7 @@ export class WorkdayService {
 
   /** What is waiting on someone, drawn from the records themselves and limited to what this user may act on. Most urgent first. */
   async inbox(propertyId: string, userId: string) {
-    const [seeRes, seeFolio, verify, compliance, maint, rateApprove, takeBookings, hkLead, blocks, runAudit, manage, kitchen] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block', 'nightaudit.run', 'management.view', 'fnb.order'].map((x) => this.can(userId, x, propertyId)));
+    const [seeRes, seeFolio, verify, compliance, maint, rateApprove, takeBookings, hkLead, blocks, runAudit, manage, kitchen, seeCases] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block', 'nightaudit.run', 'management.view', 'fnb.order', 'case.view'].map((x) => this.can(userId, x, propertyId)));
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const items: InboxItem[] = [];
@@ -230,6 +230,13 @@ export class WorkdayService {
           if (b.start_date === bd) items.push({ id: `ROOM_CLOSING:${b.id}`, kind: 'ROOM_CLOSING', level: 'INFO', at: b.created_at.toISOString(), roomNumber: b.number, title: `${b.reason.slice(0, 120)} (back in service ${b.end_date})` });
           if (b.end_date === bd) items.push({ id: `ROOM_REOPENING:${b.id}`, kind: 'ROOM_REOPENING', level: hkLead ? 'ACTION' : 'INFO', at: null, roomNumber: b.number, title: b.reason.slice(0, 120) });
         }
+      }
+      // a problem a guest reported on their booking link, until someone takes it on; an urgent one first
+      if (seeCases) {
+        const gp = await sql<{ id: string; category: string | null; severity: string; reported_at: Date; reservation_id: string; room: string | null; guest: string | null }>`
+          SELECT c.id, c.category, c.severity, c.reported_at, c.reservation_id, rm.number AS room, c.reporter_name AS guest FROM case_record c LEFT JOIN room rm ON rm.id = c.room_id
+          WHERE c.tenant_id = ${t} AND c.property_id = ${propertyId} AND c.channel = 'GUEST_LINK' AND c.status = 'OPEN' AND c.confidentiality = 'NORMAL' ORDER BY (c.severity = 'CRITICAL') DESC, c.reported_at LIMIT 20`.execute(trx);
+        for (const c of gp.rows) items.push({ id: `GUEST_PROBLEM:${c.id}`, kind: c.severity === 'CRITICAL' ? 'GUEST_PROBLEM_URGENT' : 'GUEST_PROBLEM', level: c.severity === 'CRITICAL' ? 'BLOCKER' : 'ACTION', at: c.reported_at.toISOString(), roomNumber: c.room ?? undefined, guest: c.guest ?? undefined, title: c.category ?? '' });
       }
       // room service a guest ordered on their own link, until the kitchen starts on it
       if (kitchen) {
