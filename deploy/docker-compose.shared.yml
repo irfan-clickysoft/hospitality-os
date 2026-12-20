@@ -58,6 +58,8 @@ services:
       RUN_MIGRATIONS: "1"
       HOS_TEST_COPY: ${HOS_TEST_COPY:-0}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      MCP_ENABLED: ${MCP_ENABLED:-0}                # the voice agent's MCP server at /v1/mcp (see deploy/.env.example)
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
 
   web:
     build: { context: .., target: web }
