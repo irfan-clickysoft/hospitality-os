@@ -1,20 +1,21 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
+import { useRoute } from '../shell/router.js';
 import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { BookingPick, Photos, Timeline, stamp, type Event } from './CaseBits.js';
 import type { Amount } from './types.js';
 
 const TYPES = ['GUEST_COMPLAINT', 'SERVICE_FAILURE', 'SAFETY', 'SECURITY', 'MEDICAL', 'INTERNAL'] as const;
 const CHANNELS = ['IN_PERSON', 'PHONE', 'WHATSAPP', 'EMAIL', 'ONLINE_REVIEW', 'STAFF'] as const;
-interface Row { id: string; ref: string; type: string; category: string | null; severity: string; restricted: boolean; status: string; occurredAt: string; slaDueAt: string; overdue: boolean; description: string; room: string | null; guest: string | null; owner: string | null; compensation: Amount | null }
+interface Row { id: string; ref: string; type: string; category: string | null; severity: string; restricted: boolean; fromGuest?: boolean; status: string; occurredAt: string; slaDueAt: string; overdue: boolean; description: string; room: string | null; guest: string | null; owner: string | null; compensation: Amount | null }
 interface Detail extends Row {
   reportedAt: string; channel: string; reporterName: string | null; reportedBy: string | null; ownerId: string | null; immediateAction: string | null; rootCause: string | null; correctiveAction: string | null; preventiveAction: string | null; compensationNote: string | null; resolvedAt: string | null; resolvedBy: string | null; resolutionNote: string | null;
-  followupAt: string | null; followupNote: string | null; confirmationNo: string | null; version: number; events: Event[]; photos: Array<{ id: string }>;
+  followupAt: string | null; followupNote: string | null; confirmationNo: string | null; version: number; events: Event[]; photos: Array<{ id: string }>; guestMessage?: string | null; guestMessageAt?: string | null;
 }
 const FILTERS: Record<string, string> = { open: 'OPEN,IN_PROGRESS', resolved: 'RESOLVED,CLOSED', all: '' };
 const sevTone = (s: string) => (s === 'CRITICAL' ? 'urgent' : s === 'HIGH' ? 'high' : s === 'MEDIUM' ? 'warn' : 'neutral') as 'urgent' | 'high' | 'warn' | 'neutral';
@@ -29,6 +30,8 @@ export function Cases() {
   const types = kind === 'guest' ? 'GUEST_COMPLAINT,SERVICE_FAILURE' : kind === 'incident' ? 'SAFETY,SECURITY,MEDICAL,INTERNAL' : '';
   const live = useLive<{ items: Row[]; restrictedAccess: boolean }>(view ? `${base}?${FILTERS[filter] ? `status=${FILTERS[filter]}&` : ''}${types ? `type=${types}&` : ''}${q.trim() ? `q=${encodeURIComponent(q.trim())}` : ''}` : null, 60_000);
   const [creating, setCreating] = useState(false); const [open, setOpen] = useState<string | null>(null); const [notice, setNotice] = useState('');
+  const asked = useRoute().query.get('id');                                     // opened from the inbox: show that case
+  useEffect(() => { if (asked) setOpen(asked); }, [asked]);
   return (
     <section className="stack">
       <div className="row between"><h2>{t('cs.title')}</h2>{can('case.report') && <button className="primary small" onClick={() => setCreating(true)}>{t('cs.new')}</button>}</div>
@@ -43,7 +46,7 @@ export function Cases() {
           <ul className="plain rows">{live.data.items.map((i) => (
             <li key={i.id}><button className="row-card" onClick={() => setOpen(i.id)}>
               <span className="rc-main"><strong>{t(`cs.t.${i.type}` as Key)}{i.category ? ` · ${i.category}` : ''}</strong><span className="muted small">{[i.ref, i.room && `${t('common.room')} ${i.room}`, i.guest, stamp(i.occurredAt, locale), i.owner].filter(Boolean).join(' · ')}</span><span className="small">{i.description.length > 110 ? `${i.description.slice(0, 110)}…` : i.description}</span></span>
-              <span className="rc-side">{i.restricted && <Badge tone="neutral">{t('cs.restricted')}</Badge>}{i.overdue && <Badge tone="dirty">{t('cs.overdue')}</Badge>}<Badge tone={sevTone(i.severity)}>{t(`cs.sev.${i.severity}` as Key)}</Badge><Badge tone={stTone(i.status)}>{t(`cs.s.${i.status}` as Key)}</Badge></span>
+              <span className="rc-side">{i.fromGuest && <Badge tone="neutral">{t('cs.fromGuest')}</Badge>}{i.restricted && <Badge tone="neutral">{t('cs.restricted')}</Badge>}{i.overdue && <Badge tone="dirty">{t('cs.overdue')}</Badge>}<Badge tone={sevTone(i.severity)}>{t(`cs.sev.${i.severity}` as Key)}</Badge><Badge tone={stTone(i.status)}>{t(`cs.s.${i.status}` as Key)}</Badge></span>
             </button></li>))}</ul>)}
       </>}
       {creating && <CreateSheet base={base} onDone={(r) => { setCreating(false); live.reload(); if (r.restricted && !live.data?.restrictedAccess) setNotice(t('cs.loggedRestricted', { ref: r.ref })); else if (view) setOpen(r.id); }} onClose={() => setCreating(false)} />}
@@ -86,6 +89,7 @@ function DetailSheet({ base, id, onChanged, onClose }: { base: string; id: strin
   const live = useLive<Detail>(`${base}/${id}`, 0); const people = useLive<{ items: Array<{ id: string; name: string }> }>(can('case.manage') ? `${base}/people` : null, 600_000);
   const [form, setForm] = useState<null | 'resolve' | 'reopen' | 'note'>(null); const [text, setText] = useState('');
   const [edit, setEdit] = useState<Record<string, string> | null>(null); const ev = (k: string) => edit?.[k] ?? '';
+  const [reply, setReply] = useState<string | null>(null);
   const d = live.data;
   if (!d) return <Sheet title={t('cs.title')} onClose={onClose}>{live.error ? <ErrorLine code={live.error.code} detail={live.error.message} /> : <Spinner />}</Sheet>;
   const manage = can('case.manage'); const active = d.status === 'OPEN' || d.status === 'IN_PROGRESS';
@@ -103,6 +107,16 @@ function DetailSheet({ base, id, onChanged, onClose }: { base: string; id: strin
         {kv(t('ws.guest'), d.guest)}{kv(t('common.room'), d.room)}{kv(t('cb.booking'), d.confirmationNo)}{kv(t('cs.owner'), d.owner)}{kv(t('cs.immediate'), d.immediateAction)}{kv(t('cs.rootCause'), d.rootCause)}{kv(t('cs.corrective'), d.correctiveAction)}{kv(t('cs.preventive'), d.preventiveAction)}
         {kv(t('cs.compensation'), [d.compensation && money(d.compensation), d.compensationNote].filter(Boolean).join(' · '))}{kv(t('cs.followup'), d.followupAt && `${stamp(d.followupAt, locale)}${d.followupNote ? ` — ${d.followupNote}` : ''}`)}{kv(t('dm.resolution'), d.resolutionNote && `${d.resolutionNote}${d.resolvedBy ? ` · ${d.resolvedBy}` : ''}`)}
       </dl>
+      {d.channel === 'GUEST_LINK' && (
+        <div className="card inner stack" role="group" aria-label={t('cs.toGuest')}>
+          <strong>{t('cs.toGuest')}</strong>
+          <span className="muted small">{t('cs.toGuestHint')}</span>
+          {reply === null
+            ? (<>{d.guestMessage ? <p>{d.guestMessage}{d.guestMessageAt && <span className="muted small"> · {stamp(d.guestMessageAt, locale)}</span>}</p> : <p className="muted">{t('cs.toGuestNone')}</p>}
+              {manage && d.status !== 'CLOSED' && <div className="actions"><button onClick={() => setReply(d.guestMessage ?? '')}>{d.guestMessage ? t('cs.toGuestEdit') : t('cs.toGuestWrite')}</button></div>}</>)
+            : (<><label>{t('cs.toGuestLabel')}<textarea rows={3} maxLength={500} value={reply} onChange={(e) => setReply(e.target.value)} /></label>
+              <div className="actions"><button className="primary" disabled={busy} onClick={async () => { if (await run(() => api('PATCH', `${base}/${id}`, { guestMessage: reply.trim() || null }))) { setReply(null); live.reload(); onChanged(); } }}>{t('cs.toGuestSend')}</button><button onClick={() => setReply(null)}>{t('common.cancel')}</button></div></>)}
+        </div>)}
       <h3>{t('cb.evidence')}</h3><Photos base={`${base}/${id}`} ids={d.photos} canAdd={can('case.report') && d.status !== 'CLOSED'} onAdded={live.reload} />
       <div className="actions">
         {manage && d.status !== 'CLOSED' && !edit && <button onClick={startEdit}>{t('cs.work')}</button>}

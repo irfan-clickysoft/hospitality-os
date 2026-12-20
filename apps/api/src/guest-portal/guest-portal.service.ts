@@ -11,6 +11,7 @@ import { mediaUrl } from '../media/media.service.js';
 import { readGuestInfo } from '../property-setup/guest-info.js';
 import { PreCheckinService } from './pre-checkin.js';
 import { GuestRoomService } from './room-service.js';
+import { GuestProblemService } from './problems.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { TaxService } from '../tax/tax.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
@@ -27,7 +28,7 @@ const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_00
 export class GuestPortalService {
   constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(OutboxService) private readonly outbox: OutboxService,
     @Inject(TaxService) private readonly tax: TaxService, @Inject(FolioService) private readonly folios: FolioService, @Inject(PreCheckinService) private readonly pre: PreCheckinService,
-    @Inject(GuestRoomService) private readonly roomService: GuestRoomService) {}
+    @Inject(GuestRoomService) private readonly roomService: GuestRoomService, @Inject(GuestProblemService) private readonly problems: GuestProblemService) {}
 
   /**
    * What the stay costs the guest: each room's rate per night (nights at the same rate shown together), its discount, the taxes worked out the way the bill will charge them,
@@ -134,7 +135,7 @@ export class GuestPortalService {
       const business = await trx.selectFrom('tenant').select(['slug', 'name']).where('id', '=', tenantId).executeTakeFirst();
       return {
         account: business ? { code: String(business.slug), business: business.name } : null,
-        stay, preCheckin: await this.pre.forGuest(trx, reservationId), roomService: await this.roomService.forPage(trx, reservationId),
+        stay, preCheckin: await this.pre.forGuest(trx, reservationId), roomService: await this.roomService.forPage(trx, reservationId), problems: await this.problems.forPage(trx, reservationId),
         property: { name: p.name, city: p.city, mapsUrl: p.maps_url, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5), terms: p.terms_text },
         booking: { confirmationNo: r.confirmation_no, status: r.status, guestName: g.full_name, arrival: shown.map((l) => l.arrival).sort()[0] ?? null, departure: shown.map((l) => l.departure).sort().slice(-1)[0] ?? null,
           canRequest: OPEN.includes(r.status), specialRequests: r.special_requests },

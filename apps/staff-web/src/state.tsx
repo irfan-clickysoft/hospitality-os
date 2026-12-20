@@ -143,8 +143,9 @@ export function useLive<T>(path: string | null, intervalMs = 30_000, cacheKey?: 
     const go = () => api<T>('GET', path).then((d) => { if (dead) return; setData(d); setError(null); setOffline(false); setLoading(false); setUpdatedAt(Date.now()); if (cacheKey) { try { localStorage.setItem(`hos.cache.${cacheKey}`, JSON.stringify(d)); } catch { /* full */ } } })
       .catch((e) => { if (dead) return; setLoading(false); if (e instanceof NetworkError) setOffline(true); else if (e instanceof ApiError) setError(e); });
     go();
-    const t = setInterval(go, intervalMs);
-    return () => { dead = true; clearInterval(t); };
+    // 0 (or less) means load once and again on reload(), never poll: setInterval(go, 0) would fetch without pause and starve every other request
+    const t = intervalMs > 0 ? setInterval(go, intervalMs) : undefined;
+    return () => { dead = true; if (t) clearInterval(t); };
   }, [path, intervalMs, cacheKey, tick, lastSent]);
   return { data, error, offline, reload: () => setTick((n) => n + 1), loading, updatedAt };
 }
