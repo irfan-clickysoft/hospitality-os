@@ -20,7 +20,17 @@ const stem = (w: string) => (w.length > 5 && w.endsWith('ing') ? w.slice(0, -3) 
 const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9\u0600-\u06ff\s-]/g, ' ').split(/\s+/).filter((w) => w.length > 1 && !STOP.has(w)).map(stem);
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-export interface Branch { id: string; code: string; name: string; city: string | null; address: string | null; phone: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; currency: string; businessDate: string; timezone: string }
+/**
+ * The date on the calendar at a branch right now, in its own time zone: what a caller means by "today" and "tomorrow".
+ * Not the business date, which stays on yesterday until that night's audit is closed.
+ */
+function calendarToday(timezone: string): string {
+  const fmt = (tz: string) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  try { return fmt(timezone); } catch { return fmt('Asia/Karachi'); }          // a time zone name the runtime does not know: the default branches are set up with
+}
+
+/** today: the calendar date at the branch; businessDate: the day its books are open on (internal, never shown to the app). */
+export interface Branch { id: string; code: string; name: string; city: string | null; address: string | null; phone: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; currency: string; today: string; businessDate: string; timezone: string }
 
 /**
  * The one place that reads data for outside apps. Every query names its columns: nothing about guests, bookings, staff, money taken,
@@ -37,7 +47,7 @@ export class CatalogService {
     return this.tdb.tx(async (trx) => {
       const rows = await trx.selectFrom('property').select(['id', 'code', 'name', 'city', 'address', 'phone', 'maps_url', 'check_in_time', 'check_out_time', 'currency', 'business_date', 'timezone'])
         .where('id', 'in', reach.propertyIds).where('status', '=', 'LIVE').orderBy('name').execute();
-      return rows.map((p) => ({ id: p.id, code: p.code, name: p.name, city: p.city, address: p.address, phone: p.phone, mapsUrl: p.maps_url, checkInTime: p.check_in_time.slice(0, 5), checkOutTime: p.check_out_time.slice(0, 5), currency: p.currency, businessDate: p.business_date, timezone: p.timezone }));
+      return rows.map((p) => ({ id: p.id, code: p.code, name: p.name, city: p.city, address: p.address, phone: p.phone, mapsUrl: p.maps_url, checkInTime: p.check_in_time.slice(0, 5), checkOutTime: p.check_out_time.slice(0, 5), currency: p.currency, today: calendarToday(p.timezone), businessDate: p.business_date, timezone: p.timezone }));
     });
   }
 
@@ -104,7 +114,7 @@ export class CatalogService {
     const all = await this.branches(reach);
     const list = i.branch ? [await this.branch(reach, i.branch)] : all;
     if (!list.length) throw new GuestFacingError('No branch is open for bookings right now.');
-    const today = list[0]!.businessDate;
+    const today = list.map((b) => b.today).sort()[0]!;          // the earliest, should branches sit in different time zones
     if (i.departure <= i.arrival) throw new GuestFacingError('The departure date must be after the arrival date.');
     if (i.arrival < today) throw new GuestFacingError(`That date has passed. Today is ${today}.`);
     if (i.arrival > addDays(today, 365)) throw new GuestFacingError('We take bookings up to a year ahead.');
@@ -112,6 +122,8 @@ export class CatalogService {
     if (nights > 30) throw new GuestFacingError('For stays longer than 30 nights, please ask for a call back: the team will quote a long-stay price.');
     const out = [];
     for (const b of list) {
+      // this branch has already moved past the date: a time zone ahead, or its night audit closed before midnight
+      if (i.arrival < b.today || i.arrival < b.businessDate) { out.push({ branch: short(b), nights, rooms: [], closed: 'Bookings for that date have closed at this branch. Offer a call back.' }); continue; }
       const publicIds = new Set((await this.tdb.tx((trx) => this.publicPlans(trx, b.id))).map((x) => x.id));
       const q = await this.rates.quote(b.id, reach.approverId, { arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: 0, channel: 'DIRECT', residency: i.foreignGuest ? 'NON_RESIDENT' : 'RESIDENT', discountPct: 0, nightDiscounts: [], includeUnavailable: false } as never) as { options: Array<Record<string, any>> };
       const seen = new Set<string>(); const rooms = [];
