@@ -43,6 +43,7 @@ node apps/staff-web/e2e/flows.mjs ./shots      # the three workflows (late check
 node apps/staff-web/e2e/a11y.mjs               # axe-core audit of the shell and workflow pages (run after flows.mjs); fails on serious/critical findings
 node apps/staff-web/e2e/office.mjs ./shots     # owner: every tab opens, conference room (space, hire, overlap refused, done, invoice), kitchen menu, grouped tabs on a phone (run after scripts/reset-dev.sh)
 node apps/staff-web/e2e/install.mjs ./shots    # as an app: installable (manifest, icons), install steps on iPhone / Android / Urdu, full screen, new-version reload (against `pnpm build && pnpm preview`)
+node apps/staff-web/e2e/propertysetup.mjs ./shots  # every branch's setup page opens, contact details save, a broken screen keeps the app usable, an out-of-date page offers Reload (against `pnpm build && pnpm preview`)
 ```
 Translations live in `src/i18n/en.ts` and `ur.ts`; Urdu must define exactly the English keys (compiler + test enforce it). **The Urdu wording is a first draft and needs a native-speaker review before go-live.**
 

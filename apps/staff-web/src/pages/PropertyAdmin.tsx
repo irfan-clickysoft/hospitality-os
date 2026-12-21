@@ -28,7 +28,7 @@ export function PropertiesTab() {
   const open = route.query.get('p');
   const list = useLive<{ items: Prop[] }>('/v1/properties', 60_000);
   const [adding, setAdding] = useState(false);
-  if (open) return <PropertySetup id={open} />;
+  if (open) return <PropertySetup key={open} id={open} />; // a fresh page per property: no form keeps the last branch's details
   return (
     <section aria-labelledby="h-props">
       <div className="page-head"><h2 id="h-props">{t('ps.title')}</h2><button className="primary" onClick={() => setAdding(true)}><Icon name="rooms" size={16} /> {t('ps.add')}</button></div>
@@ -78,11 +78,11 @@ function PropertySetup({ id }: { id: string }) {
   const base = `/v1/properties/${id}`;
   const st = useLive<Status>(`${base}/setup-status`, 20_000);
   const structure = useLive<{ floors: Floor[] }>(`${base}/structure`, 20_000);
-  const types = useLive<RoomType[]>(`${base}/room-types`, 20_000);
+  const types = useLive<{ items: RoomType[] }>(`${base}/room-types`, 20_000); const typeList = types.data?.items; // the API answers { items }, like every other list
   const amenities = useLive<{ items: Amenity[] }>('/v1/amenities', 120_000);
   const [typePanel, setTypePanel] = useState<RoomType | 'new' | null>(null); const [bulk, setBulk] = useState(false);
   const reload = () => { st.reload(); structure.reload(); types.reload(); void refreshProperties().catch(() => undefined); };
-  if (!st.data || !structure.data || !types.data) return <Skeleton rows={5} />;
+  if (!st.data || !structure.data || !typeList) return <Skeleton rows={5} />;
   const p = st.data.property; const live = p.status === 'LIVE';
   const steps: Array<[boolean, string]> = [[st.data.counts.floors > 0, t('ps.s.floors', { n: st.data.counts.floors })], [st.data.counts.roomTypes > 0, t('ps.s.types', { n: st.data.counts.roomTypes })], [st.data.counts.rooms > 0, t('ps.s.rooms', { n: st.data.counts.rooms })]];
   return (
@@ -104,18 +104,18 @@ function PropertySetup({ id }: { id: string }) {
       </section>
 
       <section className="block" aria-labelledby="h-types"><div className="block-head"><h3 id="h-types">{t('ps.types')}</h3><button className="primary" onClick={() => setTypePanel('new')}>{t('ps.addType')}</button></div>
-        {types.data.length === 0 ? <p className="muted">{t('ps.noTypes')}</p> : (
-          <ul className="plain queue">{types.data.map((rt) => (
+        {typeList.length === 0 ? <p className="muted">{t('ps.noTypes')}</p> : (
+          <ul className="plain queue">{typeList.map((rt) => (
             <li key={rt.id}><button className="qrow" onClick={() => setTypePanel(rt)} aria-haspopup="dialog"><span className="q-main"><strong>{rt.name}</strong><span className="muted small">{rt.code} · {t('ps.sleeps', { n: rt.maxOccupancy })}{rt.bedConfig ? ` · ${rt.bedConfig}` : ''}{rt.sizeSqm ? ` · ${rt.sizeSqm} m²` : ''} · {t('ps.nAmenities', { n: rt.amenityIds.length })}</span></span>
               <span className="q-badges">{rt.status === 'ARCHIVED' && <StatusBadge tone="neutral" icon="x">{t('ps.archived')}</StatusBadge>}</span><span className="q-next"><Icon name="chevron" size={18} /></span></button></li>))}</ul>)}
       </section>
 
-      <section className="block" aria-labelledby="h-rooms"><div className="block-head"><h3 id="h-rooms">{t('ps.rooms')}</h3><button onClick={() => setBulk(true)} disabled={types.data.filter((x) => x.status === 'ACTIVE').length === 0}>{t('ps.addRooms')}</button></div>
+      <section className="block" aria-labelledby="h-rooms"><div className="block-head"><h3 id="h-rooms">{t('ps.rooms')}</h3><button onClick={() => setBulk(true)} disabled={typeList.filter((x) => x.status === 'ACTIVE').length === 0}>{t('ps.addRooms')}</button></div>
         <p className="muted small">{t('ps.roomsNote')}</p>
       </section>
 
       {typePanel && <RoomTypePanel base={base} rt={typePanel === 'new' ? null : typePanel} amenities={amenities.data?.items ?? []} onAmenity={() => amenities.reload()} onClose={() => setTypePanel(null)} onDone={() => { setTypePanel(null); reload(); }} />}
-      {bulk && <BulkRooms base={base} types={types.data.filter((x) => x.status === 'ACTIVE')} floors={structure.data.floors} onClose={() => setBulk(false)} onDone={() => { setBulk(false); reload(); }} />}
+      {bulk && <BulkRooms base={base} types={typeList.filter((x) => x.status === 'ACTIVE')} floors={structure.data.floors} onClose={() => setBulk(false)} onDone={() => { setBulk(false); reload(); }} />}
     </section>
   );
 }

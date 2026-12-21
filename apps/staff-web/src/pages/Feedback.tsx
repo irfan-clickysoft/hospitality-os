@@ -18,9 +18,9 @@ const when = (iso: string, locale: string) => new Date(iso).toLocaleString(local
 export const FbStatus = ({ s }: { s: string }) => { const { t } = useT(); return <StatusBadge tone={TONE[s] ?? 'neutral'} icon={s === 'CLOSED' || s === 'FIXED' ? 'check' : s === 'NEW' || s === 'REOPENED' ? 'alert' : 'clock'}>{t(`fbk.st.${s}` as Key)}</StatusBadge>; };
 
 /** "Report a problem": a short form that can be opened from anywhere. It remembers which screen the person was on, so they do not have to explain it. */
-export function ReportSheet({ onClose }: { onClose: () => void }) {
+export function ReportSheet({ onClose, prefill }: { onClose: () => void; prefill?: { title: string; details: string } }) {
   const { t, locale } = useT(); const { property } = useAuth(); const route = useRoute(); const { busy, problem, run } = useAction();
-  const [kind, setKind] = useState<(typeof KINDS)[number]>('BUG'); const [title, setTitle] = useState(''); const [details, setDetails] = useState(''); const [severity, setSeverity] = useState<(typeof SEVS)[number]>('NORMAL');
+  const [kind, setKind] = useState<(typeof KINDS)[number]>('BUG'); const [title, setTitle] = useState(prefill?.title ?? ''); const [details, setDetails] = useState(prefill?.details ?? ''); const [severity, setSeverity] = useState<(typeof SEVS)[number]>('NORMAL');
   const [sent, setSent] = useState<string | null>(null);
   const send = async () => {
     const r = await run(() => api<{ number: string }>('POST', '/v1/feedback', { kind, title: title.trim(), details: details.trim(), severity, page: route.full.slice(0, 300), ...(property ? { propertyId: property.id } : {}), context: { language: locale, screen: `${window.innerWidth}x${window.innerHeight}`, browser: navigator.userAgent.slice(0, 190) } }));
