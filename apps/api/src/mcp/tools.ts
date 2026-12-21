@@ -19,7 +19,7 @@ export function toolDefs(catalog: CatalogService) {
     tool({ name: 'list_branches', title: 'Branches', scope: 'guest_info.read', input: {},
       description: "List the hotel's branches with city, address, phone, map link, check-in and check-out times, and today's date at each branch (use it to work out dates like \"next Friday\").",
       run: async (r) => { const b = await catalog.branches(r); return { say: `We have ${b.length} branch${b.length === 1 ? '' : 'es'}: ${b.map((x) => `${x.name}${x.city ? ` in ${x.city}` : ''}`).join('; ')}.`,
-        data: { branches: b.map((x) => ({ name: x.name, code: x.code, city: x.city, address: x.address, phone: x.phone, mapsUrl: x.mapsUrl, checkInTime: x.checkInTime, checkOutTime: x.checkOutTime, today: x.businessDate, timezone: x.timezone, currency: x.currency })) } }; } }),
+        data: { branches: b.map((x) => ({ name: x.name, code: x.code, city: x.city, address: x.address, phone: x.phone, mapsUrl: x.mapsUrl, checkInTime: x.checkInTime, checkOutTime: x.checkOutTime, today: x.today, timezone: x.timezone, currency: x.currency })) } }; } }),
     tool({ name: 'get_branch_details', title: 'Branch details', scope: 'guest_info.read', input: { branch },
       description: 'Address, map link, phone, check-in and check-out times, and the restaurants or room service at one branch with their hours.',
       run: async (r, a) => { const d = await catalog.branchDetails(r, a.branch); return { propertyId: d.id, say: `${d.name}${d.address ? `, ${d.address}` : ''}. Check-in from ${d.checkInTime}, check-out by ${d.checkOutTime}.${d.phone ? ` Phone ${d.phone}.` : ''}`,
@@ -34,7 +34,7 @@ export function toolDefs(catalog: CatalogService) {
       description: 'Which room types are free for the dates and what the stay costs on the public rate: total for the stay, the price of each night, tax shown separately, any deposit, and the season (for example Ramadan) when one applies. Quote these numbers exactly; never estimate.',
       run: async (r, a) => {
         const d = await catalog.availability(r, a);
-        const say = d.branches.map((b) => b.rooms.length ? `${b.branch}, ${b.nights} night${b.nights === 1 ? '' : 's'}: ${b.rooms.map((x) => `${x.roomType} ${x.totalBeforeTax} plus tax ${x.tax}${x.fewLeft ? ' (only a few left)' : ''}`).join('; ')}.` : `${b.branch}: nothing free for those dates.`).join(' ');
+        const say = d.branches.map((b) => 'closed' in b ? `${b.branch}: ${b.closed}` : b.rooms.length ? `${b.branch}, ${b.nights} night${b.nights === 1 ? '' : 's'}: ${b.rooms.map((x) => `${x.roomType} ${x.totalBeforeTax} plus tax ${x.tax}${x.fewLeft ? ' (only a few left)' : ''}`).join('; ')}.` : `${b.branch}: nothing free for those dates.`).join(' ');
         return { say, data: d };
       } }),
     tool({ name: 'get_policies', title: 'Policies', scope: 'guest_info.read', input: { branch },
