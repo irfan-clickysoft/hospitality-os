@@ -89,6 +89,13 @@ describe('the voice agent MCP server', () => {
     await adminDb.updateTable('property').set({ business_date: OPENED } as never).where('id', '=', a.pid).execute();
     const pol = (await tool(key, 'get_policies')).structuredContent;
     expect(pol.cancellation).toContain('72 hours'); expect(pol.deposit).toContain("1 night's charge"); expect(pol.extraGuests.find((x: string) => x.startsWith('Standard Room'))).toContain('extra adult PKR 3,000');
+    // opening hours set on an outlet afterwards (Menu & outlets → Edit outlet) reach the agent; clearing them says so
+    const kitchen = (await ok(call('POST', `/v1/properties/${a.pid}/outlets`, O, { name: 'Sunset Kitchen', kind: 'ROOM_SERVICE' }), 201)).id as string;
+    expect((await tool(key, 'get_branch_details')).structuredContent.dining).toEqual([{ name: 'Sunset Kitchen', kind: 'room service', description: null, hours: null }]);
+    await ok(call('PATCH', `/v1/properties/${a.pid}/outlets/${kitchen}`, O, { name: 'Sunset Kitchen', kind: 'ROOM_SERVICE', description: null, openingNote: '7 am to 11 pm, every day' }));
+    expect((await tool(key, 'get_branch_details')).structuredContent.dining[0].hours).toBe('7 am to 11 pm, every day');
+    await ok(call('PATCH', `/v1/properties/${a.pid}/outlets/${kitchen}`, O, { openingNote: null }));
+    expect((await tool(key, 'get_branch_details')).structuredContent.dining[0].hours).toBeNull();
     expect((await tool(key, 'answer_faq', { question: 'can I park my car' })).structuredContent.answers[0].answer).toContain('free parking');
     expect((await tool(key, 'answer_faq', { question: 'is breakfast included' })).structuredContent.found).toBe(false);                     // Ramna's answer is not this app's
 
