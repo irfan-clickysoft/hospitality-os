@@ -10,6 +10,7 @@ import { PHONE, SidePanel, Skeleton, useMedia } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
 import { CommandPalette } from './CommandPalette.js';
 import { InstallSheet } from './Install.js';
+import { Guard, isStaleChunk } from '../ui/Guard.js';
 import { promptInstall, useInstall } from '../lib/install.js';
 import { useNewVersion } from '../lib/update.js';
 import { CommandsProvider, InboxProvider, type InboxData } from './context.js';
@@ -181,12 +182,33 @@ function Frame() {
 
       <InboxProvider value={{ data: inbox.data, offline: inbox.offline, reload: inbox.reload }}>
         <main id="main" tabIndex={-1} key={property.id} className="main">
-          <Suspense fallback={<Skeleton rows={4} />}>{page}</Suspense>
+          <Guard resetKey={route.full} fallback={(error, retry) => <ScreenFailed error={error} retry={retry} />}>
+            <Suspense fallback={<Skeleton rows={4} />}>{page}</Suspense>
+          </Guard>
         </main>
       </InboxProvider>
       <p className="sr-only" aria-live="polite">{attention > 0 ? t('shell.alertsN', { n: attention }) : ''}</p>
       {palette && <CommandPalette onClose={() => setPalette(false)} onHelp={() => setHelp(true)} />}
       {help && <ShortcutHelp onClose={() => setHelp(false)} />}
+    </div>
+  );
+}
+
+/** In place of a screen that failed to draw: the navigation stays, so the person can go elsewhere, try again, or tell us. */
+function ScreenFailed({ error, retry }: { error: Error; retry: () => void }) {
+  const { t } = useT(); const route = useRoute(); const [report, setReport] = useState(false);
+  const stale = isStaleChunk(error);
+  return (
+    <div className="card stack" role="alert">
+      <h1>{stale ? t('crash.updatedTitle') : t('crash.title')}</h1>
+      <p>{stale ? t('crash.updatedText') : t('crash.text')}</p>
+      <div className="actions">
+        {stale ? <button className="primary" onClick={() => window.location.reload()}>{t('upd.reload')}</button> : <button className="primary" onClick={retry}>{t('crash.retry')}</button>}
+        <Link className="button" to="/today">{t('crash.today')}</Link>
+        {!stale && <button onClick={() => setReport(true)}>{t('shell.feedback')}</button>}
+      </div>
+      <details><summary className="muted small">{t('crash.details')}</summary><pre className="small" dir="ltr">{error.message}</pre></details>
+      {report && <ReportSheet prefill={{ title: t('crash.reportTitle'), details: `${route.full}\n${error.message}` }} onClose={() => setReport(false)} />}
     </div>
   );
 }
