@@ -189,6 +189,35 @@ describe('bank-transfer slips', () => {
     expect((await app.inject({ method: 'GET', url: `/v1/guest/booking/${token}` })).json().slips[0].status).toBe('LINKED');
   });
 
+  it('the guest says which hotel account they paid into; the desk, the bill and the person verifying see it, and a different account is flagged', async () => {
+    const w = await sunset(); const other = await sunset(); at('2026-11-01', '09:00');
+    const meezan = await ok(call('POST', '/v1/payment-accounts', OM, { kind: 'BANK', name: `Meezan ${++n}`, bankName: 'Meezan Bank', accountTitle: 'Sunset BnB', accountNumber: '0101-0102030405', ownerType: 'COMPANY', propertyId: w.pid }), 201);
+    const hbl = await ok(call('POST', '/v1/payment-accounts', OM, { kind: 'BANK', name: `HBL ${++n}`, bankName: 'HBL', accountTitle: 'Sunset BnB', last4: '9911', ownerType: 'COMPANY', propertyId: w.pid }), 201);
+    const elsewhere = await ok(call('POST', '/v1/payment-accounts', OM, { kind: 'BANK', name: `UBL ${++n}`, bankName: 'UBL', last4: '1234', ownerType: 'COMPANY', propertyId: other.pid }), 201);
+    const b = await book(w); const token = await guestLink(w, b);
+    // the guest's page lists this branch's accounts by bank, title and last four digits: never the full number, never another branch's
+    const page = (await app.inject({ method: 'GET', url: `/v1/guest/booking/${token}` })).json();
+    expect(page.payInto).toEqual(expect.arrayContaining([{ id: meezan.id, bankName: 'Meezan Bank', title: 'Sunset BnB', last4: '0405' }, { id: hbl.id, bankName: 'HBL', title: 'Sunset BnB', last4: '9911' }]));
+    expect(page.payInto.map((a: any) => a.id)).not.toContain(elsewhere.id);
+    expect(JSON.stringify(page)).not.toContain('0102030405');
+    expect((await upload(`/v1/guest/booking/${token}/slips`, {}, PNG, { amount: '12000', reference: 'IBFT 70001', bank: 'JazzCash', accountId: elsewhere.id })).statusCode).toBe(422);
+    const s1 = (await upload(`/v1/guest/booking/${token}/slips`, {}, PNG, { amount: '12000', reference: 'IBFT 77001', bank: 'JazzCash', accountId: meezan.id })).json();
+    const s2 = (await upload(`/v1/guest/booking/${token}/slips`, {}, PNG, { amount: '3000', reference: 'IBFT 77002', bank: 'JazzCash', accountId: meezan.id })).json();
+    const slips = (await ok(call('GET', u(w, 'payment-slips'), O))).items;
+    expect(slips.find((x: any) => x.id === s1.id).paidInto).toMatchObject({ id: meezan.id, bankName: 'Meezan Bank', last4: '0405' });
+    // recorded without choosing, the money goes to the account the guest named; the desk can still choose another
+    const r1 = await ok(call('POST', u(w, `payment-slips/${s1.id}/record`), O, { kind: 'DEPOSIT', amount: '12000', reference: 'IBFT 77001', counterparty: 'JazzCash' }));
+    const r2 = await ok(call('POST', u(w, `payment-slips/${s2.id}/record`), O, { kind: 'PAYMENT', amount: '3000', reference: 'IBFT 77002', counterparty: 'JazzCash', paymentAccountId: hbl.id }));
+    const bill = await folioOf(w, b);
+    expect(bill.payments.find((p: any) => p.id === r1.payment.id).account).toMatchObject({ bankName: 'Meezan Bank', last4: '0405' });
+    expect(bill.payments.find((p: any) => p.id === r2.payment.id).account).toMatchObject({ bankName: 'HBL', last4: '9911' });
+    // the person verifying sees each transfer under the account the desk recorded, and is warned when the guest named another
+    const pend = await ok(call('GET', `/v1/bank-transfers/pending?propertyId=${w.pid}`, OM));
+    const items = pend.banks.flatMap((g: any) => g.items.map((i: any) => ({ ...i, into: g.account?.id })));
+    expect(items.find((i: any) => i.id === r1.payment.id)).toMatchObject({ into: meezan.id, guestAccount: null });
+    expect(items.find((i: any) => i.id === r2.payment.id)).toMatchObject({ into: hbl.id, guestAccount: { bankName: 'Meezan Bank', last4: '0405' } });
+  });
+
   it('a slip that does not match can be rejected with a reason, which the guest sees; a guest cannot flood the desk', async () => {
     const w = await sunset(); at('2026-11-01', '09:00'); const b = await book(w); const token = await guestLink(w, b);
     const ids: string[] = [];

@@ -1,0 +1,154 @@
+// Browser test: Finance → Bank Book and Cash Book, and the hotel account a guest says they paid into.
+// The guest picks the hotel account on their booking page; Finance → Transfers shows "Paid into" that account. The Bank Book takes an
+// opening balance, an expense with its bill, and a void; the Cash Book takes a cash expense and cash moved to the bank, with a line per day.
+// Both books are also under Reports, read in Urdu, and fit a phone.
+// Run against the running stack:  node e2e/books.mjs [shots-dir]   (from apps/staff-web; owner@ and hira@sunset.local)
+import { chromium } from 'playwright';
+import { BASE, PASSWORD, addDays, book, session, setLang } from './lib.mjs';
+
+const shots = process.argv[2];
+const fail = []; const ok = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m}`); if (!c) fail.push(m); };
+const browser = await chromium.launch();
+const errors = [];
+const stamp = Date.now().toString().slice(-6);
+const pdf = (name) => ({ name, mimeType: 'application/pdf', buffer: Buffer.from(`%PDF-1.4\n% ${name}\n%%EOF\n`) });
+const shot = (page, name) => (shots ? page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }) : undefined);
+
+async function login(ctx, email = 'owner@sunset.local') {
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(BASE);
+  await page.getByLabel(/Company code/).fill('sunset');
+  await page.getByLabel(/^Email/).fill(email);
+  await page.getByLabel(/^Password/).fill(PASSWORD);
+  await page.locator('form button.primary').click();
+  await page.getByRole('navigation', { name: 'Main navigation' }).first().waitFor();
+  return page;
+}
+const go = async (page, hash) => { await page.evaluate((h) => { window.location.hash = h; }, hash); await page.waitForTimeout(400); };
+
+const owner = await session('owner@sunset.local');
+const setup = await owner.get('/v1/books');
+const blvd = setup.branches.find((b) => b.name.endsWith('Boulevard'));
+const bd = blvd.businessDate;
+
+// 1. the guest says which hotel account they paid into
+const hira = await session('hira@sunset.local');
+const b = await book(hira, blvd.id, { name: `Books Guest ${stamp}`, phone: `0301${stamp}1`, arrival: addDays(bd, 5 + (Number(stamp) % 60)), nights: 1, type: 'DLX' });   // a different night each run, so a busy demo hotel still has a room
+const { token } = await hira.get(`/v1/properties/${blvd.id}/reservations/${b.id}/guest-link`);
+const gctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+const guest = await gctx.newPage(); guest.on('pageerror', (e) => errors.push(`guest: ${e.message}`));
+await guest.goto(`${BASE}/#/b/${token}`);
+await guest.getByRole('heading', { name: 'Paid by bank transfer?' }).waitFor();
+const choice = guest.getByLabel('Which of our accounts did you pay into?');
+const options = await choice.locator('option').allTextContents();
+ok(options.length >= 2 && options[0] === 'Not sure', `the guest is offered the hotel accounts (${options.slice(1).join(' | ')})`);
+ok(options.every((o) => !/\d{6,}/.test(o)), 'no full account number is shown to the guest');
+await choice.selectOption({ index: 1 });
+const pickedId = await choice.inputValue(); const bank = setup.banks.find((x) => x.id === pickedId);
+await guest.getByLabel('Amount sent').fill('7000'); await guest.getByLabel('Your bank').fill('HBL'); await guest.getByLabel('Transfer reference').fill(`E2E-${stamp}`);
+await guest.locator('section[aria-labelledby="gb-slip"] input[type=file]').setInputFiles(pdf('slip.pdf'));
+await guest.getByText(/Slip sent|We have your slip|received/i).first().waitFor({ timeout: 10000 }).catch(() => undefined);
+await shot(guest, 'guest-pay-into');
+const slip = (await hira.get(`/v1/properties/${blvd.id}/payment-slips`)).items.find((s) => s.claimed?.reference === `E2E-${stamp}` || s.reference === `E2E-${stamp}`);
+ok(slip?.paidInto?.id === bank.id, `the desk sees the account the guest chose (${slip?.paidInto?.bankName}${slip?.paidInto?.last4 ? ` ••••${slip.paidInto.last4}` : ''})`);
+await hira.post(`/v1/properties/${blvd.id}/payment-slips/${slip.id}/record`, { kind: 'DEPOSIT', amount: '7000', reference: `E2E-${stamp}`, counterparty: `Books Guest ${stamp}` });
+
+const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+const page = await login(ctx);
+// 2. Finance → Transfers says which hotel account each transfer went into
+await go(page, '/finance?tab=transfers');
+const trow = page.locator('.tv-item, tr').filter({ hasText: `E2E-${stamp}` }).first();
+await trow.waitFor({ timeout: 10000 }).catch(() => undefined);
+ok(/Paid into/.test(await trow.innerText().catch(() => '')) && (await trow.innerText().catch(() => '')).includes(bank.last4 ?? bank.label), 'the transfer to approve says "Paid into" the hotel account');
+await shot(page, 'transfers-paid-into');
+
+// 3. the Bank Book
+await go(page, '/finance?tab=bankbook');
+await page.getByRole('heading', { name: 'Bank Book', level: 2 }).waitFor();
+await page.getByLabel('Bank account').selectOption(bank.id);
+await page.locator('.books-table').first().waitFor();
+if (await page.getByRole('button', { name: 'Set the opening balance' }).isVisible().catch(() => false)) {
+  await page.getByRole('button', { name: 'Set the opening balance' }).click();
+  const s = page.getByRole('dialog');
+  await s.getByLabel('Balance at the start of').fill(addDays(bd, -30)); await s.getByLabel('Amount').fill('250000');
+  await s.getByRole('button', { name: 'Save' }).click(); await s.waitFor({ state: 'detached' });
+}
+await page.locator('.kpi').filter({ hasText: 'Opening balance' }).waitFor({ timeout: 10000 }).catch(() => undefined);
+ok(await page.locator('.kpi').filter({ hasText: 'Opening balance' }).isVisible(), 'the Bank Book shows its opening balance');
+ok(await page.locator('.kpi').filter({ hasText: 'Closing balance' }).isVisible(), 'and the closing balance');
+await page.getByRole('button', { name: 'Record an expense' }).click();
+let s = page.getByRole('dialog');
+await s.getByLabel('Amount').fill('4500'); await s.getByLabel('Paid to').fill(`K-Electric ${stamp}`); await s.getByLabel('Category').fill('Utilities');
+await s.getByLabel('What it was for').fill('Electricity bill, e2e'); await s.getByLabel('Reference').fill(`KE-${stamp}`);
+if (await s.getByLabel('For branch').isVisible().catch(() => false)) await s.getByLabel('For branch').selectOption(blvd.id);
+await s.getByLabel(/^Bills/).setInputFiles(pdf('ke-bill.pdf'));
+await shot(page, 'bank-expense-form');
+await s.getByRole('button', { name: 'Save' }).click(); await s.waitFor({ state: 'detached' });
+const erow = page.locator('.books-table tbody tr').filter({ hasText: `K-Electric ${stamp}` });
+await erow.waitFor();
+const etext = await erow.innerText();
+ok(etext.includes('4,500') && etext.includes('Boulevard') && etext.includes('📎 1') && /Utilities · Electricity bill/.test(etext), `the expense is in the book with its branch, category and bill (${etext.replace(/\s+/g, ' ')})`);
+await shot(page, 'bank-book');
+await erow.getByRole('button').first().click();
+s = page.getByRole('dialog');
+await s.getByRole('link', { name: 'ke-bill.pdf' }).waitFor({ timeout: 10000 }).catch(() => undefined);
+ok(await s.getByRole('link', { name: 'ke-bill.pdf' }).isVisible(), 'the entry opens with its bill');
+await s.getByLabel('Why it is wrong').fill('Entered twice, e2e');
+await s.getByRole('button', { name: 'Void this entry' }).click(); await s.waitFor({ state: 'detached' });
+await page.waitForTimeout(400);
+ok(/Voided: Entered twice, e2e/.test(await erow.innerText()), 'a voided entry stays in the book, marked with its reason');
+
+// 4. the Cash Book
+await go(page, '/finance?tab=cashbook');
+await page.getByRole('heading', { name: 'Cash Book', level: 2 }).waitFor();
+await page.getByLabel('Branch').first().selectOption(blvd.id);
+await page.locator('.books-table').first().waitFor();
+if (await page.getByRole('button', { name: 'Set the opening balance' }).isVisible().catch(() => false)) {
+  await page.getByRole('button', { name: 'Set the opening balance' }).click();
+  const o = page.getByRole('dialog'); await o.getByLabel('Balance at the start of').fill(addDays(bd, -30)); await o.getByLabel('Amount').fill('20000');
+  await o.getByRole('button', { name: 'Save' }).click(); await o.waitFor({ state: 'detached' });
+}
+await page.getByRole('button', { name: 'Record an expense' }).click();
+s = page.getByRole('dialog');
+await s.getByLabel('Amount').fill('1200'); await s.getByLabel('Paid to').fill(`Al-Fatah ${stamp}`); await s.getByLabel('Category').fill('Kitchen'); await s.getByLabel('What it was for').fill('Tea, milk and sugar');
+await s.getByRole('button', { name: 'Save' }).click(); await s.waitFor({ state: 'detached' });
+await page.getByRole('button', { name: 'Move money' }).click();
+s = page.getByRole('dialog');
+ok((await s.getByLabel('From').inputValue()) === `CASH:${blvd.id}`, 'moving money from the Cash Book starts from this branch\'s cash');
+await s.getByLabel('To').selectOption(`BANK:${bank.id}`); await s.getByLabel('Amount').fill('5000'); await s.getByLabel('What it was for').fill(`Cash deposited ${stamp}`);
+await s.getByRole('button', { name: 'Save' }).click(); await s.waitFor({ state: 'detached' });
+await page.locator('.books-table tbody tr').filter({ hasText: `Cash deposited ${stamp}` }).waitFor();
+const cashText = await page.locator('.books-table').last().innerText();
+ok(cashText.includes(`Al-Fatah ${stamp}`) && cashText.includes('1,200'), 'the cash expense is in the Cash Book');
+const moved = await page.locator('.books-table tbody tr').filter({ hasText: `Cash deposited ${stamp}` }).innerText();
+ok(moved.includes(bank.label) && moved.includes('Transfer out'), `the cash taken to the bank says which account it went to (${moved.replace(/\s+/g, ' ')})`);
+ok(await page.getByText('Day by day').isVisible(), 'the Cash Book has a line per day');
+const closing = await page.locator('.kpi').filter({ hasText: 'Closing balance' }).innerText();
+ok(closing.includes('−') === await page.getByText(/cash balance is below zero/).isVisible(), 'cash below zero is called out, and only then');
+const kpis = await page.locator('.kpi').allInnerTexts();
+ok(['Opening balance', 'Cash received', 'Payments and expenses', 'Closing balance'].every((k) => kpis.some((x) => x.includes(k))), `opening, received, paid and closing are shown (${kpis.map((x) => x.replace(/\s+/g, ' ')).join(' | ')})`);
+await shot(page, 'cash-book');
+await go(page, '/finance?tab=bankbook'); await page.getByLabel('Bank account').selectOption(bank.id);
+await page.locator('.books-table tbody tr').filter({ hasText: `Cash deposited ${stamp}` }).waitFor({ timeout: 10000 }).catch(() => undefined);
+ok(/Cash · /.test(await page.locator('.books-table tbody tr').filter({ hasText: `Cash deposited ${stamp}` }).innerText().catch(() => '')), 'the same deposit is in the Bank Book, from the branch\'s cash');
+
+// 5. under Reports too, and in Urdu
+await go(page, '/reports?tab=bankbook'); ok(await page.getByRole('heading', { name: 'Bank Book', level: 2 }).isVisible(), 'the Bank Book is under Reports');
+await go(page, '/reports?tab=cashbook'); ok(await page.getByRole('heading', { name: 'Cash Book', level: 2 }).isVisible(), 'the Cash Book is under Reports');
+await setLang(page, 'ur'); await page.waitForTimeout(400);
+ok(await page.getByRole('heading', { name: 'کیش بک', level: 2 }).isVisible(), 'the Cash Book reads in Urdu');
+await shot(page, 'cash-book-ur');
+await setLang(page, 'en');
+
+// 6. on a phone
+const phone = await login(await browser.newContext({ viewport: { width: 430, height: 932 }, deviceScaleFactor: 1 }));
+await go(phone, '/finance?tab=bankbook'); await phone.locator('.books-table').first().waitFor();
+const over = await phone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+ok(over <= 1, `the Bank Book fits a phone (overflow ${over}px)`);
+await shot(phone, 'bank-book-phone');
+
+ok(errors.length === 0, `no script errors ${errors.join(' | ')}`);
+await browser.close();
+console.log(fail.length ? `\n${fail.length} FAILED` : '\nall passed');
+process.exit(fail.length ? 1 : 0);

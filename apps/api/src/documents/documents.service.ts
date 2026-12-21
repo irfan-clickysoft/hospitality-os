@@ -13,6 +13,7 @@ import { InvoiceService } from '../invoices/invoice.service.js';
 import { renderInvoiceHtml } from '../invoices/render.js';
 import { MediaService, mediaUrl } from '../media/media.service.js';
 import { OutboxService } from '../outbox/outbox.service.js';
+import { usableAt } from '../payment-accounts/payment-accounts.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { renderDocument, fmtAmt, type Brand, type Doc } from './render.js';
 import type * as S from './schemas.js';
@@ -206,8 +207,9 @@ export class DocumentsService {
   }
 
   // ───────────── bank-transfer slips ─────────────
-  private slipView(s: { id: string; reservation_id: string | null; payment_id: string | null; source: string; claimed_amount_minor: string | null; reference: string | null; bank: string | null; note: string | null; status: string; reject_reason: string | null; submitted_at: Date; confirmation_no?: string | null; guest?: string | null; receipt_no?: string | null }, cur: string) {
-    return { id: s.id, reservationId: s.reservation_id, paymentId: s.payment_id, source: s.source, claimed: s.claimed_amount_minor === null ? null : fmt(s.claimed_amount_minor, cur), reference: s.reference, bank: s.bank, note: s.note, status: s.status, rejectReason: s.reject_reason, submittedAt: s.submitted_at, confirmationNo: s.confirmation_no ?? null, guest: s.guest ?? null, receiptNo: s.receipt_no ?? null };
+  private slipView(s: { id: string; reservation_id: string | null; payment_id: string | null; source: string; claimed_amount_minor: string | null; reference: string | null; bank: string | null; note: string | null; status: string; reject_reason: string | null; submitted_at: Date; confirmation_no?: string | null; guest?: string | null; receipt_no?: string | null; account_id?: string | null; account_name?: string | null; account_bank?: string | null; account_last4?: string | null }, cur: string) {
+    return { id: s.id, reservationId: s.reservation_id, paymentId: s.payment_id, source: s.source, claimed: s.claimed_amount_minor === null ? null : fmt(s.claimed_amount_minor, cur), reference: s.reference, bank: s.bank, note: s.note, status: s.status, rejectReason: s.reject_reason, submittedAt: s.submitted_at, confirmationNo: s.confirmation_no ?? null, guest: s.guest ?? null, receiptNo: s.receipt_no ?? null,
+      paidInto: s.account_id ? { id: s.account_id, name: s.account_name ?? '', bankName: s.account_bank ?? null, last4: s.account_last4 ?? null } : null };
   }
   /** A guest sends the picture or PDF of their transfer from their booking page. It waits for the desk, who match it to the money in the bank. */
   async submitGuest(reservationId: string, data: Buffer, f: z.infer<typeof S.SlipFields>) {
@@ -219,8 +221,11 @@ export class DocumentsService {
         const open = await trx.selectFrom('payment_slip').select('id').where('reservation_id', '=', reservationId).where('status', '=', 'SUBMITTED').execute();
         if (open.length >= MAX_OPEN_SLIPS) throw fail(429, 'TOO_MANY_SLIPS', 'The hotel already has several slips from you to check. Please wait for them to be confirmed.');
         const prop = await trx.selectFrom('property').select(['currency', 'business_date']).where('id', '=', r.property_id).executeTakeFirstOrThrow();
+        // the account must be one the guest was offered: a bank account of this branch, open, in the booking's currency
+        if (f.accountId && !(await trx.selectFrom('payment_account').select('id').where('id', '=', f.accountId).where('kind', '=', 'BANK').where('status', '=', 'ACTIVE').where('currency', '=', r.currency).where(usableAt(r.property_id)).executeTakeFirst()))
+          throw fail(422, 'PAYMENT_ACCOUNT_INVALID', 'Choose one of the hotel accounts listed');
         const s = await trx.insertInto('payment_slip').values({ tenant_id: currentTenant().tenantId, property_id: r.property_id, reservation_id: reservationId, source: 'GUEST', file_name: stored.fileName, content_type: stored.contentType, size_bytes: String(stored.size),
-          claimed_amount_minor: f.amount ? Money.parse(f.amount, prop.currency).minor.toString() : null, reference: f.reference || null, bank: f.bank || null, note: f.note || null } as never).returning('id').executeTakeFirstOrThrow();
+          claimed_amount_minor: f.amount ? Money.parse(f.amount, prop.currency).minor.toString() : null, reference: f.reference || null, bank: f.bank || null, note: f.note || null, payment_account_id: f.accountId ?? null } as never).returning('id').executeTakeFirstOrThrow();
         await this.outbox.publish(trx, { aggregateType: 'payment_slip', aggregateId: s.id, eventType: 'PaymentSlipSubmitted', propertyId: r.property_id, businessDate: prop.business_date, payload: { slipId: s.id, reservationId } });
         return { id: s.id, status: 'SUBMITTED' as const };
       });
@@ -229,8 +234,9 @@ export class DocumentsService {
   async slips(propertyId: string, q: z.infer<typeof S.SlipQuery>) {
     return this.tdb.tx(async (trx) => {
       const p = await trx.selectFrom('property').select('currency').where('id', '=', propertyId).executeTakeFirstOrThrow();
-      let qb = trx.selectFrom('payment_slip as s').leftJoin('reservation as r', 'r.id', 's.reservation_id').leftJoin('guest as g', 'g.id', 'r.guest_id').leftJoin('payment as pay', 'pay.id', 's.payment_id')
-        .select(['s.id', 's.reservation_id', 's.payment_id', 's.source', 's.claimed_amount_minor', 's.reference', 's.bank', 's.note', 's.status', 's.reject_reason', 's.submitted_at', 'r.confirmation_no', 'g.full_name as guest', 'pay.receipt_no'])
+      let qb = trx.selectFrom('payment_slip as s').leftJoin('reservation as r', 'r.id', 's.reservation_id').leftJoin('guest as g', 'g.id', 'r.guest_id').leftJoin('payment as pay', 'pay.id', 's.payment_id').leftJoin('payment_account as a', 'a.id', 's.payment_account_id')
+        .select(['s.id', 's.reservation_id', 's.payment_id', 's.source', 's.claimed_amount_minor', 's.reference', 's.bank', 's.note', 's.status', 's.reject_reason', 's.submitted_at', 'r.confirmation_no', 'g.full_name as guest', 'pay.receipt_no',
+          's.payment_account_id as account_id', 'a.name as account_name', 'a.bank_name as account_bank', sql<string | null>`coalesce(a.last4, right(a.account_number, 4), right(a.iban, 4))`.as('account_last4')])
         .where('s.property_id', '=', propertyId).orderBy('s.submitted_at', q.status === 'SUBMITTED' ? 'asc' : 'desc').limit(q.limit);
       if (q.status !== 'ALL') qb = qb.where('s.status', '=', q.status);
       const rows = await qb.execute();
@@ -254,7 +260,7 @@ export class DocumentsService {
     if (!s) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Slip not found' });
     if (s.status !== 'SUBMITTED') throw fail(409, 'WRONG_STATE', `A slip that is ${s.status.toLowerCase()} cannot be recorded again`);
     if (!s.reservation_id) throw fail(422, 'NO_BOOKING', 'This slip is not for a booking');
-    const r = await this.payments.record(propertyId, s.reservation_id, userId, `slip:${id}`, { kind: i.kind, method: 'BANK_TRANSFER', amount: i.amount, reference: i.reference, counterparty: i.counterparty, paymentAccountId: i.paymentAccountId ?? null, note: i.note ?? null } as never);
+    const r = await this.payments.record(propertyId, s.reservation_id, userId, `slip:${id}`, { kind: i.kind, method: 'BANK_TRANSFER', amount: i.amount, reference: i.reference, counterparty: i.counterparty, paymentAccountId: i.paymentAccountId ?? s.payment_account_id ?? null, note: i.note ?? null } as never);   // the account the guest named, unless the desk chose another
     await this.tdb.tx(async (trx) => {
       await trx.updateTable('payment_slip').set({ status: 'LINKED', payment_id: r.payment.id, handled_by: userId, handled_at: sql`now()` } as never).where('id', '=', id).where('status', '=', 'SUBMITTED').execute();
       await this.audit.record(trx, { action: 'payment.slip_record', resourceType: 'payment_slip', resourceId: id, propertyId, after: { paymentId: r.payment.id, amount: i.amount } });

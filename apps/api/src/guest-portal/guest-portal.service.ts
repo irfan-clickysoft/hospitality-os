@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import type { Selectable } from 'kysely';
+import { sql, type Selectable } from 'kysely';
 import type { z } from 'zod';
 import type { DB } from '@hos/db';
 import { AuditService } from '../audit/audit.service.js';
@@ -13,6 +13,7 @@ import { PreCheckinService } from './pre-checkin.js';
 import { GuestRoomService } from './room-service.js';
 import { GuestProblemService } from './problems.js';
 import { OutboxService } from '../outbox/outbox.service.js';
+import { usableAt } from '../payment-accounts/payment-accounts.service.js';
 import { TaxService } from '../tax/tax.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
@@ -153,6 +154,10 @@ export class GuestPortalService {
         }),
         slips: (await trx.selectFrom('payment_slip').select(['id', 'status', 'claimed_amount_minor', 'reference', 'reject_reason', 'submitted_at']).where('reservation_id', '=', reservationId).where('source', '=', 'GUEST').orderBy('submitted_at').execute())
           .map((x) => ({ id: x.id, status: x.status, claimed: x.claimed_amount_minor === null ? null : fmt(x.claimed_amount_minor, r.currency), reference: x.reference, rejectReason: x.reject_reason, submittedAt: x.submitted_at })),
+        // the hotel accounts a guest can pay into, so the slip says which one: bank, title and the last four digits only, never the full number
+        payInto: (await trx.selectFrom('payment_account').select(['id', 'name', 'bank_name', 'account_title', sql<string | null>`coalesce(last4, right(account_number, 4), right(iban, 4))`.as('last4')])
+          .where('kind', '=', 'BANK').where('status', '=', 'ACTIVE').where('currency', '=', r.currency).where(usableAt(r.property_id)).orderBy('name').execute())
+          .map((a) => ({ id: a.id, bankName: a.bank_name ?? a.name, title: a.account_title, last4: a.last4 })),
         requests: reqs.map((q) => ({ id: q.id, kind: q.kind, neededOn: q.needed_on, neededTime: q.needed_time, flightNo: q.flight_no, passengers: q.passengers, note: q.note, status: q.status, staffNote: q.staff_note, createdAt: q.created_at })),
       };
     });
