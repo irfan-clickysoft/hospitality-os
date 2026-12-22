@@ -11,6 +11,7 @@ import { CompanyBillings } from '../desk/BillToCompany.js';
 import { PaymentSheet } from '../desk/PaymentSheet.js';
 import { SecurityDeposits } from '../desk/SecurityDeposits.js';
 import { PaymentFixSheet } from '../desk/ReservationParts.js';
+import { RefundRequestList, RefundRequestSheet, isOpenRequest } from '../desk/RefundRequests.js';
 import type { Amount, ReservationDetail } from '../desk/types.js';
 import { Banner, Field, InlineConfirm, StatusBadge } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
@@ -42,7 +43,10 @@ export function CheckOut({ stay }: { stay: Stay }) {
   const shortAdj = sp ? Math.max(0, nightMinor - Math.min(nightMinor, chargeMinor)) : 0;
   const current = f?.folio?.balance;
   // what the bill will be once the nights stayed are posted at check-out (the server posts them, so the balance shown now is not the final one)
-  const finalBase: Amount | undefined = f ? (early ? f.projection.balanceAfterDue : f.projection.balanceAtEndOfStay) : undefined;
+  // a guest leaving before the booked date is charged only for the nights before today: tonight is not stayed, so it is not on the bill (an older server without that figure falls back to tonight included)
+  const finalBase: Amount | undefined = f ? (early ? (f.projection.balanceLeavingToday ?? f.projection.balanceAfterDue) : f.projection.balanceAtEndOfStay) : undefined;
+  const toAdd = f ? (early ? (f.projection.leavingTodayDue ?? f.projection.unpostedDue) : f.projection.unpostedDue) : undefined;
+  const notStayed = f && early && f.projection.leavingTodayDue ? minor(f.projection.unpostedRemainingStay) - minor(f.projection.leavingTodayDue) : 0;
   const final: Amount | undefined = finalBase && shortAdj ? { amount: ((minor(finalBase) - shortAdj) / 100).toFixed(2), currency: finalBase.currency } : finalBase;
   const cur = current?.currency ?? 'PKR';
   const [paying, setPaying] = useState(false); const [refunding, setRefunding] = useState(false); const [reason, setReason] = useState('');
@@ -66,6 +70,17 @@ export function CheckOut({ stay }: { stay: Stay }) {
   const pending = (f?.payments ?? []).filter((p) => p.status === 'PENDING_VERIFICATION');
   const pendingTotal = pending.reduce((s, p) => s + minor(p.amount), 0);
   const captured = (f?.payments ?? []).filter((p) => p.status === 'CAPTURED' && p.kind !== 'REFUND');
+  // refund the credit from a payment large enough to cover it (the largest one if none is)
+  const creditMinor = credit ? Math.abs(finalMinor!) : 0;
+  const refundFrom = [...captured].sort((a, b) => minor(a.amount) - minor(b.amount)).find((p) => minor(p.amount) >= creditMinor) ?? [...captured].sort((a, b) => minor(b.amount) - minor(a.amount))[0];
+  // refunds already asked of finance: once they add up to the credit, the guest may leave and the bill closes when finance has paid them
+  const openRefunds = (f?.requests ?? []).filter((q) => q.kind === 'REFUND' && isOpenRequest(q));
+  const askedMinor = openRefunds.reduce((s, q) => s + minor(q.amount), 0);
+  const refundPending = credit && askedMinor > 0 && askedMinor === creditMinor;
+  const toAsk = credit ? creditMinor - askedMinor : 0;
+  const askFrom = toAsk > 0 ? (() => { const free = captured.filter((p) => !(f?.requests ?? []).some((q) => q.payment.id === p.id && isOpenRequest(q)));
+    return [...free].sort((a, b) => minor(a.amount) - minor(b.amount)).find((p) => minor(p.amount) >= toAsk) ?? [...free].sort((a, b) => minor(b.amount) - minor(a.amount))[0]; })() : undefined;
+  const [asking, setAsking] = useState(false);
   const lines = (f?.postings ?? []).filter((p) => !p.reversed && p.type !== 'PAYMENT');
   const needReason = early && reason.trim().length < 3;
   const customBad = chosen === 'CUSTOM' && (custom.why.trim().length < 3 || custom.amount.trim() === '' || !(parseFloat(custom.amount) >= 0) || chargeMinor > nightMinor);
@@ -83,7 +98,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
   };
   const primaryIsPay = owes && can('payment.take');
   const [feeBlocked, setFeeBlocked] = useState(false);
-  const canOut = can('frontdesk.check_out') && !offline && !busy && !lock && !needReason && !customBad && !closedBy && settled && !feeBlocked;
+  const canOut = can('frontdesk.check_out') && !offline && !busy && !lock && !needReason && !customBad && !closedBy && (settled || refundPending) && !feeBlocked;
 
   if (closedBy) return <Banner level="INFO" title={t('co.already')} action={<Link className="button" to={`/reservations/${res.id}`}>{t('common.back')}</Link>}>{t('co.alreadyText')}</Banner>;
   return (
@@ -97,15 +112,15 @@ export function CheckOut({ stay }: { stay: Stay }) {
 
       {f && (<>
         <section className="step" aria-labelledby="s-bill"><h3 id="s-bill"><span className="stepno">1</span> {t('co.bill')}</h3>
-          {lines.length === 0 ? <p className="muted">{t('common.none')}</p> : (
+          {lines.length === 0 && (!toAdd || isZero(toAdd)) ? <p className="muted">{t('common.none')}</p> : (
             <table className="bill"><caption className="sr-only">{t('co.bill')}</caption>
               <thead><tr><th scope="col">{t('co.col.item')}</th><th scope="col" className="num">{t('co.col.amount')}</th></tr></thead>
               <tbody>{lines.map((p) => <tr key={p.id} className={p.type === 'TAX' ? 'tax' : ''}><th scope="row"><span className="muted small">{p.businessDate}</span> {p.description ?? p.txnCode}{p.type === 'TAX' && <span className="muted small"> · {t('co.tax')}</span>}</th><td className="num" dir="ltr">{money(p.amount)}</td></tr>)}</tbody>
               <tfoot><tr><th scope="row">{t('co.balanceNow')}</th><td className="num" dir="ltr">{current ? money(current) : '—'}</td></tr>
-                {!isZero(f.projection.unpostedDue) && <tr><th scope="row">{t('co.remaining')}</th><td className="num" dir="ltr">{money(f.projection.unpostedDue)}</td></tr>}
+                {toAdd && !isZero(toAdd) && <tr><th scope="row">{t('co.remaining')}</th><td className="num" dir="ltr">{money(toAdd)}</td></tr>}
                 <tr className="final"><th scope="row">{t('co.balanceAfter')}</th><td className="num" dir="ltr">{final ? money(final) : '—'}</td></tr></tfoot>
             </table>)}
-          {early && <p className="muted small">{t('co.early', { date: ln.departure })}</p>}
+          {early && <p className="muted small">{t('co.early', { date: ln.departure })}{notStayed > 0 && <> {t('co.notStayed', { amount: money(asAmount(notStayed, cur)) })}</>}</p>}
         </section>
 
         <section className="step" aria-labelledby="s-settle"><h3 id="s-settle"><span className="stepno">2</span> {t('co.settle')}</h3>
@@ -132,9 +147,16 @@ export function CheckOut({ stay }: { stay: Stay }) {
             </fieldset>)}
           {early && <Field label={t('co.earlyReason')} required hint={t('co.earlyHint')}>{(p) => <input {...p} value={reason} onChange={(e) => setReason(e.target.value)} />}</Field>}
           {owes && !can('payment.take') && <Banner level="INFO" title={t('co.askCashier')}>{t('co.askCashierText')}</Banner>}
-          {credit && (<Banner level="INFO" title={t('co.creditTitle', { amount: money(asAmount(Math.abs(finalMinor!), cur)) })}>
+          {credit && refundPending && (<Banner level="INFO" title={t('co.refundPendingTitle', { amount: money(asAmount(askedMinor, cur)) })}>
+            <p>{t('co.refundPendingText')}</p>
+            <RefundRequestList items={openRefunds} onChanged={() => { mine.current = true; stay.refresh(); }} /></Banner>)}
+          {credit && !refundPending && (<Banner level="INFO" title={t('co.creditTitle', { amount: money(asAmount(Math.abs(finalMinor!), cur)) })}>
             <p>{t('co.creditText')}</p>
-            <div className="actions">{can('payment.refund') && captured.length > 0 && <button disabled={offline} onClick={() => setRefunding(true)}>{t('fo.refund')}</button>}</div></Banner>)}
+            {askedMinor > creditMinor && <p className="warnbox small" role="note">{t('co.refundTooMuch', { asked: money(asAmount(askedMinor, cur)), credit: money(asAmount(creditMinor, cur)) })}</p>}
+            {openRefunds.length > 0 && <RefundRequestList items={openRefunds} onChanged={() => { mine.current = true; stay.refresh(); }} />}
+            {can('payment.refund') && askedMinor === 0 ? <div className="actions">{refundFrom && <button disabled={offline} onClick={() => setRefunding(true)}>{t('co.refundCredit', { amount: money(asAmount(creditMinor, cur)) })}</button>}</div>
+              : can('refund.request') && toAsk > 0 ? <div className="actions">{askFrom && <button className="primary" disabled={offline} onClick={() => setAsking(true)}>{t(askedMinor > 0 ? 'co.askRest' : 'co.askRefund', { amount: money(asAmount(toAsk, cur)) })}</button>}<span className="muted small">{t('co.askRefundHelp')}</span></div>
+              : !can('payment.refund') && !can('refund.request') ? <p className="muted small"><Icon name="lock" size={14} /> {t('co.creditAsk')}</p> : null}</Banner>)}
           {(owes || credit) && (
             <details className="alt"><summary>{t('co.other')}</summary>
               <div className="stack">
@@ -145,7 +167,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
               </div>
             </details>)}
         </section>
-        {problem && (problem.code === 'BALANCE_DUE' || problem.code === 'REASON_REQUIRED') && <Banner level="BLOCKER" title={t(`err.${problem.code}` as Key)} />}
+        {problem && (problem.code === 'BALANCE_DUE' || problem.code === 'REASON_REQUIRED') && <Banner level="BLOCKER" title={t(`err.${problem.code}` as Key)}>{problem.detail}</Banner>}
         {problem && !['BALANCE_DUE', 'REASON_REQUIRED'].includes(problem.code) && <ErrorLine code={problem.code} detail={problem.detail} />}
         {(problem?.code === 'network' || problem?.code === 'SERVER_ERROR') && <Banner level="BLOCKER" title={t('ci.outageTitle')} action={<button onClick={() => void finish()}>{t('common.retry')}</button>}>{t('co.outageText')}</Banner>}
       </>)}
@@ -155,7 +177,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
       <StepUpSlot />
       <div className="actionbar" role="region" aria-label={t('co.title')}>
         <div className="ab-msg" role="status" aria-live="polite">
-          {!f ? t('common.loading') : owes ? <><Icon name="alert" size={16} /> <span>{t('co.msg.owes')}</span></> : credit ? <><Icon name="info" size={16} /> <span>{t('co.msg.credit')}</span></> : needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{t('co.msg.ready')}</span></>}
+          {!f ? t('common.loading') : owes ? <><Icon name="alert" size={16} /> <span>{t('co.msg.owes')}</span></> : credit && !refundPending ? <><Icon name="info" size={16} /> <span>{t('co.msg.credit')}</span></> : needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{refundPending ? t('co.msg.refundPending') : t('co.msg.ready')}</span></>}
         </div>
         <Link className="button" to={`/reservations/${res.id}`}>{t('common.cancel')}</Link>
         {primaryIsPay ? (<>
@@ -165,7 +187,8 @@ export function CheckOut({ stay }: { stay: Stay }) {
           <button className={`primary${canOut ? '' : ' is-disabled'}`} aria-disabled={!canOut} disabled={busy} onClick={() => { if (canOut) void finish(); }}>{busy ? t('common.loading') : t('co.confirm')}</button>)}
       </div>
       {paying && <PaymentSheet asPanel reservationId={res.id} balance={final ?? null} onDone={() => { mine.current = true; stay.refresh(); }} onClose={() => setPaying(false)} />}
-      {refunding && captured[0] && <PaymentFixSheet kind="refund" payment={captured[0]} onDone={() => { mine.current = true; stay.refresh(); }} onClose={() => setRefunding(false)} />}
+      {asking && askFrom && <RefundRequestSheet kind="REFUND" payment={askFrom} suggested={asAmount(Math.min(toAsk, minor(askFrom.amount)), cur).amount} onDone={() => { mine.current = true; stay.refresh(); }} onClose={() => setAsking(false)} />}
+      {refunding && refundFrom && <PaymentFixSheet kind="refund" payment={refundFrom} suggested={creditMinor > 0 ? asAmount(Math.min(creditMinor, minor(refundFrom.amount)), cur).amount : undefined} onDone={() => { mine.current = true; stay.refresh(); }} onClose={() => setRefunding(false)} />}
     </div>
   );
 }

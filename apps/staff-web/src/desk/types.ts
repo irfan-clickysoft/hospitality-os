@@ -24,8 +24,22 @@ export interface Posting { id: string; type: string; txnCode: string; descriptio
 export interface PaymentRow { id: string; kind: string; method: string; status: string; amount: Amount; reference: string | null; businessDate: string; refundOf: string | null; note?: string | null; createdBy?: string; verifiedBy?: string | null; createdAt?: string; account?: { name: string; bankName: string | null; last4: string | null } | null }
 export interface FolioView {
   reservationId: string; folio: { id: string; folioNo: string; status: string; balance: Amount } | null;
-  projection: { unpostedDue: Amount; unpostedRemainingStay: Amount; balanceAfterDue: Amount; balanceAtEndOfStay: Amount; unpostedNights: number };
+  projection: { unpostedDue: Amount; unpostedRemainingStay: Amount; balanceAfterDue: Amount; balanceAtEndOfStay: Amount; unpostedNights: number;
+    /** what the bill is if every room still in the house leaves today: a guest leaving early is not charged for tonight */
+    leavingTodayDue?: Amount; balanceLeavingToday?: Amount };
   postings: Posting[]; payments: PaymentRow[];
+  /** refunds and voids asked for on this bill (an older server sends none) */
+  requests?: RefundRequest[];
+}
+/** A refund or void the desk asked for: finance approves it before any money moves. */
+export interface RefundRequest {
+  id: string; no: string; kind: 'REFUND' | 'VOID'; status: 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'DONE';
+  amount: Amount; method: string | null; counterparty: string | null; reason: string;
+  branch: { id: string; code: string; name: string }; reservationId: string | null; confirmationNo: string | null; folioId: string; folioNo: string; guest: string | null;
+  payment: { id: string; method: string; amount: Amount; receiptNo: string | null; date: string };
+  requestedBy: string | null; requestedAt: string; mine: boolean;
+  decidedBy: string | null; decidedAt: string | null; decisionNote: string | null;
+  doneBy: string | null; doneAt: string | null; reference: string | null; refundReceiptNo: string | null;
 }
 export interface RackRoom {
   id: string; number: string; roomTypeId: string; floor: string | null; hkStatus: string; occupancy: string; readyToSell: boolean; arrivingToday: boolean; dueOutToday: boolean;
