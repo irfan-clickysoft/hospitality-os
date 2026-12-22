@@ -1,8 +1,8 @@
 /**
  * Installing Stay360 as an app ("Add to Home Screen"). Chrome and Edge offer the install once, often before the page has drawn, so
  * the offer is caught as soon as the app loads and kept until someone presses "Install the app" in their profile menu. Chrome's own
- * pop-up is held back: guests open their booking pages on this same site, and an install offer there would put the staff app on a
- * guest's phone. iPhones never make an offer; for them the menu shows the steps (Share → Add to Home Screen).
+ * pop-up is held back, so it never comes up unasked, on guest pages either (they are on this same site and install the guest's own
+ * page: guest-install.ts). iPhones never make an offer; for them the menu shows the steps (Share → Add to Home Screen).
  */
 import { useSyncExternalStore } from 'react';
 

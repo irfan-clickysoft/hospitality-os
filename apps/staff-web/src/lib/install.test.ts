@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { platformOf } from './install.js';
+import { manifestFor } from './guest-install.js';
 import { scriptOf } from './update.js';
 
 describe('which install steps to show', () => {
@@ -23,5 +24,20 @@ describe('spotting a new version', () => {
   });
   it('finds nothing in a page without one', () => {
     expect(scriptOf('<html><body>Bad gateway</body></html>')).toBeNull();
+  });
+});
+
+describe('what a page installs', () => {
+  const token = `${'a'.repeat(32)}-${'0123456789abcdef'.repeat(2)}`;
+  it('a guest\'s booking page installs that booking', () => {
+    expect(manifestFor(`#/b/${token}`)).toBe(`/v1/guest/booking/${token}/manifest.webmanifest`);
+  });
+  it('"all your stays" installs that page for the business', () => {
+    expect(manifestFor('#/my/sunset')).toBe('/v1/guest-app/b/sunset/manifest.webmanifest');
+    expect(manifestFor('#/my/sunset/')).toBe('/v1/guest-app/b/sunset/manifest.webmanifest');
+  });
+  it('every other page installs the staff app', () => {
+    for (const h of ['', '#/', '#/today', '#/finance?tab=cashbook', '#/b/not-a-link', `#/b/${token}/x`, '#/my/', '#/connect'])
+      expect(manifestFor(h), h).toBe('/manifest.webmanifest');
   });
 });

@@ -1,12 +1,13 @@
 // Browser test: Stay360 as an app on a phone. Needs a production build (the service worker and the new-version check only run there):
 //   pnpm --filter @hos/staff-web build && pnpm --filter @hos/staff-web preview   (then, from apps/staff-web)  node e2e/install.mjs [shots-dir]
-// Checks: Chrome finds the app installable (manifest, icons); "Install the app" shows the iPhone steps on an iPhone, uses Chrome's own install
+// Checks: Chrome finds the app installable (manifest, icons); a guest's booking page and "all your stays" install the guest's own page under the
+// hotel's name, never the staff sign-in; "Install the app" shows the iPhone steps on an iPhone, uses Chrome's own install
 // question on Android, and is gone once installed or when opened from the home screen; full screen with the notch and home bar; Urdu; a new
 // version on the server offers a reload.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { chromium, devices } from 'playwright';
-import { BASE, PASSWORD } from './lib.mjs';
+import { BASE, PASSWORD, session, addDays } from './lib.mjs';
 
 const require = createRequire(import.meta.url);
 const AXE = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
@@ -149,6 +150,55 @@ for (const [name, device, init] of [
   await page.getByRole('navigation', { name: 'Main navigation' }).first().waitFor();
   ok(await page.getByText('A new version of Stay360 is ready.').count() === 0, 'new version: after the reload the app is current');
   await ctx.close();
+}
+
+// 6. Guests: their booking page and "all your stays" are on this same site, but installing one gives the guest's own page, under the hotel's name.
+{
+  const owner = await session('owner@sunset.local');
+  const blvd = (await owner.get('/v1/me/properties')).items.find((p) => p.name.endsWith('Boulevard'));
+  const stamp = Date.now().toString().slice(-6);
+  const g = await owner.post('/v1/guests', { fullName: `Install Guest ${stamp}`, phone: `0302${stamp}4`, nationality: 'PK' });
+  const bd = (await owner.get(`/v1/properties/${blvd.id}/today`)).businessDate;
+  const q = await owner.post(`/v1/properties/${blvd.id}/quotes`, { arrival: addDays(bd, 9), departure: addDays(bd, 10), adults: 1, children: 0, residency: 'RESIDENT' });
+  const r = await owner.post(`/v1/properties/${blvd.id}/reservations`, { guestId: g.id, source: 'PHONE', lines: [{ quoteToken: q.options[0].quoteToken }] }, { 'idempotency-key': `inst-${stamp}` });
+  const { token } = await owner.get(`/v1/properties/${blvd.id}/reservations/${r.id}/guest-link`);
+  const business = (await owner.get(`/v1/guest/booking/${token}`)).account.business;
+
+  const ctx = await browser.newContext({ ...devices['Pixel 7'] });
+  const page = await ctx.newPage(); page.on('pageerror', (e) => fail.push(`pageerror ${e.message}`));
+  await page.goto(`${BASE}/#/b/${token}`);
+  await page.getByText(r.confirmationNo).first().waitFor();
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  const cdp = await ctx.newCDPSession(page);
+  const appManifest = async () => { const m = await cdp.send('Page.getAppManifest'); return { url: m.url, errors: m.errors, man: m.data ? JSON.parse(m.data) : null }; };
+  let m = await appManifest();
+  ok(m.url.endsWith(`/v1/guest/booking/${token}/manifest.webmanifest`) && m.errors.length === 0, `booking page: Chrome reads the booking's own manifest (${m.url.replace(token, '<link>')})`);
+  ok(m.man?.start_url === `/#/b/${token}` && m.man?.id === `/b/${token}`, 'booking page: the installed icon opens this booking, not the staff sign-in');
+  ok(m.man?.name === blvd.name && m.man?.short_name === business, `booking page: installed under the hotel's name (${m.man?.short_name} · ${m.man?.name})`);
+  let errs = (await cdp.send('Page.getInstallabilityErrors')).installabilityErrors.map((e) => e.errorId).filter((e) => e !== 'in-incognito');
+  ok(errs.length === 0, `booking page: Chrome can install it ${JSON.stringify(errs)}`);
+  ok(await page.locator('meta[name="apple-mobile-web-app-title"]').getAttribute('content') === business && await page.title() === business, 'booking page: an iPhone suggests the hotel\'s name for the icon');
+
+  // from the booking to "all your stays": the page installs that page instead
+  await page.getByRole('link', { name: /all your stays|تمام قیام/i }).click();
+  await page.waitForFunction(() => document.querySelector('link[rel="manifest"]').getAttribute('href').startsWith('/v1/guest-app/'));
+  m = await appManifest();
+  ok(/\/v1\/guest-app\/b\/sunset\/manifest\.webmanifest$/.test(m.url) && m.errors.length === 0 && m.man?.start_url === '/#/my/sunset' && m.man?.id === '/my/sunset', `"all your stays": installing opens that page (${m.man?.start_url})`);
+  errs = (await cdp.send('Page.getInstallabilityErrors')).installabilityErrors.map((e) => e.errorId).filter((e) => e !== 'in-incognito');
+  ok(errs.length === 0, `"all your stays": Chrome can install it ${JSON.stringify(errs)}`);
+
+  // the staff app's own pages still install the staff app
+  await page.goto(`${BASE}/`); await page.getByLabel(/Company code/).waitFor();
+  m = await appManifest();
+  ok(m.url.endsWith('/manifest.webmanifest') && !m.url.includes('/v1/') && m.man?.start_url === '/' && await page.title() === 'Stay360', 'the staff sign-in page still installs the staff app');
+  await ctx.close();
+
+  // an iPhone: "Add to Home Screen" takes the page's manifest and suggested name
+  const ictx = await browser.newContext({ ...devices['iPhone 15 Pro Max'] });
+  const ip = await ictx.newPage(); await ip.goto(`${BASE}/#/b/${token}`); await ip.getByText(r.confirmationNo).first().waitFor();
+  ok(await ip.locator('link[rel="manifest"]').getAttribute('href') === `/v1/guest/booking/${token}/manifest.webmanifest` && await ip.locator('meta[name="apple-mobile-web-app-title"]').getAttribute('content') === business, 'iPhone: the booking page names its own manifest and the hotel\'s name');
+  if (shots) await ip.screenshot({ path: `${shots}/guest-install-iphone.png` });
+  await ictx.close();
 }
 
 await browser.close();

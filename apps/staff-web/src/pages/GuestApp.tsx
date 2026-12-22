@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
+import { setHomeScreenName } from '../lib/guest-install.js';
 import type { Key } from '../i18n/en.js';
 
 interface Config { business: string; channels: Array<'EMAIL' | 'PHONE'> }
@@ -20,6 +21,7 @@ export function GuestApp({ code }: { code: string }) {
   const [cfg, setCfg] = useState<Config | null>(null); const [me, setMe] = useState<Me | null | undefined>(undefined); const [missing, setMissing] = useState(false);
   const loadMe = useCallback(() => { api<Me>('GET', '/v1/guest-app/me').then(setMe).catch(() => setMe(null)); }, []);
   useEffect(() => { api<Config>('GET', `/v1/guest-app/b/${code}`).then(setCfg).catch(() => setMissing(true)); loadMe(); }, [code, loadMe]);
+  useEffect(() => { if (cfg) setHomeScreenName(cfg.business); }, [cfg]); // the name an iPhone suggests for the home-screen icon
   if (missing) return <main className="gb"><p className="warnbox">{t('ga.notFound')}</p></main>;
   if (!cfg || me === undefined) return <main className="gb"><p className="muted">{t('common.loading')}</p></main>;
   const signOut = async () => { await api('POST', '/v1/guest-app/sign-out').catch(() => undefined); setMe(null); };

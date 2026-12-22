@@ -134,3 +134,29 @@ describe('the guest’s booking page', () => {
     expect((await call('GET', `/v1/guest/booking/${token}`)).json().booking.canRequest).toBe(false);
   });
 });
+
+describe('installing from a guest page', () => {
+  it('the booking page installs this booking under the branch\'s name, never the staff app; "all your stays" installs that page', async () => {
+    const r = await call('GET', `/v1/guest/booking/${token}/manifest.webmanifest`);
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.headers['content-type']).toContain('application/manifest+json');
+    expect(r.headers['cache-control']).toBe('no-store'); expect(r.headers['referrer-policy']).toBe('no-referrer'); expect(r.headers['x-content-type-options']).toBe('nosniff');
+    const m = r.json();
+    const conf = (await adminDb.selectFrom('reservation').select('confirmation_no').where('id', '=', resId).executeTakeFirstOrThrow()).confirmation_no;
+    expect(m).toMatchObject({ id: `/b/${token}`, start_url: `/#/b/${token}`, scope: '/', display: 'standalone', name: 'portal P1', short_name: 'portal', description: `Your booking ${conf} at portal P1` });
+    expect(m.icons.map((i: { sizes: string }) => i.sizes)).toEqual(['192x192', '512x512', '512x512', 'any']);
+    expect(m.id).not.toBe('/'); expect(m.start_url).not.toBe('/');
+
+    // "all your stays" for the business, by its company code
+    const a = await call('GET', '/v1/guest-app/b/portal/manifest.webmanifest');
+    expect(a.statusCode, a.body).toBe(200); expect(a.headers['content-type']).toContain('application/manifest+json');
+    expect(a.json()).toMatchObject({ id: '/my/portal', start_url: '/#/my/portal', name: 'portal', short_name: 'portal', description: 'Your stays with portal' });
+
+    // a made-up or another hotel's link, or an unknown company code: not found
+    const fake = `${token.slice(0, 33)}${'0'.repeat(32)}`;
+    expect((await call('GET', `/v1/guest/booking/${fake}/manifest.webmanifest`)).statusCode).toBe(404);
+    expect((await call('GET', `/v1/guest/booking/${U.tenantId.replace(/-/g, '')}${token.slice(32)}/manifest.webmanifest`)).statusCode).toBe(404);
+    expect((await call('GET', '/v1/guest/booking/not-a-link/manifest.webmanifest')).statusCode).toBe(404);
+    expect((await call('GET', '/v1/guest-app/b/no-such-hotel/manifest.webmanifest')).statusCode).toBe(404);
+  });
+});
