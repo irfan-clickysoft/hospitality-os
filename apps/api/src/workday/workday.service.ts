@@ -281,6 +281,33 @@ export class WorkdayService {
         else if (r.reporter_id === userId && r.status === 'NEEDS_INFO') items.push({ id: `FEEDBACK_NEEDS_INFO:${r.id}`, kind: 'FEEDBACK_NEEDS_INFO', level: 'ACTION', at: r.created_at.toISOString(), title: `${no} ${r.title}` });
         else if (r.reporter_id === userId && r.status === 'FIXED') items.push({ id: `FEEDBACK_FIXED:${r.id}`, kind: 'FEEDBACK_FIXED', level: 'INFO', at: r.created_at.toISOString(), title: `${no} ${r.title}` });
       }
+      // petty cash: the summaries waiting for approval (from every branch the approver covers), and at this branch what its keeper and finance must do next
+      {
+        const claims = await sql<{ id: string; seq: number; property_id: string; branch: string; submitted_at: Date; submitted_by: string; spent: string; currency: string }>`
+          SELECT c.id, c.seq, c.property_id, p.name AS branch, c.submitted_at, c.submitted_by, c.spent_minor::text AS spent, f.currency FROM petty_claim c JOIN property p ON p.tenant_id = c.tenant_id AND p.id = c.property_id
+            JOIN petty_fund f ON f.tenant_id = c.tenant_id AND f.id = c.fund_id WHERE c.tenant_id = ${t} AND c.status = 'SUBMITTED' ORDER BY c.submitted_at`.execute(trx);
+        for (const c of claims.rows) if (c.submitted_by !== userId && (await this.can(userId, 'pettycash.approve', c.property_id)))
+          items.push({ id: `PETTY_TO_APPROVE:${c.id}`, kind: 'PETTY_TO_APPROVE', level: 'ACTION', at: c.submitted_at.toISOString(), title: `PCS-${String(c.seq).padStart(4, '0')} · ${c.branch}`, amount: fmt(c.spent, c.currency) });
+        const [keep, pay] = await Promise.all([this.can(userId, 'pettycash.keep', propertyId), this.can(userId, 'books.record', propertyId)]);
+        const f = keep || pay ? await trx.selectFrom('petty_fund').selectAll().where('property_id', '=', propertyId).executeTakeFirst() : undefined;
+        if (f && keep) {
+          const last = await trx.selectFrom('petty_claim').select(['id', 'seq', 'status', 'decided_at', 'decision_note']).where('fund_id', '=', f.id).orderBy('seq', 'desc').executeTakeFirst();
+          const no = last ? `PCS-${String(last.seq).padStart(4, '0')}` : '';
+          if (last?.status === 'RETURNED') items.push({ id: `PETTY_RETURNED:${last.id}`, kind: 'PETTY_RETURNED', level: 'ACTION', at: last.decided_at!.toISOString(), title: `${no}: ${(last.decision_note ?? '').slice(0, 160)}` });
+          if (last?.status === 'APPROVED' && !(await trx.selectFrom('petty_issue').select('id').where('claim_id', '=', last.id).executeTakeFirst()))
+            items.push({ id: `PETTY_APPROVED:${last.id}`, kind: 'PETTY_APPROVED', level: 'ACTION', at: last.decided_at!.toISOString(), title: no });
+          if (last?.status !== 'SUBMITTED') {
+            const r = (await sql<{ spent: string; open: number }>`SELECT coalesce(sum(CASE WHEN kind = 'EXPENSE' THEN amount_minor WHEN kind = 'RECEIPT' THEN -amount_minor ELSE 0 END), 0)::text AS spent, count(*) FILTER (WHERE kind <> 'TRANSFER')::int AS open
+              FROM book_entry WHERE tenant_id = ${t} AND book = 'PETTY' AND property_id = ${propertyId} AND petty_claim_id IS NULL AND voided_at IS NULL AND entry_date >= ${f.opening_date}`.execute(trx)).rows[0]!;
+            const used = Number((BigInt(r.spent) * 1000n) / BigInt(f.issue_minor)) / 10;
+            if (r.open > 0 && used >= f.refill_pct && last?.status !== 'RETURNED') items.push({ id: `PETTY_DUE:${f.id}`, kind: 'PETTY_DUE', level: 'ACTION', at: null, count: Math.floor(used), amount: fmt(r.spent, f.currency) });
+          }
+        }
+        if (f && pay) {
+          const reqs = await trx.selectFrom('petty_issue').select(['id', 'amount_minor', 'requested_at']).where('fund_id', '=', f.id).where('status', '=', 'REQUESTED').where((w) => w.or([w('requested_by', 'is', null), w('requested_by', '!=', userId)])).execute();
+          for (const r of reqs) items.push({ id: `PETTY_TO_ISSUE:${r.id}`, kind: 'PETTY_TO_ISSUE', level: 'ACTION', at: r.requested_at?.toISOString() ?? null, amount: fmt(r.amount_minor, f.currency) });
+        }
+      }
       items.sort((a, b) => RANK[a.level] - RANK[b.level]);
       return { businessDate: bd, summary: { blockers: items.filter((i) => i.level === 'BLOCKER').length, actions: items.filter((i) => i.level === 'ACTION').length, total: items.length }, items };
     });

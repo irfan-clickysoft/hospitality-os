@@ -13,10 +13,12 @@ type Trx = Transaction<DB>;
 const ANY = { anyScope: true } as const;
 const err = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
 const MAX_PER_OWNER = 10;
-type Owner = 'VOUCHER' | 'REQUEST' | 'BOOK_ENTRY';
+type Owner = 'VOUCHER' | 'REQUEST' | 'BOOK_ENTRY' | 'PETTY_ENTRY';
+/** A petty cash entry is a book entry kept by the branch: its bills are stored the same way and added by whoever keeps the petty cash. */
+const DB_TYPE = (t: Owner) => (t === 'PETTY_ENTRY' ? 'BOOK_ENTRY' : t);
 /** Who may see an owner's papers, and who may add or take them away. */
-const PERM: Record<Owner, { view: string; edit: string }> = { VOUCHER: { view: 'finance.view', edit: 'finance.prepare' }, REQUEST: { view: 'finance.view', edit: 'finance.prepare' }, BOOK_ENTRY: { view: 'books.view', edit: 'books.record' } };
-const RESOURCE: Record<Owner, string> = { VOUCHER: 'voucher', REQUEST: 'expense_request', BOOK_ENTRY: 'book_entry' };
+const PERM: Record<Owner, { view: string; edit: string }> = { VOUCHER: { view: 'finance.view', edit: 'finance.prepare' }, REQUEST: { view: 'finance.view', edit: 'finance.prepare' }, BOOK_ENTRY: { view: 'books.view', edit: 'books.record' }, PETTY_ENTRY: { view: 'books.view', edit: 'pettycash.keep' } };
+const RESOURCE: Record<Owner, string> = { VOUCHER: 'voucher', REQUEST: 'expense_request', BOOK_ENTRY: 'book_entry', PETTY_ENTRY: 'book_entry' };
 
 /** Copies of invoices and receipts kept with a voucher (a bill, a payment, any entry) or an expense request. Stored on the server's private disk folder and opened only through a route that checks the branch. */
 @Injectable()
@@ -30,9 +32,12 @@ export class AttachmentsService {
       const lines = await trx.selectFrom('voucher_line').select('property_id').where('voucher_id', '=', id).execute();
       return { branches: lines.map((l) => l.property_id), locked: v.status === 'POSTED' };
     }
-    if (type === 'BOOK_ENTRY') {
-      const e = await trx.selectFrom('book_entry').select(['property_id', 'voided_at']).where('id', '=', id).executeTakeFirst(); if (!e) throw err(404, 'NOT_FOUND', 'No such entry');
-      return { branches: [e.property_id], locked: !!e.voided_at };
+    if (type === 'BOOK_ENTRY' || type === 'PETTY_ENTRY') {
+      const e = await trx.selectFrom('book_entry as e').leftJoin('petty_claim as c', (j) => j.onRef('c.id', '=', 'e.petty_claim_id').onRef('c.tenant_id', '=', 'e.tenant_id'))
+        .select(['e.property_id', 'e.voided_at', 'e.book', 'c.status as claim']).where('e.id', '=', id).executeTakeFirst();
+      if (!e || (e.book === 'PETTY') !== (type === 'PETTY_ENTRY')) throw err(404, 'NOT_FOUND', 'No such entry');
+      // once a petty cash summary is sent, its bills are what the approver is looking at: they stay until it is sent back
+      return { branches: [e.property_id], locked: !!e.voided_at || e.claim === 'SUBMITTED' || e.claim === 'APPROVED' };
     }
     const r = await trx.selectFrom('expense_request').select(['property_id', 'status']).where('id', '=', id).executeTakeFirst(); if (!r) throw err(404, 'NOT_FOUND', 'No such request');
     return { branches: [r.property_id], locked: r.status === 'BILLED' || r.status === 'REJECTED' || r.status === 'CANCELLED' };
@@ -44,7 +49,7 @@ export class AttachmentsService {
   async list(type: Owner, id: string) {
     return this.tdb.tx(async (trx) => {
       const info = await this.ownerInfo(trx, type, id); if (!(await this.mayView(type, info))) throw err(403, 'BRANCH_NOT_ALLOWED', 'You do not have this permission for that branch.');
-      const rows = await trx.selectFrom('finance_attachment').selectAll().where('owner_type', '=', type).where('owner_id', '=', id).where('removed_at', 'is', null).orderBy('uploaded_at').execute();
+      const rows = await trx.selectFrom('finance_attachment').selectAll().where('owner_type', '=', DB_TYPE(type)).where('owner_id', '=', id).where('removed_at', 'is', null).orderBy('uploaded_at').execute();
       return { items: rows.map((r) => this.dto(r)), locked: info.locked };
     });
   }
@@ -53,9 +58,9 @@ export class AttachmentsService {
     try {
       return await this.tdb.tx(async (trx) => {
         const info = await this.ownerInfo(trx, type, id); await this.scope.assert(PERM[type].edit, info.branches);
-        const n = Number((await trx.selectFrom('finance_attachment').select((e) => e.fn.countAll().as('n')).where('owner_type', '=', type).where('owner_id', '=', id).where('removed_at', 'is', null).executeTakeFirst())?.n ?? 0);
+        const n = Number((await trx.selectFrom('finance_attachment').select((e) => e.fn.countAll().as('n')).where('owner_type', '=', DB_TYPE(type)).where('owner_id', '=', id).where('removed_at', 'is', null).executeTakeFirst())?.n ?? 0);
         if (n >= MAX_PER_OWNER) throw err(409, 'ATTACHMENT_LIMIT', `At most ${MAX_PER_OWNER} files can be kept with one entry`);
-        const r = await trx.insertInto('finance_attachment').values({ tenant_id: currentTenant().tenantId, owner_type: type, owner_id: id, file_name: stored.fileName, original_name: name.slice(0, 200) || 'file', content_type: stored.contentType, size_bytes: String(stored.size), uploaded_by: userId } as never).returning('id').executeTakeFirstOrThrow();
+        const r = await trx.insertInto('finance_attachment').values({ tenant_id: currentTenant().tenantId, owner_type: DB_TYPE(type), owner_id: id, file_name: stored.fileName, original_name: name.slice(0, 200) || 'file', content_type: stored.contentType, size_bytes: String(stored.size), uploaded_by: userId } as never).returning('id').executeTakeFirstOrThrow();
         await this.audit.record(trx, { action: 'finance.attachment.add', resourceType: RESOURCE[type], resourceId: id, after: { attachmentId: r.id, name, size: stored.size } });
         return { id: r.id };
       });
@@ -64,7 +69,7 @@ export class AttachmentsService {
   async open(type: Owner, id: string, attId: string) {
     const a = await this.tdb.tx(async (trx) => {
       const info = await this.ownerInfo(trx, type, id); if (!(await this.mayView(type, info))) throw err(403, 'BRANCH_NOT_ALLOWED', 'You do not have this permission for that branch.');
-      const row = await trx.selectFrom('finance_attachment').select(['file_name', 'original_name']).where('id', '=', attId).where('owner_type', '=', type).where('owner_id', '=', id).where('removed_at', 'is', null).executeTakeFirst();
+      const row = await trx.selectFrom('finance_attachment').select(['file_name', 'original_name']).where('id', '=', attId).where('owner_type', '=', DB_TYPE(type)).where('owner_id', '=', id).where('removed_at', 'is', null).executeTakeFirst();
       if (!row) throw err(404, 'NOT_FOUND', 'No such file'); return row;
     });
     return { ...(await this.media.openPrivate(a.file_name)), name: a.original_name };
@@ -74,7 +79,7 @@ export class AttachmentsService {
     const gone = await this.tdb.tx(async (trx) => {
       const info = await this.ownerInfo(trx, type, id); await this.scope.assert(PERM[type].edit, info.branches);
       if (info.locked) throw err(409, 'ATTACHMENT_LOCKED', 'This entry is finished, so its papers stay as evidence');
-      const row = await trx.selectFrom('finance_attachment').select(['file_name']).where('id', '=', attId).where('owner_type', '=', type).where('owner_id', '=', id).where('removed_at', 'is', null).executeTakeFirst(); if (!row) throw err(404, 'NOT_FOUND', 'No such file');
+      const row = await trx.selectFrom('finance_attachment').select(['file_name']).where('id', '=', attId).where('owner_type', '=', DB_TYPE(type)).where('owner_id', '=', id).where('removed_at', 'is', null).executeTakeFirst(); if (!row) throw err(404, 'NOT_FOUND', 'No such file');
       await trx.updateTable('finance_attachment').set({ removed_at: new Date().toISOString(), removed_by: userId } as never).where('id', '=', attId).execute();
       await this.audit.record(trx, { action: 'finance.attachment.remove', resourceType: RESOURCE[type], resourceId: id, after: { attachmentId: attId } });
       return row.file_name;
@@ -121,4 +126,15 @@ export class BookFilesController {
   @Post('entries/:id/files') @RequirePermission('books.record', ANY) async add(@Param('id', uuid()) id: string, @Req() req: FastifyRequest) { const f = await file(req); return this.svc.add(this.me(), 'BOOK_ENTRY', id, f.name, f.data); }
   @Get('entries/:id/files/:fid') @RequirePermission('books.view', ANY) async get(@Param('id', uuid()) id: string, @Param('fid', uuid()) fid: string, @Res({ passthrough: true }) reply: FastifyReply) { return sendFile(await this.svc.open('BOOK_ENTRY', id, fid), reply); }
   @Delete('entries/:id/files/:fid') @HttpCode(200) @RequirePermission('books.record', ANY) del(@Param('id', uuid()) id: string, @Param('fid', uuid()) fid: string) { return this.svc.remove(this.me(), 'BOOK_ENTRY', id, fid); }
+}
+
+/** The bills kept with a petty cash entry. */
+@Controller('v1/petty')
+export class PettyFilesController {
+  constructor(@Inject(AttachmentsService) private readonly svc: AttachmentsService) {}
+  private me() { return currentTenant().actorId!; }
+  @Get('entries/:id/files') @RequirePermission('books.view', ANY) list(@Param('id', uuid()) id: string) { return this.svc.list('PETTY_ENTRY', id); }
+  @Post('entries/:id/files') @RequirePermission('pettycash.keep', ANY) async add(@Param('id', uuid()) id: string, @Req() req: FastifyRequest) { const f = await file(req); return this.svc.add(this.me(), 'PETTY_ENTRY', id, f.name, f.data); }
+  @Get('entries/:id/files/:fid') @RequirePermission('books.view', ANY) async get(@Param('id', uuid()) id: string, @Param('fid', uuid()) fid: string, @Res({ passthrough: true }) reply: FastifyReply) { return sendFile(await this.svc.open('PETTY_ENTRY', id, fid), reply); }
+  @Delete('entries/:id/files/:fid') @HttpCode(200) @RequirePermission('pettycash.keep', ANY) del(@Param('id', uuid()) id: string, @Param('fid', uuid()) fid: string) { return this.svc.remove(this.me(), 'PETTY_ENTRY', id, fid); }
 }

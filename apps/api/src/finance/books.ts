@@ -39,11 +39,11 @@ interface Move {
   party: string | null; what: string; doc: string | null; no: string | null; reference: string | null; method: string | null; inn: string; out: string;
   category: string | null; purpose: string | null; transfer_id: string | null; voided_at: Date | null; void_reason: string | null; files: number; by: string | null; seq: number | null;
 }
-const PREFIX: Record<string, string> = { BANK: 'BB', CASH: 'CB', PETTY: 'PC' };
-const number = (book: string, seq: number) => `${PREFIX[book]}-${String(seq).padStart(4, '0')}`;
-const last4 = sql<string | null>`coalesce(a.last4, right(a.account_number, 4), right(a.iban, 4))`;
+export const PREFIX: Record<string, string> = { BANK: 'BB', CASH: 'CB', PETTY: 'PC' };
+export const number = (book: string, seq: number) => `${PREFIX[book]}-${String(seq).padStart(4, '0')}`;
+export const last4 = sql<string | null>`coalesce(a.last4, right(a.account_number, 4), right(a.iban, 4))`;
 /** How staff recognise an account: the bank and its last four digits. */
-const accountLabel = (a: { name: string | null; bank_name: string | null; last4: string | null }) => `${a.bank_name ?? a.name ?? ''}${a.last4 ? ` ••••${a.last4}` : ''}`;
+export const accountLabel = (a: { name: string | null; bank_name: string | null; last4: string | null }) => `${a.bank_name ?? a.name ?? ''}${a.last4 ? ` ••••${a.last4}` : ''}`;
 
 /**
  * The Bank Book (one hotel account) and the Cash Book (one branch's cash), the way the hotel keeps them in Excel: the opening balance,
@@ -215,7 +215,7 @@ export class BooksService {
 
   // ───────────── entering money ─────────────
   /** The book an entry or a transfer side goes into: the account or branch it names, checked, and its currency. */
-  private async side(trx: Trx, s: { book: Book; accountId?: string; branchId?: string }) {
+  async side(trx: Trx, s: { book: Book; accountId?: string; branchId?: string }) {
     if (s.book === 'BANK') {
       if (!s.accountId) throw err(400, 'VALIDATION_FAILED', 'Choose the bank account');
       const a = await trx.selectFrom('payment_account as a').select(['a.id', 'a.name', 'a.bank_name', 'a.currency', 'a.status', last4.as('last4')]).where('a.id', '=', s.accountId).executeTakeFirst();
@@ -230,14 +230,14 @@ export class BooksService {
     return { book: 'CASH' as const, accountId: null, branchId: p.id, currency: p.currency, label: `Cash · ${p.name}`, startsOn: o?.as_of ?? null };
   }
   /** Today at the latest, and not before the book's opening balance, where it would never be counted. */
-  private async checkDate(trx: Trx, d: string, startsOn: string | null) {
+  async checkDate(trx: Trx, d: string, startsOn: string | null) {
     // a day ahead of UTC covers Pakistan's evening; a branch whose business day has already moved on may enter that day too
     const bd = (await sql<{ d: string | null }>`SELECT max(business_date)::text AS d FROM property`.execute(trx)).rows[0]!.d;
     const real = new Date(this.clock.now() + 14 * 3600_000).toISOString().slice(0, 10);
     if (d > (bd && bd > real ? bd : real)) throw err(400, 'DATE_IN_FUTURE', 'The date cannot be in the future');
     if (startsOn && d < startsOn) throw err(400, 'BEFORE_BOOK_START', `This book starts on ${startsOn}, with its opening balance`);
   }
-  private async nextSeq(trx: Trx, book: string) {
+  async nextSeq(trx: Trx, book: string) {
     await sql`SELECT pg_advisory_xact_lock(hashtext(${`book_entry:${currentTenant().tenantId}:${book}`}))`.execute(trx);
     return Number((await trx.selectFrom('book_entry').select((e) => e.fn.max('seq').as('m')).where('book', '=', book as never).executeTakeFirst())?.m ?? 0) + 1;
   }
@@ -291,6 +291,7 @@ export class BooksService {
       if (e.book === 'PETTY') throw err(409, 'WRONG_BOOK', 'Petty cash entries are voided from the petty cash screen');
       if (e.voided_at) throw err(409, 'ALREADY_VOIDED', 'This entry is already voided');
       const all = e.transfer_id ? await trx.selectFrom('book_entry').selectAll().where('transfer_id', '=', e.transfer_id).execute() : [e];
+      if (all.some((x) => x.book === 'PETTY')) throw err(409, 'PETTY_ISSUE', 'This money went into petty cash. Undo the issue from Petty Cash, so the branch’s petty cash is corrected too');
       await this.scope.assert('books.record', all.map((x) => x.property_id));
       await trx.updateTable('book_entry').set({ voided_by: userId, voided_at: sql`now()`, void_reason: i.reason } as never).where('id', 'in', all.map((x) => x.id)).where('voided_at', 'is', null).execute();
       for (const x of all) await this.audit.record(trx, { action: 'books.entry.void', resourceType: 'book_entry', resourceId: x.id, propertyId: x.property_id ?? undefined, before: { number: number(x.book, x.seq), amount: fmt(x.amount_minor, x.currency).amount }, after: { reason: i.reason } });

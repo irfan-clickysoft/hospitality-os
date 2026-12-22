@@ -905,13 +905,13 @@ export function FinRequests() {
 interface FFile { id: string; name: string; contentType: string; sizeBytes: number }
 const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 /** Copies of invoices and receipts kept with an entry. Open in a new tab; add a PDF or picture; take away only while the entry is still being prepared. */
-export function FinFiles({ kind, id }: { kind: 'vouchers' | 'requests' | 'books'; id: string }) {
-  const { t } = useT(); const { can } = useAuth(); const { busy, problem, run } = useAction(); const base = kind === 'books' ? `/v1/books/entries/${id}/files` : `/v1/finance/${kind}/${id}/files`;
+export function FinFiles({ kind, id }: { kind: 'vouchers' | 'requests' | 'books' | 'petty'; id: string }) {
+  const { t } = useT(); const { can } = useAuth(); const { busy, problem, run } = useAction(); const base = kind === 'books' || kind === 'petty' ? `/v1/${kind}/entries/${id}/files` : `/v1/finance/${kind}/${id}/files`;
   const [d, setD] = useState<{ items: FFile[]; locked: boolean } | null>(null);
   const load = () => api<{ items: FFile[]; locked: boolean }>('GET', base).then(setD).catch(() => setD({ items: [], locked: true }));
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [id]);
   if (!d) return <Spinner />;
-  const prep = can(kind === 'books' ? 'books.record' : 'finance.prepare');
+  const prep = can(kind === 'books' ? 'books.record' : kind === 'petty' ? 'pettycash.keep' : 'finance.prepare');
   return (
     <div className="stack">
       <h3>{t('fin.papers')}</h3>

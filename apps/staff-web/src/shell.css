@@ -189,5 +189,13 @@ a:not([class]) { color: var(--info-fg); }
 .books-table th.num, .books-table td.num { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .books-table tfoot th, .books-table tfoot td, .books-table tr.books-open th, .books-table tr.books-open td { font-weight: 700; }
 .books-table tr.books-void td { color: var(--muted); } .books-table tr.books-void td.num { text-decoration: line-through; }
+/* petty cash: how much of the issue is spent, with a tick where the summary is due */
+.meter { position: relative; height: 12px; border-radius: 999px; background: var(--line, #e3e3e3); overflow: visible; }
+.meter > span { display: block; height: 100%; border-radius: 999px; background: var(--ok-fg); }
+.meter > span.due { background: var(--warn-fg); }
+.meter > i { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--danger-fg); }
+.bill-thumbs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.bill-thumbs img { width: 72px; height: 72px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line, #ddd); }
+@media print { .bill-thumbs img { width: 110px; height: auto; } }
 .books .print-title h3 { margin: 0; } .books .print-title p { margin: 2px 0 0; }
 @media print { .books .kpis { grid-template-columns: repeat(4, 1fr); } .books .kpi { min-height: 0; padding: 6px 10px; } .books-table { font-size: 10pt; } .books .tablewrap { overflow: visible; max-height: none; } .books details:not([open]) > *:not(summary) { display: block; } }
