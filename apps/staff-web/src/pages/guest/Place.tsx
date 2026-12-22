@@ -3,6 +3,7 @@ import { policyLines } from '../../desk/policy.js';
 import { useT } from '../../i18n/index.js';
 import { whatsappNumber } from '../../lib/format.js';
 import { canShowMap, mapEmbedUrl, mapLink, type Place } from '../../lib/maps.js';
+import { readTerms } from '../../lib/terms.js';
 import { GIcon, type GuestIcon } from './icons.js';
 import { moment, Section } from './kit.js';
 import type { Key } from '../../i18n/en.js';
@@ -59,6 +60,12 @@ export function FindUs({ page }: { page: Page }) {
 
 const lines = (text: string) => text.split(/\r?\n/).map((x) => x.replace(/^\s*(?:[-–•*]|\d{1,2}[.)])\s*/, '').trim()).filter(Boolean);
 /** The house rules, as a document and as a list, the hotel's terms, what cancelling costs, and when the guest accepted them. */
+function Terms({ text }: { text: string }) {
+  return <div className="gb-terms">{readTerms(text).map((b, i) => (b.kind === 'heading' ? <h4 key={i}>{b.mark && <span className="gb-mark"><bdi>{b.mark}</bdi></span>}<bdi>{b.text}</bdi></h4>
+    : b.kind === 'text' ? <p key={i}><bdi>{b.text}</bdi></p>
+    : <ul key={i} className={b.items[0]!.mark === null ? 'bk-list' : 'gb-points'}>{b.items.map((x, k) => <li key={k}>{x.mark !== null && <span className="gb-mark"><bdi>{x.mark}</bdi></span>}<bdi>{x.text}</bdi></li>)}</ul>))}</div>;
+}
+
 export function RulesSection({ page, token }: { page: Page; token: string }) {
   const { t, locale } = useT(); const { rules, property: p } = page;
   const words: typeof t = (k, v) => t((k === 'pol.nights' && v?.n === 1 ? 'gk.pol.night1' : `gk.${k}`) as Key, v);       // the desk's short lines, said in full for a guest
@@ -71,7 +78,7 @@ export function RulesSection({ page, token }: { page: Page; token: string }) {
         {rules.file && <a className="bk-doc noprint" href={`/v1/guest/booking/${token}/house-rules`} target="_blank" rel="noreferrer"><span className="bk-ic"><GIcon name="doc" /></span><span><strong>{t('gk.openRules')}</strong><small>{t(rules.file.pdf ? 'gk.pdfDoc' : 'gk.pictureDoc')}</small></span><span className="bk-go"><GIcon name="external" size={18} /></span></a>}
         {list.length > 1 ? <ul className="bk-list">{list.map((x) => <li key={x}><bdi>{x}</bdi></li>)}</ul> : list.length === 1 && <p><bdi>{list[0]}</bdi></p>}</div>}
       {policy.length > 0 && <div><h3>{t('gk.policy')}</h3><ul className="bk-list">{policy.map((x) => <li key={x}>{x}</li>)}</ul></div>}
-      <div><h3 id="gb-terms">{t('gp.terms')}</h3>{p.terms ? <div className="gb-terms">{p.terms.split(/\r?\n/).filter((x) => x.trim()).map((x, i) => <p key={i}><bdi>{x}</bdi></p>)}</div> : <p className="muted small">{t('gp.noTerms')}</p>}</div>
+      {(p.terms || (!list.length && !rules.file && !policy.length)) && <div><h3 id="gb-terms">{t('gp.terms')}</h3>{p.terms ? <Terms text={p.terms} /> : <p className="muted small">{t('gp.noTerms')}</p>}</div>}
     </Section>
   );
 }

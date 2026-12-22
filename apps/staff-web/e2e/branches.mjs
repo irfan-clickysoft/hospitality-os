@@ -34,10 +34,10 @@ await page.keyboard.press('Control+k'); await page.locator('.cp input').fill('Ra
 // 2. what is typed on one branch is saved on that branch
 const before = Object.fromEntries(await Promise.all(props.map(async (p) => [p.id, (await own.get(`${at(p)}/setup-status`)).property])));
 await top.selectOption(CREEK.id); await both('on Creek', CREEK);
-await page.getByLabel('City', { exact: true }).fill(`Creek City ${stamp}`); await page.locator('section[aria-labelledby="h-det"] > .actions').getByRole('button', { name: 'Save' }).click(); await page.getByText(`Saved for ${CREEK.name}`).waitFor();
+await page.getByLabel('City', { exact: true }).fill(`Creek City ${stamp}`); await page.getByLabel('Terms and conditions').fill(`1. Identity\nEvery adult shows a CNIC ${stamp}.\n2. Damage\nCharged to the guest.\n- Key card: PKR 1,000`); await page.locator('section[aria-labelledby="h-det"] > .actions').getByRole('button', { name: 'Save' }).click(); await page.getByText(`Saved for ${CREEK.name}`).waitFor();
 const after = Object.fromEntries(await Promise.all(props.map(async (p) => [p.id, (await own.get(`${at(p)}/setup-status`)).property])));
 check('a detail typed for Creek is saved on Creek only', after[CREEK.id].city === `Creek City ${stamp}` && after[BLVD.id].city === before[BLVD.id].city && after[BLVD.id].version === before[BLVD.id].version && after[RAMNA.id].version === before[RAMNA.id].version);
-await own.patch(at(CREEK), { city: before[CREEK.id].city, version: after[CREEK.id].version });
+check('and so are its terms and conditions', after[CREEK.id].terms.includes(stamp) && after[BLVD.id].terms === before[BLVD.id].terms && after[RAMNA.id].terms === before[RAMNA.id].terms);
 
 // 3. a common area with its pictures
 await page.getByRole('tab', { name: 'Common areas and photos' }).click(); await page.getByRole('button', { name: 'Add a common area' }).click();
@@ -72,13 +72,15 @@ const guest = await (await browser.newContext({ viewport: { width: 390, height: 
 await guest.goto(`${BASE}/#/b/${await link(CREEK, mine)}`); await guest.locator('#bk-hotel').waitFor(); const hotel = guest.locator('#bk-hotel li', { hasText: AREA }); const text = await hotel.innerText();
 check('Creek’s guest sees the common area, for how many and when', text.includes('Up to 4 people') && text.includes('8 AM to 10 PM') && text.includes('Two desks by the window.')); check('with its picture, which opens large', await hotel.locator('.bk-shot').click().then(() => guest.locator('.bk-viewer').waitFor()).then(() => true, () => false)); await guest.keyboard.press('Escape');
 const r1 = await guest.locator('#bk-rooms').innerText(); check('and their own room’s size and words', r1.includes('41 m²') && r1.includes('Corner room over the garden.')); check('nothing runs off the side', await guest.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-await guest.goto('about:blank'); await guest.goto(`${BASE}/#/b/${await link(BLVD, other)}`); await guest.locator('.bk-ticket').waitFor(); check('Boulevard’s guest sees none of it', !(await guest.locator('main').innerText()).includes(AREA));
+const terms = guest.locator('.gb-terms'); check('Creek’s terms are in titles and points, word for word', (await terms.locator('h4').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')).join('|') === '1. Identity|2. Damage' && (await terms.innerText()).includes(`Every adult shows a CNIC ${stamp}.`) && await terms.locator('li').count() === 1);
+await guest.goto('about:blank'); await guest.goto(`${BASE}/#/b/${await link(BLVD, other)}`); await guest.locator('.bk-ticket').waitFor(); const theirs = await guest.locator('main').innerText(); check('Boulevard’s guest sees none of it', !theirs.includes(AREA) && !theirs.includes(stamp + '.'));
 
 // tidy up: the common area by hand, the rest through the API
 await page.getByRole('tab', { name: 'Common areas and photos' }).click(); await page.locator('.feat-row', { hasText: AREA }).locator('.qrow').click(); await panel.getByRole('button', { name: 'Remove from the list' }).click(); await panel.locator('.inlineconfirm').getByRole('button', { name: 'Remove from the list' }).click(); await panel.waitFor({ state: 'hidden' });
 await page.waitForFunction((n) => !document.body.innerText.includes(n), AREA).catch(() => {}); check('the common area comes off the list', await page.locator('.feat-row', { hasText: AREA }).count() === 0);
 for (const m of (await own.get(`${at(CREEK)}/media/room/${room.id}`)).items) await own.call('DELETE', `${at(CREEK)}/media/room/${room.id}/${m.id}`);
 const now = (await own.get(`${at(CREEK)}/rooms`)).items.find((r) => r.id === room.id); await own.patch(`${at(CREEK)}/rooms/${room.id}`, { sizeSqm: room.sizeSqm, description: room.description, version: now.version });
+const last = (await own.get(`${at(CREEK)}/setup-status`)).property; await own.patch(at(CREEK), { city: before[CREEK.id].city, terms: before[CREEK.id].terms, version: last.version });
 
 for (const [p, id] of done) await own.post(`${at(p)}/reservations/${id}/cancel`, { reason: 'browser test', reasonCode: 'OTHER' }).catch((e) => console.log(`(left a test booking: ${e.message})`));
 
