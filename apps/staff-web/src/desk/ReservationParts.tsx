@@ -15,6 +15,7 @@ import { InvoicePanel } from './Invoices.js';
 import type { FolioView, Line, Posting, ReservationDetail } from './types.js';
 import { DiscountReasonField, noWhy, type DiscountWhy } from './DiscountApproval.js';
 import { DocButtons } from './Documents.js';
+import { AccountName } from '../ui/AccountName.js';
 
 /** Pieces of the reservation workspace that are dialogs or panels in their own right: cancel / no-show, the bill, and fixing a payment. */
 export function CancelSheet({ r, line, noShow, onDone, onClose }: { r: ReservationDetail; line?: Line; noShow: boolean; onDone: () => void; onClose: () => void }) {
@@ -66,6 +67,7 @@ export function FolioPanel({ f, r, open, onChanged }: { f: FolioView | null; r: 
         <h3>{t('fo.payments')}</h3>
         <ul className="plain">{f.payments.map((p) => (
           <li key={p.id} className="card inner small"><div className="row between"><span>{t(`pay.k.${p.kind === 'REFUND' ? 'REFUND' : p.kind}` as Key)} · {t(`pay.m.${p.method}` as Key)}{p.reference ? ` · ${p.reference}` : ''}</span><strong>{money(p.amount)}</strong></div>
+            {p.account && <span className="muted">{t('pay.paidInto')}: <AccountName a={p.account} /></span>}
             <div className="row between"><Badge tone={p.status === 'CAPTURED' ? 'clean' : p.status === 'PENDING_VERIFICATION' ? 'warn' : 'neutral'}>{t(`pay.s.${p.status}` as Key)}</Badge>
               <span className="row">{p.status === 'CAPTURED' && p.kind !== 'REFUND' && can('folio.adjust') && <button className="link" onClick={() => open('void', p.id)}>{t('fo.void')}</button>}
                 {p.status === 'CAPTURED' && p.kind !== 'REFUND' && can('payment.refund') && <button className="link" onClick={() => open('refund', p.id)}>{t('fo.refund')}</button>}</span></div>

@@ -8,11 +8,12 @@ import { useLive } from '../state.js';
 import { Chip, ErrorLine, Spinner } from '../ui/kit.js';
 import { SlipLinks } from '../desk/Documents.js';
 import { Link } from '../shell/router.js';
+import { AccountName, accountText } from '../ui/AccountName.js';
 
 interface Amount { amount: string; currency: string }
 interface Account { id: string; kind: string; name: string; bankName: string | null; accountTitle: string | null; last4: string | null; ownerType: string; ownerName: string | null; flagged: boolean }
 interface Item {
-  id: string; source: 'GUEST' | 'COMPANY'; kind: 'PAYMENT' | 'DEPOSIT' | 'REFUND' | 'RECEIPT'; method: string; amount: Amount; date: string; reference: string | null; counterparty: string | null; senderBank: string | null; note: string | null;
+  id: string; source: 'GUEST' | 'COMPANY'; kind: 'PAYMENT' | 'DEPOSIT' | 'REFUND' | 'RECEIPT'; method: string; amount: Amount; date: string; reference: string | null; counterparty: string | null; senderBank: string | null; note: string | null; guestAccount?: { name: string; bankName: string | null; last4: string | null } | null;
   branch: { id: string; code: string; name: string } | null; guest: string | null; company: string | null; confirmationNo: string | null; folioNo: string | null; withheld: Amount | null; slipCount: number; enteredBy: string | null; mine: boolean; sameRef?: string[];
 }
 interface Sums { count: number; in: Amount; inCount: number; out: Amount; outCount: number }
@@ -98,12 +99,12 @@ function BankCard({ b, onDone }: { b: Bank; onDone: () => void }) {
       {a?.flagged && <p className="warnbox small">{t('fin.heldBy', { n: a.ownerName ?? '' })}</p>}
       {!a && <p className="muted small">{t('tv.noAccountHelp')}</p>}
       {a && !a.last4 && <p className="muted small">{t('tv.noDigits')}</p>}
-      <ul className="plain tv-items">{b.items.map((x) => <Row key={x.id} x={x} onDone={onDone} />)}</ul>
+      <ul className="plain tv-items">{b.items.map((x) => <Row key={x.id} x={x} account={a} onDone={onDone} />)}</ul>
     </section>
   );
 }
 
-function Row({ x, onDone }: { x: Item; onDone: () => void }) {
+function Row({ x, account, onDone }: { x: Item; account: Account | null; onDone: () => void }) {
   const { t, locale } = useT(); const a = useAction();
   const [rejecting, setRejecting] = useState(false); const [note, setNote] = useState('');
   const out = x.kind === 'REFUND';
@@ -119,7 +120,7 @@ function Row({ x, onDone }: { x: Item; onDone: () => void }) {
         <span className="tv-date">{shortDate(x.date, locale)}</span>
         <span className="tv-who">
           <strong>{x.counterparty ? t(out ? 'tv.to' : 'tv.from', { n: x.counterparty }) : x.company ?? x.guest ?? '—'}</strong>
-          {x.senderBank ? <span className="muted"> · {x.senderBank}</span> : null}
+          {x.senderBank ? <span className="muted"> · {t('tv.senderBank', { n: x.senderBank })}</span> : null}
           <span className="muted small tv-ref">{t('tv.ref')} <span dir="ltr">{x.reference ?? '—'}</span></span>
         </span>
         <strong className="tv-amt" dir="ltr">{out ? '− ' : ''}{money(x.amount)}</strong>
@@ -128,6 +129,9 @@ function Row({ x, onDone }: { x: Item; onDone: () => void }) {
         {kind} · {method} · {x.source === 'COMPANY' ? x.company : [x.guest, x.confirmationNo ?? x.folioNo].filter(Boolean).join(' · ')}{x.branch ? ` · ${x.branch.name}` : ''}
         {x.withheld ? ` · ${t('ar.withheldAmount', { amount: money(x.withheld) })}` : ''}{x.enteredBy ? ` · ${t('tv.enteredBy', { n: x.enteredBy })}` : ''}
       </span>
+      {/* the hotel account the desk recorded: the one whose statement must show this money, not the guest's own bank on the slip */}
+      <span className="small tv-into">{t(out ? 'tv.paidFrom' : 'pay.paidInto')}: {account ? <AccountName a={{ ...account, title: account.accountTitle }} /> : <strong>{t('tv.noAccount')}</strong>}</span>
+      {x.guestAccount && <p className="warnbox small" role="note">{t('tv.guestSaid', { n: accountText(x.guestAccount) })}</p>}
       {x.note && <span className="small">{x.note}</span>}
       {x.sameRef?.length ? <p className="warnbox small" role="note">{t('tv.sameRef', { n: x.sameRef.join(', ') })}</p> : null}
       <div className="row">

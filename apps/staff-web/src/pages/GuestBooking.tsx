@@ -28,7 +28,7 @@ interface Page {
   stay?: Stay; preCheckin?: PreState; roomService?: RoomServiceState | null; problems?: ProblemsState | null; account?: { code: string; business: string } | null;
   property: { name: string; city: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; terms: string | null };
   booking: { confirmationNo: string; status: string; guestName: string; arrival: string | null; departure: string | null; canRequest: boolean; specialRequests: string | null };
-  feedback?: { canGive: boolean; given: boolean }; pricing?: Pricing | null; rooms: Room[]; requests: Req[]; slips?: Array<{ id: string; status: string; claimed: { amount: string; currency: string } | null; reference: string | null; rejectReason: string | null; submittedAt: string }>;
+  feedback?: { canGive: boolean; given: boolean }; pricing?: Pricing | null; rooms: Room[]; requests: Req[]; payInto?: Array<{ id: string; bankName: string; title: string | null; last4: string | null }>; slips?: Array<{ id: string; status: string; claimed: { amount: string; currency: string } | null; reference: string | null; rejectReason: string | null; submittedAt: string }>;
 }
 const KINDS = ['AIRPORT_PICKUP', 'AIRPORT_DROP', 'GROUND_FLOOR', 'WHEELCHAIR', 'EARLY_CHECKIN', 'LATE_CHECKOUT', 'EXTRA_BED', 'OTHER'] as const;
 type Kind = (typeof KINDS)[number];
@@ -115,7 +115,7 @@ export function GuestBooking({ token }: { token: string }) {
       {b.canRequest && (
         <section className="gb-block noprint" aria-labelledby="gb-slip"><h2 id="gb-slip">{t('doc.guestTitle')}</h2>
           {(page.slips ?? []).length > 0 && <ul className="plain">{page.slips!.map((x) => <li key={x.id} className="gb-reqrow"><strong>{x.claimed ? `${x.claimed.currency} ${x.claimed.amount}` : t('doc.slipSent')}</strong>{x.reference ? <span className="muted small"> · {x.reference}</span> : null}<span className={`st st-${x.status === 'LINKED' ? 'ok' : x.status === 'REJECTED' ? 'danger' : 'warn'}`}>{t(`doc.gs.${x.status}` as Key)}</span>{x.rejectReason && <p className="small">{x.rejectReason}</p>}</li>)}</ul>}
-          <GuestSlipUpload token={token} onSent={load} />
+          <GuestSlipUpload token={token} onSent={load} accounts={page.payInto} />
         </section>
       )}
 

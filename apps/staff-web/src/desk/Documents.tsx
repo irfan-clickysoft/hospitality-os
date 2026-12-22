@@ -8,6 +8,7 @@ import { useAuth, useLive } from '../state.js';
 import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import type { Amount } from './types.js';
 import { AccountPicker } from './AccountPicker.js';
+import { AccountName, accountText } from '../ui/AccountName.js';
 
 type Kind = 'payment' | 'statement' | 'order' | 'invoice';
 
@@ -33,7 +34,7 @@ export function DocButtons({ kind, refId, labels }: { kind: Kind; refId: string;
   );
 }
 
-interface Slip { id: string; reservationId: string | null; paymentId: string | null; source: string; claimed: Amount | null; reference: string | null; bank: string | null; note: string | null; status: 'SUBMITTED' | 'LINKED' | 'REJECTED'; rejectReason: string | null; submittedAt: string; confirmationNo: string | null; guest: string | null; receiptNo: string | null }
+interface Slip { id: string; reservationId: string | null; paymentId: string | null; source: string; claimed: Amount | null; reference: string | null; bank: string | null; note: string | null; status: 'SUBMITTED' | 'LINKED' | 'REJECTED'; rejectReason: string | null; submittedAt: string; confirmationNo: string | null; guest: string | null; receiptNo: string | null; paidInto?: { id: string; name: string; bankName: string | null; last4: string | null } | null }
 
 /** Slips of bank transfers that guests sent from their booking page: look at the picture, record the money from it, or say it does not match. */
 export function PaymentSlips() {
@@ -53,6 +54,7 @@ export function PaymentSlips() {
           <li key={s.id} className="card inner stack small">
             <div className="row between"><strong>{s.confirmationNo} · {s.guest}</strong><Badge tone={s.status === 'LINKED' ? 'clean' : s.status === 'REJECTED' ? 'neutral' : 'warn'}>{t(`doc.s.${s.status}` as Key)}</Badge></div>
             <span>{[s.claimed && money(s.claimed), s.bank, s.reference].filter(Boolean).join(' · ')}</span>
+            {s.paidInto && <span>{t('doc.guestSaysInto')}: <AccountName a={s.paidInto} /></span>}
             {s.note && <span className="muted">{s.note}</span>}
             <span className="muted">{new Date(s.submittedAt).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' })}{s.receiptNo ? ` · ${s.receiptNo}` : ''}{s.rejectReason ? ` · ${s.rejectReason}` : ''}</span>
             <div className="row"><a className="button" href={`${b}/payment-slips/${s.id}/file`} target="_blank" rel="noreferrer">{t('doc.viewSlip')}</a>
@@ -67,7 +69,7 @@ export function PaymentSlips() {
 
 function RecordSheet({ b, s, onDone, onClose }: { b: string; s: Slip; onDone: () => void; onClose: () => void }) {
   const { t } = useT(); const { busy, problem, run } = useAction();
-  const [f, setF] = useState({ kind: 'DEPOSIT', amount: s.claimed?.amount ?? '', reference: s.reference ?? '', bank: s.bank ?? '' }); const [account, setAccount] = useState('');
+  const [f, setF] = useState({ kind: 'DEPOSIT', amount: s.claimed?.amount ?? '', reference: s.reference ?? '', bank: s.bank ?? '' }); const [account, setAccount] = useState(s.paidInto?.id ?? '');   // the account the guest named, which the desk checks
   const go = async () => { if (await run(() => api('POST', `${b}/payment-slips/${s.id}/record`, { kind: f.kind, amount: f.amount.trim(), reference: f.reference.trim(), counterparty: f.bank.trim(), ...(account ? { paymentAccountId: account } : {}) }))) onDone(); };
   return (
     <Sheet title={t('doc.record')} onClose={onClose}>
@@ -109,9 +111,9 @@ export function SlipLinks({ paymentId, count, propertyId }: { paymentId: string;
 }
 
 /** On the guest's booking page: send the picture or PDF of the transfer, and see what the hotel did with it. */
-export function GuestSlipUpload({ token, onSent }: { token: string; onSent: () => void }) {
+export function GuestSlipUpload({ token, onSent, accounts = [] }: { token: string; onSent: () => void; accounts?: Array<{ id: string; bankName: string; title: string | null; last4: string | null }> }) {
   const { t } = useT(); const pick = useRef<HTMLInputElement>(null);
-  const [f, setF] = useState({ amount: '', reference: '', bank: '' }); const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null); const [sent, setSent] = useState(false);
+  const [f, setF] = useState({ amount: '', reference: '', bank: '', accountId: '' }); const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null); const [sent, setSent] = useState(false);
   const send = async (files: FileList | null) => {
     const file = files?.[0]; if (!file) return;
     setBusy(true); setErr(null);
@@ -119,7 +121,7 @@ export function GuestSlipUpload({ token, onSent }: { token: string; onSent: () =
       const fd = new FormData();
       for (const [k, v] of Object.entries(f)) if (v.trim()) fd.append(k, v.trim());                 // the details go first, so the server has them when the file arrives
       fd.append('file', file);
-      await api('POST', `/v1/guest/booking/${token}/slips`, fd); setSent(true); setF({ amount: '', reference: '', bank: '' }); onSent();
+      await api('POST', `/v1/guest/booking/${token}/slips`, fd); setSent(true); setF({ amount: '', reference: '', bank: '', accountId: '' }); onSent();
     } catch (e) { setErr(e instanceof ApiError ? e.code : 'ERROR'); } finally { setBusy(false); }
   };
   return (
@@ -127,6 +129,9 @@ export function GuestSlipUpload({ token, onSent }: { token: string; onSent: () =
       <p className="muted small">{t('doc.guestHelp')}</p>
       <div className="grid2"><label>{t('doc.guestAmount')}<input inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} dir="ltr" /></label><label>{t('doc.guestBank')}<input value={f.bank} maxLength={80} onChange={(e) => setF({ ...f, bank: e.target.value })} /></label></div>
       <label>{t('doc.guestRef')}<input value={f.reference} maxLength={80} onChange={(e) => setF({ ...f, reference: e.target.value })} dir="ltr" /></label>
+      {accounts.length > 0 && <label>{t('doc.payInto')}<select value={f.accountId} onChange={(e) => setF({ ...f, accountId: e.target.value })}>
+        <option value="">{t('doc.payIntoUnsure')}</option>
+        {accounts.map((a) => <option key={a.id} value={a.id}>{accountText({ bankName: a.bankName, last4: a.last4 })}{a.title ? ` · ${a.title}` : ''}</option>)}</select></label>}
       <input ref={pick} type="file" hidden accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => { void send(e.target.files); e.target.value = ''; }} />
       <button className="primary" type="button" disabled={busy} onClick={() => pick.current?.click()}>{busy ? t('ps.uploading') : t('doc.guestChoose')}</button>
       {sent && <p className="okbox" role="status">{t('doc.guestSent')}</p>}

@@ -17,6 +17,7 @@ import { Icon } from '../ui/icons.js';
 import { ErrorLine } from '../ui/kit.js';
 import { Link, navigate } from '../shell/router.js';
 import type { Stay } from './useStay.js';
+import { AccountName } from '../ui/AccountName.js';
 
 interface Preview { eligible: boolean; hoursStayed: number; night: Amount; default: 'RULE' | 'FULL_NIGHT'; options: Array<{ mode: string; percent: number; charge: Amount }> }
 const minor = (a: Amount) => Math.round(parseFloat(a.amount) * 100);
@@ -116,7 +117,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
           {pending.length > 0 && <Banner level="ACTION" title={t('co.pendingTitle', { amount: money(asAmount(pendingTotal, cur)) })}>
             <p>{t('co.pendingText')}</p>
             <ul className="plain">{pending.map((p) => (
-              <li key={p.id} className="row between"><span>{t(`pay.m.${p.method}` as Key)} · <strong dir="ltr">{money(p.amount)}</strong>{p.reference ? <span className="muted small" dir="ltr"> · {p.reference}</span> : null}</span>
+              <li key={p.id} className="row between"><span>{t(`pay.m.${p.method}` as Key)} · <strong dir="ltr">{money(p.amount)}</strong>{p.reference ? <span className="muted small" dir="ltr"> · {p.reference}</span> : null}{p.account ? <span className="muted small"> · {t('pay.paidInto')}: <AccountName a={p.account} /></span> : null}</span>
                 {can('payment.verify') ? <button className="primary" disabled={busy || offline} onClick={async () => { const ok = await run(() => api('POST', `/v1/properties/${property!.id}/payments/${p.id}/verify`, { approve: true })); if (ok) { mine.current = true; stay.refresh(); } }}>{t('co.verifyNow')}</button> : null}</li>))}</ul>
             {can('payment.verify') ? <p className="muted small">{t('co.verifyHint')}</p> : <p className="muted small">{t('co.verifyAsk')}</p>}
           </Banner>}
