@@ -5,6 +5,7 @@ import { Money } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { TenantDb } from '../db/tenant-db.js';
+import { BookPostingService } from '../finance/book-posting.js';
 import { money } from '../folio/schemas.js';
 import { FolioService } from '../folio/folio.service.js';
 import { OutboxService } from '../outbox/outbox.service.js';
@@ -26,7 +27,7 @@ export const Handover = z.object({
  */
 @Injectable()
 export class CashHandoverService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(FolioService) private readonly folios: FolioService, @Inject(AuditService) private readonly audit: AuditService, @Inject(OutboxService) private readonly outbox: OutboxService, @Inject(CLOCK) private readonly clock: ClockLike) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(FolioService) private readonly folios: FolioService, @Inject(AuditService) private readonly audit: AuditService, @Inject(OutboxService) private readonly outbox: OutboxService, @Inject(CLOCK) private readonly clock: ClockLike, @Inject(BookPostingService) private readonly posting: BookPostingService) {}
 
   private async figures(trx: Parameters<Parameters<TenantDb['tx']>[0]>[0], propertyId: string) {
     const t = currentTenant().tenantId;
@@ -65,6 +66,7 @@ export class CashHandoverService {
       if (diff !== 0n && (i.note?.length ?? 0) < 3) throw fail(422, 'NOTE_REQUIRED', 'Say why less than the whole safe is being handed over');
       const h = await trx.insertInto('cash_handover').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, business_date: p.business_date, amount_minor: amount.toString(), safe_before_minor: f.inSafe.toString(), difference_minor: diff.toString(),
         received_by_name: i.receivedByName, received_by_title: i.receivedByTitle ?? null, note: i.note ?? null, currency: c, created_by: userId, created_at: new Date(this.clock.now()) } as never).returning('id').executeTakeFirstOrThrow();
+      await this.posting.onHandover(trx, h.id);                       // the cash moves from the branch to head office in the ledger, once posting is on
       await this.audit.record(trx, { action: 'cash.handover', resourceType: 'cash_handover', resourceId: h.id, propertyId, after: { amount: amount.toString(), safeBefore: f.inSafe.toString(), receivedBy: i.receivedByName }, ...(i.note ? { note: i.note } : {}) });
       await this.outbox.publish(trx, { aggregateType: 'cash_handover', aggregateId: h.id, eventType: 'CashHandedOver', propertyId, businessDate: p.business_date, payload: { handoverId: h.id, amountMinor: amount.toString(), currency: c, receivedBy: i.receivedByName } });
       return { id: h.id, balance: fmt(f.inSafe - amount, c) };

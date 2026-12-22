@@ -13,14 +13,16 @@ const OPEN_CONTROLS = ['TAX', 'SUSPENSE'];
 const DEFAULT_CODE = { EXPENSE: '5200', RECEIPT: '1800' } as const;      // Miscellaneous Approved Expense; Unallocated receipts, for the accountant to classify
 
 interface Row { id: string; seq: number; book: 'BANK' | 'CASH' | 'PETTY'; payment_account_id: string | null; property_id: string | null; direction: 'IN' | 'OUT'; kind: string; entry_date: string; amount_minor: string; party: string; category: string | null; purpose: string; reference: string | null; transfer_id: string | null; gl_account_id: string | null; voided_at: Date | null }
+interface Handover { id: string; property_id: string; d: string; amount: string; who: string; note: string | null; branch: string }
 type Line = { accountId: string; propertyId: string | null; debit: bigint; credit: bigint; description: string | null; reference: string | null };
 export interface LedgerChoice { id: string; code: string; name: string; type: string }
 
 /**
  * Bank Book, Cash Book and Petty Cash entries in the ledger, once ledger posting is on (from its start date):
  * an expense is a payment voucher against the expense head, another receipt a receipt voucher, a move between books a contra voucher,
- * and a void the exact opposite of what the entry put in. Like the desk's money, a failure never blocks the entry: it waits in the
- * exceptions list (Finance → PMS posting) until it can be posted.
+ * and a void the exact opposite of what the entry put in. Cash a branch hands over to head office moves from the branch's cash to head
+ * office's (a contra voucher). Like the desk's money, a failure never blocks the entry: it waits in the exceptions list
+ * (Finance → PMS posting) until it can be posted.
  */
 @Injectable()
 export class BookPostingService {
@@ -160,6 +162,31 @@ export class BookPostingService {
       { accountId: from, propertyId: e.property_id, debit: out ? 0n : amt, credit: out ? amt : 0n, description: `Was: ${nm(from)}`, reference: no(e as Row) }] });
   }
 
+  // ───────────── cash handed over to head office ─────────────
+  /** A branch hands its cash to head office: in the ledger the cash moves from the branch to head office (no branch). Handovers are never changed. */
+  async onHandover(trx: Trx, id: string) {
+    const h = await this.handover(trx, id); if (!h || !(await this.on(trx, h.d))) return;
+    await this.guarded(trx, 'BOOK_HANDOVER', h.id, h.property_id, () => this.postHandover(trx, h));
+  }
+  private async handover(trx: Trx, id: string) {
+    return (await sql<Handover>`SELECT h.id::text AS id, h.property_id::text AS property_id, h.business_date::text AS d, h.amount_minor::text AS amount, h.received_by_name AS who, h.note, p.name AS branch
+      FROM cash_handover h JOIN property p ON p.tenant_id = h.tenant_id AND p.id = h.property_id WHERE h.id = ${id}::uuid`.execute(trx)).rows[0];
+  }
+  private async postHandover(trx: Trx, h: Handover) {
+    const cash = await this.cash(trx, 'CASH'); const a = BigInt(h.amount);
+    const what = `Cash handed over by ${h.branch} to ${h.who}`.slice(0, 300);
+    await this.fin.postSystem(trx, { type: 'CTV', date: h.d, narration: `${what}${h.note ? `: ${h.note}` : ''}`.slice(0, 500), module: 'BOOK_HANDOVER', eventId: h.id, lines: [
+      { accountId: cash, propertyId: null, debit: a, credit: 0n, description: `Head office cash, from ${h.branch}`.slice(0, 300), reference: 'Handover' },
+      { accountId: cash, propertyId: h.property_id, debit: 0n, credit: a, description: what, reference: 'Handover' }] });
+  }
+  private pendingHandovers(trx: Trx, from: string, skipListed = false) {
+    return sql<{ id: string }>`
+      SELECT h.id::text AS id FROM cash_handover h WHERE h.business_date >= ${from}::date AND h.amount_minor > 0
+        AND NOT EXISTS (SELECT 1 FROM voucher v WHERE v.tenant_id = h.tenant_id AND v.source_module = 'BOOK_HANDOVER' AND v.source_event_id = h.id::text)
+        AND (${!skipListed} OR NOT EXISTS (SELECT 1 FROM finance_exception x WHERE x.tenant_id = h.tenant_id AND x.status = 'OPEN' AND x.source_module = 'BOOK_HANDOVER' AND x.source_event_id = h.id::text))
+      ORDER BY h.business_date, h.created_at LIMIT 1000`.execute(trx);
+  }
+
   // ───────────── what the screens show, and catching up ─────────────
   /** For each entry: the voucher it is in, its ledger account, and whether it is still waiting to be posted. */
   async info(trx: Trx, entries: Array<{ id: string; transfer_id: string | null; date: string; voided: boolean }>) {
@@ -183,9 +210,9 @@ export class BookPostingService {
         AND (${!skipListed} OR NOT EXISTS (SELECT 1 FROM finance_exception x WHERE x.tenant_id = e.tenant_id AND x.status = 'OPEN' AND x.source_module IN ('BOOK_ENTRY','BOOK_TRANSFER') AND x.source_event_id = coalesce(e.transfer_id::text, e.id::text)))
       GROUP BY coalesce(e.transfer_id::text, e.id::text) ORDER BY 1 LIMIT 1000`.execute(trx);
   }
-  /** How many live entries since posting started are not in the ledger yet. */
-  async waiting(trx: Trx): Promise<number> { const f = await this.from(trx); return f ? (await this.pending(trx, f)).rows.length : 0; }
-  /** Posts every live entry since posting started that is not in the ledger yet (made before posting was switched on, or failed). */
+  /** How many live entries and cash handovers since posting started are not in the ledger yet. */
+  async waiting(trx: Trx): Promise<number> { const f = await this.from(trx); return f ? (await this.pending(trx, f)).rows.length + (await this.pendingHandovers(trx, f)).rows.length : 0; }
+  /** Posts every live entry and cash handover since posting started that is not in the ledger yet (made before posting was switched on, or failed). */
   async catchUp(trx: Trx): Promise<number> {
     const f = await this.from(trx); if (!f) return 0;
     let n = 0;
@@ -193,12 +220,17 @@ export class BookPostingService {
       if (r.transfer) await this.onTransfer(trx, r.ev); else await this.onEntry(trx, r.ev);
       if (await trx.selectFrom('voucher').select('id').where('source_module', 'in', ['BOOK_ENTRY', 'BOOK_TRANSFER']).where('source_event_id', '=', r.ev).executeTakeFirst()) { n++; await this.resolve(trx, r.transfer ? 'BOOK_TRANSFER' : 'BOOK_ENTRY', r.ev); }
     }
+    for (const r of (await this.pendingHandovers(trx, f, true)).rows) {
+      await this.onHandover(trx, r.id);
+      if (await trx.selectFrom('voucher').select('id').where('source_module', '=', 'BOOK_HANDOVER').where('source_event_id', '=', r.id).executeTakeFirst()) { n++; await this.resolve(trx, 'BOOK_HANDOVER', r.id); }
+    }
     return n;
   }
   /** One exception from the list tried again (throws if it still cannot post). */
   async retryOne(trx: Trx, module: string, ev: string) {
     if (module === 'BOOK_ENTRY') { const [e] = await this.load(trx, { id: ev }); if (e && !e.voided_at && (await this.on(trx, e.entry_date))) await this.postEntry(trx, e); return; }
     if (module === 'BOOK_TRANSFER') { const hs = await this.load(trx, { transferId: ev }); if (hs.length && !hs[0]!.voided_at && (await this.on(trx, hs[0]!.entry_date))) await this.postTransfer(trx, hs); return; }
+    if (module === 'BOOK_HANDOVER') { const h = await this.handover(trx, ev); if (h && (await this.on(trx, h.d))) await this.postHandover(trx, h); return; }
     if (module === 'BOOK_VOID') {
       const hs = await this.load(trx, { transferId: ev }); const m = hs.length ? 'BOOK_TRANSFER' : 'BOOK_ENTRY'; const e = hs[0] ?? (await this.load(trx, { id: ev }))[0];
       if (!e) return;

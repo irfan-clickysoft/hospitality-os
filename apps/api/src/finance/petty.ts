@@ -307,7 +307,7 @@ export class PettyService {
   }
 
   // ───────────── finance ─────────────
-  /** Finance pays an issue: the first one for a new fund, or one the branch applied for after an approved summary. It is a receipt in petty cash and, unless head office paid it in cash, a payment out of the bank or cash book it came from. */
+  /** Finance pays an issue: the first one for a new fund, or one the branch applied for after an approved summary. It is a receipt in petty cash and a payment out of the book it came from: a Bank Book, the branch's Cash Book or head office's. */
   async issue(userId: string, i: z.infer<typeof IssueIn>) {
     await this.scope.assert('books.record', [i.branchId]);
     if (i.source === 'HEAD_OFFICE_CASH') await this.scope.requireAll('books.record', 'Cash from head office');
@@ -326,18 +326,22 @@ export class PettyService {
       const minor = i.amount ? Money.parse(i.amount, cur).minor : req ? BigInt(req.amount_minor) : BigInt(f.issue_minor);
       if (minor <= 0n) throw err(400, 'AMOUNT_INVALID', 'The amount must be more than zero');
       await this.books.checkDate(trx, i.date, f.opening_date);
-      const src = i.source === 'BANK' ? await this.books.side(trx, { book: 'BANK', accountId: i.accountId, branchId: i.branchId }) : i.source === 'BRANCH_CASH' ? await this.books.side(trx, { book: 'CASH', branchId: i.branchId }) : null;
-      if (src) { if (src.currency !== cur) throw err(400, 'CURRENCY_MISMATCH', 'Both books must be in the same currency'); await this.books.checkDate(trx, i.date, src.startsOn); }
+      // where the money came from: a bank account, the branch's cash, or head office's cash (its own Cash Book)
+      const src = i.source === 'BANK' ? await this.books.side(trx, { book: 'BANK', accountId: i.accountId, branchId: i.branchId })
+        : await this.books.side(trx, i.source === 'BRANCH_CASH' ? { book: 'CASH', branchId: i.branchId } : { book: 'CASH', headOffice: true });
+      if (src.currency !== cur) throw err(400, 'CURRENCY_MISMATCH', 'Both books must be in the same currency');
+      await this.books.checkDate(trx, i.date, src.startsOn);
       const tid = (await sql<{ id: string }>`SELECT gen_random_uuid()::text AS id`.execute(trx)).rows[0]!.id;
       const after = req?.claim_id ? await trx.selectFrom('petty_claim').select('seq').where('id', '=', req.claim_id).executeTakeFirst() : undefined;
       const purpose = after ? `Petty cash issue after summary ${claimNo(after.seq)}` : 'First petty cash issue';
       const t = currentTenant().tenantId;
       const pseq = await this.books.nextSeq(trx, 'PETTY');
       const pe = await trx.insertInto('book_entry').values({ tenant_id: t, seq: pseq, book: 'PETTY', payment_account_id: null, property_id: i.branchId, direction: 'IN', kind: 'TRANSFER', entry_date: i.date, amount_minor: minor.toString(), currency: cur,
-        party: src ? src.label.slice(0, 120) : 'Head office (cash)', category: null, purpose, reference: i.reference ?? null, transfer_id: tid, created_by: userId } as never).returning('id').executeTakeFirstOrThrow();
-      if (src) {
+        party: src.label.slice(0, 120), category: null, purpose, reference: i.reference ?? null, transfer_id: tid, created_by: userId } as never).returning('id').executeTakeFirstOrThrow();
+      {
         const sseq = await this.books.nextSeq(trx, src.book);
-        await trx.insertInto('book_entry').values({ tenant_id: t, seq: sseq, book: src.book, payment_account_id: src.accountId, property_id: i.branchId, direction: 'OUT', kind: 'TRANSFER', entry_date: i.date, amount_minor: minor.toString(), currency: cur,
+        const ho = src.book === 'CASH' && src.branchId === null;                       // head office's cash: its own book, no branch
+        await trx.insertInto('book_entry').values({ tenant_id: t, seq: sseq, book: src.book, payment_account_id: src.accountId, property_id: ho ? null : i.branchId, direction: 'OUT', kind: 'TRANSFER', entry_date: i.date, amount_minor: minor.toString(), currency: cur,
           party: `Petty cash · ${f.branch}`.slice(0, 120), category: null, purpose, reference: i.reference ?? null, transfer_id: tid, created_by: userId } as never).execute();
       }
       const set = { status: 'ISSUED', amount_minor: minor.toString(), source: i.source, payment_account_id: i.source === 'BANK' ? i.accountId! : null, entry_id: pe.id, issued_by: userId, issued_at: sql`now()` };

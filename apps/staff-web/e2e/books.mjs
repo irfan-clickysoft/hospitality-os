@@ -1,6 +1,7 @@
 // Browser test: Finance → Bank Book and Cash Book, and the hotel account a guest says they paid into.
 // The guest picks the hotel account on their booking page; Finance → Transfers shows "Paid into" that account. The Bank Book takes an
 // opening balance, an expense with its bill, and a void; the Cash Book takes a cash expense and cash moved to the bank, with a line per day.
+// Head office's own Cash Book takes the cash a branch hands over, and banks it.
 // Both books are also under Reports, read in Urdu, and fit a phone.
 // Run against the running stack:  node e2e/books.mjs [shots-dir]   (from apps/staff-web; owner@ and hira@sunset.local)
 import { chromium } from 'playwright';
@@ -164,6 +165,37 @@ await shot(page, 'cash-book');
 await go(page, '/finance?tab=bankbook'); await page.getByLabel('Bank account').selectOption(bank.id);
 await page.locator('.books-table tbody tr').filter({ hasText: `Cash deposited ${stamp}` }).waitFor({ timeout: 10000 }).catch(() => undefined);
 ok(/Cash · /.test(await page.locator('.books-table tbody tr').filter({ hasText: `Cash deposited ${stamp}` }).innerText().catch(() => '')), 'the same deposit is in the Bank Book, from the branch\'s cash');
+
+// 4b. head office's own Cash Book: what a branch hands over comes in by itself; head office banks it
+// a little cash through the desk drawer into Boulevard's safe, so there is something to hand over
+{ const P = `/v1/properties/${blvd.id}`;
+  if (!(await owner.get(`${P}/cashier/sessions/current`)).session) await owner.post(`${P}/cashier/sessions`, { openingFloat: '0', registerName: 'e2e' }).catch(() => undefined);
+  await owner.post(`${P}/reservations/${b.id}/payments`, { kind: 'PAYMENT', method: 'CASH', amount: '1500' }, { 'idempotency-key': `bk-${stamp}-cash` }).catch((e) => console.log('     cash payment:', e.message));
+  const cs = (await owner.get(`${P}/cashier/sessions/current`)).session;
+  if (cs) await owner.post(`${P}/cashier/sessions/${cs.id}/close`, { counted: '1500', note: 'e2e: books test' }).catch((e) => console.log('     drawer close:', e.message)); }
+const safe = await owner.get(`/v1/properties/${blvd.id}/cash-safe`);
+const inSafe = Number(safe.balance.amount);
+if (inSafe >= 1) await owner.post(`/v1/properties/${blvd.id}/cash-safe/handovers`, { amount: String(Math.min(1000, Math.floor(inSafe))), safeBefore: safe.balance.amount, receivedByName: `CFO ${stamp}`, note: inSafe > 1000 ? 'The rest stays for change' : undefined });
+await go(page, '/finance?tab=cashbook'); await page.getByRole('heading', { name: 'Cash Book', level: 2 }).waitFor();
+const cashChoices = await page.getByLabel('Branch').first().locator('option').allTextContents();
+ok(cashChoices[0] === 'Head office', `head office has a Cash Book of its own (${cashChoices.join(' | ')})`);
+await page.getByLabel('Branch').first().selectOption('HEAD_OFFICE'); await page.locator('.books-table').first().waitFor();
+ok(await page.getByText(/what each branch hands over comes in by itself/).isVisible(), 'the head office Cash Book says what it holds');
+if (inSafe >= 1) {
+  const hrow = page.locator('.books-table tbody tr').filter({ hasText: `CFO ${stamp}` });
+  await hrow.waitFor({ timeout: 10000 }).catch(() => undefined);
+  const ht = (await hrow.innerText().catch(() => '')).replace(/\s+/g, ' ');
+  ok(/Cash from the branch/.test(ht) && ht.includes(blvd.name) && /received by/.test(ht), `the cash Boulevard handed over is in head office's Cash Book (${ht})`);
+} else console.log('     (Boulevard\'s safe is empty: no handover this run)');
+await page.getByRole('button', { name: 'Move money' }).click();
+s = page.getByRole('dialog');
+ok((await s.getByLabel('From').inputValue()) === 'CASH:HEAD_OFFICE', 'moving money from head office\'s Cash Book starts from head office cash');
+await s.getByLabel('To').selectOption(`BANK:${bank.id}`); await s.getByLabel('Amount').fill('100'); await s.getByLabel('What it was for').fill(`Handover banked ${stamp}`);
+await s.getByRole('button', { name: 'Save' }).click(); await s.waitFor({ state: 'detached' });
+const hoMove = page.locator('.books-table tbody tr').filter({ hasText: `Handover banked ${stamp}` });
+await hoMove.waitFor({ timeout: 10000 }).catch(() => undefined);
+ok(/Transfer out/.test(await hoMove.innerText().catch(() => '')), 'head office\'s cash taken to the bank is in its Cash Book');
+await shot(page, 'head-office-cash');
 
 // 5. under Reports too, and in Urdu
 await go(page, '/reports?tab=bankbook'); ok(await page.getByRole('heading', { name: 'Bank Book', level: 2 }).isVisible(), 'the Bank Book is under Reports');
