@@ -11,6 +11,7 @@ import { parse } from '../common/validate.js';
 import { DB_APP } from '../db/db.module.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { GuestPortalService } from '../guest-portal/guest-portal.service.js';
+import { sendManifest, type GuestInstall } from '../guest-portal/install.js';
 import { loadIdentityConfig } from '../identity/identity.config.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
 import { readCookie } from '../identity/session.principal-resolver.js';
@@ -74,6 +75,15 @@ export class GuestAppService {
     return this.within(t.id, undefined, async (trx) => {
       const name = (await trx.selectFrom('tenant').select('name').where('id', '=', t.id).executeTakeFirstOrThrow()).name;
       return { business: name, channels: this.senders.filter((s) => s.available()).map((s) => s.channel) };
+    });
+  }
+
+  /** What the guest's phone installs from "all your stays": that page for this business (see guest-portal/install.ts). */
+  async install(code: string): Promise<GuestInstall> {
+    const t = await this.tenantOf(code);
+    return this.within(t.id, undefined, async (trx) => {
+      const { name, slug } = await trx.selectFrom('tenant').select(['name', 'slug']).where('id', '=', t.id).executeTakeFirstOrThrow();
+      return { id: `/my/${slug}`, startUrl: `/#/my/${slug}`, name, shortName: name, description: `Your stays with ${name}` };
     });
   }
 
@@ -192,6 +202,8 @@ export class GuestAppController {
   }
   @Public() @Get('b/:code')
   config(@Param('code') code: string, @Res({ passthrough: true }) reply: FastifyReply) { reply.header('Cache-Control', 'no-store'); return this.svc.config(code); }
+  @Public() @Get('b/:code/manifest.webmanifest')
+  async install(@Param('code') code: string, @Res() reply: FastifyReply) { return sendManifest(reply, await this.svc.install(code)); }
   @Public() @Post('b/:code/code') @HttpCode(200)
   request(@Param('code') code: string, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     reply.header('Cache-Control', 'no-store'); this.limit(req, 'code', 20);

@@ -12,6 +12,7 @@ import { readGuestInfo } from '../property-setup/guest-info.js';
 import { PreCheckinService } from './pre-checkin.js';
 import { GuestRoomService } from './room-service.js';
 import { GuestProblemService } from './problems.js';
+import type { GuestInstall } from './install.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { usableAt } from '../payment-accounts/payment-accounts.service.js';
 import { TaxService } from '../tax/tax.service.js';
@@ -106,6 +107,17 @@ export class GuestPortalService {
       const found = await this.tdb.tx((trx) => trx.selectFrom('reservation').select('id').where('guest_token', '=', token).executeTakeFirst());
       if (!found) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid' });
       return fn(found.id);
+    });
+  }
+
+  /** What the guest's phone installs from the booking page: this booking, under the branch's name (see install.ts). */
+  async install(reservationId: string, token: string): Promise<GuestInstall> {
+    const tenantId = currentTenant().tenantId;
+    return this.tdb.tx(async (trx) => {
+      const r = await trx.selectFrom('reservation as r').innerJoin('property as p', 'p.id', 'r.property_id').select(['r.confirmation_no', 'p.name'])
+        .where('r.id', '=', reservationId).executeTakeFirstOrThrow();
+      const business = (await trx.selectFrom('tenant').select('name').where('id', '=', tenantId).executeTakeFirstOrThrow()).name;
+      return { id: `/b/${token}`, startUrl: `/#/b/${token}`, name: r.name, shortName: business, description: `Your booking ${r.confirmation_no} at ${r.name}` };
     });
   }
 

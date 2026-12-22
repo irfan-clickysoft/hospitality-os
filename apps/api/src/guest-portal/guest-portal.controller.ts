@@ -3,6 +3,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { Public, RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { GuestPortalService } from './guest-portal.service.js';
+import { sendManifest } from './install.js';
 import { PreCheckinBody, PreCheckinService } from './pre-checkin.js';
 import { GuestProblemService, ProblemBody, StillWrong } from './problems.js';
 import { GuestOrderBody, GuestRoomService } from './room-service.js';
@@ -20,6 +21,12 @@ export class GuestPortalController {
   page(@Param('token') token: string, @Res({ passthrough: true }) reply: FastifyReply) {
     reply.header('Cache-Control', 'no-store').header('X-Robots-Tag', 'noindex').header('Referrer-Policy', 'no-referrer');
     return this.svc.withToken(token, (id) => this.svc.page(id));
+  }
+
+  /** The booking page's own "Install app" / "Add to Home Screen": opens this booking, not the staff sign-in. */
+  @Public() @Get('booking/:token/manifest.webmanifest')
+  async install(@Param('token') token: string, @Res() reply: FastifyReply) {
+    return sendManifest(reply, await this.svc.withToken(token, (id) => this.svc.install(id, token)));
   }
 
   @Public() @Post('booking/:token/feedback') @HttpCode(201)

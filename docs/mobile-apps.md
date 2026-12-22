@@ -99,7 +99,11 @@ Rough effort: months for the whole staff app; weeks for one narrow role app.
 
 The guest side stays on the web: the booking link and "all your stays". A native guest app stays in R4.
 
-**One gap to fix when the guest pages are next worked on.** Guest pages share the staff app's manifest. A guest who picks "Install app" from Chrome's menu on their booking page gets the staff sign-in, and on an iPhone "Add to Home Screen" may do the same. The fix is a guest manifest that starts at that business's "all your stays" page.
+**Guests installing a guest page (fixed).** Guest pages are on the staff app's site. They used to share its manifest, so a guest who picked "Install app" in Chrome, or "Add to Home Screen" on an iPhone, got the staff sign-in. Each guest page now names its own manifest, served by the API:
+- **A booking page** installs that booking (`/#/b/…`), named after the hotel.
+- **"All your stays"** installs that page for the business (`/#/my/<code>`).
+
+The icon is Stay360's for now; the hotel's logo could replace it later.
 
 ## Decisions needed from Sunset
 

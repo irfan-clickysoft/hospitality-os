@@ -4,6 +4,7 @@ import { policyLines } from '../desk/policy.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { clock12 } from '../lib/confirmation.js';
+import { setHomeScreenName } from '../lib/guest-install.js';
 import { addDays, isNegative, isZero, money, shortDate, whatsappNumber } from '../lib/format.js';
 import { GuestSlipUpload } from '../desk/Documents.js';
 import { PreCheckinBlock, type PreState } from './PreCheckin.js';
@@ -39,6 +40,9 @@ export function GuestBooking({ token }: { token: string }) {
   const [page, setPage] = useState<Page | null>(null); const [failed, setFailed] = useState(false);
   const load = useCallback(() => { api<Page>('GET', `/v1/guest/booking/${token}`).then(setPage).catch((e) => { if (e instanceof ApiError || e) setFailed(true); }); }, [token]);
   useEffect(load, [load]);
+  // "Add to Home Screen" on an iPhone suggests the hotel's name for the icon
+  const business = page?.account?.business ?? page?.property.name ?? null;
+  useEffect(() => { if (business) setHomeScreenName(business); }, [business]);
   const date = (d: string) => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
   const [kind, setKind] = useState<Kind | null>(null);
 
