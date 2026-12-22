@@ -77,9 +77,14 @@ if (await page.getByRole('button', { name: 'Set the opening balance' }).isVisibl
 await page.locator('.kpi').filter({ hasText: 'Opening balance' }).waitFor({ timeout: 10000 }).catch(() => undefined);
 ok(await page.locator('.kpi').filter({ hasText: 'Opening balance' }).isVisible(), 'the Bank Book shows its opening balance');
 ok(await page.locator('.kpi').filter({ hasText: 'Closing balance' }).isVisible(), 'and the closing balance');
+// with ledger posting on, an expense is entered against its expense head (a ledger account) instead of a free category
+const head = async (sheet, label, category) => {
+  if (await sheet.getByLabel('Expense head').isVisible().catch(() => false)) { await sheet.getByLabel('Expense head').selectOption({ label }); return label.split(' · ')[0]; }
+  await sheet.getByLabel('Category').fill(category); return category;
+};
 await page.getByRole('button', { name: 'Record an expense' }).click();
 let s = page.getByRole('dialog');
-await s.getByLabel('Amount').fill('4500'); await s.getByLabel('Paid to').fill(`K-Electric ${stamp}`); await s.getByLabel('Category').fill('Utilities');
+await s.getByLabel('Amount').fill('4500'); await s.getByLabel('Paid to').fill(`K-Electric ${stamp}`); const keCat = await head(s, 'Electricity Expense · 5020', 'Utilities');
 await s.getByLabel('What it was for').fill('Electricity bill, e2e'); await s.getByLabel('Reference').fill(`KE-${stamp}`);
 if (await s.getByLabel('For branch').isVisible().catch(() => false)) await s.getByLabel('For branch').selectOption(blvd.id);
 await s.getByLabel(/^Bills/).setInputFiles(pdf('ke-bill.pdf'));
@@ -88,12 +93,25 @@ await s.getByRole('button', { name: 'Save' }).click(); await s.waitFor({ state: 
 const erow = page.locator('.books-table tbody tr').filter({ hasText: `K-Electric ${stamp}` });
 await erow.waitFor();
 const etext = await erow.innerText();
-ok(etext.includes('4,500') && etext.includes('Boulevard') && etext.includes('📎 1') && /Utilities · Electricity bill/.test(etext), `the expense is in the book with its branch, category and bill (${etext.replace(/\s+/g, ' ')})`);
+ok(etext.includes('4,500') && etext.includes('Boulevard') && etext.includes('📎 1') && new RegExp(`${keCat} · Electricity bill`).test(etext), `the expense is in the book with its branch, category and bill (${etext.replace(/\s+/g, ' ')})`);
 await shot(page, 'bank-book');
 await erow.getByRole('button').first().click();
 s = page.getByRole('dialog');
 await s.getByRole('link', { name: 'ke-bill.pdf' }).waitFor({ timeout: 10000 }).catch(() => undefined);
 ok(await s.getByRole('link', { name: 'ke-bill.pdf' }).isVisible(), 'the entry opens with its bill');
+const ledgerOn = keCat !== 'Utilities';
+if (ledgerOn) {
+  const st = await s.innerText();
+  ok(/Ledger account\s*Electricity Expense/.test(st), 'the entry shows the ledger account it is charged to');
+  ok(/BPV-\d{4}-\d+/.test(st) || /Not in the ledger yet/.test(st), `it is in the ledger as a bank payment voucher, or says it is waiting to post (${st.match(/BPV-\S+|Not in the ledger yet/)?.[0]})`);
+  // the accountant corrects the head; the line follows
+  await s.getByRole('button', { name: 'Change the expense head' }).click();
+  await s.getByLabel('Expense head').selectOption({ label: 'Miscellaneous Approved Expense · 5200' });
+  await s.getByRole('button', { name: 'Change', exact: true }).click(); await s.waitFor({ state: 'detached' });
+  await page.waitForTimeout(400);
+  ok(/Miscellaneous Approved Expense · Electricity bill/.test(await erow.innerText()), 'a corrected expense head shows on the line');
+  await erow.getByRole('button').first().click(); s = page.getByRole('dialog');
+}
 await s.getByLabel('Why it is wrong').fill('Entered twice, e2e');
 await s.getByRole('button', { name: 'Void this entry' }).click(); await s.waitFor({ state: 'detached' });
 await page.waitForTimeout(400);
@@ -111,8 +129,22 @@ if (await page.getByRole('button', { name: 'Set the opening balance' }).isVisibl
 }
 await page.getByRole('button', { name: 'Record an expense' }).click();
 s = page.getByRole('dialog');
-await s.getByLabel('Amount').fill('1200'); await s.getByLabel('Paid to').fill(`Al-Fatah ${stamp}`); await s.getByLabel('Category').fill('Kitchen'); await s.getByLabel('What it was for').fill('Tea, milk and sugar');
+await s.getByLabel('Amount').fill('1200'); await s.getByLabel('Paid to').fill(`Al-Fatah ${stamp}`); await head(s, 'Staff Meals & Welfare · 5190', 'Kitchen'); await s.getByLabel('What it was for').fill('Tea, milk and sugar');
 await s.getByRole('button', { name: 'Save' }).click(); await s.waitFor({ state: 'detached' });
+if (ledgerOn) {
+  // a cash expense posts straight away: its voucher opens from the entry
+  await page.locator('.books-table tbody tr').filter({ hasText: `Al-Fatah ${stamp}` }).getByRole('button').first().click();
+  s = page.getByRole('dialog'); const v = s.getByRole('link', { name: /^CPV-/ });
+  await v.waitFor({ timeout: 10000 }); const vno = (await v.innerText()).trim();
+  await shot(page, 'cash-expense-ledger');
+  await v.click();
+  await page.getByRole('dialog').getByRole('heading', { name: vno }).waitFor({ timeout: 10000 });
+  const vt = await page.getByRole('dialog').innerText();
+  ok(/Staff Meals & Welfare/.test(vt) && /Cash in Hand/.test(vt) && vt.includes('1,200'), `the voucher ${vno} charges the expense head and takes it out of cash`);
+  await shot(page, 'cash-expense-voucher');
+  await go(page, '/finance?tab=cashbook'); await page.getByRole('heading', { name: 'Cash Book', level: 2 }).waitFor();
+  await page.getByLabel('Branch').first().selectOption(blvd.id); await page.locator('.books-table').first().waitFor();
+}
 await page.getByRole('button', { name: 'Move money' }).click();
 s = page.getByRole('dialog');
 ok((await s.getByLabel('From').inputValue()) === `CASH:${blvd.id}`, 'moving money from the Cash Book starts from this branch\'s cash');

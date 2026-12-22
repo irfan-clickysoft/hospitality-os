@@ -79,7 +79,8 @@ ok(await accPage.getByText(/The summary can be sent once 80% is spent/).isVisibl
 await accPage.getByRole('button', { name: 'Record an expense' }).click();
 await accPage.getByLabel('Amount').fill(String(Math.round(issue * 0.03)));
 await accPage.getByLabel('Paid to').fill(`Ali Electric ${stamp}`);
-await accPage.getByLabel('Category').fill('Repairs');
+const ledgerOn = await accPage.getByLabel('Expense head').isVisible().catch(() => false);    // with ledger posting on, the category is the expense head
+if (ledgerOn) await accPage.getByLabel('Expense head').selectOption({ label: 'Repairs & Maintenance · 5100' }); else await accPage.getByLabel('Category').fill('Repairs');
 await accPage.getByLabel('What it was for').fill('Bulbs and switches for rooms 101–104');
 await accPage.getByLabel('Bills (PDF or photo)').setInputFiles(pdf(`ali-${stamp}.pdf`));
 await accPage.getByRole('button', { name: 'Save' }).click();
@@ -88,6 +89,15 @@ ok(await accPage.getByText(/82% is spent\. Send the summary for approval\./).isV
 const row = accPage.locator('.books-table tr', { hasText: `Ali Electric ${stamp}` });
 ok(await row.getByRole('link', { name: new RegExp(`ali-${stamp}\\.pdf`) }).isVisible(), 'the expense shows its bill in the book');
 await shot(accPage, 'petty-due');
+if (ledgerOn) {
+  ok((await row.innerText()).includes('Repairs & Maintenance'), 'the expense shows its head');
+  await row.getByRole('button').first().click();
+  const ls = accPage.getByRole('dialog'); await ls.getByText('Ledger account').waitFor();
+  const lt = await ls.innerText();
+  ok(/Repairs & Maintenance/.test(lt) && /CPV-\d{4}-\d+/.test(lt), `the petty expense is in the ledger against its head (${lt.match(/CPV-\S+/)?.[0]})`);
+  await ls.getByRole('button', { name: 'Close' }).click().catch(() => accPage.keyboard.press('Escape'));
+  await ls.waitFor({ state: 'detached' }).catch(() => undefined);
+}
 await accPage.getByRole('button', { name: 'Send summary for approval' }).first().click();
 await accPage.getByLabel('Note').fill(`December, run ${stamp}`);
 await accPage.locator('.sheet').getByRole('button', { name: 'Send summary for approval' }).click();

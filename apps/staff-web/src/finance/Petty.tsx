@@ -8,6 +8,7 @@ import { useRoute, useSetQuery } from '../shell/router.js';
 import { useAuth } from '../state.js';
 import { ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { FinFiles } from './Finance.js';
+import { HeadPicker, LedgerFacts, headDefault, headName, postsOn, type Ledger, type LedgerInfo } from './LedgerHead.js';
 
 interface Amount { amount: string; currency: string }
 interface Fund {
@@ -24,7 +25,7 @@ interface Entry {
   id: string; number: string; date: string; kind: 'EXPENSE' | 'RECEIPT' | 'TRANSFER'; issue: boolean; issueId: string | null; party: string; category: string | null; purpose: string; reference: string | null; noBillReason: string | null;
   in: Amount | null; out: Amount | null; files: number; by: string | null; voided: { at: string; reason: string } | null; claim: { id: string; number: string; status: string } | null;
 }
-interface Line extends Entry { balance: Amount | null; bills: Bill[] }
+interface Line extends Entry { balance: Amount | null; bills: Bill[]; ledger?: LedgerInfo | null }
 interface Cat { category: string | null; amount: Amount }
 interface Book { fund: Fund; from: string; to: string; startsOn: string; currency: string; opening: Amount; issued: Amount; otherReceipts: Amount; paid: Amount; closing: Amount; lines: Line[]; categories: Cat[]; claims: Claim[] }
 interface ClaimFull extends Claim { issueAmount: Amount; refillPct: number; usedPct: number; entries: Array<Entry & { files: Bill[] }>; categories: Cat[] }
@@ -47,7 +48,7 @@ function PettyScreen({ report }: { report: boolean }) {
   const { t } = useT(); const { property, can } = useAuth(); const { problem, run } = useAction();
   const route = useRoute(); const setQuery = useSetQuery();
   const bd = property!.businessDate;
-  const [ov, setOv] = useState<{ funds: Fund[]; waiting: Claim[] } | null>(null);
+  const [ov, setOv] = useState<{ funds: Fund[]; waiting: Claim[]; ledger: Ledger | null } | null>(null);
   const [sel, setSel] = useState('');
   const [from, setFrom] = useState(firstOfMonth(bd)); const [to, setTo] = useState(bd);
   const [book, setBook] = useState<Book | null>(null);
@@ -55,7 +56,7 @@ function PettyScreen({ report }: { report: boolean }) {
   const claimId = route.query.get('claim');
   const keep = can('pettycash.keep'); const record = can('books.record'); const approve = can('pettycash.approve');
 
-  const loadOv = () => run(() => api<{ funds: Fund[]; waiting: Claim[] }>('GET', '/v1/petty')).then((r) => {
+  const loadOv = () => run(() => api<{ funds: Fund[]; waiting: Claim[]; ledger: Ledger | null }>('GET', '/v1/petty')).then((r) => {
     if (!r) return; setOv(r);
     setSel((cur) => cur || (r.funds.find((f) => f.branchId === property?.id) ?? r.funds.find((f) => f.setUp) ?? r.funds[0])?.branchId || '');
   });
@@ -176,11 +177,11 @@ function PettyScreen({ report }: { report: boolean }) {
         <div className="row wrap no-print"><button onClick={() => window.print()}>{t('bk.print')}</button><button onClick={download}>{t('fin.download')}</button></div>
       </>)}
 
-      {(sheet === 'EXPENSE' || sheet === 'RECEIPT') && f && <EntrySheet kind={sheet} fund={f} bd={bd} onClose={() => setSheet(null)} onDone={done} />}
+      {(sheet === 'EXPENSE' || sheet === 'RECEIPT') && f && <EntrySheet kind={sheet} fund={f} bd={bd} ledger={ov?.ledger ?? null} onClose={() => setSheet(null)} onDone={done} />}
       {sheet === 'fund' && fund && <FundSheet fund={fund} bd={bd} onClose={() => setSheet(null)} onDone={done} />}
       {sheet === 'submit' && f && <SubmitSheet fund={f} onClose={() => setSheet(null)} onDone={done} />}
       {sheet && typeof sheet === 'object' && 'pay' in sheet && f && <IssueSheet fund={f} issueId={sheet.pay} amount={sheet.amount} bd={bd} onClose={() => setSheet(null)} onDone={done} />}
-      {sheet && typeof sheet === 'object' && 'number' in sheet && <LineSheet line={sheet} keep={keep} record={record} onClose={() => setSheet(null)} onDone={done} />}
+      {sheet && typeof sheet === 'object' && 'number' in sheet && <LineSheet line={sheet} keep={keep} record={record} ledger={ov?.ledger ?? null} canSeeVouchers={can('finance.view')} onClose={() => setSheet(null)} onDone={done} />}
       {claimId && <ClaimSheet id={claimId} onClose={closeClaim} onDone={() => { closeClaim(); void loadOv(); void load(); }} />}
     </section>
   );
@@ -191,14 +192,17 @@ function ApplyButton({ id, onDone }: { id: string; onDone: () => void }) {
   return <><button className="link" disabled={busy} onClick={async () => { if (await run(() => api('POST', `/v1/petty/claims/${id}/apply`))) onDone(); }}>{t('pc.apply')}</button><ErrorLine code={problem?.code} detail={problem?.detail} /></>;
 }
 
-function EntrySheet({ kind, fund, bd, onClose, onDone }: { kind: 'EXPENSE' | 'RECEIPT'; fund: Fund; bd: string; onClose: () => void; onDone: () => void }) {
+function EntrySheet({ kind, fund, bd, ledger, onClose, onDone }: { kind: 'EXPENSE' | 'RECEIPT'; fund: Fund; bd: string; ledger: Ledger | null; onClose: () => void; onDone: () => void }) {
   const { t } = useT(); const { busy, problem, run, setProblem } = useAction();
   const [f, setF] = useState({ date: bd, amount: '', party: '', category: '', purpose: '', reference: '', noBill: false, noBillReason: '' });
   const [files, setFiles] = useState<File[]>([]);
+  const [head, setHead] = useState(ledger ? headDefault(ledger, kind) : '');
+  const posts = postsOn(ledger, f.date);
   const valid = amountRe.test(f.amount) && Number(f.amount) > 0 && f.party.trim().length >= 2 && f.purpose.trim().length >= 3 && (!f.noBill || f.noBillReason.trim().length >= 3);
   const save = async () => {
     const r = await run(() => api<{ id: string; number: string }>('POST', '/v1/petty/entries', {
-      branchId: fund.branchId, kind, date: f.date, amount: f.amount, party: f.party, purpose: f.purpose, category: f.category || undefined, reference: f.reference || undefined, ...(kind === 'EXPENSE' && f.noBill ? { noBillReason: f.noBillReason } : {}),
+      branchId: fund.branchId, kind, date: f.date, amount: f.amount, party: f.party, purpose: f.purpose, reference: f.reference || undefined,
+      ...(posts && head ? { ledgerAccountId: head, category: headName(ledger!, head)?.slice(0, 60) } : { category: f.category || undefined }), ...(kind === 'EXPENSE' && f.noBill ? { noBillReason: f.noBillReason } : {}),
     }));
     if (!r) return;
     for (const file of files) { const fd = new FormData(); fd.append('file', file); try { await api('POST', `/v1/petty/entries/${r.id}/files`, fd); } catch { setProblem({ code: 'BILL_NOT_SAVED', detail: t('bk.billFailed', { n: r.number }) }); return; } }
@@ -211,7 +215,7 @@ function EntrySheet({ kind, fund, bd, onClose, onDone }: { kind: 'EXPENSE' | 'RE
         <div className="grid2"><label>{t('bk.date')}<input type="date" value={f.date} max={bd} min={fund.opening?.date} onChange={(e) => setF({ ...f, date: e.target.value })} dir="ltr" required /></label>
           <label>{t('bk.amount')}<input inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: clean(e.target.value) })} dir="ltr" required placeholder="1500" /></label></div>
         <label>{kind === 'EXPENSE' ? t('bk.paidTo') : t('bk.receivedFrom')}<input value={f.party} onChange={(e) => setF({ ...f, party: e.target.value })} maxLength={120} required /></label>
-        {kind === 'EXPENSE' && <label>{t('bk.category')}<input list="pc-cats" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} maxLength={60} /><datalist id="pc-cats">{CATS.map((c) => <option key={c} value={c} />)}</datalist></label>}
+        {posts ? <HeadPicker ledger={ledger!} kind={kind} value={head} onChange={setHead} /> : kind === 'EXPENSE' && <label>{t('bk.category')}<input list="pc-cats" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} maxLength={60} /><datalist id="pc-cats">{CATS.map((c) => <option key={c} value={c} />)}</datalist></label>}
         <label>{t('bk.purpose')}<input value={f.purpose} onChange={(e) => setF({ ...f, purpose: e.target.value })} maxLength={300} required placeholder={kind === 'EXPENSE' ? t('pc.purposeEg') : t('pc.receiptEg')} /></label>
         <label>{t('bk.reference')}<input value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} maxLength={80} dir="ltr" placeholder={t('pc.billNoEg')} /></label>
         {!f.noBill && <label>{kind === 'EXPENSE' ? t('bk.bills') : t('bk.proof')}<input type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp" capture="environment" onChange={(e) => setFiles([...(e.target.files ?? [])].slice(0, 10))} /></label>}
@@ -297,7 +301,7 @@ function IssueSheet({ fund, issueId, amount, bd, onClose, onDone }: { fund: Fund
 }
 
 /** One petty cash entry: what it was, its bills, and voiding it while it is still open (or undoing an issue, for finance). */
-function LineSheet({ line, keep, record, onClose, onDone }: { line: Line; keep: boolean; record: boolean; onClose: () => void; onDone: () => void }) {
+function LineSheet({ line, keep, record, ledger, canSeeVouchers, onClose, onDone }: { line: Line; keep: boolean; record: boolean; ledger: Ledger | null; canSeeVouchers: boolean; onClose: () => void; onDone: () => void }) {
   const { t } = useT(); const { busy, problem, run } = useAction(); const [reason, setReason] = useState('');
   const mayVoid = !line.voided && !line.claim && (line.issue ? record && !!line.issueId : keep);
   return (
@@ -307,7 +311,7 @@ function LineSheet({ line, keep, record, onClose, onDone }: { line: Line; keep: 
           <Fact k={t('bk.date')}><span dir="ltr">{line.date}</span></Fact>
           <Fact k={line.out ? t('bk.paidTo') : t('bk.receivedFrom')}><bdi>{line.party}</bdi></Fact>
           <Fact k={t('bk.amount')}><strong dir="ltr">{money((line.out ?? line.in)!)}</strong></Fact>
-          {line.category && <Fact k={t('bk.category')}>{line.category}</Fact>}
+          {line.category && line.category !== line.ledger?.account?.name && <Fact k={t('bk.category')}>{line.category}</Fact>}
           <Fact k={t('bk.purpose')}>{line.purpose}</Fact>
           {line.reference && <Fact k={t('bk.reference')}><span dir="ltr">{line.reference}</span></Fact>}
           {line.noBillReason && <Fact k={t('pc.noBill')}>{line.noBillReason}</Fact>}
@@ -315,6 +319,7 @@ function LineSheet({ line, keep, record, onClose, onDone }: { line: Line; keep: 
           {line.by && <Fact k={t('bk.by')}>{line.by}</Fact>}
         </dl>
         {line.voided && <p className="warnbox">{t('bk.voided')}: {line.voided.reason}</p>}
+        <LedgerFacts info={line.ledger} ledger={ledger} kind={line.kind} entryId={line.id} canFix={record && !line.voided} canSeeVouchers={canSeeVouchers} onDone={onDone} />
         {!line.issue && <FinFiles kind="petty" id={line.id} />}
         {line.claim && line.claim.status !== 'RETURNED' && <p className="muted small">{t('pc.lockedHelp')}</p>}
         {mayVoid && (
