@@ -50,7 +50,7 @@ export const SECTIONS: Section[] = [
     { id: 'cases', label: 'cs.nav', show: any('case.view', 'case.report'), Page: L(() => import('../desk/Cases.js'), 'Cases') },
     { id: 'kitchen', label: 'nav.kitchen', show: any('fnb.order'), Page: L(() => import('../desk/Kitchen.js'), 'Kitchen') },
   ] },
-  { id: 'reports', path: '/reports', label: 'nav.reports', icon: 'reports', show: any('management.view', 'report.view', 'nightaudit.run', 'audit.view', 'reservation.view', 'housekeeping.view', 'cashier.review'), tabs: [
+  { id: 'reports', path: '/reports', label: 'nav.reports', icon: 'reports', show: any('management.view', 'report.view', 'nightaudit.run', 'audit.view', 'reservation.view', 'housekeeping.view', 'cashier.review', 'books.view'), tabs: [
     { id: 'day', label: 'dy.nav', show: any('management.view'), Page: L(() => import('../insights/DayReview.js'), 'DayReview') },
     { id: 'center', label: 'ins.nav', show: any('management.view', 'report.view', 'reservation.view', 'housekeeping.view', 'cashier.review', 'nightaudit.run'), Page: L(() => import('../insights/ReportingCenter.js'), 'ReportingCenter') },
     { id: 'schedules', label: 'sch.nav', show: any('management.view', 'report.view', 'reservation.view', 'housekeeping.view', 'cashier.review', 'report.schedule'), Page: L(() => import('../insights/Scheduled.js'), 'Scheduled') },
@@ -59,9 +59,15 @@ export const SECTIONS: Section[] = [
     { id: 'downloads', label: 'nav.downloads', show: any('report.view'), Page: L(() => import('../desk/Reports.js'), 'Reports') },
     { id: 'nightaudit', label: 'nav.audit', show: any('nightaudit.run'), Page: L(() => import('../desk/NightAudit.js'), 'NightAudit') },
     { id: 'trail', label: 'nav.audit2', show: any('audit.view'), Page: L(() => import('../desk/AuditLog.js'), 'AuditLog') },
+    { id: 'bankbook', label: 'bk.bankBook', show: any('books.view'), Page: L(() => import('../finance/Books.js'), 'BankBook') },
+    { id: 'cashbook', label: 'bk.cashBook', show: any('books.view'), Page: L(() => import('../finance/Books.js'), 'CashBook') },
+    { id: 'pettyreport', label: 'pc.report', show: any('books.view'), Page: L(() => import('../finance/Petty.js'), 'PettyReport') },
   ] },
-  { id: 'finance', path: '/finance', label: 'fin.nav', icon: 'card', show: any('finance.view'), tabs: [
+  { id: 'finance', path: '/finance', label: 'fin.nav', icon: 'card', show: any('finance.view', 'books.view'), tabs: [
     { id: 'dashboard', label: 'fin.dashboard', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinDashboard') },
+    { id: 'bankbook', label: 'bk.bankBook', show: any('books.view'), Page: L(() => import('../finance/Books.js'), 'BankBook') },
+    { id: 'cashbook', label: 'bk.cashBook', show: any('books.view'), Page: L(() => import('../finance/Books.js'), 'CashBook') },
+    { id: 'petty', label: 'pc.title', show: any('books.view'), Page: L(() => import('../finance/Petty.js'), 'PettyCash') },
     { id: 'transfers', label: 'tv.title', show: any('payment.verify', 'ar.verify'), Page: L(() => import('../finance/Transfers.js'), 'Transfers') },
     { id: 'statements', label: 'fin.statements', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinStatements') },
     { id: 'vouchers', label: 'fin.vouchers', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinVouchers') },

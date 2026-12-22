@@ -76,7 +76,7 @@ export function Menus() {
   const b = `/v1/properties/${property!.id}`;
   const outlets = useLive<{ items: Outlet[] }>(`${b}/outlets`, 120_000);
   const [sel, setSel] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false); const [groups, setGroups] = useState(false);
+  const [adding, setAdding] = useState(false); const [groups, setGroups] = useState(false); const [editingOutlet, setEditingOutlet] = useState(false);
   const cur = sel ?? outlets.data?.items[0]?.id ?? null;
   const tree = useLive<Tree>(cur ? `${b}/outlets/${cur}/menu?all=true` : null, 60_000);
   const { busy, problem, run } = useAction();
@@ -102,8 +102,10 @@ export function Menus() {
       {!cur ? <Empty text={t('mn.noOutlets')} /> : !tree.data ? <Spinner /> : (<>
         <div className="card stack small">
           <div className="row between"><strong>{tree.data.outlet.name} · {t(`mn.kind.${tree.data.outlet.kind}` as Key)}</strong>
-            <button disabled={busy} onClick={toggleOutlet}>{tree.data.outlet.status === 'ACTIVE' ? t('mn.closeOutlet') : t('mn.openOutlet')}</button></div>
+            <span className="row"><button disabled={busy} onClick={() => setEditingOutlet(true)}>{t('mn.editOutlet')}</button>
+              <button disabled={busy} onClick={toggleOutlet}>{tree.data.outlet.status === 'ACTIVE' ? t('mn.closeOutlet') : t('mn.openOutlet')}</button></span></div>
           {tree.data.outlet.description && <span className="muted">{tree.data.outlet.description}</span>}
+          {tree.data.outlet.openingNote ? <span>{t('mn.hours')}: {tree.data.outlet.openingNote}</span> : <span className="muted">{t('mn.noHours')}</span>}
           <label className="row"><input type="checkbox" checked={guestsAsked ?? !!tree.data.outlet.guestOrders} disabled={busy} onChange={(e) => guestOrders(e.target.checked)} /> {t('mn.guestOrders')}</label>
           <span className="muted small">{t('mn.guestOrdersHint')}</span>
         </div>
@@ -111,6 +113,7 @@ export function Menus() {
         <div className="actions"><button className="primary" onClick={() => setNewMenu(true)}>{t('mn.addMenu')}</button></div>
       </>)}
       {adding && <OutletSheet b={b} onDone={(id) => { setAdding(false); setSel(id); reload(); }} onClose={() => setAdding(false)} />}
+      {editingOutlet && tree.data && <OutletSheet b={b} outlet={tree.data.outlet} onDone={() => { setEditingOutlet(false); reload(); }} onClose={() => setEditingOutlet(false)} />}
       {newMenu && cur && <MenuSheet b={b} outletId={cur} onDone={() => { setNewMenu(false); reload(); }} onClose={() => setNewMenu(false)} />}
       {editing && <ItemEditor b={b} itemId={editing.id} categoryId={editing.categoryId} cats={(tree.data?.menus ?? []).flatMap((m) => m.categories.map((c) => ({ id: c.id, label: `${m.name} · ${c.name}` })))} onChange={reload} onClose={() => { setEditing(null); reload(); }} />}
       {groups && <GroupsSheet b={b} onClose={() => setGroups(false)} />}
@@ -118,16 +121,24 @@ export function Menus() {
   );
 }
 
-function OutletSheet({ b, onDone, onClose }: { b: string; onDone: (id: string) => void; onClose: () => void }) {
+/** Adds an outlet, or with `outlet` changes one: name, type, what it is and its opening hours, written as guests and callers are told them. */
+function OutletSheet({ b, outlet, onDone, onClose }: { b: string; outlet?: Tree['outlet']; onDone: (id: string) => void; onClose: () => void }) {
   const { t } = useT(); const { busy, problem, run } = useAction();
-  const [name, setName] = useState(''); const [kind, setKind] = useState<string>('RESTAURANT'); const [desc, setDesc] = useState(''); const [guests, setGuests] = useState(false);
-  const go = async () => { const r = await run(() => api<{ id: string }>('POST', `${b}/outlets`, { name: name.trim(), kind, guestOrders: guests, ...(desc.trim() ? { description: desc.trim() } : {}) })); if (r) onDone(r.id); };
+  const [name, setName] = useState(outlet?.name ?? ''); const [kind, setKind] = useState<string>(outlet?.kind ?? 'RESTAURANT'); const [desc, setDesc] = useState(outlet?.description ?? '');
+  const [hours, setHours] = useState(outlet?.openingNote ?? ''); const [guests, setGuests] = useState(false);
+  const go = async () => {
+    const body = { name: name.trim(), kind, description: desc.trim() || null, openingNote: hours.trim() || null };
+    const r = await run(() => outlet ? api<{ id: string }>('PATCH', `${b}/outlets/${outlet.id}`, body) : api<{ id: string }>('POST', `${b}/outlets`, { ...body, guestOrders: guests }));
+    if (r) onDone(r.id);
+  };
   return (
-    <Sheet title={t('mn.addOutlet')} onClose={onClose}>
-      <label>{t('mn.name')}<input value={name} onChange={(e) => setName(e.target.value)} /></label>
+    <Sheet title={outlet ? t('mn.editOutlet') : t('mn.addOutlet')} onClose={onClose}>
+      <label>{t('mn.name')}<input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} /></label>
       <label>{t('mn.kindLabel')}<select value={kind} onChange={(e) => setKind(e.target.value)}>{OUTLET_KINDS.map((k) => <option key={k} value={k}>{t(`mn.kind.${k}` as Key)}</option>)}</select></label>
-      <label>{t('mn.about')}<input value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
-      <label className="row"><input type="checkbox" checked={guests} onChange={(e) => setGuests(e.target.checked)} /> {t('mn.guestOrders')}</label>
+      <label>{t('mn.about')}<input value={desc} maxLength={500} onChange={(e) => setDesc(e.target.value)} /></label>
+      <label>{t('mn.hours')}<input value={hours} maxLength={200} onChange={(e) => setHours(e.target.value)} placeholder={t('mn.hoursExample')} /></label>
+      <span className="muted small">{t('mn.hoursHint')}</span>
+      {!outlet && <label className="row"><input type="checkbox" checked={guests} onChange={(e) => setGuests(e.target.checked)} /> {t('mn.guestOrders')}</label>}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       <div className="actions"><button className="primary" disabled={busy || name.trim().length < 2} onClick={go}>{t('common.save')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
     </Sheet>

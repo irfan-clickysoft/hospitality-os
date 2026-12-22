@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { addDays } from '@hos/domain-types';
 import { addUser, adminDb, approveRate, as, assignRole, createTestApp, provision } from './harness.js';
+
+/** The calendar date in Karachi (the branches' time zone). The branches' books open 20 days earlier and no night audit has run since:
+ *  the business date stays behind the calendar, as at a branch whose audit is not closed yet. */
+const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const OPENED = addDays(TODAY, -20);
 
 process.env.MCP_ENABLED = '1';
 let app: NestFastifyApplication;
@@ -28,7 +34,7 @@ async function branch(code: string, name: string) {
   await call('POST', `/v1/properties/${pid}/rooms/bulk`, O, { roomTypeId: rt.STD, from: 101, to: 102 });
   await call('POST', `/v1/properties/${pid}/rooms/bulk`, O, { roomTypeId: rt.DLX, from: 201, to: 201 });
   await call('PATCH', `/v1/properties/${pid}`, O, { address: '12 Sea View Road', phone: '021-1234567' }).catch(() => undefined);
-  await call('POST', `/v1/properties/${pid}/go-live`, O, { openingBusinessDate: '2026-11-01' });
+  await call('POST', `/v1/properties/${pid}/go-live`, O, { openingBusinessDate: OPENED });
   const rules = { cancellationRule: { freeUntilHoursBefore: 72, feeType: 'NIGHTS', feeValue: 1 }, noShowRule: { feeType: 'NIGHTS', feeValue: 1 }, depositRule: { type: 'NIGHTS', value: 1, dueWithinHours: 24 } };
   const bar = (await call('POST', `/v1/properties/${pid}/rate-plans`, O, { code: 'BAR', name: 'Best Available', residency: 'RESIDENT', ...rules })).json().id as string;
   await call('PUT', `/v1/properties/${pid}/rate-plans/${bar}/base-rates`, O, { items: [{ roomTypeId: rt.STD, amount: '12000', extraAdult: '3000', extraChild: '1500' }, { roomTypeId: rt.DLX, amount: '15000', extraAdult: '3500', extraChild: '1500' }] });
@@ -40,7 +46,7 @@ describe('the voice agent MCP server', () => {
   it('answers branches, rooms, prices, policies and common questions for a connected app, only within its branches, and takes a callback request', async () => {
     const a = await branch('VA1', 'Sunset BnB Creek'); const b = await branch('VA2', 'Sunset BnB Ramna');
     // a season approved through the rate approval shows by name in the price
-    await approveRate(app, T.tenantId, a.pid, await call('POST', `/v1/properties/${a.pid}/rate-plans/${a.bar}/seasons`, O, { name: 'Ramadan', startDate: '2026-11-10', endDate: '2026-11-12', priority: 5, values: [{ roomTypeId: a.rt.STD, amount: '9000' }] }));
+    await approveRate(app, T.tenantId, a.pid, await call('POST', `/v1/properties/${a.pid}/rate-plans/${a.bar}/seasons`, O, { name: 'Ramadan', startDate: addDays(TODAY, 10), endDate: addDays(TODAY, 12), priority: 5, values: [{ roomTypeId: a.rt.STD, amount: '9000' }] }));
     await ok(call('POST', '/v1/faq', O, { questionEn: 'Is there parking?', answerEn: 'Yes, free parking for guests in front of the hotel.', tags: ['car', 'parking'] }), 201);
     await ok(call('POST', '/v1/faq', O, { propertyId: b.pid, questionEn: 'Is breakfast included?', answerEn: 'Breakfast is served 7 to 10 am at Ramna.' }), 201);
 
@@ -61,15 +67,35 @@ describe('the voice agent MCP server', () => {
     expect(tools).toEqual(['answer_faq', 'check_availability', 'get_branch_details', 'get_policies', 'list_branches', 'list_room_types', 'request_callback']);
 
     const br = await tool(key, 'list_branches'); expect(br.structuredContent.branches.map((x: any) => x.name)).toEqual(['Sunset BnB Creek']);      // Ramna was not given to this app
+    expect(br.structuredContent.branches[0].today).toBe(TODAY);                                                    // the calendar date, not the business date still on OPENED
     expect((await tool(key, 'list_room_types', { branch: 'creek' })).structuredContent.roomTypes.map((x: any) => x.name).sort()).toEqual(['Deluxe Room', 'Standard Room']);
     const other = await tool(key, 'list_room_types', { branch: 'Ramna' }); expect(other.isError).toBe(true); expect(other.content[0].text).toContain("don't have a branch");
-    const av = await tool(key, 'check_availability', { arrival: '2026-11-10', departure: '2026-11-12', adults: 2 });
+    const av = await tool(key, 'check_availability', { arrival: addDays(TODAY, 10), departure: addDays(TODAY, 12), adults: 2 });
     const std = av.structuredContent.branches[0].rooms.find((x: any) => x.roomType === 'Standard Room');
     expect(std.totalBeforeTax).toBe('PKR 18,000'); expect(std.season).toBe('Ramadan'); expect(std.perNight).toHaveLength(2);
     expect(JSON.stringify(av)).not.toContain('Corporate secret'); expect(JSON.stringify(av)).not.toContain('quoteToken');                     // public rate only, nothing to book with
-    const past = await tool(key, 'check_availability', { arrival: '2026-10-01', departure: '2026-10-02', adults: 2 }); expect(past.isError).toBe(true); expect(past.content[0].text).toContain('passed');
+    const past = await tool(key, 'check_availability', { arrival: addDays(TODAY, -30), departure: addDays(TODAY, -29), adults: 2 }); expect(past.isError).toBe(true); expect(past.content[0].text).toContain('passed');
+    // yesterday is over although the books are still open on an earlier day; tonight can be priced
+    const yesterday = await tool(key, 'check_availability', { arrival: addDays(TODAY, -1), departure: TODAY, adults: 2 });
+    expect(yesterday.isError).toBe(true); expect(yesterday.content[0].text).toBe(`That date has passed. Today is ${TODAY}.`);
+    const tonight = await tool(key, 'check_availability', { arrival: TODAY, departure: addDays(TODAY, 1), adults: 2 });
+    expect(tonight.isError, tonight.content[0].text).toBeFalsy(); expect(tonight.structuredContent.branches[0].rooms.length).toBeGreaterThan(0);
+    // a night audit closed before midnight has already moved the books to tomorrow: tonight cannot be priced there any more, and the agent is told so
+    await adminDb.updateTable('property').set({ business_date: addDays(TODAY, 1) } as never).where('id', '=', a.pid).execute();
+    const closed = await tool(key, 'check_availability', { arrival: TODAY, departure: addDays(TODAY, 1), adults: 2 });
+    expect(closed.isError).toBeFalsy(); expect(closed.structuredContent.branches[0]).toMatchObject({ rooms: [], closed: expect.stringContaining('closed') });
+    expect(closed.content[0].text).toContain('Bookings for that date have closed');
+    expect((await tool(key, 'list_branches')).structuredContent.branches[0].today).toBe(TODAY);                    // still today's calendar date
+    await adminDb.updateTable('property').set({ business_date: OPENED } as never).where('id', '=', a.pid).execute();
     const pol = (await tool(key, 'get_policies')).structuredContent;
     expect(pol.cancellation).toContain('72 hours'); expect(pol.deposit).toContain("1 night's charge"); expect(pol.extraGuests.find((x: string) => x.startsWith('Standard Room'))).toContain('extra adult PKR 3,000');
+    // opening hours set on an outlet afterwards (Menu & outlets → Edit outlet) reach the agent; clearing them says so
+    const kitchen = (await ok(call('POST', `/v1/properties/${a.pid}/outlets`, O, { name: 'Sunset Kitchen', kind: 'ROOM_SERVICE' }), 201)).id as string;
+    expect((await tool(key, 'get_branch_details')).structuredContent.dining).toEqual([{ name: 'Sunset Kitchen', kind: 'room service', description: null, hours: null }]);
+    await ok(call('PATCH', `/v1/properties/${a.pid}/outlets/${kitchen}`, O, { name: 'Sunset Kitchen', kind: 'ROOM_SERVICE', description: null, openingNote: '7 am to 11 pm, every day' }));
+    expect((await tool(key, 'get_branch_details')).structuredContent.dining[0].hours).toBe('7 am to 11 pm, every day');
+    await ok(call('PATCH', `/v1/properties/${a.pid}/outlets/${kitchen}`, O, { openingNote: null }));
+    expect((await tool(key, 'get_branch_details')).structuredContent.dining[0].hours).toBeNull();
     expect((await tool(key, 'answer_faq', { question: 'can I park my car' })).structuredContent.answers[0].answer).toContain('free parking');
     expect((await tool(key, 'answer_faq', { question: 'is breakfast included' })).structuredContent.found).toBe(false);                     // Ramna's answer is not this app's
 

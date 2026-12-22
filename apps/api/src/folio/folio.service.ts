@@ -168,6 +168,9 @@ export class FolioService {
       const live = lines.filter((l) => l.status === 'CHECKED_IN');
       const postings = folio ? await trx.selectFrom('folio_posting').selectAll().where('folio_id', '=', folio.id).orderBy('seq').execute() : [];
       const payments = folio ? await trx.selectFrom('payment').selectAll().where('folio_id', '=', folio.id).orderBy('created_at').execute() : [];
+      // the hotel account each transfer or card payment went into, so whoever reads the bill sees it without opening the slip
+      const accIds = [...new Set(payments.map((x) => x.payment_account_id).filter((x): x is string => !!x))];
+      const accts = new Map((accIds.length ? await trx.selectFrom('payment_account').select(['id', 'name', 'bank_name', sql<string | null>`coalesce(last4, right(account_number, 4), right(iban, 4))`.as('last4')]).where('id', 'in', accIds).execute() : []).map((x) => [x.id, x]));
       const posted = new Set(postings.filter((x) => x.source_type === 'ROOM_NIGHT').map((x) => x.source_ref));
       const nights = live.length ? await trx.selectFrom('stay_night').select(['reservation_room_id', 'business_date', 'total_minor']).where('reservation_room_id', 'in', live.map((l) => l.id)).orderBy('business_date').execute() : [];
       const unposted = nights.filter((n) => !posted.has(`${n.reservation_room_id}:${n.business_date}`));
@@ -181,7 +184,7 @@ export class FolioService {
         projection: { unpostedDue: fmt(sum(due), cur), unpostedRemainingStay: fmt(sum(unposted), cur), balanceAfterDue: fmt(balance + sum(due), cur), balanceAtEndOfStay: fmt(balance + sum(unposted), cur), unpostedNights: unposted.length },
         postings: postings.map((x) => ({ id: x.id, type: x.posting_type, txnCode: x.txn_code, description: x.description, amount: fmt(x.amount_minor, cur), quantity: Number(x.quantity), businessDate: x.business_date, postedAt: x.posted_at,
           sourceType: x.source_type, parentId: x.parent_posting_id, reversesId: x.reverses_posting_id, reversed: reversed.has(x.id), paymentId: x.payment_id, reason: x.note, createdBy: x.created_by })),
-        payments: payments.map((x) => this.paymentView(x, cur)),
+        payments: payments.map((x) => { const a = x.payment_account_id ? accts.get(x.payment_account_id) : undefined; return { ...this.paymentView(x, cur), account: a ? { name: a.name, bankName: a.bank_name, last4: a.last4 } : null }; }),
       };
     });
   }

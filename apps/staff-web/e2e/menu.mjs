@@ -28,6 +28,20 @@ await sheet.getByRole('button', { name: 'Save' }).click();
 await page.getByRole('button', { name: new RegExp(`Terrace ${stamp}`) }).waitFor();
 check('the new outlet appears', true);
 
+// opening hours, set later on the outlet as it stands: shown on its card and kept when the form is opened again
+check('an outlet without hours says so', await page.getByText('No opening hours yet').isVisible());
+await page.getByRole('button', { name: 'Edit outlet' }).click();
+sheet = page.locator('.sheet').last();
+check('the edit form opens with the outlet as it is', (await sheet.getByLabel('Name').inputValue()) === `Terrace ${stamp}`);
+await sheet.getByLabel('Opening hours').fill('7 am to 11 pm, every day');
+await sheet.getByRole('button', { name: 'Save' }).click();
+await page.getByText('Opening hours: 7 am to 11 pm, every day').waitFor();
+check('the card shows the opening hours', true);
+await page.getByRole('button', { name: 'Edit outlet' }).click();
+sheet = page.locator('.sheet').last();
+check('the form opens with the saved hours', (await sheet.getByLabel('Opening hours').inputValue()) === '7 am to 11 pm, every day');
+await sheet.getByRole('button', { name: 'Cancel' }).click();
+
 await page.getByRole('button', { name: 'Add menu' }).click();
 sheet = page.locator('.sheet').last();
 await sheet.getByLabel('Name').fill('Dinner');

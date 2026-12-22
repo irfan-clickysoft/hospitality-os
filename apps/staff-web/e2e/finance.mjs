@@ -39,7 +39,7 @@ check('hotel records and the books agree', await page.getByText(/They agree/).fi
 await page.evaluate(() => { window.location.hash = '/finance?tab=banks'; });
 await page.getByRole('heading', { name: 'Banks' }).waitFor({ timeout: 15000 }); check('the Banks tab opens', true);
 await page.evaluate(() => { window.location.hash = '/finance?tab=cash'; });
-await page.getByRole('heading', { name: 'Cash and petty cash' }).waitFor({ timeout: 15000 });
+await page.getByRole('heading', { name: 'Cash counts' }).waitFor({ timeout: 15000 });
 await page.getByLabel('Branch').last().selectOption({ index: 1 }); await page.getByLabel('Account name').fill('Front desk cash');
 await page.getByRole('button', { name: 'Add a cash drawer' }).last().click();
 await page.getByText('Front desk cash').first().waitFor({ timeout: 15000 }); check('a cash drawer is added', true);

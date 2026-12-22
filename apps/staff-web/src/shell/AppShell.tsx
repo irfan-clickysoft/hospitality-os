@@ -10,6 +10,7 @@ import { PHONE, SidePanel, Skeleton, useMedia } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
 import { CommandPalette } from './CommandPalette.js';
 import { InstallSheet } from './Install.js';
+import { Guard, isStaleChunk } from '../ui/Guard.js';
 import { promptInstall, useInstall } from '../lib/install.js';
 import { useNewVersion } from '../lib/update.js';
 import { CommandsProvider, InboxProvider, type InboxData } from './context.js';
@@ -21,6 +22,7 @@ import { Help } from '../pages/Help.js';
 import { Today } from '../pages/Today.js';
 import { Workspace } from '../pages/Workspace.js';
 import { SectionPage, Guests, RoomsLive } from '../pages/Section.js';
+import { pettyTarget } from '../lib/petty-link.js';
 
 const COLLAPSE = 'hos.nav.collapsed';
 
@@ -126,7 +128,7 @@ function Frame() {
                 <h2 className="pop-title">{t('shell.alerts')}</h2>
                 {!inbox.data ? <Skeleton rows={2} /> : inbox.data.items.length === 0 ? <p className="muted">{t('inbox.clear')}</p> : (
                   <ul className="plain">{inbox.data.items.filter((i) => i.level !== 'INFO').slice(0, 5).map((i) => (
-                    <li key={i.id}><Link to={i.kind === 'PAYMENT_TO_VERIFY' ? '/reservations?tab=cashier' : i.kind.startsWith('RATE_') ? '/admin?tab=seasons' : i.kind === 'CALLBACK_REQUEST' ? '/reservations?tab=callbacks' : i.kind === 'ROOM_SERVICE_ORDER' ? '/tasks?tab=kitchen' : i.kind.startsWith('GUEST_PROBLEM') || i.kind === 'CASE_WORK_DONE' ? `/tasks?tab=cases&id=${i.id.split(':')[1]}` : i.kind === 'ROOM_CLOSING' || i.kind === 'ROOM_REOPENING' ? '/housekeeping' : i.kind.startsWith('AUDIT_') ? '/reports?tab=nightaudit' : i.reservationId ? `/reservations/${i.reservationId}` : i.kind.startsWith('FEEDBACK_') ? `/feedback?id=${i.id.split(':')[1]}${i.kind === 'FEEDBACK_NEW' ? '&tab=queue' : ''}` : '/inbox'} onClick={close} className="alert-row"><Icon name={i.level === 'BLOCKER' ? 'stop' : 'alert'} size={16} /><span>{t(`ib.${i.kind}` as Key, { guest: i.guest ?? '', room: i.roomNumber ?? '', n: i.count ?? 0, title: i.title ?? '' })}</span></Link></li>))}</ul>)}
+                    <li key={i.id}><Link to={i.kind.startsWith('PETTY_') ? pettyTarget(i) : i.kind === 'PAYMENT_TO_VERIFY' ? '/reservations?tab=cashier' : i.kind.startsWith('RATE_') ? '/admin?tab=seasons' : i.kind === 'CALLBACK_REQUEST' ? '/reservations?tab=callbacks' : i.kind === 'ROOM_SERVICE_ORDER' ? '/tasks?tab=kitchen' : i.kind.startsWith('GUEST_PROBLEM') || i.kind === 'CASE_WORK_DONE' ? `/tasks?tab=cases&id=${i.id.split(':')[1]}` : i.kind === 'ROOM_CLOSING' || i.kind === 'ROOM_REOPENING' ? '/housekeeping' : i.kind.startsWith('AUDIT_') ? '/reports?tab=nightaudit' : i.reservationId ? `/reservations/${i.reservationId}` : i.kind.startsWith('FEEDBACK_') ? `/feedback?id=${i.id.split(':')[1]}${i.kind === 'FEEDBACK_NEW' ? '&tab=queue' : ''}` : '/inbox'} onClick={close} className="alert-row"><Icon name={i.level === 'BLOCKER' ? 'stop' : 'alert'} size={16} /><span>{t(`ib.${i.kind}` as Key, { guest: i.guest ?? '', room: i.roomNumber ?? '', n: i.count ?? 0, title: i.title ?? '' })}</span></Link></li>))}</ul>)}
                 <Link to="/inbox" className="button" onClick={close}>{t('shell.openInbox')}</Link>
               </div>)}
           </Popover>
@@ -181,12 +183,33 @@ function Frame() {
 
       <InboxProvider value={{ data: inbox.data, offline: inbox.offline, reload: inbox.reload }}>
         <main id="main" tabIndex={-1} key={property.id} className="main">
-          <Suspense fallback={<Skeleton rows={4} />}>{page}</Suspense>
+          <Guard resetKey={route.full} fallback={(error, retry) => <ScreenFailed error={error} retry={retry} />}>
+            <Suspense fallback={<Skeleton rows={4} />}>{page}</Suspense>
+          </Guard>
         </main>
       </InboxProvider>
       <p className="sr-only" aria-live="polite">{attention > 0 ? t('shell.alertsN', { n: attention }) : ''}</p>
       {palette && <CommandPalette onClose={() => setPalette(false)} onHelp={() => setHelp(true)} />}
       {help && <ShortcutHelp onClose={() => setHelp(false)} />}
+    </div>
+  );
+}
+
+/** In place of a screen that failed to draw: the navigation stays, so the person can go elsewhere, try again, or tell us. */
+function ScreenFailed({ error, retry }: { error: Error; retry: () => void }) {
+  const { t } = useT(); const route = useRoute(); const [report, setReport] = useState(false);
+  const stale = isStaleChunk(error);
+  return (
+    <div className="card stack" role="alert">
+      <h1>{stale ? t('crash.updatedTitle') : t('crash.title')}</h1>
+      <p>{stale ? t('crash.updatedText') : t('crash.text')}</p>
+      <div className="actions">
+        {stale ? <button className="primary" onClick={() => window.location.reload()}>{t('upd.reload')}</button> : <button className="primary" onClick={retry}>{t('crash.retry')}</button>}
+        <Link className="button" to="/today">{t('crash.today')}</Link>
+        {!stale && <button onClick={() => setReport(true)}>{t('shell.feedback')}</button>}
+      </div>
+      <details><summary className="muted small">{t('crash.details')}</summary><pre className="small" dir="ltr">{error.message}</pre></details>
+      {report && <ReportSheet prefill={{ title: t('crash.reportTitle'), details: `${route.full}\n${error.message}` }} onClose={() => setReport(false)} />}
     </div>
   );
 }

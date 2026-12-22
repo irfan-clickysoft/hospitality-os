@@ -84,7 +84,7 @@ export class FinanceService {
     return d;
   }
   /** Writes a balanced, already-approved voucher straight to the ledger for a system source (one voucher per source event: a repeat does nothing). Returns the voucher id, or null if it already existed. */
-  async postSystem(trx: Trx, a: { type: 'PMS' | 'JV'; date: string; narration: string; module: string; eventId: string; userId?: string | null; lines: Array<{ accountId: string; propertyId: string | null; debit: bigint; credit: bigint; description?: string | null; reference?: string | null }> }): Promise<string | null> {
+  async postSystem(trx: Trx, a: { type: 'PMS' | 'JV' | 'CRV' | 'BRV' | 'CPV' | 'BPV' | 'CTV'; date: string; narration: string; module: string; eventId: string; userId?: string | null; lines: Array<{ accountId: string; propertyId: string | null; debit: bigint; credit: bigint; description?: string | null; reference?: string | null }> }): Promise<string | null> {
     if (await trx.selectFrom('voucher').select('id').where('source_module', '=', a.module).where('source_event_id', '=', a.eventId).executeTakeFirst()) return null;
     const d = a.lines.reduce((s, l) => s + l.debit, 0n), c = a.lines.reduce((s, l) => s + l.credit, 0n);
     if (d !== c || d === 0n) throw err(409, 'NOT_BALANCED', `System posting is not balanced (${d} vs ${c})`);
@@ -332,6 +332,7 @@ export class FinanceService {
     return this.tdb.tx(async (trx) => {
       const v = await this.load(trx, id);
       if (v.status !== 'POSTED') throw err(409, 'NOT_POSTED', 'Only a posted voucher can be reversed');
+      if (v.source_module?.startsWith('BOOK_')) throw err(409, 'FROM_BOOK', 'This voucher comes from the Bank Book, Cash Book or Petty Cash. Void the entry there, and the ledger is corrected with it.');
       await this.guardBranches('finance.prepare', await this.voucherBranches(trx, id), v.voucher_type);
       if (v.voucher_type === 'SBV') { const b = await trx.selectFrom('supplier_bill').select(['id', 'paid_minor']).where('voucher_id', '=', id).executeTakeFirst(); const pend = b ? await sql<{ n: number }>`SELECT count(*)::int AS n FROM supplier_payment_alloc a JOIN supplier_payment p ON p.tenant_id = a.tenant_id AND p.id = a.payment_id JOIN voucher pv ON pv.tenant_id = p.tenant_id AND pv.id = p.voucher_id WHERE a.bill_id = ${b.id} AND pv.status IN ('DRAFT','SUBMITTED','REJECTED','POSTED') AND NOT EXISTS (SELECT 1 FROM voucher r WHERE r.reverses_voucher_id = pv.id AND r.status = 'POSTED')`.execute(trx) : null; if (b && (BigInt(b.paid_minor) > 0n || (pend?.rows[0]?.n ?? 0) > 0)) throw err(409, 'SUPPLIER_BILL_HAS_PAYMENTS', 'This bill has payments against it. Reverse those first.'); }
       const live = await trx.selectFrom('voucher').select('id').where('reverses_voucher_id', '=', id).where('status', 'in', ['DRAFT', 'SUBMITTED', 'POSTED']).executeTakeFirst();
