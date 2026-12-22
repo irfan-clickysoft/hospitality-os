@@ -240,6 +240,40 @@ describe('check-out settles the bill', () => {
     const out = await ok(checkOut(w, b, { reason: 'Left early' }));
     expect(out.checkOut).toMatchObject({ earlyDeparture: true, folio: { balance: { amount: '0.00' }, closed: true } });
   });
+  it('one room of a party leaves while the others stay: only its own nights count, it leaves without payment, and the last room settles the whole bill', async () => {
+    const w = await sunset();
+    const opt = async (departure: string) => (await call('POST', u(w, 'quotes'), O, { arrival: '2026-11-05', departure, adults: 2, channel: 'PHONE' })).json().options.find((x: any) => x.plan.code === 'BAR').quoteToken as string;
+    const g = await ok(call('POST', '/v1/guests', O, { fullName: `Party ${++n}`, phone: `0300${String(4000000 + n).slice(-7)}`, nationality: 'PK' }), 201);
+    const r = await ok(call('POST', u(w, 'reservations'), O, { guestId: g.id, source: 'PHONE', lines: [{ quoteToken: await opt('2026-11-06') }, { quoteToken: await opt('2026-11-09') }, { quoteToken: await opt('2026-11-09') }] }, key()), 201);
+    const [a, b, c] = ['2026-11-06', '2026-11-09', '2026-11-09'].map((d, i) => ({ id: r.id as string, line: r.lines.filter((l: any) => l.departure === d)[i === 2 ? 1 : 0].id as string })) as [{ id: string; line: string }, { id: string; line: string }, { id: string; line: string }];
+    await setBd(w, '2026-11-05'); for (const [x, no] of [[a, '101'], [b, '102'], [c, '103']] as const) await checkIn(w, x, no);
+    const room = async (x: { line: string }) => (await folio(w, a)).projection.rooms.find((y: any) => y.lineId === x.line);
+    const today = async () => (await ok(call('GET', u(w, 'today'), O))).departures.find((x: any) => x.lineId === a.line);
+
+    await setBd(w, '2026-11-06');
+    expect((await folio(w, a)).projection).toMatchObject({ balanceLeavingToday: { amount: '36000.00' } });                    // all three rooms: not what one room owes
+    expect(await room(a)).toMatchObject({ charged: { amount: '0.00' }, unpostedRemainingStay: { amount: '12000.00' }, leavingTodayDue: { amount: '12000.00' } });
+    expect(await room(b)).toMatchObject({ unpostedRemainingStay: { amount: '48000.00' }, leavingTodayDue: { amount: '12000.00' } });
+    expect((await today()).blockers.map((x: any) => x.code)).toEqual(['BILL_STAYS_OPEN']);                                    // nobody is asked to settle the party's bill on the first departure
+    const first = await ok(checkOut(w, a));
+    expect(first.checkOut.folio).toMatchObject({ balance: { amount: '12000.00' }, closed: false });
+
+    // a room that leaves early: its own nights stayed, no more
+    await setBd(w, '2026-11-07');
+    expect(await room(b)).toMatchObject({ unpostedRemainingStay: { amount: '48000.00' }, leavingTodayDue: { amount: '24000.00' } });
+    const second = await ok(checkOut(w, b, { reason: 'Leaves before the others' }));
+    expect(second.checkOut.folio).toMatchObject({ balance: { amount: '36000.00' }, closed: false });
+    const f = await folio(w, a);
+    expect(f.projection.rooms.map((x: any) => x.lineId)).toEqual([c.line]);
+    expect(f.postings.filter((x: any) => x.lineId === b.line).map((x: any) => x.amount.amount)).toEqual(['12000.00', '12000.00']);
+
+    // the last room settles everything
+    await setBd(w, '2026-11-09');
+    const refused = await code(checkOut(w, c), 409, 'BALANCE_DUE'); expect(refused.balance.amount).toBe('84000.00');
+    await openCash(w); await ok(pay(w, a, { method: 'CASH', amount: '84000' }), 201);
+    expect((await ok(checkOut(w, c))).checkOut.folio).toMatchObject({ balance: { amount: '0.00' }, closed: true });
+    expect(await check(w)).toEqual([]);
+  });
   it('a guest who paid for the whole stay and leaves early sees the credit before check-out; refunding it lets them leave', async () => {
     const w = await sunset(); const b = await book(w, { departure: '2026-11-08' }); await setBd(w, '2026-11-05'); await checkIn(w, b, '101');
     await openCash(w); await ok(pay(w, b, { method: 'CASH', amount: '36000' }), 201);                 // all three nights, paid at check-in

@@ -182,14 +182,20 @@ export class FolioService {
       const sum = (xs: Array<{ total_minor: string }>) => xs.reduce((a, x) => a + BigInt(x.total_minor), 0n);
       const reversed = new Set(postings.filter((x) => x.reverses_posting_id).map((x) => x.reverses_posting_id));
       const balance = BigInt(folio?.balance_minor ?? '0');
+      // each room still in the house, by itself: one room may leave while the others stay, and then only its own nights are added to the bill
+      const lineOf = new Map(postings.map((x) => [x.id, x.reservation_room_id]));                     // a reversal or a tax belongs to the room of the entry it is about
+      const roomOf = (x: { reservation_room_id: string | null; reverses_posting_id: string | null; parent_posting_id: string | null }) => x.reservation_room_id ?? lineOf.get(x.reverses_posting_id ?? '') ?? lineOf.get(x.parent_posting_id ?? '') ?? null;
+      const charged = (lineId: string) => postings.filter((x) => x.posting_type !== 'PAYMENT' && !x.payment_id && roomOf(x) === lineId).reduce((a, x) => a + BigInt(x.amount_minor), 0n);
+      const of = (xs: typeof nights, lineId: string) => fmt(sum(xs.filter((n) => n.reservation_room_id === lineId)), cur);
       return {
         reservationId, confirmationNo: res.confirmation_no,
         folio: folio ? { id: folio.id, folioNo: folio.folio_no, status: folio.status, currency: cur, balance: fmt(balance, cur), version: folio.version } : null,
         projection: { unpostedDue: fmt(sum(due), cur), unpostedRemainingStay: fmt(sum(unposted), cur), balanceAfterDue: fmt(balance + sum(due), cur), balanceAtEndOfStay: fmt(balance + sum(unposted), cur), unpostedNights: unposted.length,
-          leavingTodayDue: fmt(sum(leavingToday), cur), balanceLeavingToday: fmt(balance + sum(leavingToday), cur) },
+          leavingTodayDue: fmt(sum(leavingToday), cur), balanceLeavingToday: fmt(balance + sum(leavingToday), cur),
+          rooms: live.map((l) => ({ lineId: l.id, charged: fmt(charged(l.id), cur), unpostedRemainingStay: of(unposted, l.id), leavingTodayDue: of(leavingToday, l.id) })) },
         // refunds and voids asked for on this bill: open ones first is the order they were asked in, newest first
         requests: folio ? await loadRefundRequests(trx, sql`AND q.folio_id = ${folio.id}`, currentTenant().actorId ?? null, 50) : [],
-        postings: postings.map((x) => ({ id: x.id, type: x.posting_type, txnCode: x.txn_code, description: x.description, amount: fmt(x.amount_minor, cur), quantity: Number(x.quantity), businessDate: x.business_date, postedAt: x.posted_at,
+        postings: postings.map((x) => ({ id: x.id, lineId: roomOf(x), type: x.posting_type, txnCode: x.txn_code, description: x.description, amount: fmt(x.amount_minor, cur), quantity: Number(x.quantity), businessDate: x.business_date, postedAt: x.posted_at,
           sourceType: x.source_type, parentId: x.parent_posting_id, reversesId: x.reverses_posting_id, reversed: reversed.has(x.id), paymentId: x.payment_id, reason: x.note, createdBy: x.created_by })),
         payments: payments.map((x) => { const a = x.payment_account_id ? accts.get(x.payment_account_id) : undefined; return { ...this.paymentView(x, cur), account: a ? { name: a.name, bankName: a.bank_name, last4: a.last4 } : null }; }),
       };

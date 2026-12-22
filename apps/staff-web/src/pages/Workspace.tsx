@@ -69,6 +69,9 @@ function BlockerBanners({ stay, openPanel, onPay }: { stay: Stay; openPanel: (p:
     <Banner key={b.code} level={b.level} title={t(`bl.${b.code}` as Key, { amount: b.amount ? money(b.amount) : '' })} action={act(b)}>{t(`bl.d.${b.code}` as Key, { room: line.assignedRoom?.number ?? room?.number ?? '', amount: b.amount ? money(b.amount) : '' })}</Banner>))}</>;
 }
 
+/** Whether a missing room still matters: not once the guest has left, or will not come. */
+const needsRoom = (l: Line) => !['CHECKED_OUT', 'CANCELLED', 'NO_SHOW', 'EXPIRED'].includes(l.status);
+
 /** The part of the workspace that stays on screen whatever you are doing: who, when, where, how much. */
 function ContextRail({ stay }: { stay: Stay }) {
   const { t, locale } = useT();
@@ -99,7 +102,7 @@ function ContextRail({ stay }: { stay: Stay }) {
       </section>
       <section className="ctx-card" aria-labelledby="ctx-room"><h2 id="ctx-room">{t('d.room')}</h2>
         {line.assignedRoom ? (<p><strong className="big">{line.assignedRoom.number}</strong> {room && <RoomState hk={room.hkStatus} />}{room && room.blocks.length > 0 && <> <StatusBadge tone="danger" icon="stop">{t('bl.ROOM_OUT_OF_SERVICE')}</StatusBadge></>}</p>)
-          : <p><StatusBadge tone="warn" icon="alert">{t('d.noRoom')}</StatusBadge></p>}
+          : <p>{needsRoom(line) ? <StatusBadge tone="warn" icon="alert">{t('d.noRoom')}</StatusBadge> : <span className="muted">—</span>}</p>}
       </section>
       {can('folio.view') && (
         <section className="ctx-card" aria-labelledby="ctx-bal"><h2 id="ctx-bal">{t('ws.balance')}</h2>
@@ -189,7 +192,7 @@ function LineCard({ stay, l, openPanel, openDialog }: { stay: Stay; l: Line; ope
     <li className="linecard">
       <div className="row between"><strong>{l.roomType.name}</strong><ResStatus status={l.status} /></div>
       <p className="small">{shortDate(l.arrival, locale)} → {shortDate(l.departure, locale)} · {t('d.nights', { n: l.nights })} · {l.adults} {t('d.adults')}{l.children ? `, ${l.children} ${t('d.children')}` : ''} · {l.ratePlan.name}</p>
-      <p className="small">{l.assignedRoom ? <>{t('d.room')} <strong>{l.assignedRoom.number}</strong> {rack && <RoomState hk={rack.hkStatus} />}</> : <StatusBadge tone="warn" icon="alert">{t('d.noRoom')}</StatusBadge>} · <strong>{money(l.total)}</strong> <span className="muted">{t('d.exTax')}</span></p>
+      <p className="small">{l.assignedRoom ? <>{t('d.room')} <strong>{l.assignedRoom.number}</strong> {rack && <RoomState hk={rack.hkStatus} />}</> : needsRoom(l) ? <StatusBadge tone="warn" icon="alert">{t('d.noRoom')}</StatusBadge> : null}{(l.assignedRoom || needsRoom(l)) && ' · '}<strong>{money(l.total)}</strong> <span className="muted">{t('d.exTax')}</span></p>
       {l.stayOn && <p className="small"><Icon name="calendar" size={14} /> {t('ln.stayOn', { from: shortDate(l.stayOn.arrival, locale), to: shortDate(l.stayOn.departure, locale) })} <Link to={`/reservations/${l.stayOn.reservationId}`} dir="ltr">{l.stayOn.confirmationNo}</Link> · {t(`rs.${l.stayOn.status}` as Key)}</p>}
       {l.continues && <p className="small"><Icon name="swap" size={14} /> {t('ln.continues')} <Link to={`/reservations/${l.continues.reservationId}`} dir="ltr">{l.continues.confirmationNo}</Link></p>}
       <div className="actions">
@@ -218,13 +221,16 @@ function Done({ stay, kind, dismiss }: { stay: Stay; kind: string; dismiss: () =
   const withStepUp = useStepUp(); const a = useAction();
   const { r, line } = stay; if (!r || !line) return null;
   const waiting = kind === 'checkin' && can('frontdesk.check_in') ? r.lines.filter((l) => l.id !== line.id && arrives(l, stay.businessDate)) : [];     // the booking's other rooms, still to be checked in
+  const leaving = kind === 'checkout' && can('frontdesk.check_out') ? r.lines.filter((l) => l.id !== line.id && l.status === 'CHECKED_IN') : [];     // the rooms still in the house: the bill stays open for them
   const entry = [...r.history].reverse().find((h) => (kind === 'checkin' ? h.action === 'CHECK_IN' : kind === 'move' ? h.action === 'ROOM_MOVED' || h.action === 'ROOM_ASSIGNED' : kind === 'checkout' ? h.action === 'CHECK_OUT' : false));
   if (!entry) return null;
   const time = new Date(entry.at).toLocaleTimeString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
   const undo = (reason: string) => a.run(() => withStepUp(() => api('POST', `/v1/properties/${property!.id}/reservations/${r.id}/rooms/${line.id}/undo-check-in`, { reason }))).then((x) => { if (x) { stay.settle(x as ReservationDetail); dismiss(); } });
   return (
     <ConfirmCard title={t(`done.${kind}` as Key, { time, room: line.assignedRoom?.number ?? '' })} action={<button className="link" onClick={dismiss}>{t('common.close')}</button>}>
-      {kind === 'checkout' && <><p className="small">{t('done.checkoutNote')}</p><InvoicePanel reservationId={r.id} finished /></>}
+      {kind === 'checkout' && <><p className="small">{t('done.checkoutNote')}</p>{leaving.length > 0
+        ? <p>{t('done.stillIn', { n: leaving.length })} {leaving.filter((l) => l.departure <= stay.businessDate).slice(0, 1).map((l) => <Link key={l.id} className="button primary" to={bookingLink(r.id, l.id, '/check-out')}>{t('done.nextOut', { room: l.assignedRoom?.number ?? l.roomType.name })}</Link>)}</p>
+        : <InvoicePanel reservationId={r.id} finished />}</>}
       {kind === 'checkin' && <p><a className="button" href={`/v1/properties/${property!.id}/reservations/${r.id}/rooms/${line.id}/registration-card`} target="_blank" rel="noreferrer"><Icon name="print" size={16} /> {t('d.regCard')}</a>{can('frontdesk.check_in') && <> <RegSign reservationId={r.id} lineId={line.id} guestName={r.guest.fullName} /></>}</p>}
       {waiting.length > 0 && <p>{t('done.roomsLeft', { n: waiting.length })} <Link className="button primary" to={bookingLink(r.id, waiting[0]!.id, '/check-in')}>{t('done.nextRoom', { room: waiting[0]!.assignedRoom?.number ?? waiting[0]!.roomType.name })}</Link></p>}
       {kind === 'checkin' && line.status === 'CHECKED_IN' && can('frontdesk.check_in') && (
