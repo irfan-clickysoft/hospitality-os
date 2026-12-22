@@ -26,7 +26,7 @@ await page.getByLabel('Network name').last().fill(NET);
 await page.getByLabel('Password (empty if open)').last().fill(PW);
 await page.getByLabel('Front desk WhatsApp number').fill('0300 1112223');
 await page.getByLabel(/^Meal times/).fill('Breakfast 7:30–10:30 am in the dining hall');
-await page.getByLabel(/^House rules/).fill('No smoking in rooms.\nVisitors until 10 pm.');
+await page.getByRole('textbox', { name: 'House rules' }).fill('No smoking in rooms.\nVisitors until 10 pm.');
 await page.getByRole('button', { name: 'Save' }).click();
 check('the manager saves it', await page.getByText('Saved. Guests see it straight away.').waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
 check('the password is hidden on screen until asked for', (await page.getByLabel('Password (empty if open)').last().getAttribute('type')) === 'password');
@@ -40,10 +40,11 @@ const { token } = await hira.get(`${P}/reservations/${b.id}/guest-link`);
 const guest = await (await browser.newContext({ viewport: { width: 390, height: 900 } })).newPage();
 guest.on('pageerror', (e) => { console.log('PAGEERROR', e.message); fail.push('pageerror ' + e.message); });
 await guest.goto(`${BASE}/#/b/${token}`);
+const rules = guest.locator('#bk-rules');
 const stay = guest.locator('section', { has: guest.getByRole('heading', { name: 'During your stay' }) });
 check('before arrival the page shows meal times and house rules', await stay.getByText('Breakfast 7:30–10:30 am in the dining hall').waitFor({ timeout: 15000 }).then(() => true).catch(() => false)
-  && (await stay.getByText(/Visitors until 10 pm/).count()) > 0);
-check('and a WhatsApp button for the front desk', (await stay.getByRole('link', { name: 'WhatsApp the front desk' }).getAttribute('href')) === 'https://wa.me/923001112223');
+  && (await rules.getByText(/Visitors until 10 pm/).count()) > 0);
+check('and a WhatsApp button for the front desk', (await guest.locator('.bk-ticket').getByRole('link', { name: 'WhatsApp' }).getAttribute('href')) === 'https://wa.me/923001112223');
 check('but not the Wi-Fi yet: it says it comes at check-in', (await stay.getByText('The Wi-Fi name and password appear here once you have checked in.').count()) === 1 && (await guest.getByText(PW).count()) === 0);
 
 // checked in: the Wi-Fi appears

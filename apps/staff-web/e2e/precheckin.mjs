@@ -25,6 +25,7 @@ guest.on('pageerror', (e) => { console.log('PAGEERROR', e.message); fail.push('p
 await guest.goto(`${BASE}/#/b/${token}`);
 const pre = guest.locator('section', { has: guest.getByRole('heading', { name: 'Check in faster' }) });
 check('the booking page invites the guest to check in faster', await pre.waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
+await pre.getByRole('button', { name: 'Fill in my details' }).click();
 check('the main guest’s name is already filled in', (await pre.getByLabel('Full name, as on the ID card').first().inputValue()) === name);
 await pre.getByLabel('ID number').first().fill(cnic(Number(stamp)));
 await pre.getByRole('button', { name: 'Add another person' }).click();

@@ -37,7 +37,7 @@ export function AskSection({ page, token, reload }: { page: Page; token: string;
   const { t, locale } = useT(); const [kind, setKind] = useState<Kind | null>(null); const mine = page.requests.filter((q) => !q.change); const b = page.booking;
   if (!b.canRequest && !mine.length) return null;
   return (
-    <Section id="bk-ask" icon="bell" title={b.canRequest ? t('gp.services') : t('gp.yourRequests')} lead={b.canRequest ? t('gp.servicesHint') : undefined} className="bk-ask">
+    <Section id="bk-ask" icon="bell" title={b.canRequest ? t('gp.services') : t('gp.yourRequests')} lead={b.canRequest ? t('gp.servicesHint') : undefined} className="bk-ask" noprint={mine.length === 0}>
       {b.canRequest && <div className="bk-asks noprint">{KINDS.map((k) => <button key={k} type="button" onClick={() => setKind(k)}><GIcon name={KIND_ICON[k]} size={26} />{t(`gp.k.${k}` as Key)}</button>)}</div>}
       {mine.length > 0 && <div>{b.canRequest && <h3>{t('gp.yourRequests')}</h3>}
         <ul className="bk-past">{mine.map((q) => (

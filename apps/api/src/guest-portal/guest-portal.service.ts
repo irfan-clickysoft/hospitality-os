@@ -19,7 +19,7 @@ import { usableAt } from '../payment-accounts/payment-accounts.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
 
-const UUID = /^[0-9a-f]{32}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;           // a made-up link need not start with a real id
 const TOKEN = /^[0-9a-f]{32}-[0-9a-f]{32}$/;
 const toUuid = (h: string) => `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 const MAX_REQUESTS = 20, MAX_PER_HOUR = 6;
@@ -48,7 +48,7 @@ export class GuestPortalService {
   async withToken<T>(token: string, fn: (reservationId: string) => Promise<T>): Promise<T> {
     if (!TOKEN.test(token)) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid' });
     const tenantId = toUuid(token.slice(0, 32));
-    if (!UUID.test(token.slice(0, 32))) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid' });
+    if (!UUID.test(tenantId)) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid' });
     return runWithTenant({ tenantId }, async () => {
       const found = await this.tdb.tx((trx) => trx.selectFrom('reservation').select('id').where('guest_token', '=', token).executeTakeFirst());
       if (!found) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid' });

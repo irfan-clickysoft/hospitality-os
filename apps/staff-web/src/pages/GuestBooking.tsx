@@ -34,10 +34,10 @@ export function GuestBooking({ token }: { token: string }) {
     api<Page>('GET', `/v1/guest/booking/${token}`).then((p) => { setPage(p); setFailed(null); }).catch((e) => setFailed((f) => f ?? (e instanceof ApiError && e.status === 404 ? 'gone' : 'offline')));
   }, [token]);
   useEffect(load, [load]);
-  // the hotel answers while the guest is elsewhere: look again when they come back, and every minute while they wait for an answer
+  // the hotel answers while the guest is elsewhere: look again when they come back, and every half minute while they wait for an answer
   const waiting = !!page && (!!openChange(page) || !!page.payments?.checking);
   useEffect(() => { const f = () => { if (document.visibilityState === 'visible') load(); }; document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f); }, [load]);
-  useEffect(() => { if (!waiting) return undefined; const id = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60_000); return () => clearInterval(id); }, [waiting, load]);
+  useEffect(() => { if (!waiting) return undefined; const id = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 30_000); return () => clearInterval(id); }, [waiting, load]);
   const business = page?.account?.business ?? page?.property.name ?? null;                                    // "Add to Home Screen" on an iPhone suggests the hotel's name for the icon
   useEffect(() => { if (business) setHomeScreenName(business); }, [business]);
   if (!page) return (

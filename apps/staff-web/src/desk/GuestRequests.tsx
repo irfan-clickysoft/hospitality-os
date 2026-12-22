@@ -45,11 +45,11 @@ function Row({ q, base: b, canAnswer, onDone, onApplied, here, locale: loc }: { 
   const tone = over ? 'neutral' : q.status === 'DONE' ? 'ok' : q.status === 'DECLINED' ? 'danger' : q.status === 'NEW' ? 'warn' : 'info';
   return (
     <li className="card inner stack" ref={el}>
-      <div className="row between"><strong>{t(`gp.k.${q.kind}` as Key)}</strong><StatusBadge tone={tone} icon={tone === 'ok' ? 'check' : 'alert'}>{over ? t('gr.over') : t(`gr.s.${q.status}` as Key)}</StatusBadge></div>
+      <div className="row between"><strong>{t(`${c ? 'gk' : 'gp'}.k.${q.kind}` as Key)}</strong><StatusBadge tone={tone} icon={tone === 'ok' ? 'check' : 'alert'}>{over ? t('gr.over') : t(`gr.s.${q.status}` as Key)}</StatusBadge></div>
       <p className="small"><Link to={`/reservations/${q.reservationId}`}>{q.confirmationNo}</Link> · {q.guestName}{over && q.bookingStatus ? ` · ${t(`rs.${q.bookingStatus}` as Key)}` : ''}</p>
       {(q.neededOn || q.flightNo || q.passengers) && <p className="small">{[q.neededOn && shortDate(q.neededOn, loc), q.neededTime && clock12(q.neededTime), q.flightNo, q.passengers && t('gp.guests', { n: q.passengers })].filter(Boolean).join(' · ')}</p>}
-      {c && <p>{changeText(t, loc, q.kind, c)}</p>}
-      {q.note && <p>{c ? <>{t('gr.guestSays')} <q>{q.note}</q></> : q.note}</p>}
+      {c && <p>{changeText(t, loc, q.kind, c)}{q.note && <><br />{t('gr.guestSays')} <q>{q.note}</q></>}</p>}
+      {!c && q.note && <p>{q.note}</p>}
       {c && <FiguresList f={c.applied ?? c.shown} kind={q.kind as ChangeKind} title={t(c.applied ? 'gr.made' : 'gr.shown')} />}
       {c ? (q.status === 'NEW' || q.status === 'ACKNOWLEDGED' ? <Answer q={q} c={c} base={b} canAnswer={canAnswer} note={note} setNote={setNote} onDone={onDone} onApplied={onApplied} act={act} busy={busy} problem={problem} /> : q.staffNote && <p className="small muted">{t('gr.replied', { note: q.staffNote })}</p>) : canAnswer && (<>
         <label>{t('gr.reply')}<input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder={t('gr.replyEx')} /></label>
@@ -77,14 +77,18 @@ function changeText(t: T, loc: 'en' | 'ur', kind: string, c: Change): string {
 /** Now and after, as the guest's page showed them: only what moves, and the money. */
 function FiguresList({ f, kind, title }: { f: Figures; kind: ChangeKind; title: string }) {
   const { t, locale } = useT(); const dates = (s: Figures['before']) => (s.arrival && s.departure ? `${shortDate(s.arrival, locale)} – ${shortDate(s.departure, locale)}` : '–');
-  const { before: a, after: z } = f; const gone = kind === 'CANCEL_BOOKING'; const left = f.refund ?? (isNegative(z.balance) ? { ...z.balance, amount: '0' } : z.balance);
-  const rows = ([[t('gk.dates'), dates(a), dates(z), a.arrival !== z.arrival || a.departure !== z.departure], [t('gk.nights'), a.nights, z.nights, a.nights !== z.nights], [t('gk.rooms'), a.rooms, z.rooms, a.rooms !== z.rooms], [t('gp.total'), money(a.total), money(z.total), true]] as Array<[string, ReactNode, ReactNode, boolean]>).filter((r) => !gone && r[3]);
-  const wide = (k: string, v: ReactNode) => <tr key={k}><th scope="row">{k}</th><td className="num" colSpan={gone ? 1 : 2}>{v}</td></tr>;
-  return (<div className="tablewrap"><table className="nighttable small"><caption>{title}</caption>
-    {!gone && <thead><tr><td /><th scope="col" className="num">{t('gk.now')}</th><th scope="col" className="num">{t('gk.after')}</th></tr></thead>}
-    <tbody>{rows.map(([k, x, y]) => <tr key={k}><th scope="row">{k}</th><td className="num">{x}</td><td className="num"><strong>{y}</strong></td></tr>)}
-      {(gone || f.fee) && wide(t('gk.cancelFee'), f.fee ? money(f.fee) : t('gk.free'))}
-      {wide(t('gp.paid'), money(a.paid))}{wide(t(f.refund ? 'gr.back' : 'gr.left'), <strong>{money(left)}</strong>)}</tbody></table>
+  const { before: a, after: z } = f; const gone = kind === 'CANCEL_BOOKING'; const none = { ...z.balance, amount: '0' }; const owed = (x: Amt) => money(isNegative(x) ? none : x);
+  const rows: Array<[string, ReactNode, ReactNode]> = [];
+  if (a.arrival !== z.arrival || a.departure !== z.departure) rows.push([t('gk.dates'), dates(a), dates(z)]);
+  if (a.nights !== z.nights) rows.push([t('gk.nights'), a.nights, z.nights]);
+  if (a.rooms !== z.rooms) rows.push([t('gk.rooms'), a.rooms, z.rooms]);
+  rows.push([t('gp.total'), money(a.total), money(z.total)], [t('gp.paid'), money(a.paid), money(z.paid)]);
+  if (f.fee) rows.push([t('gk.cancelFee'), '', money(f.fee)]);
+  rows.push(f.refund ? [t('gr.back'), '', money(f.refund)] : [t('gr.left'), owed(a.balance), owed(z.balance)]);
+  const one: Array<[string, string]> = [[t('gk.cancelFee'), f.fee ? money(f.fee) : t('gk.free')], [t('gp.paid'), money(a.paid)], [t(f.refund ? 'gr.back' : 'gr.left'), f.refund ? money(f.refund) : owed(z.balance)]];     // a cancelled booking has no "after" worth a column
+  return (<div className="tablewrap"><table className="nighttable small"><caption style={{ textAlign: 'start' }}>{title}</caption>
+    {!gone && <thead><tr><td /><th scope="col">{t('gk.now')}</th><th scope="col">{t('gk.after')}</th></tr></thead>}
+    <tbody>{gone ? one.map(([k, v]) => <tr key={k}><th scope="row">{k}</th><td><strong>{v}</strong></td></tr>) : rows.map(([k, x, y]) => <tr key={k}><th scope="row">{k}</th><td>{x}</td><td><strong>{y}</strong></td></tr>)}</tbody></table>
     {f.anotherRoom && <p className="warnbox small">{t('gr.anotherRoom')}</p>}</div>);
 }
 

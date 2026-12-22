@@ -88,7 +88,7 @@ describe('the guest’s booking page', () => {
   });
 
   it('refuses a made-up or another hotel’s link without saying which', async () => {
-    for (const bad of ['nope', `${T.tenantId.replace(/-/g, '')}-${'0'.repeat(32)}`, `${U.tenantId.replace(/-/g, '')}-${token.slice(33)}`]) {
+    for (const bad of ['nope', `${'a'.repeat(32)}-${'b'.repeat(32)}`, `${T.tenantId.replace(/-/g, '')}-${'0'.repeat(32)}`, `${U.tenantId.replace(/-/g, '')}-${token.slice(33)}`]) {
       const r = await call('GET', `/v1/guest/booking/${bad}`);
       expect(r.statusCode).toBe(404);
     }

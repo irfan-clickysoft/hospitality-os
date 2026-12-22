@@ -42,7 +42,7 @@ export const methodName = (t: (k: Key) => string, m: string) => { const k = `gk.
 
 /** Price and payment: where the money stands, each payment (press one to see its slip, reference and receipt), sending a slip, and how the price is made up. */
 export function PaymentSection({ page, token, onSent }: { page: Page; token: string; onSent: () => void }) {
-  const { t, locale } = useT(); const [open, setOpen] = useState<PayItem | null>(null); const [sending, setSending] = useState(false);
+  const { t, locale } = useT(); const [open, setOpen] = useState<PayItem | null>(null); const [sending, setSending] = useState(false); const [thanks, setThanks] = useState(false);
   const pr = page.pricing; const m = useMoney(page); const items = page.payments?.items ?? []; const dep = m?.deposit;
   if (!pr && !items.length && !page.closed) return null;
   if (pr?.billedTo === 'COMPANY') return <Section id="bk-pay" icon="wallet" title={t('gp.price')}><p>{pr.company ? t('gp.billedTo', { company: pr.company }) : t('gp.billedToCompany')}</p></Section>;
@@ -52,6 +52,7 @@ export function PaymentSection({ page, token, onSent }: { page: Page; token: str
       {pr && <MoneySummary page={page} />}
       {dep?.outstanding && !m?.checking && <p className="bk-note warn"><GIcon name="hourglass" /><span>{dep.dueBy ? t('gp.depositDueBy', { amount: money(dep.outstanding), when: moment(dep.dueBy, locale) }) : t('gp.depositDue', { amount: money(dep.outstanding) })}</span></p>}
       {dep?.received && <p className="bk-note ok"><GIcon name="tick" /><span>{t('gp.depositPaid', { amount: money(dep.required) })}</span></p>}
+      {thanks && <p className="bk-note ok" role="status"><GIcon name="tick" /><span>{t('doc.guestSent')}</span></p>}
       {items.length > 0 && (
         <div><h3>{t('gk.payments')}</h3>
           <ul className="bk-pays">{items.map((x) => (
@@ -69,7 +70,7 @@ export function PaymentSection({ page, token, onSent }: { page: Page; token: str
         </div>)}
       {pr && <PriceTable pr={pr} rooms={page.rooms} />}
       {open && <PaymentDialog x={open} token={token} onClose={() => setOpen(null)} />}
-      {sending && <Dialog title={t('gk.sendSlip')} onClose={() => setSending(false)}><GuestSlipUpload token={token} onSent={onSent} accounts={page.payInto} /></Dialog>}
+      {sending && <Dialog title={t('gk.sendSlip')} onClose={() => setSending(false)}><GuestSlipUpload token={token} onSent={() => { setSending(false); setThanks(true); onSent(); }} accounts={page.payInto} /></Dialog>}
     </Section>
   );
 }
