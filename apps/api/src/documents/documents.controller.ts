@@ -85,4 +85,15 @@ export class GuestDocumentsController {
     const f = parse(S.SlipFields, fields);
     return this.portal.withToken(token, (id) => this.svc.submitGuest(id, data, f));
   }
+  @Public() @Get('booking/:token/slips/:slipId/file')
+  async slipFile(@Param('token') token: string, @Param('slipId', uuid()) slipId: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    const f = await this.portal.withToken(token, (id) => this.svc.guestSlipFile(id, slipId));
+    reply.header('Content-Type', f.type).header('Content-Disposition', 'inline').header('Cache-Control', 'private, no-store').header('X-Content-Type-Options', 'nosniff').header('X-Robots-Tag', 'noindex').header('Referrer-Policy', 'no-referrer');
+    return new StreamableFile(f.stream());
+  }
+  @Public() @Get('booking/:token/payments/:paymentId/receipt')
+  async receipt(@Param('token') token: string, @Param('paymentId', uuid()) paymentId: string, @Res() reply: FastifyReply) {
+    const n = nonce(); const html = await this.portal.withToken(token, (id) => this.svc.guestReceipt(id, paymentId, n));
+    return html ? page(reply, html, 200, n) : page(reply, PAGE_NOT_FOUND, 404, n);
+  }
 }

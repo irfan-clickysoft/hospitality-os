@@ -1,7 +1,10 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res, StreamableFile } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpException, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res, StreamableFile } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { Public, RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
+import { RateLimiter } from '../identity/rate-limiter.js';
+import { currentTenant } from '../tenancy/tenant-context.js';
+import { ApplyBody, GuestChangesService, PreviewBody, RoomsQuery, SendBody } from './changes.js';
 import { GuestPortalService } from './guest-portal.service.js';
 import { sendManifest } from './install.js';
 import { PreCheckinBody, PreCheckinService } from './pre-checkin.js';
@@ -42,12 +45,50 @@ export class GuestPortalController {
     const input = parse(S.GuestRequest, body);
     return this.svc.withToken(token, (id) => this.svc.request(id, input));
   }
+
+  @Public() @Get('booking/:token/house-rules')
+  async houseRules(@Param('token') token: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    const f = await this.svc.withToken(token, (id) => this.svc.houseRules(id));
+    reply.header('Content-Type', f.type).header('Content-Disposition', 'inline').header('Cache-Control', 'private, no-store').header('X-Content-Type-Options', 'nosniff').header('X-Robots-Tag', 'noindex').header('Referrer-Policy', 'no-referrer');
+    return new StreamableFile(f.stream());
+  }
+}
+
+/** Changing the booking on the private link: what it would cost, sending it to the hotel, and taking it back. */
+@Controller('v1/guest/booking/:token/changes')
+export class GuestChangesController {
+  constructor(@Inject(GuestChangesService) private readonly svc: GuestChangesService, @Inject(GuestPortalService) private readonly portal: GuestPortalService, @Inject(RateLimiter) private readonly limiter: RateLimiter) {}
+  /** Working out a price locks the nights for a moment, so one link can only ask so often. */
+  private guard(token: string, reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    if (!this.limiter.allow(`guestchange:${token}`, 60, 600_000)) throw new HttpException({ code: 'RATE_LIMITED', message: 'Too many tries. Wait a few minutes and try again.' }, 429);
+  }
+  @Public() @Get('rooms')
+  rooms(@Param('token') token: string, @Query() q: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
+    this.guard(token, reply); const input = parse(RoomsQuery, q);
+    return this.portal.withToken(token, (id) => this.svc.roomsToAdd(id, input));
+  }
+  @Public() @Post('preview') @HttpCode(200)
+  preview(@Param('token') token: string, @Body() body: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
+    this.guard(token, reply); const input = parse(PreviewBody, body);
+    return this.portal.withToken(token, (id) => this.svc.preview(id, input.change));
+  }
+  @Public() @Post() @HttpCode(201)
+  send(@Param('token') token: string, @Body() body: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
+    this.guard(token, reply); const input = parse(SendBody, body);
+    return this.portal.withToken(token, (id) => this.portal.sendChange(id, input));
+  }
+  @Public() @Post(':changeId/withdraw') @HttpCode(200)
+  withdraw(@Param('token') token: string, @Param('changeId', new ParseUUIDPipe()) changeId: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    return this.portal.withToken(token, (id) => this.svc.withdraw(id, changeId));
+  }
 }
 
 /** What hotel staff see and do. */
 @Controller('v1')
 export class GuestRequestsController {
-  constructor(@Inject(GuestPortalService) private readonly svc: GuestPortalService) {}
+  constructor(@Inject(GuestPortalService) private readonly svc: GuestPortalService, @Inject(GuestChangesService) private readonly changes: GuestChangesService) {}
 
   @Get('properties/:propertyId/reservations/:reservationId/guest-link') @RequirePermission('reservation.view', P)
   link(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string) { return this.svc.tokenFor(p, r); }
@@ -57,6 +98,10 @@ export class GuestRequestsController {
 
   @Patch('properties/:propertyId/guest-requests/:requestId') @RequirePermission('reservation.modify', P)
   handle(@Param('propertyId', uuid()) p: string, @Param('requestId', uuid()) id: string, @Body() body: unknown) { return this.svc.handle(p, id, parse(S.HandleRequest, body)); }
+
+  /** Makes the change the guest asked for (dates, a room more or fewer, cancelling), at the price they were shown. Cancelling also needs the permission to cancel. */
+  @Post('properties/:propertyId/guest-requests/:requestId/apply') @RequirePermission('reservation.modify', P) @HttpCode(200)
+  apply(@Param('propertyId', uuid()) p: string, @Param('requestId', uuid()) id: string, @Body() body: unknown) { return this.changes.apply(p, id, currentTenant().actorId!, parse(ApplyBody, body ?? {})); }
 }
 
 const upload = async (req: FastifyRequest) => {

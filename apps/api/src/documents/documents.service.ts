@@ -36,8 +36,8 @@ export class DocumentsService {
 
   // ───────────── the look ─────────────
   async brand(trx: Trx, propertyId: string): Promise<Brand> {
-    const p = await trx.selectFrom('property').select(['name', 'address', 'city', 'phone', 'brand_color', 'logo_file', 'receipt_footer']).where('id', '=', propertyId).executeTakeFirstOrThrow();
-    return { name: p.name, address: p.address, city: p.city, phone: p.phone, color: p.brand_color ?? '#1d4e5f', logoUrl: p.logo_file ? mediaUrl(currentTenant().tenantId, p.logo_file, '') : null, footer: p.receipt_footer };
+    const p = await trx.selectFrom('property').select(['name', 'address', 'city', 'phone', 'landline', 'brand_color', 'logo_file', 'receipt_footer']).where('id', '=', propertyId).executeTakeFirstOrThrow();
+    return { name: p.name, address: p.address, city: p.city, phone: [p.phone, p.landline].filter(Boolean).join(' / ') || null, color: p.brand_color ?? '#1d4e5f', logoUrl: p.logo_file ? mediaUrl(currentTenant().tenantId, p.logo_file, '') : null, footer: p.receipt_footer };
   }
   async setLogo(propertyId: string, userId: string, data: Buffer) {
     const stored = await this.media.storePublic(data);
@@ -253,6 +253,18 @@ export class DocumentsService {
     const s = await this.tdb.tx((trx) => trx.selectFrom('payment_slip').select(['file_name']).where('id', '=', id).where('property_id', '=', propertyId).executeTakeFirst());
     if (!s) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Slip not found' });
     return this.media.openPrivate(s.file_name);
+  }
+  /** A slip the guest sent, for them to look at again. Slips the desk attached are not theirs, so they are not found here. */
+  async guestSlipFile(reservationId: string, id: string) {
+    const s = await this.tdb.tx((trx) => trx.selectFrom('payment_slip').select(['file_name']).where('id', '=', id).where('reservation_id', '=', reservationId).where('source', '=', 'GUEST').executeTakeFirst());
+    if (!s) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Slip not found' });
+    return this.media.openPrivate(s.file_name);
+  }
+  /** The printed receipt of a payment received on the guest's own booking. */
+  async guestReceipt(reservationId: string, paymentId: string, nonce: string): Promise<string | null> {
+    const p = await this.tdb.tx((trx) => trx.selectFrom('payment as p').innerJoin('folio as f', 'f.id', 'p.folio_id').innerJoin('reservation as r', 'r.id', 'f.reservation_id').select(['p.property_id'])
+      .where('p.id', '=', paymentId).where('p.status', '=', 'CAPTURED').where('f.reservation_id', '=', reservationId).where('f.folio_type', '=', 'GUEST').where('r.company_id', 'is', null).executeTakeFirst());
+    return p ? this.html(p.property_id, 'PAYMENT', paymentId, nonce) : null;
   }
   /** The desk enters the money from a guest's slip: it becomes a bank transfer waiting for verification, and the slip is attached to it. */
   async recordFromSlip(propertyId: string, id: string, userId: string, i: z.infer<typeof S.SlipRecord>) {

@@ -21,7 +21,7 @@
 			X-Content-Type-Options nosniff
 			Referrer-Policy no-referrer
 			X-Frame-Options DENY
-			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 		}
 		@shell path / /index.html /sw.js /manifest.webmanifest
 		header @shell Cache-Control "no-cache"

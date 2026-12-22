@@ -45,9 +45,9 @@ export class CatalogService {
 
   async branches(reach: Reach): Promise<Branch[]> {
     return this.tdb.tx(async (trx) => {
-      const rows = await trx.selectFrom('property').select(['id', 'code', 'name', 'city', 'address', 'phone', 'maps_url', 'check_in_time', 'check_out_time', 'currency', 'business_date', 'timezone'])
+      const rows = await trx.selectFrom('property').select(['id', 'code', 'name', 'city', 'address', 'phone', 'landline', 'maps_url', 'check_in_time', 'check_out_time', 'currency', 'business_date', 'timezone'])
         .where('id', 'in', reach.propertyIds).where('status', '=', 'LIVE').orderBy('name').execute();
-      return rows.map((p) => ({ id: p.id, code: p.code, name: p.name, city: p.city, address: p.address, phone: p.phone, mapsUrl: p.maps_url, checkInTime: p.check_in_time.slice(0, 5), checkOutTime: p.check_out_time.slice(0, 5), currency: p.currency, today: calendarToday(p.timezone), businessDate: p.business_date, timezone: p.timezone }));
+      return rows.map((p) => ({ id: p.id, code: p.code, name: p.name, city: p.city, address: p.address, phone: [p.phone, p.landline].filter(Boolean).join(' or ') || null, mapsUrl: p.maps_url, checkInTime: p.check_in_time.slice(0, 5), checkOutTime: p.check_out_time.slice(0, 5), currency: p.currency, today: calendarToday(p.timezone), businessDate: p.business_date, timezone: p.timezone }));
     });
   }
 

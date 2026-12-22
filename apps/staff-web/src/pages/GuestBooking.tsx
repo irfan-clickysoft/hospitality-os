@@ -1,259 +1,149 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import '@fontsource-variable/bricolage-grotesque/wght.css';
+import '../guest.css';
 import { api, ApiError } from '../api/client.js';
-import { policyLines } from '../desk/policy.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
+import { brandShades } from '../lib/brand-color.js';
 import { clock12 } from '../lib/confirmation.js';
+import { isNegative, isZero, nightsBetween } from '../lib/format.js';
 import { setHomeScreenName } from '../lib/guest-install.js';
-import { addDays, isNegative, isZero, money, shortDate, whatsappNumber } from '../lib/format.js';
-import { GuestSlipUpload } from '../desk/Documents.js';
-import { PreCheckinBlock, type PreState } from './PreCheckin.js';
-import { RoomServiceBlock, type RoomServiceState } from './RoomService.js';
-import { ProblemsBlock, type ProblemsState } from './Problems.js';
+import { mapLink } from '../lib/maps.js';
+import { ChangeSection, openChange } from './guest/Changes.js';
+import { GIcon, type GuestIcon } from './guest/icons.js';
+import { datePart, scrollToId } from './guest/kit.js';
+import { srcSet } from './guest/Media.js';
+import { M, MoneySummary, PaymentSection, useMoney } from './guest/Payments.js';
+import { contacts, FindUs, placeOf, RulesSection } from './guest/Place.js';
+import { RoomsSection } from './guest/Rooms.js';
+import { AskSection, FeedbackSection, hasStayInfo, StaySection } from './guest/Stay.js';
+import type { Page } from './guest/types.js';
+import { PreCheckinBlock } from './PreCheckin.js';
+import { ProblemsBlock } from './Problems.js';
+import { RoomServiceBlock } from './RoomService.js';
 
-interface Room {
-  roomType: { name: string; description: string | null; bedConfig: string | null; sizeSqm: string | null; maxOccupancy: number }; adults: number; children: number; arrival: string; departure: string; status: string;
-  policy?: Parameters<typeof policyLines>[1]; roomNumber: string | null; floor: string | null; amenities: Array<{ en: string; ur: string | null; category: string }>; media: Array<{ kind: 'IMAGE' | 'VIDEO'; url: string; caption: string | null }>;
-}
-interface Amt { amount: string; currency: string }
-type Pricing = { billedTo: 'COMPANY'; company: string | null } | {
-  billedTo: 'GUEST'; currency: string;
-  rooms: Array<{ ratePlan: string | null; mealPlan: string | null; periods: Array<{ from: string; to: string; nights: number; rate: Amt; amount: Amt }>; subtotal: Amt; discount: Amt | null; total: Amt }>;
-  roomTotal: Amt; taxes: Array<{ name: string; ratePercent: number; amount: Amt }>; taxTotal: Amt; total: Amt; other: Amt | null; paid: Amt; checking: Amt | null; balance: Amt;
-  deposit: { required: Amt; outstanding: Amt | null; received: boolean; dueBy: string | null } | null;
-};
-interface Req { id: string; kind: string; neededOn: string | null; neededTime: string | null; flightNo: string | null; passengers: number | null; note: string | null; status: string; staffNote: string | null }
-interface Stay { callNumber: string | null; whatsapp: string | null; address: string | null; mealTimes: string | null; houseRules: string | null; parking: string | null; goodToKnow: string | null;
-  wifi: Array<{ label: string | null; network: string; password: string | null }> | null; wifiAtCheckIn: boolean }
-interface Page {
-  stay?: Stay; preCheckin?: PreState; roomService?: RoomServiceState | null; problems?: ProblemsState | null; account?: { code: string; business: string } | null;
-  property: { name: string; city: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; terms: string | null };
-  booking: { confirmationNo: string; status: string; guestName: string; arrival: string | null; departure: string | null; canRequest: boolean; specialRequests: string | null };
-  feedback?: { canGive: boolean; given: boolean }; pricing?: Pricing | null; rooms: Room[]; requests: Req[]; payInto?: Array<{ id: string; bankName: string; title: string | null; last4: string | null }>; slips?: Array<{ id: string; status: string; claimed: { amount: string; currency: string } | null; reference: string | null; rejectReason: string | null; submittedAt: string }>;
-}
-const KINDS = ['AIRPORT_PICKUP', 'AIRPORT_DROP', 'GROUND_FLOOR', 'WHEELCHAIR', 'EARLY_CHECKIN', 'LATE_CHECKOUT', 'EXTRA_BED', 'OTHER'] as const;
-type Kind = (typeof KINDS)[number];
+/** Where the booking is in its life: what the guest needs first is different in each. */
+type Stage = 'before' | 'here' | 'after' | 'cancelled';
+const stageOf = (s: string): Stage => (s === 'CANCELLED' || s === 'NO_SHOW' ? 'cancelled' : s === 'CHECKED_IN' ? 'here' : s === 'CHECKED_OUT' ? 'after' : 'before');
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 /** The guest's own booking page, opened from the link in the WhatsApp message. No sign-in; everything on it belongs to this one booking. */
 export function GuestBooking({ token }: { token: string }) {
-  const { t, locale, setLocale } = useT();
-  const [page, setPage] = useState<Page | null>(null); const [failed, setFailed] = useState(false);
-  const load = useCallback(() => { api<Page>('GET', `/v1/guest/booking/${token}`).then(setPage).catch((e) => { if (e instanceof ApiError || e) setFailed(true); }); }, [token]);
+  const { t } = useT(); const [page, setPage] = useState<Page | null>(null); const [failed, setFailed] = useState<'gone' | 'offline' | null>(null);
+  const load = useCallback(() => {
+    api<Page>('GET', `/v1/guest/booking/${token}`).then((p) => { setPage(p); setFailed(null); }).catch((e) => setFailed((f) => f ?? (e instanceof ApiError && e.status === 404 ? 'gone' : 'offline')));
+  }, [token]);
   useEffect(load, [load]);
-  // "Add to Home Screen" on an iPhone suggests the hotel's name for the icon
-  const business = page?.account?.business ?? page?.property.name ?? null;
+  // the hotel answers while the guest is elsewhere: look again when they come back, and every minute while they wait for an answer
+  const waiting = !!page && (!!openChange(page) || !!page.payments?.checking);
+  useEffect(() => { const f = () => { if (document.visibilityState === 'visible') load(); }; document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f); }, [load]);
+  useEffect(() => { if (!waiting) return undefined; const id = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60_000); return () => clearInterval(id); }, [waiting, load]);
+  const business = page?.account?.business ?? page?.property.name ?? null;                                    // "Add to Home Screen" on an iPhone suggests the hotel's name for the icon
   useEffect(() => { if (business) setHomeScreenName(business); }, [business]);
-  const date = (d: string) => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
-  const [kind, setKind] = useState<Kind | null>(null);
+  if (!page) return (
+    <main className="bk bk-empty">{failed === 'gone' ? <p className="warnbox">{t('gp.notFound')}</p> : failed ? <><p className="warnbox">{t('gk.offline')}</p><button className="primary" onClick={() => { setFailed(null); load(); }}>{t('gk.tryAgain')}</button></> : <p className="muted" role="status">{t('common.loading')}</p>}</main>);
+  return <Booking page={page} token={token} setPage={setPage} load={load} />;
+}
 
-  if (failed) return <main className="gb"><p className="warnbox">{t('gp.notFound')}</p></main>;
-  if (!page) return <main className="gb"><p className="muted">{t('common.loading')}</p></main>;
-  const { property: p, booking: b } = page;
-  const where = p.city ? `${p.name}, ${p.city}` : p.name;
-  const cancelled = b.status === 'CANCELLED' || b.status === 'NO_SHOW';
-  const nights = b.arrival && b.departure ? Math.round((Date.parse(b.departure) - Date.parse(b.arrival)) / 86_400_000) : 0;
-  const guests = page.rooms.reduce((a, r) => a + r.adults + r.children, 0);
+function Booking({ page, token, setPage, load }: { page: Page; token: string; setPage: (f: (p: Page | null) => Page | null) => void; load: () => void }) {
+  const { t, locale, setLocale } = useT(); const { property: p, booking: b } = page; const stage = stageOf(b.status); const c = brandShades(p.color);
+  const where = p.city && !p.name.toLowerCase().includes(p.city.toLowerCase()) ? `${p.name}, ${p.city}` : p.name; const patch = (x: Partial<Page>) => setPage((q) => (q ? { ...q, ...x } : q));
+  const photo = page.rooms.flatMap((r) => r.media).find((m) => m.kind === 'IMAGE'); const live = stage !== 'cancelled'; const pre = page.preCheckin;
+
+  /** Every part of the page once, with the name it has in the section bar. A part with nothing to show is left out of both. */
+  const parts: Record<string, { id: string; icon: GuestIcon; label: Key; node: ReactNode } | null> = {
+    pre: live && pre && !pre.checkedIn && (pre.canSend || pre.sent) ? { id: 'bk-pre', icon: 'id', label: 'gk.n.pre', node: <PreCheckinBlock token={token} pre={pre} guestName={b.guestName} onChange={(x) => patch({ preCheckin: x })} onReadRules={() => scrollToId('bk-rules')} /> } : null,
+    stay: live && hasStayInfo(page.stay) ? { id: 'bk-stay', icon: 'wifi', label: 'gk.n.stay', node: <StaySection s={page.stay} /> } : null,
+    food: live && page.roomService && (page.roomService.offered || page.roomService.orders.length) ? { id: 'bk-food', icon: 'meal', label: 'gk.n.food', node: <RoomServiceBlock token={token} rs={page.roomService} upcoming={stage === 'before'} onChange={(x) => patch({ roomService: x })} /> } : null,
+    help: live && page.problems ? { id: 'bk-help', icon: 'tools', label: 'gk.n.help', node: <ProblemsBlock token={token} data={page.problems} onChange={(x) => patch({ problems: x })} /> } : null,
+    rooms: page.rooms.length ? { id: 'bk-rooms', icon: 'bed', label: page.rooms.length > 1 ? 'gk.n.rooms' : 'gk.n.room', node: <RoomsSection page={page} /> } : null,
+    pay: page.pricing || page.payments?.items.length || page.closed ? { id: 'bk-pay', icon: 'wallet', label: 'gk.n.pay', node: <PaymentSection page={page} token={token} onSent={load} /> } : null,
+    change: live && (page.change.blocked !== 'CLOSED' || page.requests.some((q) => q.change)) ? { id: 'bk-change', icon: 'calendar', label: 'gk.n.change', node: <ChangeSection page={page} token={token} reload={load} /> } : page.requests.some((q) => q.change) ? { id: 'bk-change', icon: 'calendar', label: 'gk.n.change', node: <ChangeSection page={page} token={token} reload={load} /> } : null,
+    ask: b.canRequest || page.requests.some((q) => !q.change) ? { id: 'bk-ask', icon: 'bell', label: 'gk.n.ask', node: <AskSection page={page} token={token} reload={load} /> } : null,
+    find: { id: 'bk-find', icon: 'pin', label: 'gk.n.find', node: <FindUs page={page} /> },
+    rules: { id: 'bk-rules', icon: 'rules', label: 'gk.n.rules', node: <RulesSection page={page} token={token} /> },
+    fb: page.feedback.canGive || page.feedback.given ? { id: 'bk-fb', icon: 'star', label: 'gk.n.fb', node: <FeedbackSection token={token} given={page.feedback.given} onDone={load} /> } : null,
+  };
+  const ORDER: Record<Stage, string[]> = {
+    before: ['pre', 'rooms', 'pay', 'change', 'ask', 'find', 'stay', 'food', 'help', 'rules'], here: ['stay', 'food', 'help', 'ask', 'pay', 'rooms', 'change', 'pre', 'find', 'rules'],
+    after: ['fb', 'pay', 'rooms', 'ask', 'find', 'stay', 'food', 'help', 'change', 'rules'], cancelled: ['pay', 'rooms', 'change', 'find', 'rules'],
+  };
+  const shown = ORDER[stage].map((k) => parts[k]).filter((x): x is NonNullable<typeof x> => !!x);
+  const status: [GuestIcon, string, string] = stage === 'cancelled' ? ['calendarX', t('gp.cancelled'), 'bad'] : b.status === 'OPTION' ? ['hourglass', t('gp.option'), 'warn'] : stage === 'here' ? ['key', t('gk.checkedIn'), 'ok'] : stage === 'after' ? ['tick', t('gk.stayOver'), 'ok'] : ['tick', t('gp.confirmed'), 'ok'];
   return (
-    <main className="gb">
-      <header className="gb-head">
-        <div><h1>{where}</h1><p className="muted">{t('gp.title')}</p></div>
-        <div className="gb-tools noprint">
-          <button className="link" onClick={() => setLocale(locale === 'ur' ? 'en' : 'ur')}>{t('nav.language')}</button>
-          <button className="primary" onClick={() => window.print()}>{t('gp.download')}</button>
-        </div>
+    <main className="bk" style={{ '--bk': c.solid, '--on-bk': c.onSolid, '--bk-light': c.text, '--bk-dark': c.textDark } as CSSProperties}>
+      <header className="bk-top">
+        <p className="bk-brand">{p.logoUrl ? <img src={p.logoUrl} alt={page.account?.business ?? p.name} /> : <strong>{page.account?.business ?? p.name}</strong>}</p>
+        <div className="noprint"><button type="button" onClick={() => setLocale(locale === 'ur' ? 'en' : 'ur')}><GIcon name="globe" size={20} />{t('nav.language')}</button><button type="button" onClick={() => window.print()} aria-label={t('gp.download')}><GIcon name="print" size={20} /><span className="bk-wide">{t('gp.download')}</span></button></div>
       </header>
-
-      <section className="gb-ticket" aria-labelledby="gb-ref">
-        <p className={cancelled ? 'warnbox' : 'okbox'}>{cancelled ? t('gp.cancelled') : b.status === 'OPTION' ? t('gp.option') : t('gp.confirmed')}</p>
-        <p className="muted small">{t('gp.reference')}</p>
-        <p id="gb-ref" className="gb-ref" dir="ltr">{b.confirmationNo}</p>
-        <p><strong>{b.guestName}</strong></p>
-        <dl className="gb-grid">
-          <div><dt>{t('gp.checkIn')}</dt><dd>{b.arrival && date(b.arrival)}<br /><span className="muted" dir="ltr">{t('gp.from')} {clock12(p.checkInTime)}</span></dd></div>
-          <div><dt>{t('gp.checkOut')}</dt><dd>{b.departure && date(b.departure)}<br /><span className="muted" dir="ltr">{t('gp.until')} {clock12(p.checkOutTime)}</span></dd></div>
-          <div><dt>{t('gp.stay')}</dt><dd>{t('d.nights', { n: nights })} · {t('gp.guests', { n: guests })}</dd></div>
-        </dl>
-      </section>
-
-      {page.preCheckin && !cancelled && <PreCheckinBlock token={token} pre={page.preCheckin} guestName={b.guestName} onChange={(x) => setPage({ ...page, preCheckin: x })} />}
-      {page.stay && !cancelled && <StayBlock s={page.stay} />}
-      {page.roomService && !cancelled && <RoomServiceBlock token={token} rs={page.roomService} upcoming={b.status === 'CONFIRMED' || b.status === 'OPTION'} onChange={(x) => setPage((p) => (p ? { ...p, roomService: x } : p))} />}
-      {page.problems && !cancelled && <ProblemsBlock token={token} data={page.problems} onChange={(x) => setPage((p) => (p ? { ...p, problems: x } : p))} />}
-
-      {page.rooms.map((r, i) => (
-        <section key={i} className="gb-room" aria-label={r.roomType.name}>
-          <h2>{r.roomType.name}</h2>
-          <p className="gb-roomno">{r.roomNumber ? <>{t('gp.yourRoom')}: <strong dir="ltr">{r.roomNumber}</strong>{r.floor ? ` · ${r.floor}` : ''}</> : <span className="muted">{t('gp.roomLater')}</span>}</p>
-          {r.media.length > 0 && <div className="gb-media">{r.media.map((m, k) => m.kind === 'IMAGE' ? <img key={k} src={m.url} alt={m.caption ?? r.roomType.name} loading="lazy" /> : <video key={k} src={m.url} controls preload="metadata" />)}</div>}
-          {r.roomType.description && <p>{r.roomType.description}</p>}
-          <p className="muted small">{[r.roomType.bedConfig, r.roomType.sizeSqm ? `${r.roomType.sizeSqm} m²` : null, t('gp.sleeps', { n: r.roomType.maxOccupancy })].filter(Boolean).join(' · ')}</p>
-          {r.amenities.length > 0 && <ul className="chips" aria-label={t('gp.amenities')}>{r.amenities.map((a) => <li key={a.en} className="chip">{locale === 'ur' && a.ur ? a.ur : a.en}</li>)}</ul>}
-        </section>
-      ))}
-
-      {page.pricing && <PriceBlock pricing={page.pricing} rooms={page.rooms} />}
-
-      <section className="gb-block" aria-labelledby="gb-dir"><h2 id="gb-dir">{t('gp.directions')}</h2>
-        <p>{where}</p>
-        {p.mapsUrl ? <a className="button primary" href={p.mapsUrl} target="_blank" rel="noreferrer">{t('gp.openMap')}</a> : <p className="muted small">{t('gp.callForDirections')}</p>}
-        {p.mapsUrl && <p className="muted small print-only" dir="ltr">{p.mapsUrl}</p>}
-      </section>
-
-      {b.canRequest && (
-        <section className="gb-block noprint" aria-labelledby="gb-req"><h2 id="gb-req">{t('gp.services')}</h2>
-          <p className="muted small">{t('gp.servicesHint')}</p>
-          <div className="gb-kinds">{KINDS.map((k) => <button key={k} className={kind === k ? 'primary' : ''} aria-pressed={kind === k} onClick={() => setKind(kind === k ? null : k)}>{t(`gp.k.${k}` as Key)}</button>)}</div>
-          {kind && <RequestForm key={kind} token={token} kind={kind} arrival={b.arrival ?? ''} departure={b.departure ?? ''} onSent={() => { setKind(null); load(); }} />}
-        </section>
-      )}
-      {page.requests.length > 0 && (
-        <section className="gb-block" aria-labelledby="gb-mine"><h2 id="gb-mine">{t('gp.yourRequests')}</h2>
-          <ul className="plain">{page.requests.map((q) => (
-            <li key={q.id} className="gb-reqrow"><strong>{t(`gp.k.${q.kind}` as Key)}</strong>
-              {q.neededOn && <span className="muted small"> · {date(q.neededOn)}{q.neededTime ? ` ${clock12(q.neededTime)}` : ''}{q.flightNo ? ` · ${q.flightNo}` : ''}</span>}
-              <span className={`st st-${q.status === 'DONE' ? 'ok' : q.status === 'DECLINED' ? 'danger' : 'warn'}`}>{t(`gp.s.${q.status}` as Key)}</span>
-              {q.staffNote && <p className="small">{q.staffNote}</p>}</li>))}</ul>
-        </section>
-      )}
-
-      {b.canRequest && (
-        <section className="gb-block noprint" aria-labelledby="gb-slip"><h2 id="gb-slip">{t('doc.guestTitle')}</h2>
-          {(page.slips ?? []).length > 0 && <ul className="plain">{page.slips!.map((x) => <li key={x.id} className="gb-reqrow"><strong>{x.claimed ? `${x.claimed.currency} ${x.claimed.amount}` : t('doc.slipSent')}</strong>{x.reference ? <span className="muted small"> · {x.reference}</span> : null}<span className={`st st-${x.status === 'LINKED' ? 'ok' : x.status === 'REJECTED' ? 'danger' : 'warn'}`}>{t(`doc.gs.${x.status}` as Key)}</span>{x.rejectReason && <p className="small">{x.rejectReason}</p>}</li>)}</ul>}
-          <GuestSlipUpload token={token} onSent={load} accounts={page.payInto} />
-        </section>
-      )}
-
-      {page.feedback && (page.feedback.canGive || page.feedback.given) && <FeedbackBlock token={token} given={page.feedback.given} onDone={load} />}
-
-      <section className="gb-block" aria-labelledby="gb-terms"><h2 id="gb-terms">{t('gp.terms')}</h2>
-        {page.rooms.some((r) => policyLines(t, r.policy).length > 0) && <ul>{[...new Set(page.rooms.flatMap((r) => policyLines(t, r.policy)))].map((l) => <li key={l}>{l}</li>)}</ul>}
-        {p.terms ? <p className="gb-terms">{p.terms}</p> : <p className="muted small">{t('gp.noTerms')}</p>}
-      </section>
-      {page.account && <p className="center noprint"><a href={`#/my/${page.account.code}`}>{t('ga.allStays', { business: page.account.business })}</a></p>}
-      <footer className="muted small gb-foot">{where} · {t('gp.footer')}</footer>
+      <div className={`bk-hero${photo ? '' : ' plain'}`}>
+        {photo && <img src={`${photo.url}?w=1600`} srcSet={srcSet(photo.url)} sizes="(min-width: 1240px) 1200px, 100vw" alt="" fetchPriority="high" />}
+        <div><p className={`bk-status ${status[2]}`}><GIcon name={status[0]} size={18} />{status[1]}</p><h1>{where}</h1></div>
+      </div>
+      <Ticket page={page} stage={stage} />
+      <SectionBar items={shown} />
+      <div className="bk-cols">
+        <aside className="bk-side noprint" aria-label={t('gk.atAGlance')}>
+          {page.pricing?.billedTo === 'GUEST' && <MoneySummary page={page}><button type="button" onClick={() => scrollToId('bk-pay')}>{t('gk.seePayments')}</button></MoneySummary>}
+          {contacts(page).length > 0 && <div className="bk-sidecard"><h2>{t('gk.frontDesk')}</h2><Contacts page={page} /></div>}
+        </aside>
+        <div className="bk-main">{shown.map((x) => <div key={x.id} className="bk-slot">{x.node}</div>)}</div>
+      </div>
+      {page.account && <a className="bk-stays noprint" href={`#/my/${page.account.code}`}><span className="bk-ic"><GIcon name="bag" size={28} /></span><span><strong>{t('ga.allStays', { business: page.account.business })}</strong><small>{t('gk.allStaysHint')}</small></span><span className="bk-go"><GIcon name="right" /></span></a>}
+      <footer className="bk-foot">
+        <strong>{where}</strong>{page.stay.address && <span className="pre-line"><bdi>{page.stay.address}</bdi></span>}
+        {(page.stay.callNumber || page.stay.landline) && <span className="bk-foot-tel">{contacts(page).filter((x) => x.key !== 'whatsapp').map((x) => <a key={x.key} href={x.href}><GIcon name={x.icon} size={18} />{t(`gk.${x.key}` as 'gk.mobile')} <bdi dir="ltr">{x.text}</bdi></a>)}</span>}
+        {p.footer && <p className="bk-line">{p.footer}</p>}
+        <small>{t('gp.footer')}</small>
+      </footer>
     </main>
   );
 }
 
-const neg = (a: Amt): Amt => ({ ...a, amount: a.amount.startsWith('-') ? a.amount.slice(1) : `-${a.amount}` });
-/** What the stay costs: each room's rate a night, taxes, the total, what has been paid and what is left to pay. A company booking only says who is billed. */
-function PriceBlock({ pricing: pr, rooms }: { pricing: Pricing; rooms: Room[] }) {
-  const { t, locale } = useT();
-  if (pr.billedTo === 'COMPANY') return (
-    <section className="gb-block" aria-labelledby="gb-price"><h2 id="gb-price">{t('gp.price')}</h2>
-      <p>{pr.company ? t('gp.billedTo', { company: pr.company }) : t('gp.billedToCompany')}</p>
-    </section>);
-  const short = (d: string) => shortDate(d, locale);
-  const credit = isNegative(pr.balance);
-  const due = (iso: string) => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+function Contacts({ page }: { page: Page }) {
+  const { t } = useT();
+  return <ul className="bk-contacts">{contacts(page).map((c) => <li key={c.key}><a href={c.href} {...(c.key === 'whatsapp' ? { target: '_blank', rel: 'noreferrer' } : {})}><span className="bk-ic"><GIcon name={c.icon} /></span><span><small>{t(`gk.${c.key}` as 'gk.mobile')}</small><strong dir="ltr">{c.text}</strong></span></a></li>)}</ul>;
+}
+
+/** The booking itself: whose it is, its reference, the two dates with a moon for every night between them, and the things guests reach for most. */
+function Ticket({ page, stage }: { page: Page; stage: Stage }) {
+  const { t, locale } = useT(); const { booking: b, property: p } = page; const [copied, setCopied] = useState(false); const m = useMoney(page); const now = today();
+  const nights = b.arrival && b.departure ? nightsBetween(b.arrival, b.departure) : 0; const guests = page.rooms.reduce((a, r) => a + r.adults + r.children, 0); const link = mapLink(placeOf(page)); const ways = contacts(page); const call = ways.find((x) => x.key !== 'whatsapp'), wa = ways.find((x) => x.key === 'whatsapp');
+  const copy = async () => { try { await navigator.clipboard.writeText(b.confirmationNo); setCopied(true); } catch { /* it is on the screen to read out */ } };
+  const past = (i: number) => stage === 'after' || (stage === 'here' && !!b.arrival && Date.parse(now) > Date.parse(b.arrival) + i * 86_400_000); const tonight = (i: number) => stage === 'here' && !!b.arrival && Date.parse(now) === Date.parse(b.arrival) + i * 86_400_000;
+  const day = (d: string, label: Key, at: string, word: Key) => (
+    <div className="bk-day"><span>{t(label)}</span><strong>{datePart(d, locale, { day: 'numeric' })}</strong><span className="bk-month">{datePart(d, locale, { month: 'short' })}<small>{datePart(d, locale, { weekday: 'short' })}</small></span><span className="bk-time">{t(word)} <bdi dir="ltr">{clock12(at)}</bdi></span></div>);
   return (
-    <section className="gb-block gb-price" aria-labelledby="gb-price"><h2 id="gb-price">{t('gp.price')}</h2>
-      <table className="bill"><caption className="sr-only">{t('gp.price')}</caption>
-        <tbody>
-          {pr.rooms.map((r, i) => (
-            <Fragment key={i}>
-              <tr><th colSpan={2} scope="colgroup"><strong>{rooms[i]?.roomType.name}</strong>{[r.ratePlan, r.mealPlan ? t(`gp.meal.${r.mealPlan}` as Key) : null].filter(Boolean).map((x) => <span key={x} className="muted small"> · {x}</span>)}</th></tr>
-              {r.periods.map((p) => <tr key={p.from}><th scope="row">{short(p.from)} – {short(p.to)}: {t('gp.nightsAt', { n: p.nights, rate: money(p.rate) })}</th><td className="num" dir="ltr">{money(p.amount)}</td></tr>)}
-              {r.discount && <tr><th scope="row">{t('gp.discount')}</th><td className="num" dir="ltr">{money(neg(r.discount))}</td></tr>}
-            </Fragment>
-          ))}
-          <tr><th scope="row">{t('gp.roomCharges')}</th><td className="num" dir="ltr">{money(pr.roomTotal)}</td></tr>
-          {pr.taxes.map((x) => <tr key={`${x.name}${x.ratePercent}`} className="tax"><th scope="row">{x.name.includes(`${x.ratePercent}%`) ? x.name : `${x.name} ${x.ratePercent}%`}</th><td className="num" dir="ltr">{money(x.amount)}</td></tr>)}
-          <tr className="final"><th scope="row"><strong>{pr.taxes.length ? t('gp.totalIncTax') : t('gp.total')}</strong></th><td className="num" dir="ltr"><strong>{money(pr.total)}</strong></td></tr>
-          {pr.other && <tr><th scope="row">{t('gp.other')}</th><td className="num" dir="ltr">{money(pr.other)}</td></tr>}
-          {!isZero(pr.paid) && <tr><th scope="row">{t('gp.paid')}</th><td className="num" dir="ltr">{money(neg(pr.paid))}</td></tr>}
-        </tbody>
-        <tfoot><tr className="final"><th scope="row">{credit ? t('gp.credit') : t('gp.balance')}</th><td className="num" dir="ltr">{money(credit ? neg(pr.balance) : pr.balance)}</td></tr></tfoot>
-      </table>
-      {pr.checking && <p className="small">{t('gp.checking', { amount: money(pr.checking) })}</p>}
-      {pr.deposit?.received && <p className="small ok">✓ {t('gp.depositPaid', { amount: money(pr.deposit.required) })}</p>}
-      {pr.deposit?.outstanding && <p className="small warnbox">{pr.deposit.dueBy ? t('gp.depositDueBy', { amount: money(pr.deposit.outstanding), when: due(pr.deposit.dueBy) }) : t('gp.depositDue', { amount: money(pr.deposit.outstanding) })}</p>}
-      <p className="muted small">{pr.taxes.length ? t('gp.priceNote') : t('gp.priceNoteNoTax')}</p>
+    <section className="gb-ticket bk-ticket" aria-label={t('gp.title')}>
+      <div className="bk-who"><div><small>{t('gk.bookedBy')}</small><strong>{b.guestName}</strong></div>
+        <div><small>{t('gp.reference')}</small><span className="bk-refrow"><span id="gb-ref" className="gb-ref" dir="ltr">{b.confirmationNo}</span><button type="button" className="bk-round noprint" onClick={() => void copy()} aria-label={t('gk.copyRef')}><GIcon name={copied ? 'tick' : 'copy'} size={18} /></button></span></div></div>
+      {b.arrival && b.departure && <div className="bk-dates">{day(b.arrival, 'gp.checkIn', p.checkInTime, 'gp.from')}
+        <div className="bk-nights"><span className="bk-moons" aria-hidden="true">{nights <= 10 ? Array.from({ length: nights }, (_, i) => <i key={i} className={past(i) ? 'past' : tonight(i) ? 'now' : ''}><GIcon name="moon" size={20} fill={past(i) || tonight(i)} /></i>) : <i><GIcon name="moon" size={24} /></i>}</span>
+          <strong>{t(nights === 1 ? 'gk.night1' : 'gk.nightsN', { n: nights })}</strong><small>{t(guests === 1 ? 'gk.guest1' : 'gk.guestsN', { n: guests })}{page.rooms.length > 1 && `, ${t('gk.roomsN', { n: page.rooms.length })}`}</small></div>
+        {day(b.departure, 'gp.checkOut', p.checkOutTime, 'gp.until')}</div>}
+      <div className="bk-quick noprint">
+        {link && <a href={link} target="_blank" rel="noreferrer"><span className="bk-ic"><GIcon name="pin" /></span>{t('gk.directions')}</a>}
+        {call && <a href={call.href}><span className="bk-ic"><GIcon name="call" /></span>{t('gp.call')}</a>}
+        {wa && <a href={wa.href} target="_blank" rel="noreferrer" aria-label={t('gp.whatsapp')}><span className="bk-ic"><GIcon name="chat" /></span>{t('gk.whatsapp')}</a>}
+        {(page.change.dates || page.change.stayLonger) && <button type="button" onClick={() => scrollToId('bk-change')}><span className="bk-ic"><GIcon name="calendar" /></span>{t('gk.changeShort')}</button>}
+      </div>
+      {m && stage !== 'cancelled' && !isZero(m.left) && !isNegative(m.left) && <button type="button" className="bk-balance noprint" onClick={() => scrollToId('bk-pay')}><span>{t('gp.balance')}</span><strong><M a={m.left} /></strong><span className="bk-go"><GIcon name="right" size={20} /></span></button>}
     </section>
   );
 }
 
-function RequestForm({ token, kind, arrival, departure, onSent }: { token: string; kind: Kind; arrival: string; departure: string; onSent: () => void }) {
-  const { t } = useT();
-  const transfer = kind === 'AIRPORT_PICKUP' || kind === 'AIRPORT_DROP';
-  const [f, setF] = useState({ neededOn: kind === 'AIRPORT_DROP' ? departure : arrival, neededTime: '', flightNo: '', passengers: '2', note: '' });
-  const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
-  const need = kind === 'OTHER' && f.note.trim().length < 3;
-  const send = async () => {
-    setBusy(true); setErr(null);
-    try {
-      await api('POST', `/v1/guest/booking/${token}/requests`, { kind, ...(transfer ? { neededOn: f.neededOn, neededTime: f.neededTime, ...(f.flightNo.trim() ? { flightNo: f.flightNo.trim() } : {}), passengers: Number(f.passengers) || 1 } : {}), ...(f.note.trim() ? { note: f.note.trim() } : {}) });
-      onSent();
-    } catch (e) { setErr(e instanceof ApiError ? e.code : 'ERROR'); } finally { setBusy(false); }
-  };
-  return (
-    <div className="card inner stack">
-      <p className="muted small">{t(`gp.h.${kind}` as Key)}</p>
-      {transfer && (<div className="grid2">
-        <label>{t('gp.date')}<input type="date" value={f.neededOn} min={addDays(arrival, -7)} onChange={(e) => setF({ ...f, neededOn: e.target.value })} dir="ltr" /></label>
-        <label>{t('gp.time')}<input type="time" value={f.neededTime} onChange={(e) => setF({ ...f, neededTime: e.target.value })} dir="ltr" /></label>
-        <label>{t('gp.flight')}<input value={f.flightNo} maxLength={20} onChange={(e) => setF({ ...f, flightNo: e.target.value.toUpperCase() })} dir="ltr" placeholder="PK 301" /></label>
-        <label>{t('gp.passengers')}<input type="number" min={1} max={20} value={f.passengers} onChange={(e) => setF({ ...f, passengers: e.target.value })} dir="ltr" /></label>
-      </div>)}
-      <label>{kind === 'OTHER' ? t('gp.whatNeed') : t('gp.noteOpt')}<textarea rows={3} maxLength={500} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></label>
-      {err && <p className="warnbox" role="alert">{t(`err.${err}` as Key) === `err.${err}` ? t('err.generic') : t(`err.${err}` as Key)}</p>}
-      <div className="actions"><button className="primary" disabled={busy || need || (transfer && (!f.neededOn || !f.neededTime))} onClick={() => void send()}>{t('gp.send')}</button></div>
-    </div>
-  );
-}
-
-const PARTS = ['cleanliness', 'staff', 'comfort', 'value'] as const;
-/** After the stay: how it was, in the guest's own words and a few stars. Asked once. */
-function FeedbackBlock({ token, given, onDone }: { token: string; given: boolean; onDone: () => void }) {
-  const { t } = useT();
-  const [r, setR] = useState<Record<string, number>>({}); const [rec, setRec] = useState<boolean | null>(null); const [comment, setComment] = useState('');
-  const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
-  const stars = (key: string, label: string) => (
-    <fieldset className="gb-stars"><legend>{label}</legend>
-      <div className="row">{[1, 2, 3, 4, 5].map((n) => <label key={n} className="check"><input type="radio" name={`fb-${key}`} checked={r[key] === n} onChange={() => setR({ ...r, [key]: n })} /> <span aria-label={t('gp.fb.outOf', { n })}>{n}</span></label>)}</div>
-    </fieldset>);
-  const send = async () => {
-    setBusy(true); setErr(null);
-    try { await api('POST', `/v1/guest/booking/${token}/feedback`, { overall: r.overall, ...Object.fromEntries(PARTS.filter((k) => r[k]).map((k) => [k, r[k]])), ...(rec === null ? {} : { wouldRecommend: rec }), ...(comment.trim() ? { comment: comment.trim() } : {}) }); onDone(); }
-    catch (e) { setErr(e instanceof ApiError ? e.code : 'ERROR'); } finally { setBusy(false); }
-  };
-  return (
-    <section className="gb-block" aria-labelledby="gb-fb"><h2 id="gb-fb">{t('gp.fb.title')}</h2>
-      {given ? <p className="ok" role="status">✓ {t('gp.fb.thanks')}</p> : (<div className="card inner stack">
-        <p className="muted small">{t('gp.fb.help')}</p>
-        {stars('overall', t('gp.fb.overall'))}
-        {PARTS.map((k) => <div key={k}>{stars(k, t(`gp.fb.${k}` as Key))}</div>)}
-        <fieldset><legend>{t('gp.fb.recommend')}</legend><div className="row"><label className="check"><input type="radio" name="fb-rec" checked={rec === true} onChange={() => setRec(true)} /> {t('gp.fb.yes')}</label><label className="check"><input type="radio" name="fb-rec" checked={rec === false} onChange={() => setRec(false)} /> {t('gp.fb.no')}</label></div></fieldset>
-        <label>{t('gp.fb.comment')}<textarea rows={4} maxLength={1000} value={comment} onChange={(e) => setComment(e.target.value)} /></label>
-        {err && <p className="warnbox" role="alert">{t(`err.${err}` as Key) === `err.${err}` ? t('err.generic') : t(`err.${err}` as Key)}</p>}
-        <div className="actions"><button className="primary" disabled={busy || !r.overall} onClick={() => void send()}>{t('gp.fb.send')}</button></div>
-      </div>)}
-    </section>
-  );
-}
-
-/** What the branch tells its guests: the Wi-Fi (once checked in), how to reach the front desk, meal times, parking, house rules. Shown only where filled in. */
-function StayBlock({ s }: { s: Stay }) {
-  const { t } = useT();
-  const [copied, setCopied] = useState<number | null>(null);
-  const copy = async (k: number, v: string) => { try { await navigator.clipboard.writeText(v); setCopied(k); } catch { /* the password is on the screen to type */ } };
-  const wa = whatsappNumber(s.whatsapp);
-  const texts = ([['mealTimes', s.mealTimes], ['parking', s.parking], ['houseRules', s.houseRules], ['goodToKnow', s.goodToKnow]] as const).filter(([, v]) => !!v);
-  if (!s.wifi?.length && !s.wifiAtCheckIn && !s.callNumber && !wa && !texts.length) return null;
-  return (
-    <section className="gb-block" aria-labelledby="gb-stay"><h2 id="gb-stay">{t('gp.stayInfo')}</h2>
-      {s.wifi && s.wifi.length > 0 && (<div className="stack"><h3>{t('gp.wifi')}</h3>
-        <ul className="plain">{s.wifi.map((w, k) => (
-          <li key={k} className="gb-wifi">{w.label && <span className="muted small">{w.label}</span>}
-            <div><span className="muted small">{t('gp.wifiNetwork')}</span> <strong dir="ltr">{w.network}</strong></div>
-            <div>{w.password ? <><span className="muted small">{t('gp.wifiPassword')}</span> <strong dir="ltr" className="mono">{w.password}</strong> <button className="link noprint" onClick={() => copy(k, w.password!)}>{copied === k ? t('gp.copied') : t('gp.copy')}</button></> : <span className="muted small">{t('gp.wifiOpen')}</span>}</div>
-          </li>))}</ul></div>)}
-      {s.wifiAtCheckIn && <p className="muted small">{t('gp.wifiAtCheckIn')}</p>}
-      {(s.callNumber || wa) && <div className="actions noprint">
-        {s.callNumber && <a className="button" href={`tel:${s.callNumber.replace(/[^0-9+]/g, '')}`}>{t('gp.call')} <span dir="ltr">{s.callNumber}</span></a>}
-        {wa && <a className="button" href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer">{t('gp.whatsapp')}</a>}
-      </div>}
-      {texts.map(([k, v]) => <div key={k}><h3>{t(`gp.${k}` as Key)}</h3><p className="pre-line">{v}</p></div>)}
-    </section>
-  );
+/** The bar that stays at the top while the guest scrolls: one press to any part, and it shows which part they are in. */
+function SectionBar({ items }: { items: Array<{ id: string; icon: GuestIcon; label: Key }> }) {
+  const { t } = useT(); const [on, setOn] = useState(items[0]?.id ?? ''); const bar = useRef<HTMLElement>(null); const ids = items.map((x) => x.id).join(' ');
+  useEffect(() => {
+    if (!('IntersectionObserver' in window)) return undefined;
+    const seen = new Set<string>(); const all = ids.split(' ');
+    const o = new IntersectionObserver((es) => { for (const e of es) { if (e.isIntersecting) seen.add(e.target.id); else seen.delete(e.target.id); } const first = all.find((id) => seen.has(id)); if (first) setOn(first); }, { rootMargin: '-90px 0px -55% 0px' });
+    for (const id of all) { const el = document.getElementById(id); if (el) o.observe(el); } return () => o.disconnect();
+  }, [ids]);
+  useEffect(() => {                                                                                            // keep the current one in view without moving the page itself
+    const el = bar.current?.querySelector<HTMLElement>('[aria-current="true"]'); const b = bar.current; if (!el || !b) return;
+    const d = el.getBoundingClientRect(), r = b.getBoundingClientRect(); if (d.left < r.left || d.right > r.right) b.scrollBy({ left: d.left - r.left - (r.width - d.width) / 2, behavior: 'smooth' });
+  }, [on]);
+  return <nav ref={bar} className="bk-nav noprint" aria-label={t('gk.onThisPage')}>{items.map((x) => <button key={x.id} type="button" aria-current={on === x.id} onClick={() => scrollToId(x.id)}><GIcon name={x.icon} size={20} />{t(x.label)}</button>)}</nav>;
 }

@@ -5,6 +5,7 @@ import type { Key } from '../i18n/en.js';
 import { money } from '../lib/format.js';
 import { useFacts, useTags } from '../desk/Menus.js';
 import { Chip, Sheet } from '../ui/kit.js';
+import { Section } from './guest/kit.js';
 
 interface Amt { amount: string; currency: string }
 export interface GuestOrder {
@@ -57,14 +58,14 @@ export function RoomServiceBlock({ token, rs, upcoming, onChange }: { token: str
   const hint = !rs.canOrder && rs.offered && upcoming && !rs.orders.length;
   if (!rs.canOrder && !rs.orders.length && !hint) return null;
   return (
-    <section className="gb-block noprint" aria-labelledby="gb-rs"><h2 id="gb-rs">{t('rs.title')}</h2>
+    <Section id="bk-food" icon="meal" title={t('rs.title')} noprint>
       {done && <p className="okbox" role="status">{t('rs.placed', { n: done })}</p>}
       {rs.canOrder && (open
         ? <OrderForm base={base} onClose={() => setOpen(false)} onPlaced={(o) => { setOpen(false); setDone(o.number); onChange({ ...rs, orders: [o, ...rs.orders] }); }} />
         : <div className="stack"><p className="muted">{t('rs.bill')}</p><div className="actions"><button className="primary" onClick={() => { setDone(null); setOpen(true); }}>{t('rs.order')}</button></div></div>)}
       {hint && <p className="muted">{t('rs.afterCheckIn')}</p>}
       {rs.orders.length > 0 && <Orders base={base} orders={rs.orders} onChange={(o) => onChange({ ...rs, orders: rs.orders.map((x) => (x.id === o.id ? o : x)) })} />}
-    </section>
+    </Section>
   );
 }
 

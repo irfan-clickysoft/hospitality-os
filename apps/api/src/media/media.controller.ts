@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Req, Res, StreamableFile, type OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, StreamableFile, type OnModuleInit } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import multipart from '@fastify/multipart';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -41,8 +41,8 @@ export class MediaController implements OnModuleInit {
 
   /** The file itself. Public on purpose: it is what the guest's email points at. The name is unguessable and nothing here lists or searches. */
   @Public() @Get('media/:tenantId/:file')
-  async file(@Param('tenantId') tenantId: string, @Param('file') file: string, @Headers('range') range: string | undefined, @Res({ passthrough: true }) reply: FastifyReply) {
-    const f = await this.svc.open(tenantId, file);
+  async file(@Param('tenantId') tenantId: string, @Param('file') file: string, @Headers('range') range: string | undefined, @Query('w') w: string | undefined, @Res({ passthrough: true }) reply: FastifyReply) {
+    const f = await this.svc.open(tenantId, file, w);
     reply.header('Content-Type', f.type).header('Accept-Ranges', 'bytes').header('Cache-Control', 'public, max-age=86400').header('X-Content-Type-Options', 'nosniff');
     const m = /^bytes=(\d*)-(\d*)$/.exec(range ?? '');
     if (m && (m[1] || m[2])) {

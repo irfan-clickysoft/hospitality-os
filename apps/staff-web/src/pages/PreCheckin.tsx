@@ -2,11 +2,13 @@ import { useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
+import { GIcon } from './guest/icons.js';
+import { Section } from './guest/kit.js';
 
 export interface PreGuestView { fullName: string; ageGroup: 'ADULT' | 'CHILD'; nationality: string | null; idType: string | null; idMasked: string | null; idExpiry: string | null; relationship: string | null }
 export interface PreState {
   canSend: boolean; checkedIn: boolean; maxGuests: number; maxFiles: number;
-  sent: { at: string; guests: PreGuestView[]; arrivalTime: string | null; purposeOfVisit: string | null; note: string | null } | null;
+  sent: { at: string; agreedAt?: string | null; guests: PreGuestView[]; arrivalTime: string | null; purposeOfVisit: string | null; note: string | null } | null;
   files: Array<{ id: string; guestIndex: number | null; side: 'FRONT' | 'BACK' | 'PAGE' | 'OTHER'; kind: 'IMAGE' | 'PDF' }>;
 }
 interface Row { fullName: string; ageGroup: 'ADULT' | 'CHILD'; nationality: string; idType: string; idNumber: string; keepId: boolean; idMasked: string | null; relationship: string }
@@ -24,20 +26,21 @@ const errText = (t: (k: Key) => string, e: unknown) => {
 };
 
 /** Before arriving, the guest says who is coming and sends their ID details (and, if they like, photos of the cards), so check-in at the desk is quick. */
-export function PreCheckinBlock({ token, pre, guestName, onChange }: { token: string; pre: PreState; guestName: string; onChange: (p: PreState) => void }) {
+export function PreCheckinBlock({ token, pre, guestName, onChange, onReadRules }: { token: string; pre: PreState; guestName: string; onChange: (p: PreState) => void; onReadRules?: () => void }) {
   const { t } = useT();
-  const [editing, setEditing] = useState(!pre.sent && pre.canSend);
+  const [editing, setEditing] = useState(false);
   if (pre.checkedIn || (!pre.canSend && !pre.sent)) return null;
   return (
-    <section className="gb-block" aria-labelledby="gb-pre"><h2 id="gb-pre">{t('gp.pre.title')}</h2>
+    <Section id="bk-pre" icon="id" title={t('gp.pre.title')} lead={pre.sent ? undefined : t('gk.preLead')} noprint>
       {editing && pre.canSend
-        ? <PreForm token={token} pre={pre} guestName={guestName} onSaved={(p) => { onChange(p); setEditing(false); }} onCancel={pre.sent ? () => setEditing(false) : undefined} />
+        ? <PreForm token={token} pre={pre} guestName={guestName} onReadRules={onReadRules} onSaved={(p) => { onChange(p); setEditing(false); }} onCancel={() => setEditing(false)} />
         : pre.sent && <PreSummary token={token} pre={pre} onEdit={pre.canSend ? () => setEditing(true) : undefined} onChange={onChange} />}
-    </section>
+      {!editing && !pre.sent && <div className="actions"><button type="button" className="primary" onClick={() => setEditing(true)}><GIcon name="id" size={20} />{t('gk.preStart')}</button></div>}
+    </Section>
   );
 }
 
-function PreForm({ token, pre, guestName, onSaved, onCancel }: { token: string; pre: PreState; guestName: string; onSaved: (p: PreState) => void; onCancel?: () => void }) {
+function PreForm({ token, pre, guestName, onSaved, onCancel, onReadRules }: { token: string; pre: PreState; guestName: string; onSaved: (p: PreState) => void; onCancel?: () => void; onReadRules?: () => void }) {
   const { t, locale } = useT();
   const names = useMemo(() => { try { return new Intl.DisplayNames([locale === 'ur' ? 'ur' : 'en'], { type: 'region' }); } catch { return null; } }, [locale]);
   const country = (c: string) => names?.of(c) ?? c;
@@ -86,6 +89,7 @@ function PreForm({ token, pre, guestName, onSaved, onCancel }: { token: string; 
           <option value="">{t('gp.pre.choose')}</option>{PURPOSES.map(([v, k]) => <option key={v} value={v}>{t(k)}</option>)}</select></label>
       </div>
       <label className="check"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> {t('gp.pre.agree')}</label>
+      {onReadRules && <button type="button" className="link bk-inline" onClick={onReadRules}>{t('gk.readRules')}</button>}
       <p className="muted small">{t('gp.pre.privacy')}</p>
       {err && <p className="warnbox" role="alert">{err}</p>}
       <div className="actions"><button className="primary" disabled={!ready || busy} onClick={() => void send()}>{busy ? t('common.loading') : t('gp.pre.send')}</button>{onCancel && <button type="button" onClick={onCancel}>{t('common.cancel')}</button>}</div>
