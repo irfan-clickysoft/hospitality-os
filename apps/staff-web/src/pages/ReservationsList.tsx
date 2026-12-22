@@ -11,6 +11,7 @@ import { ResStatus, Skeleton, StatusBadge } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
 import { Chip, Empty } from '../ui/kit.js';
 import { Link, navigate, useRoute, useSetQuery } from '../shell/router.js';
+import { bookingLink } from '../lib/booking-link.js';
 
 const VIEWS = ['upcoming', 'arrivals', 'inhouse', 'departures', 'atrisk', 'cancelled'] as const;
 type View = (typeof VIEWS)[number];
@@ -56,7 +57,7 @@ export function ReservationsList() {
       {!list.data ? <Skeleton rows={5} /> : items.length === 0 ? <Empty text={t('d.nothing')} /> : (
         <ul className="plain queue" aria-label={t('nav.bookings')}>{items.map((i) => (
           <li key={i.lineId}>
-            <Link to={`/reservations/${i.reservationId}`} className="qrow">
+            <Link to={bookingLink(i.reservationId, i.lineId)} className="qrow">
               <span className="q-main"><strong>{i.guest.fullName}{i.guest.vip && <span className="vip"> ★</span>}</strong>
                 <span className="muted small">{i.confirmationNo} · {i.roomType?.code} · {shortDate(i.arrival, locale)} → {shortDate(i.departure, locale)} · {t('d.nights', { n: i.nights })} · {i.assignedRoom ? `${t('d.room')} ${i.assignedRoom}` : t('d.noRoom')}</span></span>
               <span className="q-badges"><ResStatus status={i.status} />

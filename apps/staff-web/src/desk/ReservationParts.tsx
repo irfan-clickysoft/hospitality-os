@@ -26,15 +26,17 @@ export function CancelSheet({ r, line, noShow, onDone, onClose }: { r: Reservati
   const [code, setCode] = useState<ReasonCode | ''>(noShow ? 'DID_NOT_ARRIVE' : ''); const [initiator, setInitiator] = useState<Initiator>('GUEST'); const [reason, setReason] = useState(''); const [waive, setWaive] = useState(false);
   const pick = (c: ReasonCode | '') => { setCode(c); if (c) setInitiator(REASON_INITIATOR[c]); };
   const { busy, problem, run } = useAction();
+  const several = !!line && r.lines.length > 1;
   const go = async () => {
     const base = `/v1/properties/${property!.id}/reservations/${r.id}`;
     const note = reason.trim() || (code ? REASON_NOTE[code] : '');
     const body = { reason: note, code, initiator, waiveFee: waive };
-    const x = await run(() => withStepUp(() => noShow ? api('POST', `${base}/no-show`, body) : api('POST', `${base}/cancel`, { ...body, ...(line ? { lineIds: [line.id] } : {}) })));
+    const x = await run(() => withStepUp(() => api('POST', `${base}/${noShow ? 'no-show' : 'cancel'}`, { ...body, ...(line ? { lineIds: [line.id] } : {}) })));
     if (x) { onDone(); onClose(); }
   };
   return (
-    <Sheet title={noShow ? t('d.noShow') : t('d.cancel')} onClose={onClose}>
+    <Sheet title={several ? t(noShow ? 'd.noShowRoom' : 'd.cancelRoom') : noShow ? t('d.noShow') : t('d.cancel')} onClose={onClose}>
+      {several && <p><strong>{line.assignedRoom ? `${t('d.room')} ${line.assignedRoom.number} · ` : ''}{line.roomType.name}</strong><br /><span className="muted small">{t('d.onlyThisRoom')}</span></p>}
       <p className="muted">{t('d.cancelNote')}</p>
       <label>{t('cr.reason')}<select value={code} onChange={(e) => pick(e.target.value as ReasonCode | '')} autoFocus><option value="">—</option>{(noShow ? NO_SHOW_REASONS : CANCEL_REASONS).map((c) => <option key={c} value={c}>{t(`cr.${c}` as Key)}</option>)}</select></label>
       <label>{t('cr.startedBy')}<select value={initiator} onChange={(e) => setInitiator(e.target.value as Initiator)}>{INITIATORS.map((x) => <option key={x} value={x}>{t(`cr.i.${x}` as Key)}</option>)}</select></label>

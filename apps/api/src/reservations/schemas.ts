@@ -39,7 +39,8 @@ export const ModifyLine = z.object({
 /** `code` is the standard reason and `initiator` who started it (worked out from the reason when not given); the reason text is the note. */
 const initiator = z.enum(INITIATORS);
 export const CancelReservation = z.object({ reason: z.string().min(3).max(300), code: z.enum(CANCEL_CODES).optional(), initiator: initiator.optional(), waiveFee: z.boolean().default(false), lineIds: z.array(uuid).max(10).optional() });
-export const NoShow = z.object({ reason: z.string().min(3).max(300).default('Guest did not arrive'), code: z.enum(CANCEL_CODES).optional(), initiator: initiator.optional(), waiveFee: z.boolean().default(false) });
+/** `lineIds`: the rooms that did not arrive; without it, every room of the booking that is still active. */
+export const NoShow = z.object({ reason: z.string().min(3).max(300).default('Guest did not arrive'), code: z.enum(CANCEL_CODES).optional(), initiator: initiator.optional(), waiveFee: z.boolean().default(false), lineIds: z.array(uuid).min(1).max(10).optional() });
 export const Reinstate = z.object({ reason: z.string().min(3).max(300) });
 export const Confirm = z.object({ reason: z.string().max(300).nullish() });
 export const AssignRoom = z.object({ roomId: uuid });

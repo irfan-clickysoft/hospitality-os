@@ -16,7 +16,7 @@ export interface Changed { kind: 'status' | 'room' | 'other'; lineId?: string; s
  * Everything the reservation workspace and its workflows share: the live record, its bill, the room's housekeeping state and the blockers the server worked out.
  * `changes` lists what moved underneath the person since they started (or last pressed "Review"), so a stale screen can never submit silently.
  */
-export function useStay(reservationId: string, lineParam: string | null) {
+export function useStay(reservationId: string, lineParam: string | null, flow?: string) {
   const { property, can } = useAuth();
   const base = `/v1/properties/${property!.id}`;
   const res = useLive<ReservationDetail>(`${base}/reservations/${reservationId}`, 10_000);
@@ -28,8 +28,8 @@ export function useStay(reservationId: string, lineParam: string | null) {
 
   const line: Line | null = useMemo(() => {
     if (!r) return null;
-    return r.lines.find((l) => l.id === lineParam) ?? r.lines.find((l) => l.allowedActions.includes('CHECK_OUT')) ?? r.lines.find((l) => l.allowedActions.includes('CHECK_IN')) ?? r.lines.find((l) => l.status !== 'CANCELLED') ?? r.lines[0] ?? null;
-  }, [r, lineParam]);
+    return r.lines.find((l) => l.id === lineParam) ?? (flow === 'check-in' ? r.lines.find((l) => l.allowedActions.includes('CHECK_IN')) : undefined) ?? r.lines.find((l) => l.allowedActions.includes('CHECK_OUT')) ?? r.lines.find((l) => l.allowedActions.includes('CHECK_IN')) ?? r.lines.find((l) => l.status !== 'CANCELLED') ?? r.lines[0] ?? null;
+  }, [r, lineParam, flow]);
   const room: RackRoom | null = useMemo(() => (line?.assignedRoom ? rack.data?.rooms.find((x) => x.id === line.assignedRoom!.id) ?? null : null), [line, rack.data]);
   const blockers: Blocker[] = useMemo(() => {
     if (!line || !today.data) return [];

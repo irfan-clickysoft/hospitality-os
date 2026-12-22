@@ -12,6 +12,7 @@ import { api } from '../api/client.js';
 import { useAction } from '../lib/action.js';
 import { ErrorLine } from '../ui/kit.js';
 import { useStepUp } from '../lib/stepup.js';
+import { bookingLink } from '../lib/booking-link.js';
 
 const DAYS = 14;
 
@@ -22,7 +23,7 @@ export function Rack() {
   const base = `/v1/properties/${property!.id}`;
   const [from, setFrom] = useState<string | null>(null);
   const live = useLive<RackData>(`${base}/rack?days=${DAYS}${from ? `&from=${from}` : ''}`, 20_000);
-  const open = (id: string) => navigate(`/reservations/${id}`); const [book, setBook] = useState<{ arrival: string; roomTypeId?: string } | null>(null); const [assign, setAssign] = useState<RackData['unassigned'][number] | null>(null);
+  const open = (id: string, lineId?: string) => navigate(bookingLink(id, lineId)); const [book, setBook] = useState<{ arrival: string; roomTypeId?: string } | null>(null); const [assign, setAssign] = useState<RackData['unassigned'][number] | null>(null);
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const d = live.data;
   const days = useMemo(() => (d ? dayRange(d.from, DAYS) : []), [d]);
@@ -45,7 +46,7 @@ export function Rack() {
 
       {d.unassigned.length > 0 && (
         <div className="card inner"><h3>{t('rack.needsRoom', { n: d.unassigned.length })}</h3>
-          <ul className="plain small">{d.unassigned.map((u) => <li key={u.lineId} className="row between"><button className="link" onClick={() => open(u.reservationId)}>{u.guestName} · {u.confirmationNo} · {typeOf(u.roomTypeId)?.code} · {shortDate(u.arrival, locale)} → {shortDate(u.departure, locale)}</button>{can('reservation.modify') && <button className="small" onClick={() => setAssign(u)}>{t('d.assignRoom')}</button>}</li>)}</ul></div>
+          <ul className="plain small">{d.unassigned.map((u) => <li key={u.lineId} className="row between"><button className="link" onClick={() => open(u.reservationId, u.lineId)}>{u.guestName} · {u.confirmationNo} · {typeOf(u.roomTypeId)?.code} · {shortDate(u.arrival, locale)} → {shortDate(u.departure, locale)}</button>{can('reservation.modify') && <button className="small" onClick={() => setAssign(u)}>{t('d.assignRoom')}</button>}</li>)}</ul></div>
       )}
 
       <div className="rack-scroll" role="region" aria-label={t('nav.rack')} tabIndex={0}>
@@ -65,7 +66,7 @@ export function Rack() {
                     {r.stays.map((s) => {
                       const a = col(s.from), z = col(s.to);
                       if (z <= a) return null;
-                      return <button key={`${s.lineId}-${s.from}`} className={`bar st-${s.status.toLowerCase()}${s.atRisk ? ' risk' : ''}`} style={{ gridColumn: `${a + 1} / ${z + 1}` }} onClick={() => open(s.reservationId)} title={`${s.guestName} · ${s.confirmationNo}`} dir="auto">{s.vip ? '★ ' : ''}{s.guestName}</button>;
+                      return <button key={`${s.lineId}-${s.from}`} className={`bar st-${s.status.toLowerCase()}${s.atRisk ? ' risk' : ''}`} style={{ gridColumn: `${a + 1} / ${z + 1}` }} onClick={() => open(s.reservationId, s.lineId)} title={`${s.guestName} · ${s.confirmationNo}`} dir="auto">{s.vip ? '★ ' : ''}{s.guestName}</button>;
                     })}
                   </div>
                 </div>

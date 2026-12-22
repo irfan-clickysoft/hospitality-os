@@ -17,7 +17,7 @@ type Trx = Transaction<DB>;
 const AUDIT_DUE_HOUR = 23;
 const AUDIT_STALL_MS = 5 * 60_000;
 
-export interface InboxItem { id: string; kind: string; level: Level; at: string | null; reservationId?: string; roomNumber?: string; guest?: string; amount?: { amount: string; currency: string }; count?: number; title?: string }
+export interface InboxItem { id: string; kind: string; level: Level; at: string | null; reservationId?: string; /** the room of the booking it is about, when it is about one */ lineId?: string; roomNumber?: string; guest?: string; amount?: { amount: string; currency: string }; count?: number; title?: string }
 
 /**
  * The day's work for the front desk, and the shared inbox. Everything here is *derived* from records that already exist, so nothing can go out of step: a blocker disappears the moment
@@ -184,11 +184,11 @@ export class WorkdayService {
       if (seeRes) {
         const today = await this.today(propertyId);
         for (const a of today.arrivals.filter((x) => x.status === 'CONFIRMED')) {
-          for (const b of a.blockers.filter((x) => x.level !== 'INFO' && x.code !== 'AT_RISK')) items.push({ id: `${b.code}:${a.lineId}`, kind: b.code, level: b.level, at: null, reservationId: a.reservationId, roomNumber: a.room?.number, guest: a.guest.name });
+          for (const b of a.blockers.filter((x) => x.level !== 'INFO' && x.code !== 'AT_RISK')) items.push({ id: `${b.code}:${a.lineId}`, kind: b.code, level: b.level, at: null, reservationId: a.reservationId, lineId: a.lineId, roomNumber: a.room?.number, guest: a.guest.name });
           if (a.blockers.some((x) => x.code === 'AT_RISK')) items.push({ id: `AT_RISK:${a.lineId}`, kind: 'AT_RISK', level: 'ACTION', at: null, reservationId: a.reservationId, guest: a.guest.name });
         }
         for (const d of today.departures.filter((x) => x.status === 'CHECKED_IN')) {
-          for (const b of d.blockers.filter((x) => x.level === 'ACTION')) if (b.code === 'OVERDUE_DEPARTURE' || seeFolio) items.push({ id: `${b.code}:${d.lineId}`, kind: b.code, level: b.level, at: null, reservationId: d.reservationId, roomNumber: d.room ?? undefined, guest: d.guest.name, amount: b.amount });
+          for (const b of d.blockers.filter((x) => x.level === 'ACTION')) if (b.code === 'OVERDUE_DEPARTURE' || seeFolio) items.push({ id: `${b.code}:${d.lineId}`, kind: b.code, level: b.level, at: null, reservationId: d.reservationId, lineId: d.lineId, roomNumber: d.room ?? undefined, guest: d.guest.name, amount: b.amount });
         }
         const answered = await sql<{ id: string; number: string; customer_name: string; status: string; responded_at: Date }>`SELECT id, number, customer_name, status, responded_at FROM quotation WHERE tenant_id = ${t} AND property_id = ${propertyId}
           AND status IN ('ACCEPTED','DECLINED') AND responded_at IS NOT NULL AND desk_seen_at IS NULL ORDER BY responded_at`.execute(trx);

@@ -8,6 +8,7 @@ import { useCommands } from './context.js';
 import { navigate } from './router.js';
 import { SECTIONS } from './sections.js';
 import type { ListItem } from '../desk/types.js';
+import { bookingLink } from '../lib/booking-link.js';
 
 interface Entry { id: string; group: string; label: string; hint?: string; icon: IconName; keys?: string; run: () => void }
 
@@ -35,7 +36,7 @@ export function CommandPalette({ onClose, onHelp }: { onClose: () => void; onHel
       ...properties.filter((p) => p.id !== property?.id).map((p) => ({ id: `prop-${p.id}`, group: t('cp.other'), label: t('cp.switchTo', { name: p.name }), icon: 'rooms' as IconName, run: done(() => { setPropertyId(p.id); navigate('/today'); }) })),
       { id: 'out', group: t('cp.other'), label: t('nav.logout'), icon: 'lock', run: done(() => void logout()) },
     ];
-    const people: Entry[] = (found.data?.items ?? []).map((i) => ({ id: `res-${i.lineId}`, group: t('cp.people'), label: i.guest.fullName, hint: `${i.confirmationNo} · ${t(`rs.${i.status}` as Key)}${i.assignedRoom ? ` · ${t('d.room')} ${i.assignedRoom}` : ''}`, icon: 'user' as IconName, run: done(() => navigate(`/reservations/${i.reservationId}`)) }));
+    const people: Entry[] = (found.data?.items ?? []).map((i) => ({ id: `res-${i.lineId}`, group: t('cp.people'), label: i.guest.fullName, hint: `${i.confirmationNo} · ${t(`rs.${i.status}` as Key)}${i.assignedRoom ? ` · ${t('d.room')} ${i.assignedRoom}` : ''}`, icon: 'user' as IconName, run: done(() => navigate(bookingLink(i.reservationId, i.lineId))) }));
     const needle = q.trim().toLowerCase();
     const match = (e: Entry) => !needle || `${e.label} ${e.hint ?? ''}`.toLowerCase().includes(needle);
     return [...(needle.length >= 2 ? people : []), ...here.filter(match), ...go.filter(match), ...(needle ? other.filter(match) : other)];
