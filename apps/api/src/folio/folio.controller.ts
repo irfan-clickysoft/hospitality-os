@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Inject, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
-import { RequirePermission } from '../authz/decorators.js';
+import { Authenticated, RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { CashierService } from './cashier.service.js';
@@ -56,6 +56,9 @@ export class FolioController {
   pending(@Param('propertyId', uuid()) pid: string) { return this.payments.pending(pid); }
   @Post('payments/:paymentId/verify') @RequirePermission('payment.verify', P) @HttpCode(200)
   verify(@Param('propertyId', uuid()) pid: string, @Param('paymentId', uuid()) id: string, @Body() body: unknown) { return this.payments.verify(pid, id, me(), parse(S.VerifyPayment, body)); }
+  /** A rejected payment needs nothing more: the alert goes. The person who recorded it may say so too, so the service checks who is asking. */
+  @Post('payments/:paymentId/rejection/clear') @Authenticated() @HttpCode(200)
+  clearRejection(@Param('propertyId', uuid()) pid: string, @Param('paymentId', uuid()) id: string) { return this.payments.clearRejection(pid, id, me()); }
   @Post('payments/:paymentId/void') @RequirePermission('folio.adjust', P) @HttpCode(200)
   voidPayment(@Param('propertyId', uuid()) pid: string, @Param('paymentId', uuid()) id: string, @Body() body: unknown) { return this.payments.void(pid, id, me(), parse(S.VoidPayment, body).reason); }
   @Post('payments/:paymentId/refund') @RequirePermission('payment.refund', P)

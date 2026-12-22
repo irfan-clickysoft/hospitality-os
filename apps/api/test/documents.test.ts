@@ -284,6 +284,58 @@ describe('bank-transfer slips', () => {
     await ok(call('POST', u(w, `reservations/${b.id}/payments`), fd.h, { kind: 'DEPOSIT', method: 'CARD_SLIP', amount: '10000', reference: 'RRN-9', approvalCode: 'A9', cardLast4: '4242' }, key()), 201);
     expect(await bell(fd.h)).toHaveLength(0);
   });
+  describe('a rejected payment that needs nothing more leaves the bell', () => {
+    const setup = async () => {
+      const w = await sunset(); at('2026-11-01', '09:00'); const b = await book(w); const fd = await staff(w, 'front_desk_agent'); const acct = await staff(w, 'accountant');       // four nights: 48,000 in all
+      const transfer = async (amount: string, reference: string) => {
+        const id = (await ok(call('POST', u(w, `reservations/${b.id}/payments`), fd.h, { kind: 'PAYMENT', method: 'BANK_TRANSFER', amount, reference, counterparty: 'HBL' }, key()), 201)).payment.id as string;
+        await adminDb.updateTable('payment').set({ created_at: new Date('2026-10-31T12:00:00Z') } as never).where('id', '=', id).execute();        // recorded before finance looks at it by this test's clock (the database stamps the real time)
+        return id;
+      };
+      const decide = (id: string, body: object) => call('POST', u(w, `payments/${id}/verify`), acct.hm, body);
+      const bell = async (h: Record<string, string>) => (await ok(call('GET', u(w, 'inbox'), h))).items.filter((x: any) => x.kind === 'PAYMENT_REJECTED');
+      const onBooking = async () => (await ok(call('GET', u(w, `reservations/${b.id}/folio`), fd.h))).payments.filter((p: any) => p.needsAction).map((p: any) => p.id);
+      return { w, b, fd, acct, transfer, decide, bell, onBooking };
+    };
+    it('the same transfer entered twice: rejecting either entry leaves nothing to do, though the good one was recorded first', async () => {
+      for (const which of [0, 1]) {
+        const s = await setup(); const ids = [await s.transfer('10000', 'TT-778 899'), await s.transfer('10000', 'tt-778899')];
+        await ok(s.decide(ids[which]!, { approve: false, note: 'Entered twice' }));
+        expect(await s.bell(s.fd.h)).toHaveLength(0); expect(await s.bell(s.acct.h)).toHaveLength(0); expect(await s.onBooking()).toEqual([]);
+      }
+    });
+    it('the booking is fully paid by the other entry: nothing to do, whatever the references say', async () => {
+      const s = await setup(); const good = await s.transfer('48000', 'TT-GOOD-1'); const twice = await s.transfer('48000', 'IBFT-OTHER-2');
+      await ok(s.decide(twice, { approve: false, note: 'Second entry' }));
+      expect(await s.bell(s.fd.h)).toHaveLength(1);                                                       // the first is still being checked: nobody knows yet that the money is there
+      await ok(s.decide(good, { approve: true }));
+      expect(await s.bell(s.fd.h)).toHaveLength(0); expect(await s.onBooking()).toEqual([]);
+    });
+    it('two guests who each pay the same half: the half that did not arrive still needs action, until someone says it does not', async () => {
+      const s = await setup(); const a = await s.transfer('10000', 'TT-HALF-A'); const c = await s.transfer('10000', 'TT-HALF-B');
+      await ok(s.decide(a, { approve: true })); await ok(s.decide(c, { approve: false, note: 'Not on the statement' }));
+      expect((await s.bell(s.fd.h)).map((x: any) => x.id)).toEqual([`PAYMENT_REJECTED:${c}`]); expect(await s.onBooking()).toEqual([c]);
+      const other = await staff(s.w, 'front_desk_agent');
+      expect((await call('POST', u(s.w, `payments/${c}/rejection/clear`), other.h)).statusCode).toBe(403);           // not theirs, and they do not verify payments
+      expect((await call('POST', u(s.w, `payments/${a}/rejection/clear`), s.fd.h)).json().code).toBe('NOT_REJECTED');
+      await ok(call('POST', u(s.w, `payments/${c}/rejection/clear`), s.fd.h)); await ok(call('POST', u(s.w, `payments/${c}/rejection/clear`), s.acct.h));       // saying it twice is harmless
+      expect(await s.bell(s.fd.h)).toHaveLength(0); expect(await s.bell(s.acct.h)).toHaveLength(0); expect(await s.onBooking()).toEqual([]);
+      const f = await ok(call('GET', u(s.w, `reservations/${s.b.id}/folio`), s.fd.h)); expect(f.payments.find((p: any) => p.id === c).status).toBe('REJECTED'); expect(f.folio.balance.amount).toBe('-10000.00');     // it is still rejected and not counted
+    });
+    it('finance rejects it as a duplicate in one step, but only where the bill has another payment', async () => {
+      const s = await setup(); const a = await s.transfer('10000', 'TT-ONE-1');
+      const lone = await s.decide(a, { approve: false, duplicate: true }); expect(lone.statusCode).toBe(422); expect(lone.json().code).toBe('NO_OTHER_PAYMENT');
+      const c = await s.transfer('10000', 'CASH-APP-2'); await ok(s.decide(c, { approve: false, duplicate: true }));
+      expect(await s.bell(s.fd.h)).toHaveLength(0); expect(await s.bell(s.acct.h)).toHaveLength(0);
+      const f = await ok(call('GET', u(s.w, `reservations/${s.b.id}/folio`), s.fd.h)); expect(f.payments.find((p: any) => p.id === c)).toMatchObject({ status: 'REJECTED', note: 'Duplicate entry', needsAction: false });
+      expect((await s.decide(a, { approve: false })).json().code).toBe('NOTE_REQUIRED');                    // any other rejection still needs its reason
+    });
+    it('the booking was cancelled with nothing to pay: nothing to do', async () => {
+      const s = await setup(); const a = await s.transfer('10000', 'TT-CXL-1'); await ok(s.decide(a, { approve: false, note: 'Not received' })); expect(await s.bell(s.fd.h)).toHaveLength(1);
+      await ok(call('POST', u(s.w, `reservations/${s.b.id}/cancel`), OM, { reason: 'Guest changed plans', waiveFee: true }));
+      expect(await s.bell(s.fd.h)).toHaveLength(0);
+    });
+  });
   it('the sales summary: money received today by how it was paid, bank transfers waiting for verification kept apart, managers only', async () => {
     const w = await sunset(); at('2026-11-01', '09:00'); const b = await book(w); const fd = await staff(w, 'front_desk_agent'); const acct = await staff(w, 'accountant'); const gm = await staff(w, 'general_manager');
     await ok(call('POST', u(w, `reservations/${b.id}/payments`), fd.h, { kind: 'DEPOSIT', method: 'CARD_SLIP', amount: '10000', reference: 'RRN-S1', approvalCode: 'A1', cardLast4: '4242' }, key()), 201);

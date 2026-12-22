@@ -13,6 +13,7 @@ import { PreCheckinService } from './pre-checkin.js';
 import { GuestRoomService } from './room-service.js';
 import { GuestProblemService } from './problems.js';
 import type { GuestInstall } from './install.js';
+import { requestNeeded } from './request-needed.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { usableAt } from '../payment-accounts/payment-accounts.service.js';
 import { TaxService } from '../tax/tax.service.js';
@@ -209,13 +210,14 @@ export class GuestPortalService {
   // ───────── staff ─────────
   async list(propertyId: string, q: z.infer<typeof S.ListRequests>) {
     return this.tdb.tx(async (trx) => {
+      const { business_date } = await trx.selectFrom('property').select('business_date').where('id', '=', propertyId).executeTakeFirstOrThrow(); const needed = requestNeeded(business_date);
       let b = trx.selectFrom('guest_request as q').innerJoin('reservation as r', 'r.id', 'q.reservation_id').innerJoin('guest as g', 'g.id', 'r.guest_id')
-        .select(['q.id', 'q.reservation_id', 'q.kind', 'q.needed_on', 'q.needed_time', 'q.flight_no', 'q.passengers', 'q.note', 'q.status', 'q.staff_note', 'q.created_at', 'r.confirmation_no', 'g.full_name'])
+        .select(['q.id', 'q.reservation_id', 'q.kind', 'q.needed_on', 'q.needed_time', 'q.flight_no', 'q.passengers', 'q.note', 'q.status', 'q.staff_note', 'q.created_at', 'r.confirmation_no', 'r.status as booking_status', 'g.full_name', needed.as('needed')])
         .where('q.property_id', '=', propertyId);
-      if (q.status === 'OPEN') b = b.where('q.status', 'in', ['NEW', 'ACKNOWLEDGED']);
+      if (q.status === 'OPEN') b = b.where('q.status', 'in', ['NEW', 'ACKNOWLEDGED']).where(needed);
       if (q.reservationId) b = b.where('q.reservation_id', '=', q.reservationId);
       const rows = await b.orderBy('q.created_at', 'desc').limit(200).execute();
-      return { items: rows.map((x) => ({ id: x.id, reservationId: x.reservation_id, confirmationNo: x.confirmation_no, guestName: x.full_name, kind: x.kind, neededOn: x.needed_on, neededTime: x.needed_time, flightNo: x.flight_no, passengers: x.passengers, note: x.note, status: x.status, staffNote: x.staff_note, createdAt: x.created_at })) };
+      return { items: rows.map((x) => ({ id: x.id, reservationId: x.reservation_id, confirmationNo: x.confirmation_no, guestName: x.full_name, kind: x.kind, neededOn: x.needed_on, neededTime: x.needed_time, flightNo: x.flight_no, passengers: x.passengers, note: x.note, status: x.status, staffNote: x.staff_note, createdAt: x.created_at, bookingStatus: x.booking_status, needed: x.needed })) };
     });
   }
 

@@ -24,7 +24,7 @@ await page.getByRole('button', { name: /Alerts/ }).first().click();
 check('the bell tells the person who recorded it', await page.getByText(/payment for .* was rejected/i).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
 check('it says why', (await page.getByText(/Wrong screenshot/).count()) > 0);
 await page.evaluate((id) => { window.location.hash = `/reservations/${id}`; }, b.id);
-await page.getByText(/was rejected/).first().waitFor({ timeout: 15000 }).catch(() => {});
-check('the booking shows the rejection with a way to record the correct payment', await page.getByText(/was rejected/).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false) && (await page.getByRole('button', { name: 'Record a payment' }).count()) > 0);
+const notice = page.getByText(/^A payment of .* was rejected$/);          // the booking's own notice, not the line in the bell, which is still open
+check('the booking shows the rejection with a way to record the correct payment', await notice.waitFor({ timeout: 15000 }).then(() => true).catch(() => false) && (await page.getByRole('button', { name: 'Record a payment' }).count()) > 0);
 await browser.close();
 if (fail.length) { console.log('\nFAILED:', fail.join('; ')); process.exit(1); } else console.log('\nAll checks passed');

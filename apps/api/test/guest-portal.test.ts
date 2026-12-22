@@ -115,6 +115,26 @@ describe('the guest’s booking page', () => {
     expect((await call('GET', `/v1/properties/${pid}/inbox`, O)).json().items.filter((x: any) => x.kind.startsWith('GUEST_REQUEST_')).map((x: any) => x.kind)).toEqual(['GUEST_REQUEST_WHEELCHAIR']);   // answered, so it leaves the bell
   });
 
+  it('a request stops asking for action when the booking is cancelled, and comes back if the booking does', async () => {
+    const P = `/v1/properties/${pid}`; const bell = async () => (await call('GET', `${P}/inbox`, O)).json().items.filter((x: any) => x.kind.startsWith('GUEST_REQUEST_')).map((x: any) => x.kind).sort();
+    const list = async (q = '') => (await call('GET', `${P}/guest-requests${q}`, O)).json().items;
+    const pickup = await call('POST', `/v1/guest/booking/${token}/requests`, {}, { kind: 'AIRPORT_PICKUP', neededOn: '2026-11-05', neededTime: '11:00' }); expect(pickup.statusCode, pickup.body).toBe(201);
+    expect(await bell()).toEqual(['GUEST_REQUEST_AIRPORT_PICKUP', 'GUEST_REQUEST_WHEELCHAIR']); const before = (await list()).length;
+    const c = await call('POST', `${P}/reservations/${resId}/cancel`, as(T.tenantId, T.ownerUserId, { mfa: true }), { reason: 'Guest changed plans', waiveFee: true }); expect(c.statusCode, c.body).toBe(200);
+    expect(await bell()).toEqual([]); expect(await list()).toEqual([]);                                                  // neither the bell nor the list the desk answers from
+    const all = (await list('?status=ALL')).filter((x: any) => x.status === 'NEW'); expect(all).toHaveLength(2); expect(all[0]).toMatchObject({ bookingStatus: 'CANCELLED', needed: false });     // still on record
+    const rep = (await call('GET', `${P}/insights/guest-requests?from=2026-11-01&to=2027-06-30`, O)).json(); expect(rep.kpis.find((k: any) => k.key === 'wait').value).toBe(0); expect(rep.rows.filter((x: any) => x.status === 'No longer needed')).toHaveLength(2);
+    const back = await call('POST', `${P}/reservations/${resId}/reinstate`, O, { reason: 'Guest is coming after all' }); expect(back.statusCode, back.body).toBe(200);
+    expect(await bell()).toEqual(['GUEST_REQUEST_AIRPORT_PICKUP', 'GUEST_REQUEST_WHEELCHAIR']); expect(await list()).toHaveLength(before);
+    // once the guest has arrived a pickup is over, while help with a wheelchair is not; after check-out only a drop to the airport can still be ahead
+    const status = async (s: string) => { await adminDb.updateTable('reservation_room').set({ status: s } as never).where('reservation_id', '=', resId).execute(); await adminDb.updateTable('reservation').set({ status: s } as never).where('id', '=', resId).execute(); };
+    const drop = await call('POST', `/v1/guest/booking/${token}/requests`, {}, { kind: 'AIRPORT_DROP', neededOn: '2026-11-07', neededTime: '18:00' }); expect(drop.statusCode, drop.body).toBe(201);
+    try {
+      await status('CHECKED_IN'); expect(await bell()).toEqual(['GUEST_REQUEST_AIRPORT_DROP', 'GUEST_REQUEST_WHEELCHAIR']);
+      await status('CHECKED_OUT'); expect(await bell()).toEqual(['GUEST_REQUEST_AIRPORT_DROP']);
+    } finally { await status('CONFIRMED'); }
+  });
+
   it('only staff who may modify bookings answer requests; a link never opens staff routes', async () => {
     const u = await addUser(T.tenantId, 'viewer@portal.test'); await assignRole(T.tenantId, u, 'front_desk_agent', 'PROPERTY', pid);
     expect((await call('GET', `/v1/properties/${pid}/guest-requests`)).statusCode).toBe(401);

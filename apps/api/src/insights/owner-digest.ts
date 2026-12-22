@@ -4,6 +4,9 @@ import { RequirePermission } from '../authz/decorators.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { DB_ADMIN } from '../db/db.module.js';
+import { FolioService } from '../folio/folio.service.js';
+import { openRejections } from '../folio/open-rejections.js';
+import { requestNeeded } from '../guest-portal/request-needed.js';
 import { MailService } from '../mail/mail.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { addDays } from './util.js';
@@ -36,7 +39,7 @@ export interface Digest { date: string; tomorrow: string; branches: BranchDigest
 @Injectable()
 export class OwnerDigestService {
   private readonly log = new Logger('OwnerDigest');
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(MailService) private readonly mail: MailService, @Inject(CLOCK) private readonly clk: ClockLike) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(MailService) private readonly mail: MailService, @Inject(CLOCK) private readonly clk: ClockLike, @Inject(FolioService) private readonly folios: FolioService) {}
 
   private async owners() {
     return this.tdb.tx(async (trx) => (await sql<{ id: string; email: string; name: string }>`
@@ -76,21 +79,21 @@ export class OwnerDigestService {
           (SELECT count(*) FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${P} AND status = 'CHECKED_IN')::int AS inhouse,
           (SELECT count(*) FROM cashier_session WHERE tenant_id = ${t} AND property_id = ${P} AND status = 'OPEN')::int AS open_sessions,
           (SELECT count(*) FROM payment WHERE tenant_id = ${t} AND property_id = ${P} AND status = 'PENDING_VERIFICATION')::int AS to_verify,
-          (SELECT count(*) FROM payment p JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id WHERE p.tenant_id = ${t} AND p.property_id = ${P} AND p.status = 'REJECTED' AND p.verified_at >= (${p.bd}::date - 7) AND f.status = 'OPEN' AND NOT EXISTS (SELECT 1 FROM payment q WHERE q.tenant_id = p.tenant_id AND q.folio_id = p.folio_id AND q.id <> p.id AND q.kind <> 'REFUND' AND q.created_at > p.verified_at AND q.status IN ('CAPTURED','PENDING_VERIFICATION')))::int AS rejected,
           (SELECT count(*) FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${P} AND status = 'CHECKED_IN' AND departure <= ${p.bd}::date)::int AS overdue,
           (SELECT count(*) FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${P} AND status = 'CONFIRMED' AND arrival < ${p.bd}::date)::int AS late_arrivals,
-          (SELECT count(*) FROM guest_request WHERE tenant_id = ${t} AND property_id = ${P} AND status = 'NEW')::int AS requests,
+          (SELECT count(*) FROM guest_request q JOIN reservation r ON r.tenant_id = q.tenant_id AND r.id = q.reservation_id WHERE q.tenant_id = ${t} AND q.property_id = ${P} AND q.status = 'NEW' AND ${requestNeeded(p.bd)})::int AS requests,
           (SELECT count(*) FROM work_order WHERE tenant_id = ${t} AND property_id = ${P} AND priority = 1 AND status IN ('OPEN','ASSIGNED','IN_PROGRESS','WAITING'))::int AS urgent,
           (SELECT coalesce(sum(f.balance_minor), 0) FROM folio f WHERE f.tenant_id = ${t} AND f.property_id = ${P} AND f.status = 'OPEN' AND f.folio_type = 'GUEST' AND f.balance_minor > 0)::text AS owing`.execute(trx)).rows[0]!;
         const pay = (await sql<{ method: string; net: string }>`SELECT method, sum(CASE WHEN kind = 'REFUND' THEN -amount_minor ELSE amount_minor END)::text AS net FROM payment WHERE tenant_id = ${t} AND property_id = ${P} AND status = 'CAPTURED' AND business_date = ${date}::date GROUP BY method ORDER BY method`.execute(trx)).rows;
         const run = (await sql<{ completed_at: Date; by: string }>`SELECT r.completed_at, u.full_name AS by FROM night_audit_run r JOIN staff_user u ON u.tenant_id = r.tenant_id AND u.id = r.started_by WHERE r.tenant_id = ${t} AND r.property_id = ${P} AND r.business_date = ${date}::date AND r.status = 'COMPLETED' ORDER BY r.completed_at DESC LIMIT 1`.execute(trx)).rows[0];
         const past = fill(back, date, await perDay(back, date)); const ahead = fill(tomorrow, fwd, await perDay(tomorrow, fwd));
         const tom = ahead[0]!; const rooms = day.rooms;
+        const rejected = (await openRejections(trx, this.folios, P, sql`p.verified_at >= (${p.bd}::date - 7)`)).length;
         const open: string[] = [];
         if (!run) open.push('The night has not been closed yet.');
         if (q.open_sessions > 0) open.push(`${q.open_sessions} cashier drawer(s) still open`);
         if (q.to_verify > 0) open.push(`${q.to_verify} bank transfer(s) waiting to be verified`);
-        if (q.rejected > 0) open.push(`${q.rejected} payment(s) rejected by finance, with no correct payment recorded since`);
+        if (rejected > 0) open.push(`${rejected} payment(s) rejected by finance, with no correct payment recorded since`);
         if (q.overdue > 0) open.push(`${q.overdue} guest(s) past their departure date and still checked in`);
         if (q.late_arrivals > 0) open.push(`${q.late_arrivals} booking(s) past their arrival date, neither arrived nor marked no-show`);
         if (q.requests > 0) open.push(`${q.requests} guest request(s) not answered`);

@@ -1,9 +1,12 @@
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
+import { api } from '../api/client.js';
+import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
+import { useAuth } from '../state.js';
 import { Banner, LevelBadge, Skeleton, type Level } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
-import { Empty } from '../ui/kit.js';
+import { Empty, ErrorLine } from '../ui/kit.js';
 import { useInbox, type InboxItem } from '../shell/context.js';
 import { Link, useRoute, useSetQuery } from '../shell/router.js';
 import { pettyTarget } from '../lib/petty-link.js';
@@ -14,11 +17,13 @@ export const inboxTarget = (i: InboxItem): string => (i.kind.startsWith('PETTY_'
 
 /** The shared inbox: everything that is waiting on someone, drawn from the records themselves, so an item disappears the moment its cause is fixed. */
 export function Inbox() {
-  const { t } = useT();
+  const { t } = useT(); const { property } = useAuth(); const { busy, problem, run } = useAction();
   const inbox = useInbox(); const route = useRoute(); const setQuery = useSetQuery();
   const filter = (['BLOCKER', 'ACTION', 'INFO'] as const).find((l) => l === route.query.get('level')) ?? null;
   const d = inbox.data;
   const shown = (d?.items ?? []).filter((i) => !filter || i.level === filter);
+  // a rejected payment that needs nothing more (it was entered twice, or it is settled): whoever is told of it may say so
+  const clear = async (i: InboxItem) => { if (await run(() => api('POST', `/v1/properties/${property!.id}/payments/${i.id.split(':')[1]}/rejection/clear`))) inbox.reload(); };
   const count = (l: Level) => (d?.items ?? []).filter((i) => i.level === l).length;
   return (
     <section aria-labelledby="h-inbox">
@@ -31,14 +36,16 @@ export function Inbox() {
         </div>
         {shown.length === 0 ? <Empty text={t('inbox.clear')} /> : (
           <ul className="plain queue" aria-label={t('nav.inbox')}>{shown.map((i) => (
-            <li key={i.id}>
+            <li key={i.id} className="rowwrap">
               <Link to={inboxTarget(i)} className="qrow">
                 <span className="q-main"><strong>{t(`ib.${i.kind}` as Key, { guest: i.guest ?? '', room: i.roomNumber ?? '', n: i.count ?? 0, title: i.title ?? '' })}</strong>
                   <span className="muted small">{[i.guest, i.roomNumber ? `${t('d.room')} ${i.roomNumber}` : '', i.amount ? money(i.amount) : ''].filter(Boolean).join(' · ')}</span></span>
                 <span className="q-badges"><LevelBadge level={i.level}>{t(`lvl.${i.level}` as Key)}</LevelBadge></span>
                 <span className="q-next"><Icon name="chevron" size={18} /></span>
               </Link>
+              {i.kind === 'PAYMENT_REJECTED' && <button disabled={busy} onClick={() => void clear(i)}>{t('rj.clear')}</button>}
             </li>))}</ul>)}
+        <ErrorLine code={problem?.code} detail={problem?.detail} />
       </>)}
     </section>
   );

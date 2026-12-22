@@ -106,11 +106,11 @@ function BankCard({ b, onDone }: { b: Bank; onDone: () => void }) {
 
 function Row({ x, account, onDone }: { x: Item; account: Account | null; onDone: () => void }) {
   const { t, locale } = useT(); const a = useAction();
-  const [rejecting, setRejecting] = useState(false); const [note, setNote] = useState('');
+  const [rejecting, setRejecting] = useState(false); const [note, setNote] = useState(''); const [dup, setDup] = useState(false);
   const out = x.kind === 'REFUND';
   const decide = async (approve: boolean) => {
     const url = x.source === 'COMPANY' ? `/v1/ar/receipts/${x.id}/verify` : `/v1/properties/${x.branch!.id}/payments/${x.id}/verify`;
-    if (await a.run(() => api('POST', url, { approve, ...(note.trim() ? { note: note.trim() } : {}) }))) onDone();
+    if (await a.run(() => api('POST', url, { approve, ...(note.trim() ? { note: note.trim() } : {}), ...(!approve && dup ? { duplicate: true } : {}) }))) onDone();
   };
   const kind = x.kind === 'RECEIPT' ? t('tv.company') : t(`pay.k.${x.kind}` as Key);
   const method = x.source === 'COMPANY' ? t(`ar.m.${x.method}` as Key) : t(`pay.m.${x.method}` as Key);
@@ -141,10 +141,11 @@ function Row({ x, account, onDone }: { x: Item; account: Account | null; onDone:
           <button disabled={a.busy} onClick={() => setRejecting(true)}>{t('cash.reject')}</button>
         </>) : (<>
           <input className="tv-note" autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('tv.why')} aria-label={t('tv.why')} />
-          <button className="danger" disabled={a.busy || note.trim().length < 3} onClick={() => decide(false)}>{t('tv.rejectNow')}</button>
-          <button disabled={a.busy} onClick={() => { setRejecting(false); setNote(''); }}>{t('common.cancel')}</button>
+          <button className="danger" disabled={a.busy || (!dup && note.trim().length < 3)} onClick={() => decide(false)}>{t('tv.rejectNow')}</button>
+          <button disabled={a.busy} onClick={() => { setRejecting(false); setNote(''); setDup(false); }}>{t('common.cancel')}</button>
         </>)}
       </div>
+      {rejecting && x.source === 'GUEST' && !out && <label className="check"><input type="checkbox" checked={dup} onChange={(e) => setDup(e.target.checked)} /> <span>{t('tv.duplicate')}</span></label>}
       <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
     </li>
   );
