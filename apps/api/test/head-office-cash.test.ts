@@ -65,7 +65,8 @@ describe('head office cash', () => {
     await ok(call('POST', '/v1/finance/accounts/starter', OM));
     await ok(call('POST', '/v1/finance/pms/enable', OM, { from: '2026-11-01' }));
     expect((await ok(call('GET', '/v1/finance/pms', O))).booksWaiting).toBe(1);      // the handover made before posting was switched on
-    // once posting is on, a handover is posted at once
+    // once posting is on, a handover is posted at once (an hour later the same day, so the book lists it second)
+    testClock.set(zonedToUtcMs('2026-11-05', '11:00', 'Asia/Karachi'));
     await ok(call('POST', `/v1/properties/${blvd}/cash-safe/handovers`, OM, { amount: '3000', receivedByName: 'M Hamza', safeBefore: '15000', note: 'Second run' }), 201);
     expect((await ok(call('GET', '/v1/finance/pms', O))).booksWaiting).toBe(1);
     expect((await ok(call('POST', '/v1/finance/pms/retry', OM))).booksPosted).toBe(1);
