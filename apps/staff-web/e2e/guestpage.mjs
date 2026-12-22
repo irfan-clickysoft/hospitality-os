@@ -50,7 +50,7 @@ for (const [w, h, name, o] of [[360, 740, 'small phone', {}], [390, 844, 'phone 
 }
 
 const page = await open(390, 844);
-check('the section bar goes to the section', await page.getByRole('navigation', { name: 'On this page' }).getByRole('button', { name: 'Rules' }).click().then(() => page.waitForFunction(() => { const r = document.getElementById('bk-rules').getBoundingClientRect(); return r.top >= 0 && r.top < window.innerHeight; })).then(() => true).catch(() => false));
+check('the section bar goes to the section', await page.getByRole('navigation', { name: 'On this page' }).getByRole('button', { name: 'Terms' }).click().then(() => page.waitForFunction(() => { const r = document.getElementById('bk-terms').getBoundingClientRect(); return r.top >= 0 && r.top < window.innerHeight; })).then(() => true).catch(() => false));
 check('and the page stays on this booking', page.url().endsWith(token));
 await page.locator('.bk-shot').first().click(); const dialog = page.locator('dialog[open]');
 check('a photo opens large', await dialog.locator('img').first().waitFor().then(() => true).catch(() => false));

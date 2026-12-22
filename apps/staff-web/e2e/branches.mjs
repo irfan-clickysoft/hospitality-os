@@ -34,10 +34,14 @@ await page.keyboard.press('Control+k'); await page.locator('.cp input').fill('Ra
 // 2. what is typed on one branch is saved on that branch
 const before = Object.fromEntries(await Promise.all(props.map(async (p) => [p.id, (await own.get(`${at(p)}/setup-status`)).property])));
 await top.selectOption(CREEK.id); await both('on Creek', CREEK);
-await page.getByLabel('City', { exact: true }).fill(`Creek City ${stamp}`); await page.getByLabel('Terms and conditions').fill(`1. Identity\nEvery adult shows a CNIC ${stamp}.\n2. Damage\nCharged to the guest.\n- Key card: PKR 1,000`); await page.locator('section[aria-labelledby="h-det"] > .actions').getByRole('button', { name: 'Save' }).click(); await page.getByText(`Saved for ${CREEK.name}`).waitFor();
+await page.getByLabel('City', { exact: true }).fill(`Creek City ${stamp}`); await page.locator('section[aria-labelledby="h-det"] > .actions').getByRole('button', { name: 'Save details' }).click(); await page.getByText(`Saved for ${CREEK.name}`).waitFor();
 const after = Object.fromEntries(await Promise.all(props.map(async (p) => [p.id, (await own.get(`${at(p)}/setup-status`)).property])));
 check('a detail typed for Creek is saved on Creek only', after[CREEK.id].city === `Creek City ${stamp}` && after[BLVD.id].city === before[BLVD.id].city && after[BLVD.id].version === before[BLVD.id].version && after[RAMNA.id].version === before[RAMNA.id].version);
-check('and so are its terms and conditions', after[CREEK.id].terms.includes(stamp) && after[BLVD.id].terms === before[BLVD.id].terms && after[RAMNA.id].terms === before[RAMNA.id].terms);
+await page.goto(`${BASE}/#/admin?tab=guestinfo`); await page.getByRole('heading', { name: `Guest information · ${CREEK.name}` }).waitFor(); await page.getByLabel(`Terms and conditions of ${CREEK.name}`).fill(`1. Identity\nEvery adult shows a CNIC ${stamp}.\n2. Damage\nCharged to the guest.\n- Key card: PKR 1,000`);
+await page.getByRole('button', { name: 'Save guest information' }).click(); await page.getByText('Saved. Guests see it straight away.').waitFor(); const written = Object.fromEntries(await Promise.all(props.map(async (p) => [p.id, (await own.get(`${at(p)}/setup-status`)).property.terms])));
+check('and so are its terms and conditions', written[CREEK.id].includes(stamp) && written[BLVD.id] === before[BLVD.id].terms && written[RAMNA.id] === before[RAMNA.id].terms);
+await top.selectOption(RAMNA.id); await page.getByRole('heading', { name: `Guest information · ${RAMNA.name}` }).waitFor(); check('Guest information turns to Ramna and does not show Creek’s terms', (await page.getByLabel(`Terms and conditions of ${RAMNA.name}`).inputValue()) === (before[RAMNA.id].terms ?? ''));
+await top.selectOption(CREEK.id); await page.goto(`${BASE}/#/admin?tab=properties&p=${CREEK.id}`); await both('back on Creek', CREEK);
 
 // 3. a common area with its pictures
 await page.getByRole('tab', { name: 'Common areas and photos' }).click(); await page.getByRole('button', { name: 'Add a common area' }).click();

@@ -12,6 +12,7 @@ import { branchNames } from '../lib/format.js';
 import { FeaturesPart } from './property/Features.js';
 import { Pictures } from './property/Pictures.js';
 import { RoomList, RoomPanel, type RoomRow } from './property/RoomPanel.js';
+import { SaveRow } from '../ui/SaveRow.js';
 import { TimingFeeRule } from './TimingFeeRule.js';
 import { ShortStayRule } from './ShortStayRule.js';
 
@@ -162,7 +163,7 @@ function GoLive({ id, ready, blockers, date, onDone }: { id: string; ready: bool
 
 function Details({ prop, onSaved }: { prop: Status['property']; onSaved: () => void }) {
   const { t } = useT();
-  const [f, setF] = useState({ name: prop.name, timezone: prop.timezone, weekend: prop.weekendDays ?? [], city: prop.city ?? '', mapsUrl: prop.mapsUrl ?? '', terms: prop.terms ?? '', strict: prop.registrationStrict ?? false, nicop: prop.nicopAloneOk ?? false, checkIn: prop.checkInTime ?? '14:00', checkOut: prop.checkOutTime ?? '12:00', rules: prop.registrationRules ?? '' }); const { busy, problem, run } = useAction(); const [saved, setSaved] = useState(false); const { refreshProperties } = useAuth();
+  const [f, setF] = useState({ name: prop.name, timezone: prop.timezone, weekend: prop.weekendDays ?? [], city: prop.city ?? '', mapsUrl: prop.mapsUrl ?? '', strict: prop.registrationStrict ?? false, nicop: prop.nicopAloneOk ?? false, checkIn: prop.checkInTime ?? '14:00', checkOut: prop.checkOutTime ?? '12:00', rules: prop.registrationRules ?? '' }); const [kept, setKept] = useState(f); const { busy, problem, run } = useAction(); const [saved, setSaved] = useState(false); const { refreshProperties } = useAuth();
   const edit = (patch: Partial<typeof f>) => { setSaved(false); setF((x) => ({ ...x, ...patch })); };
   const toggle = (d: number) => { setSaved(false); setF((x) => ({ ...x, weekend: x.weekend.includes(d) ? x.weekend.filter((y) => y !== d) : [...x.weekend, d].sort() })); };
   return (
@@ -175,19 +176,19 @@ function Details({ prop, onSaved }: { prop: Status['property']; onSaved: () => v
         <Field label={t('ps.checkIn')}>{(p) => <input {...p} type="time" dir="ltr" value={f.checkIn} onChange={(e) => edit({ checkIn: e.target.value })} />}</Field>
         <Field label={t('ps.checkOut')}>{(p) => <input {...p} type="time" dir="ltr" value={f.checkOut} onChange={(e) => edit({ checkOut: e.target.value })} />}</Field>
       </div>
-      <Field label={t('ps.terms')} hint={t('ps.termsHint')}>{(p) => <textarea {...p} rows={6} maxLength={8000} value={f.terms} onChange={(e) => edit({ terms: e.target.value })} />}</Field>
       <Field label={t('rc.rulesLabel')} hint={t('rc.rulesHint')}>{(p) => <textarea {...p} rows={8} maxLength={8000} value={f.rules} onChange={(e) => edit({ rules: e.target.value })} />}</Field>
-      <ShortStayRule prop={prop as never} onSaved={onSaved} />
-      <TimingFeeRule prop={prop as never} onSaved={onSaved} />
       <fieldset className="guestcard"><legend>{t('rg.title')}</legend>
         <label className="check"><input type="checkbox" checked={f.strict} onChange={(e) => edit({ strict: e.target.checked })} /> {t('ps.strict')}</label><p className="hint">{t('ps.strictHint')}</p>
         <label className="check"><input type="checkbox" checked={f.nicop} onChange={(e) => edit({ nicop: e.target.checked })} /> {t('ps.nicop')}</label><p className="hint">{t('ps.nicopHint')}</p>
       </fieldset>
-      <Branding prop={prop as never} onSaved={onSaved} />
       <datalist id="zones2">{ZONES.map((z) => <option key={z} value={z} />)}</datalist>
       <fieldset className="guestcard"><legend>{t('ps.weekend')}</legend><div className="chips">{DAYS.map(([d, k]) => <label key={d} className="check"><input type="checkbox" checked={f.weekend.includes(d)} onChange={() => toggle(d)} /> {t(k)}</label>)}</div><p className="hint">{t('ps.weekendHint')}</p></fieldset>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
-      <div className="actions"><button disabled={busy || f.name.trim().length < 2} onClick={async () => { if (await run(() => api('PATCH', `/v1/properties/${prop.id}`, { name: f.name.trim(), timezone: f.timezone.trim(), weekendDays: f.weekend, city: f.city.trim() || null, mapsUrl: f.mapsUrl.trim() || null, terms: f.terms.trim() || null, registrationStrict: f.strict, registrationRules: f.rules.trim() || null, nicopAloneOk: f.nicop, checkInTime: f.checkIn, checkOutTime: f.checkOut, version: prop.version }))) { setSaved(true); onSaved(); void refreshProperties(); } }}>{t('common.save')}</button>{saved && <StatusBadge tone="ok" icon="check">{t('ps.savedFor', { name: prop.name })}</StatusBadge>}</div>
+      <SaveRow label={t('ps.saveDetails')} unsaved={f !== kept} saved={saved ? t('ps.savedFor', { name: prop.name }) : null} busy={busy} disabled={f.name.trim().length < 2} onSave={async () => { if (await run(() => api('PATCH', `/v1/properties/${prop.id}`, { name: f.name.trim(), timezone: f.timezone.trim(), weekendDays: f.weekend, city: f.city.trim() || null, mapsUrl: f.mapsUrl.trim() || null, registrationStrict: f.strict, registrationRules: f.rules.trim() || null, nicopAloneOk: f.nicop, checkInTime: f.checkIn, checkOutTime: f.checkOut, version: prop.version }))) { setKept(f); setSaved(true); onSaved(); void refreshProperties(); } }} />
+      <p className="muted small">{t('ps.guestWords')} <Link to="/admin?tab=guestinfo">{t('gi.nav')}</Link></p>
+      <Branding prop={prop as never} onSaved={onSaved} />
+      <ShortStayRule prop={prop as never} onSaved={onSaved} />
+      <TimingFeeRule prop={prop as never} onSaved={onSaved} />
     </section>
   );
 }

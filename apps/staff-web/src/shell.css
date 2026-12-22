@@ -203,3 +203,13 @@ a:not([class]) { color: var(--info-fg); }
 @media print { .bill-thumbs img { width: 110px; height: auto; } }
 .books .print-title h3 { margin: 0; } .books .print-title p { margin: 2px 0 0; }
 @media print { .books .kpis { grid-template-columns: repeat(4, 1fr); } .books .kpi { min-height: 0; padding: 6px 10px; } .books-table { font-size: 10pt; } .books .tablewrap { overflow: visible; max-height: none; } .books details:not([open]) > *:not(summary) { display: block; } }
+
+/* House rules, where they are written: a line for each with its sign, opened one at a time. */
+.rule-list { display: grid; gap: 6px; } .rule-list > li { border: 1px solid var(--line); border-radius: 14px; padding: 6px 8px 6px 10px; background: var(--card); } .rule-list > li.open { border-color: var(--brand); }
+.rule-row { display: flex; align-items: center; gap: 12px; } .rule-row .rule-name { flex: 1 1 auto; min-inline-size: 0; display: grid; justify-items: start; gap: 0; text-align: start; background: none; border: 0; box-shadow: none; padding: 4px 0; min-block-size: 48px; align-content: center; color: var(--ink); font-weight: 400; }
+.rule-row .rule-name:hover { background: none; } .rule-name:hover strong { text-decoration: underline; } .rule-name > * { max-inline-size: 100%; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; } .rule-name > .small { -webkit-line-clamp: 1; } .rule-row > .icon { flex: 0 0 auto; } @media (max-width: 640px) { .rule-up { display: none; } } .rule-edit { padding: 10px 4px 8px; }
+.rule-signs { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 4px; } .rule-signs button { background: none; border: 2px solid transparent; box-shadow: none; padding: 4px; min-block-size: 52px; border-radius: 12px; display: grid; place-items: center; } .rule-signs button:hover { background: var(--tonal); } .rule-signs button[aria-checked="true"] { border-color: var(--brand); background: var(--tonal); }
+.rule-sheet { display: block; max-inline-size: min(100%, 280px); max-block-size: 360px; object-fit: contain; border-radius: 12px; border: 1px solid var(--line); }
+/* one Save for a long page, kept in sight */
+.savebar.actions { position: sticky; inset-block-end: calc(62px + env(safe-area-inset-bottom)); z-index: 5; background: var(--bg, var(--card)); padding-block: 10px; border-block-start: 1px solid var(--line); align-items: center; } .savebar.actions > button { flex: 0 1 auto; } @media (min-width: 900px) { .savebar.actions { inset-block-end: 0; } }
+a.chip { display: inline-flex; align-items: center; text-decoration: none; }

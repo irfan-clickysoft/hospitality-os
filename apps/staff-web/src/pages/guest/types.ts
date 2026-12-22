@@ -1,4 +1,5 @@
 import type { policyLines } from '../../desk/policy.js';
+import type { HouseRule } from '../../lib/house-rules.js';
 import type { PreState } from '../PreCheckin.js';
 import type { ProblemsState } from '../Problems.js';
 import type { RoomServiceState } from '../RoomService.js';
@@ -44,7 +45,7 @@ export interface Slip { id: string; status: string; claimed: Amt | null; referen
 export interface Page {
   account: { code: string; business: string } | null; stay: StayInfo; preCheckin: PreState | null; roomService: RoomServiceState | null; problems: ProblemsState | null;
   property: { name: string; city: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; terms: string | null; color: string | null; logoUrl: string | null; footer: string | null; photos: Media[] }; features: Feature[];
-  rules: { text: string | null; file: { pdf: boolean } | null }; change: CanChange;
+  rules: { list: HouseRule[]; text: string | null; file: { pdf: boolean } | null }; change: CanChange;
   booking: { confirmationNo: string; status: string; guestName: string; arrival: string | null; departure: string | null; canRequest: boolean; specialRequests: string | null };
   feedback: { canGive: boolean; given: boolean }; pricing: Pricing | null; payments: Payments | null; closed: Closed | null; rooms: Room[]; requests: Req[];
   payInto: Array<{ id: string; bankName: string; title: string | null; last4: string | null }>; slips: Slip[];

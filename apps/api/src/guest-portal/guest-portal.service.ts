@@ -7,7 +7,7 @@ import { fmt, type Trx } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { MediaService, mediaUrl } from '../media/media.service.js';
 import { forGuests } from '../property-setup/features.js';
-import { readGuestInfo } from '../property-setup/guest-info.js';
+import { readGuestInfo, rulesForGuests } from '../property-setup/guest-info.js';
 import { GuestChangesService, isChange, type SendBody } from './changes.js';
 import { PreCheckinService } from './pre-checkin.js';
 import { GuestPricing } from './pricing.js';
@@ -73,7 +73,7 @@ export class GuestPortalService {
     return this.tdb.tx(async (trx) => {
       const r = await trx.selectFrom('reservation').selectAll().where('id', '=', reservationId).executeTakeFirstOrThrow();
       const [p, g, lines, reqs] = await Promise.all([
-        trx.selectFrom('property').select(['name', 'city', 'maps_url', 'check_in_time', 'check_out_time', 'terms_text', 'registration_rules', 'phone', 'landline', 'address', 'guest_info', 'house_rules_file', 'brand_color', 'logo_file', 'receipt_footer']).where('id', '=', r.property_id).executeTakeFirstOrThrow(),
+        trx.selectFrom('property').select(['name', 'city', 'maps_url', 'check_in_time', 'check_out_time', 'terms_text', 'registration_rules', 'phone', 'landline', 'address', 'guest_info', 'house_rules', 'house_rules_file', 'brand_color', 'logo_file', 'receipt_footer']).where('id', '=', r.property_id).executeTakeFirstOrThrow(),
         trx.selectFrom('guest').select('full_name').where('id', '=', r.guest_id).executeTakeFirstOrThrow(),
         trx.selectFrom('reservation_room').selectAll().where('reservation_id', '=', reservationId).orderBy('line_no').execute(),
         trx.selectFrom('guest_request').selectAll().where('reservation_id', '=', reservationId).orderBy('created_at').execute(),
@@ -101,7 +101,7 @@ export class GuestPortalService {
           color: p.brand_color, logoUrl: p.logo_file ? mediaUrl(tenantId, p.logo_file, '') : null, footer: p.receipt_footer, photos: branch.photos },
         features: branch.features,
         // the branch's own list for guests, or the rules it prints on its registration card where it has written none; and the document, where it has uploaded one
-        rules: { text: info.houseRules ?? p.registration_rules, file: p.house_rules_file ? { pdf: p.house_rules_file.endsWith('.pdf') } : null },
+        rules: rulesForGuests(p),
         change: this.changes.can(r, lines),
         booking: { confirmationNo: r.confirmation_no, status: r.status, guestName: g.full_name, arrival: shown.map((l) => l.arrival).sort()[0] ?? null, departure: shown.map((l) => l.departure).sort().slice(-1)[0] ?? null,
           canRequest: OPEN.includes(r.status), specialRequests: r.special_requests },
