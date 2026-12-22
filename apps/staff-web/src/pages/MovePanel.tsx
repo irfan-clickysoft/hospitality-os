@@ -14,7 +14,7 @@ import { ErrorLine } from '../ui/kit.js';
 import type { Stay } from './useStay.js';
 
 type Group = 'ready' | 'cleaning' | 'unavailable';
-interface Option { room: RackRoom; group: Group; why?: Key }
+interface Option { room: RackRoom; group: Group; why?: Key; who?: string }
 const REASONS: Key[] = ['mv.r.notReady', 'mv.r.repair', 'mv.r.request', 'mv.r.noise', 'mv.r.ac', 'mv.r.tv', 'mv.r.power', 'mv.r.internet'];
 
 /**
@@ -45,7 +45,7 @@ export function MovePanel({ stay, onClose, onDone }: { stay: Stay; onClose: () =
     const ids = new Set(((other ? freeAll.data : free.data)?.items ?? []).map((x) => x.id));
     return (rack.data?.rooms ?? []).filter((x) => (other || x.roomTypeId === ln.roomType.id) && x.id !== ln.assignedRoom?.id).map((room): Option => {
       if (room.blocks.some((b) => b.from < ln.departure && b.to > from)) return { room, group: 'unavailable', why: 'mv.w.outOfService' };
-      if (!ids.has(room.id)) return { room, group: 'unavailable', why: room.occupancy === 'OCCUPIED' ? 'mv.w.occupied' : 'mv.w.booked' };
+      if (!ids.has(room.id)) return { room, group: 'unavailable', why: room.occupancy === 'OCCUPIED' ? 'mv.w.occupied' : 'mv.w.booked', who: room.occupancy === 'OCCUPIED' ? room.inHouse?.guestName : room.stays.find((s) => s.status === 'CONFIRMED')?.guestName };
       return { room, group: room.hkStatus === 'DIRTY' || room.hkStatus === 'CLEANING' ? 'cleaning' : 'ready' };
     }).sort((a, b) => a.room.number.localeCompare(b.room.number, undefined, { numeric: true }));
   }, [free.data, freeAll.data, other, rack.data, ln, from]);
@@ -107,7 +107,7 @@ export function MovePanel({ stay, onClose, onDone }: { stay: Stay; onClose: () =
       {!work.online && <Banner level="ACTION" title={t('sys.offlineShort')}>{t('mv.offline')}</Banner>}
       {gone && <Banner level="BLOCKER" title={t(`err.${problem!.code}` as Key)}>{t('mv.taken')}</Banner>}
       <div className="row between"><span className="muted small" role="status">{age !== null ? t('mv.updated', { s: age }) : ''}</span><button className="small" onClick={reload}><Icon name="clock" size={14} /> {t('common.refresh')}</button></div>
-      {from >= ln.departure && <Banner level="INFO" title={t('mv.endsToday')} />}
+      {from >= ln.departure && <Banner level="INFO" title={t('mv.endsToday')}>{inHouse ? t('mv.endsTodayHelp') : null}</Banner>}
       {(!rack.data || (!(other ? freeAll.data : free.data) && from < ln.departure)) ? <p className="muted" role="status">{t('common.loading')}</p> : (<>
         {!options.some((o) => o.group !== 'unavailable') && from < ln.departure && (
           <Banner level="ACTION" title={t('mv.noneFree', { type: ln.roomType.name })}>{dueOut > 0 ? t('mv.dueOut', { n: dueOut }) : t('mv.noneDue')}</Banner>)}
@@ -120,7 +120,7 @@ export function MovePanel({ stay, onClose, onDone }: { stay: Stay; onClose: () =
                 return (
                   <li key={o.room.id}><button aria-pressed={pick === o.room.id} disabled={disabled} className={`roomopt${pick === o.room.id ? ' on' : ''}`} onClick={() => { setPick(o.room.id); setAccept(false); clear(); }}>
                     <strong>{o.room.number}</strong>{other && <span className="muted small">{typeName(o.room.roomTypeId)}</span>}<span className="muted small">{where(o)}</span><RoomState hk={o.room.hkStatus} />
-                    {o.why && <span className="muted small">{t(o.why)}</span>}{inHouse && o.group === 'cleaning' && !canOverride && <span className="muted small">{t('mv.needsManager')}</span>}
+                    {o.why && <span className="muted small">{t(o.why)}{o.who ? `: ${o.who}` : ''}</span>}{inHouse && o.group === 'cleaning' && !canOverride && <span className="muted small">{t('mv.needsManager')}</span>}
                   </button></li>);
               })}</ul></section>);
         })}

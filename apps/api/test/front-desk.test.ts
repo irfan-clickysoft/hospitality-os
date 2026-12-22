@@ -728,6 +728,64 @@ describe('extending an in-house stay', () => {
   });
 });
 
+describe('a guest who wants to stay on when their room is given to someone else', () => {
+  const rackOf = async (w: W, q = 'days=1') => { const r = await ok(call('GET', `/v1/properties/${w.pid}/rack?${q}`, O)); return { r, room: (no: string) => r.rooms.find((x: any) => x.number === no) }; };
+  const assign = (w: W, b: any, no: string) => call('PUT', `/v1/properties/${w.pid}/reservations/${b.id}/rooms/${b.line}/assignment`, O, { roomId: w.room[no] });
+  /** Guest A is in 101 and due out on the 6th; guest B has 101 from the 6th. */
+  const clash = async () => {
+    const w = await sunset(); const a = await book(w, { departure: '2026-11-06' }); await setBd(w, '2026-11-05'); await ok(checkIn(w, a, '101'));
+    const b = await book(w, { arrival: '2026-11-06', departure: '2026-11-09' }); await ok(assign(w, b, '101')); await setBd(w, '2026-11-06'); return { w, a, b };
+  };
+  it('the rooms board shows the guest who is due out today as still in the room, whatever dates are on screen', async () => {
+    const { w, a, b } = await clash();
+    for (const q of ['days=1', 'days=14', 'from=2026-11-20&days=7']) {
+      const { r, room } = await rackOf(w, q);
+      expect(room('101')).toMatchObject({ occupancy: 'OCCUPIED', readyToSell: false, dueOutToday: true, inHouse: { lineId: a.line, confirmationNo: a.res.confirmationNo, departure: '2026-11-06' } });
+      expect(room('102')).toMatchObject({ occupancy: 'VACANT', inHouse: null }); expect(r.summary).toMatchObject({ inHouse: 1, rooms: { occupied: 1 } });
+    }
+    expect((await rackOf(w)).room('101').stays.map((s: any) => s.lineId)).toEqual([b.line]);       // tonight is the next guest's
+    const no = (await checkIn(w, b, '101')).json(); expect(no).toMatchObject({ code: 'ROOM_OCCUPIED' }); expect(no.detail).toContain(a.res.confirmationNo);
+  });
+  it('the extension says whose the room is and where the guest can go, and moves and extends them in one step', async () => {
+    const { w, a, b } = await clash();
+    await code(call('POST', url(w, a.id, a.line, 'move'), O, { roomId: w.room['103'], reason: 'Room needed' }), 422, 'STAY_ENDS_TODAY');
+    await code(call('POST', url(w, a.id, a.line, 'extend'), O, { departure: '2026-11-08' }), 409, 'ROOM_NOT_FREE_FOR_EXTENSION');
+    await ok(call('PUT', `/v1/properties/${w.pid}/housekeeping/rooms/${w.room['103']}/status`, O, { status: 'CLEAN' }));
+    const pre = await ok(call('GET', `${url(w, a.id, a.line, 'extend-preview')}?departure=2026-11-08`, O));
+    expect(pre.room).toMatchObject({ number: '101', free: false, conflictFrom: '2026-11-06', conflict: { lineId: b.line, reservationId: b.id, confirmationNo: b.res.confirmationNo, status: 'CONFIRMED' } });
+    expect(pre.room.others.map((x: any) => x.number)).toEqual(['102', '103']);
+    await code(call('POST', url(w, a.id, a.line, 'extend'), O, { departure: '2026-11-08', roomId: w.room['201'] }), 422, 'ROOM_TYPE_DIFFERS');
+    const r = await ok(call('POST', url(w, a.id, a.line, 'extend'), O, { departure: '2026-11-08', roomId: w.room['103'] }));
+    expect(r.change).toMatchObject({ nights: 2, movedTo: '103' }); expect(r.reservation.lines[0]).toMatchObject({ departure: '2026-11-08', assignedRoom: { number: '103' } });
+    const { room } = await rackOf(w, 'from=2026-11-05&days=5');
+    expect(room('101')).toMatchObject({ occupancy: 'VACANT', hkStatus: 'DIRTY' }); expect(room('103')).toMatchObject({ occupancy: 'OCCUPIED', inHouse: { lineId: a.line } });
+    expect(room('101').stays.filter((s: any) => s.lineId === a.line)).toMatchObject([{ status: 'DEPARTED', from: '2026-11-05', to: '2026-11-06' }]);
+    await ok(call('PUT', `/v1/properties/${w.pid}/housekeeping/rooms/${w.room['101']}/status`, O, { status: 'CLEAN' })); await ok(checkIn(w, b, '101'));      // the next guest gets the room
+    expect(await issues(w)).toEqual([]);
+  });
+  it('a room with a guest in it, or booked for those nights, cannot be chosen; giving the other booking another room lets the guest stay where they are', async () => {
+    const { w, a, b } = await clash();
+    const c = await book(w, { arrival: '2026-11-07', departure: '2026-11-08' }); await ok(assign(w, c, '102'));
+    expect((await ok(call('GET', `${url(w, a.id, a.line, 'extend-preview')}?departure=2026-11-08`, O))).room.others.map((x: any) => x.number)).toEqual(['103']);
+    expect((await call('POST', url(w, a.id, a.line, 'extend'), O, { departure: '2026-11-08', roomId: w.room['102'] })).statusCode).toBe(409);
+    expect((await adminDb.selectFrom('reservation_room').select('departure').where('id', '=', a.line).executeTakeFirstOrThrow()).departure).toBe('2026-11-06');       // refused as a whole: neither moved nor extended
+    await ok(assign(w, b, '103')); const r = await ok(call('POST', url(w, a.id, a.line, 'extend'), O, { departure: '2026-11-07' }));
+    expect(r.change.movedTo).toBeNull(); expect(r.reservation.lines[0].assignedRoom.number).toBe('101'); expect(await issues(w)).toEqual([]);
+  });
+  it('a guest who leaves early, or changes room on the day they arrive, no longer covers the old room’s nights on the calendar', async () => {
+    const w = await sunset(); const a = await book(w, { departure: '2026-11-09' }); await setBd(w, '2026-11-05'); testClock.set(zonedToUtcMs('2026-11-05', '15:00', 'Asia/Karachi')); await ok(checkIn(w, a, '101'));
+    await ok(call('PUT', `/v1/properties/${w.pid}/housekeeping/rooms/${w.room['102']}/status`, O, { status: 'CLEAN' }));
+    await ok(call('POST', url(w, a.id, a.line, 'move'), O, { roomId: w.room['102'], reason: 'AC noisy' }));
+    const bars = async (no: string) => (await rackOf(w, 'from=2026-11-05&days=7')).room(no).stays.map((s: any) => [s.status, s.from, s.to]);
+    expect(await bars('101')).toEqual([['DEPARTED', '2026-11-05', '2026-11-06']]);
+    await setBd(w, '2026-11-07'); await ok(call('POST', url(w, a.id, a.line, 'check-out'), OM, { reason: 'Left early', balanceReason: 'test: settled elsewhere' }));
+    expect(await bars('102')).toEqual([['DEPARTED', '2026-11-05', '2026-11-07']]);
+    // rooms left before this change still hold the booked dates: the chart cuts them the same way
+    await sql`UPDATE room_assignment SET stay_range = daterange('2026-11-05','2026-11-09') WHERE assignment_ref = ${a.line}`.execute(adminDb);
+    expect(await bars('102')).toEqual([['DEPARTED', '2026-11-05', '2026-11-07']]); expect(await bars('101')).toEqual([['DEPARTED', '2026-11-05', '2026-11-06']]);
+  });
+});
+
 describe('editing a booking before it arrives', () => {
   it('shows what a change of dates would cost without changing anything, then makes it; the price of the nights to come can be changed too', async () => {
     const w = await sunset(); await setBd(w, '2026-11-05'); const b = await book(w, { arrival: '2026-11-10', departure: '2026-11-12' });

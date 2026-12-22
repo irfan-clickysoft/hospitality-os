@@ -104,10 +104,10 @@ export function RoomsLive() {
       {!rack.data ? <Skeleton rows={5} /> : floors.length === 0 ? <Empty text={t('d.nothing')} /> : floors.map(([floor, rooms]) => (
         <section key={floor} aria-label={floor || t('rm.noFloor')}><h2 className="floor">{floor || t('rm.noFloor')}</h2>
           <ul className="plain queue">{rooms.map((r) => {
-            const stay = r.stays.find((x) => x.status === 'CHECKED_IN') ?? r.stays.find((x) => x.status === 'CONFIRMED');
+            const next = r.stays.find((x) => x.status === 'CONFIRMED'); const stay = r.inHouse ?? r.stays.find((x) => x.status === 'CHECKED_IN') ?? next;      // the guest in the room comes first, even on their last day
             const inner = (<>
               <span className="room-chip" aria-hidden="true">{r.number}</span>
-              <span className="q-main"><strong>{t('d.room')} {r.number}</strong><span className="muted small">{stay ? `${stay.guestName} · ${stay.confirmationNo}` : t(`occ.${r.occupancy}` as Key)}</span></span>
+              <span className="q-main"><strong>{t('d.room')} {r.number}</strong><span className="muted small">{stay ? `${stay.guestName} · ${stay.confirmationNo}` : t(`occ.${r.occupancy}` as Key)}</span>{r.inHouse && next && next.lineId !== r.inHouse.lineId && <span className="muted small">{t('rooms.next', { guest: next.guestName, no: next.confirmationNo })}</span>}</span>
               <span className="q-badges"><RoomState hk={r.hkStatus} />{r.blocks.length > 0 && <StatusBadge tone="danger" icon="stop">{t('bl.ROOM_OUT_OF_SERVICE')}</StatusBadge>}{r.arrivingToday && <StatusBadge tone="info" icon="clock">{t('rooms.arriving')}</StatusBadge>}{r.dueOutToday && <StatusBadge tone="neutral" icon="clock">{t('rooms.dueOut')}</StatusBadge>}</span>
             </>);
             const dirty = r.hkStatus === 'DIRTY' || r.hkStatus === 'CLEANING';
