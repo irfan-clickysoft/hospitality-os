@@ -21,9 +21,9 @@ export interface ReservationDetail {
   history: Array<{ at: string; action: string; from: string | null; to: string | null; reason: string | null }>;
 }
 export interface Posting { id: string; /** the room of the booking it is for; none for a charge on the booking as a whole */ lineId?: string | null; type: string; txnCode: string; description: string | null; amount: Amount; businessDate: string; reversed: boolean; paymentId: string | null; sourceType: string; parentId?: string | null; reversesId?: string | null; reason?: string | null }
-export interface PaymentRow { id: string; kind: string; method: string; status: string; amount: Amount; /** finance rejected it and somebody still has to act: the same rule as the bell */ needsAction?: boolean; reference: string | null; businessDate: string; refundOf: string | null; note?: string | null; createdBy?: string; verifiedBy?: string | null; createdAt?: string; account?: { name: string; bankName: string | null; last4: string | null } | null }
+export interface PaymentRow { id: string; kind: string; method: string; status: string; amount: Amount; /** finance rejected it and somebody still has to act: the same rule as the bell */ needsAction?: boolean; reference: string | null; businessDate: string; refundOf: string | null; note?: string | null; voidReason?: string | null; voidedByName?: string | null; createdBy?: string; verifiedBy?: string | null; createdAt?: string; account?: { name: string; bankName: string | null; last4: string | null } | null }
 export interface FolioView {
-  reservationId: string; folio: { id: string; folioNo: string; status: string; balance: Amount } | null;
+  reservationId: string; folio: { id: string; folioNo: string; status: string; closedAt?: string | null; balance: Amount } | null;
   projection: { unpostedDue: Amount; unpostedRemainingStay: Amount; balanceAfterDue: Amount; balanceAtEndOfStay: Amount; unpostedNights: number;
     /** what the bill is if every room still in the house leaves today: a guest leaving early is not charged for tonight */
     leavingTodayDue?: Amount; balanceLeavingToday?: Amount;
@@ -42,6 +42,13 @@ export interface RefundRequest {
   requestedBy: string | null; requestedAt: string; mine: boolean;
   decidedBy: string | null; decidedAt: string | null; decisionNote: string | null;
   doneBy: string | null; doneAt: string | null; reference: string | null; refundReceiptNo: string | null;
+  /** finance's list only: what cancelling the payment would do now (a request to cancel that waits for an answer) */
+  cancel?: CancelFacts;
+}
+/** What cancelling a payment would do now: whether it can be, whether the bill opens again, and the closed drawer its cash was counted in. */
+export interface CancelFacts {
+  can: boolean; why: 'NOT_VOIDABLE' | 'HAS_REFUNDS' | 'USE_REFUND' | 'OWN_DRAWER' | null; reopensBill: boolean; balanceAfter: Amount;
+  drawer: { register: string; cashier: string; closedAt: string; reviewed: boolean; counted: Amount; difference: Amount; differenceAfter: Amount } | null;
 }
 export interface RackRoom {
   id: string; number: string; roomTypeId: string; floor: string | null; hkStatus: string; occupancy: string; readyToSell: boolean; arrivingToday: boolean; dueOutToday: boolean;

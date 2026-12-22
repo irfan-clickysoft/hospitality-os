@@ -159,7 +159,7 @@ describe('payments', () => {
     expect(await check(w)).toEqual([]);
   });
 
-  it('voiding: cash only while its cashier session is open, never after a refund, and always with a reason and the adjust permission', async () => {
+  it('voiding: cash while its drawer is open, but not out of your own closed drawer; never after a refund, and always with a reason and a second factor', async () => {
     const w = await sunset(); const b = await book(w); await setBd(w, '2026-11-05'); await checkIn(w, b, '101');
     const s = await openCash(w);
     const p1 = await ok(pay(w, b, { method: 'CASH', amount: '3000' }), 201);
@@ -170,7 +170,13 @@ describe('payments', () => {
     await code(call('POST', u(w, `payments/${p1.payment.id}/void`), OM, { reason: 'Again' }), 409, 'NOT_VOIDABLE');
     const p2 = await ok(pay(w, b, { method: 'CASH', amount: '2000' }), 201);
     await ok(call('POST', u(w, `cashier/sessions/${s.id}/close`), O, { counted: '5000' }));
-    await code(call('POST', u(w, `payments/${p2.payment.id}/void`), OM, { reason: 'Late' }), 409, 'USE_REFUND');
+    const p3 = await ok(pay(w, b, { method: 'CARD_SLIP', amount: '700', reference: 'RRN777123', approvalCode: 'A1' }), 201);
+    const difference = async () => (await ok(call('GET', u(w, `cashier/sessions/${s.id}`), O))).variance.amount;
+    expect(await difference()).toBe('-2000.00');                                                                             // the 5,000 float was there, the 2,000 was not
+    await code(call('POST', u(w, `payments/${p2.payment.id}/void`), OM, { reason: 'Never received' }), 403, 'OWN_DRAWER');     // closed, and it is their own: somebody else must (payment-void.test.ts)
+    expect(await difference()).toBe('-2000.00');
+    await setBd(w, '2026-11-06');
+    await ok(call('POST', u(w, `payments/${p3.payment.id}/void`), OM, { reason: 'Wrong guest' }));                           // no drawer to correct: a card slip can go later too
     expect(await check(w)).toEqual([]);
   });
 

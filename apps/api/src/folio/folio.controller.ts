@@ -30,8 +30,9 @@ export class FolioController {
   discount(@Param('propertyId', uuid()) pid: string, @Param('folioId', uuid()) fid: string, @Param('postingId', uuid()) id: string, @Body() body: unknown) { return this.folios.discount(pid, fid, id, me(), parse(S.DiscountPosting, body)); }
   @Post('folios/:folioId/postings/:postingId/reverse') @RequirePermission('folio.adjust', P) @HttpCode(200)
   reverse(@Param('propertyId', uuid()) pid: string, @Param('folioId', uuid()) fid: string, @Param('postingId', uuid()) id: string, @Body() body: unknown) { return this.folios.reverse(pid, fid, id, me(), parse(S.ReversePosting, body).reason); }
-  @Post('folios/:folioId/close') @RequirePermission('folio.post', P) @HttpCode(200)
-  close(@Param('propertyId', uuid()) pid: string, @Param('folioId', uuid()) fid: string) { return this.folios.close(pid, fid, me()); }
+  /** For those who may add to a bill, and for those who may only correct one (finance closes the bill it reopened), so the service checks who is asking. */
+  @Post('folios/:folioId/close') @Authenticated() @HttpCode(200)
+  close(@Param('propertyId', uuid()) pid: string, @Param('folioId', uuid()) fid: string) { return this.payments.closeBill(pid, fid, me()); }
   @Post('folios/:folioId/reopen') @RequirePermission('folio.adjust', P) @HttpCode(200)
   reopen(@Param('propertyId', uuid()) pid: string, @Param('folioId', uuid()) fid: string, @Body() body: unknown) { return this.folios.reopen(pid, fid, me(), parse(S.ReversePosting, body).reason); }
   @Get('folio-check') @RequirePermission('report.view', P)
@@ -59,7 +60,10 @@ export class FolioController {
   /** A rejected payment needs nothing more: the alert goes. The person who recorded it may say so too, so the service checks who is asking. */
   @Post('payments/:paymentId/rejection/clear') @Authenticated() @HttpCode(200)
   clearRejection(@Param('propertyId', uuid()) pid: string, @Param('paymentId', uuid()) id: string) { return this.payments.clearRejection(pid, id, me()); }
-  @Post('payments/:paymentId/void') @RequirePermission('folio.adjust', P) @HttpCode(200)
+  /** What cancelling the payment would do now (the drawer, the bill). Only for those who may cancel it: a closed drawer's figures are in it. */
+  @Get('payments/:paymentId/void-check') @RequirePermission('folio.view', P)
+  voidCheck(@Param('propertyId', uuid()) pid: string, @Param('paymentId', uuid()) id: string) { return this.payments.voidCheck(pid, id, me()); }
+  @Post('payments/:paymentId/void') @RequirePermission('payment.void', P) @HttpCode(200)
   voidPayment(@Param('propertyId', uuid()) pid: string, @Param('paymentId', uuid()) id: string, @Body() body: unknown) { return this.payments.void(pid, id, me(), parse(S.VoidPayment, body).reason); }
   @Post('payments/:paymentId/refund') @RequirePermission('payment.refund', P)
   async refund(@Param('propertyId', uuid()) pid: string, @Param('paymentId', uuid()) id: string, @Headers('idempotency-key') key: string | undefined, @Body() body: unknown, @Res({ passthrough: true }) reply: FastifyReply) {

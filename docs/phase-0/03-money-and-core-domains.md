@@ -100,7 +100,7 @@ stateDiagram-v2
 | Scenario | Control |
 |---|---|
 | Room charge missed for a night | Night Audit exceptions + nightly invariant: every occupied StayNight has a ROOM posting |
-| Staff voids cash payment after taking cash | Voids are reversals in *same* session only; cash reversal requires supervisor; every reversal reported daily |
+| Staff voids cash payment after taking cash | Voids are reversals; the desk asks and finance or a manager cancels, with a reason and a fresh second factor. Cash only until the night audit closes its day; once its drawer is closed, never by that drawer's own cashier: the count is shown against the void, the drawer's expected cash is corrected and a reviewed drawer goes back for review. Every reversal reported daily |
 | Comp room without approval | `comp` is a rate plan with approval permission; report of comps by user |
 | Charge posted to wrong room | Room posting validation (guest+room+reservation); transfer with reason; audit |
 | Deposit taken but never applied | Deposit ledger aging report; audit closes only when reconciled |
