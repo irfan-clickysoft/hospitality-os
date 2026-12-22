@@ -24,6 +24,8 @@ export const GUEST_PROBLEMS = {
 } as const;
 export type GuestProblem = keyof typeof GUEST_PROBLEMS;
 /** A guest's report is answered within a day; one they mark urgent (a leak, no power, feeling unsafe) within four hours. */
+/** How many pictures a guest can add to one report. */
+export const GUEST_PHOTOS = 3;
 const GUEST_SEVERITY = (urgent: boolean) => (urgent ? 'CRITICAL' : 'HIGH') as 'CRITICAL' | 'HIGH';
 
 @Injectable()
@@ -92,7 +94,7 @@ export class CaseService {
       const n = (await sql<Record<string, any>>`SELECT (SELECT number FROM room WHERE id = ${r.room_id}) AS room, (SELECT full_name FROM guest WHERE id = ${r.guest_id}) AS guest, (SELECT confirmation_no FROM reservation WHERE id = ${r.reservation_id}) AS conf, (SELECT full_name FROM staff_user WHERE id = ${r.reported_by}) AS reporter,
           (SELECT full_name FROM staff_user WHERE id = ${r.owner_id}) AS owner, (SELECT full_name FROM staff_user WHERE id = ${r.resolved_by}) AS resolver`.execute(trx)).rows[0]!;
       const events = await sql<Record<string, any>>`SELECT e.id, e.action, e.note, e.details, e.at, u.full_name AS who FROM case_event e LEFT JOIN staff_user u ON u.id = e.actor_id WHERE e.case_id = ${id} ORDER BY e.at, e.id`.execute(trx);
-      const photos = await trx.selectFrom('case_media').select('id').where('case_id', '=', id).orderBy('created_at').execute();
+      const photos = await trx.selectFrom('case_media').select(['id', 'by_guest']).where('case_id', '=', id).orderBy('created_at').execute();
       // repair jobs raised from this complaint, with who has them and where they stand
       const jobs = await sql<Record<string, any>>`SELECT w.id, w.number, w.title, w.status, w.priority, w.created_at, w.done_at, u.full_name AS technician, v.name AS contractor FROM work_order w
         LEFT JOIN staff_user u ON u.id = w.assigned_to LEFT JOIN maintenance_vendor v ON v.id = w.vendor_id WHERE w.case_id = ${id} ORDER BY w.created_at`.execute(trx);
@@ -100,7 +102,7 @@ export class CaseService {
         overdue: ['OPEN', 'IN_PROGRESS'].includes(r.status) && r.sla_due_at.getTime() < Date.now(), description: r.description, immediateAction: r.immediate_action, rootCause: r.root_cause, correctiveAction: r.corrective_action, preventiveAction: r.preventive_action, compensationNote: r.compensation_note,
         compensation: r.compensation_minor === null ? null : fmt(r.compensation_minor, p.currency), resolvedAt: r.resolved_at, resolvedBy: n.resolver, resolutionNote: r.resolution_note, followupAt: r.followup_at, followupNote: r.followup_note, room: n.room, guest: n.guest, confirmationNo: n.conf, reservationId: r.reservation_id, version: r.version,
         events: events.rows.map((e) => ({ id: e.id, action: e.action, note: e.note, details: e.details, at: e.at, by: e.who ?? (e.details?.byGuest ? r.reporter_name : null) })),
-        repairs: jobs.rows.map((w) => ({ id: w.id, number: w.number, title: w.title, status: w.status, priority: w.priority, createdAt: w.created_at, doneAt: w.done_at, assignee: w.technician ?? w.contractor ?? null })), photos: photos.map((x) => ({ id: x.id })) };
+        repairs: jobs.rows.map((w) => ({ id: w.id, number: w.number, title: w.title, status: w.status, priority: w.priority, createdAt: w.created_at, doneAt: w.done_at, assignee: w.technician ?? w.contractor ?? null })), photos: photos.map((x) => ({ id: x.id, byGuest: x.by_guest })) };
     });
   }
 
@@ -164,6 +166,30 @@ export class CaseService {
     await trx.updateTable('case_record').set({ status: 'IN_PROGRESS', resolved_at: null, resolved_by: null, version: sql`version + 1` } as never).where('id', '=', id).execute();
     await this.event(trx, id, 'REOPENED', null, note, { byGuest: true });
     await this.audit.record(trx, { action: 'case.reopened', resourceType: 'case_record', resourceId: id, propertyId: r.property_id, before: { status: r.status }, after: { status: 'IN_PROGRESS', by: 'GUEST' } });
+  }
+
+  /** A picture the guest adds to a problem they reported: up to three of their own per report, while it is not closed. */
+  async addGuestPhoto(reservationId: string, id: string, data: Buffer) {
+    const file = await this.media.savePrivateImage(data, 8 * 1024 * 1024);
+    try {
+      return await this.tdb.tx(async (trx) => {
+        const r = await trx.selectFrom('case_record').select(['id', 'status', 'reporter_name']).where('id', '=', id).where('reservation_id', '=', reservationId).where('channel', '=', 'GUEST_LINK').forUpdate().executeTakeFirst();
+        if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Report not found' });
+        if (r.status === 'CLOSED') throw fail(409, 'CASE_CLOSED', 'This report is closed. Please report the problem again.');
+        const n = await trx.selectFrom('case_media').select((eb) => [eb.fn.countAll<string>().as('all'), eb.fn.count<string>(sql`CASE WHEN by_guest THEN 1 END`).as('mine')]).where('case_id', '=', id).executeTakeFirstOrThrow();
+        if (Number(n.mine) >= GUEST_PHOTOS || Number(n.all) >= 10) throw fail(409, 'PHOTO_LIMIT', `You can add up to ${GUEST_PHOTOS} pictures to a report`);
+        const m = await trx.insertInto('case_media').values({ tenant_id: currentTenant().tenantId, case_id: id, file_name: file, uploaded_by: null, by_guest: true } as never).returning('id').executeTakeFirstOrThrow();
+        await this.event(trx, id, 'PHOTO_ADDED', null, null, { byGuest: true });
+        return { id: m.id };
+      });
+    } catch (e) { await this.media.removePrivate(file); throw e; }
+  }
+  /** One of the guest's own pictures on their own report; never a picture staff added. */
+  async guestPhotoFile(reservationId: string, id: string, photoId: string) {
+    const f = await this.tdb.tx((trx) => trx.selectFrom('case_media as m').innerJoin('case_record as c', 'c.id', 'm.case_id').select('m.file_name')
+      .where('m.id', '=', photoId).where('m.case_id', '=', id).where('m.by_guest', '=', true).where('c.reservation_id', '=', reservationId).where('c.channel', '=', 'GUEST_LINK').executeTakeFirst());
+    if (!f) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Picture not found' });
+    return this.media.readPrivate(f.file_name);
   }
 
   async addNote(pid: string, id: string, userId: string, note: string) {

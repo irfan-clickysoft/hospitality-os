@@ -2,7 +2,7 @@ import { HttpException, Inject, Injectable } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
 import type { DB } from '@hos/db';
-import { CaseService, GUEST_PROBLEMS, type GuestProblem } from '../cases/case.service.js';
+import { CaseService, GUEST_PHOTOS, GUEST_PROBLEMS, type GuestProblem } from '../cases/case.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { uuid } from '../property-setup/schemas.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
@@ -41,10 +41,13 @@ export class GuestProblemService {
     const rows = await trx.selectFrom('case_record as c').leftJoin('room as rm', 'rm.id', 'c.room_id')
       .select(['c.id', 'c.ref', 'c.category', 'c.severity', 'c.status', 'c.description', 'c.reported_at', 'c.resolved_at', 'c.guest_message', 'c.guest_message_at', 'rm.number as room'])
       .where('c.reservation_id', '=', reservationId).where('c.channel', '=', 'GUEST_LINK').where('c.confidentiality', '=', 'NORMAL').orderBy('c.reported_at', 'desc').limit(20).execute();
+    const pics = rows.length ? await trx.selectFrom('case_media').select(['id', 'case_id']).where('case_id', 'in', rows.map((r) => r.id)).where('by_guest', '=', true).orderBy('created_at').execute() : [];
     return rows.map((r) => ({
       id: r.id, ref: r.ref, kind: LABEL_TO_KIND.get(r.category ?? '') ?? 'OTHER', room: r.room, description: r.description, urgent: r.severity === 'CRITICAL',
       status: r.status === 'CLOSED' ? 'RESOLVED' : r.status, reportedAt: r.reported_at, resolvedAt: r.resolved_at, message: r.guest_message, messageAt: r.guest_message_at,
       canSayStillWrong: canReport && r.status === 'RESOLVED',
+      photos: pics.filter((p) => p.case_id === r.id).map((p) => ({ id: p.id })),
+      canAddPhoto: canReport && ['OPEN', 'IN_PROGRESS'].includes(r.status) && pics.filter((p) => p.case_id === r.id).length < GUEST_PHOTOS,
     }));
   }
 
@@ -75,6 +78,14 @@ export class GuestProblemService {
       return { ref: c.ref, items: await this.list(trx, reservationId, true) };
     });
   }
+
+  /** A picture of the problem, while the guest is staying. Returns the reports with it. */
+  async addPhoto(reservationId: string, caseId: string, data: Buffer) {
+    if (!(await this.tdb.tx((trx) => this.inHouse(trx, reservationId))).length) throw fail(409, 'NOT_IN_HOUSE', 'Your stay has ended. Please tell us about it in your feedback, or call the hotel.');
+    await this.cases.addGuestPhoto(reservationId, caseId, data);
+    return this.mine(reservationId);
+  }
+  photo(reservationId: string, caseId: string, photoId: string) { return this.cases.guestPhotoFile(reservationId, caseId, photoId); }
 
   async stillWrong(reservationId: string, caseId: string, note: string) {
     return this.tdb.tx(async (trx) => {

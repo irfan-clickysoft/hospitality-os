@@ -58,6 +58,12 @@ async function guestIn(w: W, room = '101') {
 }
 const idOf = async (w: W, ref: string) => (await ok(call('GET', u(w, `cases?q=${ref}`), O))).items[0].id as string;
 
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 7)]);
+function upload(url: string, data: Buffer, headers: Record<string, string> = {}) {
+  const b = '----hosboundary';
+  const payload = Buffer.concat([Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="leak.png"\r\nContent-Type: application/octet-stream\r\n\r\n`), data, Buffer.from(`\r\n--${b}--\r\n`)]);
+  return app.inject({ method: 'POST', url, headers: { ...headers, 'content-type': `multipart/form-data; boundary=${b}` }, payload });
+}
 describe('a guest reports a problem from their booking link', () => {
   it('while checked in the guest reports it; staff find it in the inbox and the complaints register, write back, resolve it; the guest says it is still not right', async () => {
     const w = await sunset(); const g = await guestIn(w);
@@ -143,5 +149,43 @@ describe('a guest reports a problem from their booking link', () => {
     const p = (await page(t)).problems;
     expect(p.canReport).toBe(false); expect(p.items).toHaveLength(5);
     await code(send(t, { kind: 'OTHER', description: 'After leaving' }), 409, 'NOT_IN_HOUSE');
+  });
+
+  it('the guest adds pictures to their report, sees them, and staff see them with the complaint; three at most, only their own, only while staying', async () => {
+    const w = await sunset(); const g = await guestIn(w); await g.checkIn();
+    const r = await ok(send(g.t, { kind: 'WATER', description: 'Water dripping from the ceiling' }), 201);
+    const id = await idOf(w, r.ref);
+    expect(r.items[0]).toMatchObject({ photos: [], canAddPhoto: true });
+    const P = (t: string, c = id) => `/v1/guest/booking/${t}/problems/${c}/photos`;
+    await code(upload(P(g.t), Buffer.from('not a picture at all, just text')), 400, 'MEDIA_TYPE_UNSUPPORTED');
+    const one = await ok(upload(P(g.t), PNG), 201);
+    expect(one.items[0].photos).toHaveLength(1);
+    const pid = one.items[0].photos[0].id as string;
+    const pic = await call('GET', `${P(g.t)}/${pid}`, {});
+    expect(pic.statusCode).toBe(200); expect(pic.headers['content-type']).toBe('image/png'); expect(pic.rawPayload.equals(PNG)).toBe(true);
+    const c = await caseOf(w, id);
+    expect(c.photos).toEqual([{ id: pid, byGuest: true }]);
+    expect(c.events.find((e: any) => e.action === 'PHOTO_ADDED')).toMatchObject({ by: c.guest });
+    expect((await call('GET', u(w, `cases/${id}/photos/${pid}`), O)).statusCode).toBe(200);              // staff open it like any evidence picture
+
+    // staff pictures stay with staff; another booking's link sees nothing
+    const staffPic = await ok(upload(u(w, `cases/${id}/photos`), PNG, O), 201);
+    await code(call('GET', `${P(g.t)}/${staffPic.id}`, {}), 404, 'NOT_FOUND');
+    expect((await page(g.t)).problems.items[0].photos.map((x: any) => x.id)).toEqual([pid]);
+    const other = await guestIn(w, '102'); await other.checkIn();
+    await code(upload(P(other.t), PNG), 404, 'NOT_FOUND');
+    await code(call('GET', `${P(other.t)}/${pid}`, {}), 404, 'NOT_FOUND');
+
+    await ok(upload(P(g.t), PNG), 201);
+    const three = await ok(upload(P(g.t), PNG), 201);
+    expect(three.items[0]).toMatchObject({ canAddPhoto: false });
+    expect(three.items[0].photos).toHaveLength(3);
+    await code(upload(P(g.t), PNG), 409, 'PHOTO_LIMIT');
+
+    await ok(call('POST', u(w, `reservations/${g.b.id}/rooms/${g.b.line}/check-out`), OM, { balanceReason: 'test: settled elsewhere', reason: 'Plans changed' }));
+    const r2 = await ok(call('GET', `/v1/guest/booking/${g.t}/problems`, {}));
+    expect(r2.items[0].canAddPhoto).toBe(false);
+    expect((await call('GET', `${P(g.t)}/${pid}`, {})).statusCode).toBe(200);                          // their pictures stay visible after the stay
+    await code(upload(P(g.t), PNG), 409, 'NOT_IN_HOUSE');
   });
 });
