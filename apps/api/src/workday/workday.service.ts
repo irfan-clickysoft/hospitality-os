@@ -125,8 +125,9 @@ export class WorkdayService {
         FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id JOIN room_type rt ON rt.id = l.room_type_id
         LEFT JOIN room_assignment a ON a.assignment_ref = l.id AND a.status IN ('ASSIGNED','IN_HOUSE') LEFT JOIN room rm ON rm.id = a.room_id
         WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.arrival = ${bd}::date AND l.status IN ('CONFIRMED','CHECKED_IN') ORDER BY l.status DESC, g.full_name`.execute(trx);
-      const dep = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; status: string; guest: string; vip: boolean; type_code: string; arrival: string; departure: string; room_no: string | null; balance: string | null; folio_status: string | null }>`
-        SELECT r.id AS reservation_id, l.id AS line_id, r.confirmation_no, l.status, g.full_name AS guest, g.vip, rt.code AS type_code, l.arrival::text, l.departure::text, rm.number AS room_no, f.balance_minor::text AS balance, f.status AS folio_status
+      const dep = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; status: string; guest: string; vip: boolean; type_code: string; arrival: string; departure: string; room_no: string | null; balance: string | null; folio_status: string | null; others_stay: boolean }>`
+        SELECT r.id AS reservation_id, l.id AS line_id, r.confirmation_no, l.status, g.full_name AS guest, g.vip, rt.code AS type_code, l.arrival::text, l.departure::text, rm.number AS room_no, f.balance_minor::text AS balance, f.status AS folio_status,
+          EXISTS (SELECT 1 FROM reservation_room o WHERE o.tenant_id = l.tenant_id AND o.reservation_id = l.reservation_id AND o.id <> l.id AND o.status = 'CHECKED_IN' AND o.departure > ${bd}::date) AS others_stay
         FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id JOIN room_type rt ON rt.id = l.room_type_id
         LEFT JOIN room_assignment a ON a.assignment_ref = l.id AND ((l.status = 'CHECKED_IN' AND a.status = 'IN_HOUSE') OR (l.status = 'CHECKED_OUT' AND a.status = 'ENDED' AND a.end_reason = 'CHECK_OUT')) LEFT JOIN room rm ON rm.id = a.room_id
         LEFT JOIN folio f ON f.tenant_id = r.tenant_id AND f.reservation_id = r.id AND f.folio_type = 'GUEST' AND f.status <> 'VOID'
@@ -154,8 +155,10 @@ export class WorkdayService {
       const departures = dep.rows.map((d) => {
         const blockers: Blocker[] = []; const bal = BigInt(d.balance ?? '0');
         if (d.status === 'CHECKED_IN') {
-          if (bal > 0n) blockers.push({ code: 'BALANCE_DUE', level: 'ACTION', amount: fmt(bal, cur) });
-          if (bal < 0n) blockers.push({ code: 'OVERPAID', level: 'INFO', amount: fmt(-bal, cur) });
+          // other rooms of the booking stay on: this one may leave, and the bill is settled when the last room does
+          if (d.others_stay) blockers.push({ code: 'BILL_STAYS_OPEN', level: 'INFO' });
+          else if (bal > 0n) blockers.push({ code: 'BALANCE_DUE', level: 'ACTION', amount: fmt(bal, cur) });
+          else if (bal < 0n) blockers.push({ code: 'OVERPAID', level: 'INFO', amount: fmt(-bal, cur) });
           if (d.departure < bd) blockers.push({ code: 'OVERDUE_DEPARTURE', level: 'ACTION' });
         }
         blockers.sort((x, y) => RANK[x.level] - RANK[y.level]);

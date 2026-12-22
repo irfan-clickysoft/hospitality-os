@@ -44,9 +44,14 @@ export function CheckOut({ stay }: { stay: Stay }) {
   const current = f?.folio?.balance;
   // what the bill will be once the nights stayed are posted at check-out (the server posts them, so the balance shown now is not the final one)
   // a guest leaving before the booked date is charged only for the nights before today: tonight is not stayed, so it is not on the bill (an older server without that figure falls back to tonight included)
-  const finalBase: Amount | undefined = f ? (early ? (f.projection.balanceLeavingToday ?? f.projection.balanceAfterDue) : f.projection.balanceAtEndOfStay) : undefined;
-  const toAdd = f ? (early ? (f.projection.leavingTodayDue ?? f.projection.unpostedDue) : f.projection.unpostedDue) : undefined;
-  const notStayed = f && early && f.projection.leavingTodayDue ? minor(f.projection.unpostedRemainingStay) - minor(f.projection.leavingTodayDue) : 0;
+  // other rooms of the booking stay in the house: this one may leave, only its own nights are added, and the bill is settled when the last room checks out
+  const staying = res.lines.filter((l) => l.id !== ln.id && l.status === 'CHECKED_IN').length;
+  const mineOnly = staying > 0 ? f?.projection.rooms?.find((x) => x.lineId === ln.id) : undefined;
+  const partial = !!mineOnly;
+  const roomAdd = mineOnly ? (early ? mineOnly.leavingTodayDue : mineOnly.unpostedRemainingStay) : undefined;
+  const finalBase: Amount | undefined = f && roomAdd ? asAmount((current ? minor(current) : 0) + minor(roomAdd), roomAdd.currency) : f ? (early ? (f.projection.balanceLeavingToday ?? f.projection.balanceAfterDue) : f.projection.balanceAtEndOfStay) : undefined;
+  const toAdd = roomAdd ?? (f ? (early ? (f.projection.leavingTodayDue ?? f.projection.unpostedDue) : f.projection.unpostedDue) : undefined);
+  const notStayed = mineOnly ? (early ? minor(mineOnly.unpostedRemainingStay) - minor(mineOnly.leavingTodayDue) : 0) : f && early && f.projection.leavingTodayDue ? minor(f.projection.unpostedRemainingStay) - minor(f.projection.leavingTodayDue) : 0;
   const final: Amount | undefined = finalBase && shortAdj ? { amount: ((minor(finalBase) - shortAdj) / 100).toFixed(2), currency: finalBase.currency } : finalBase;
   const cur = current?.currency ?? 'PKR';
   const [paying, setPaying] = useState(false); const [refunding, setRefunding] = useState(false); const [reason, setReason] = useState('');
@@ -81,7 +86,8 @@ export function CheckOut({ stay }: { stay: Stay }) {
   const askFrom = toAsk > 0 ? (() => { const free = captured.filter((p) => !(f?.requests ?? []).some((q) => q.payment.id === p.id && isOpenRequest(q)));
     return [...free].sort((a, b) => minor(a.amount) - minor(b.amount)).find((p) => minor(p.amount) >= toAsk) ?? [...free].sort((a, b) => minor(b.amount) - minor(a.amount))[0]; })() : undefined;
   const [asking, setAsking] = useState(false);
-  const lines = (f?.postings ?? []).filter((p) => !p.reversed && p.type !== 'PAYMENT');
+  const lines = (f?.postings ?? []).filter((p) => !p.reversed && p.type !== 'PAYMENT' && (!partial || p.lineId === ln.id));
+  const roomTotal = mineOnly && roomAdd ? asAmount(minor(mineOnly.charged) + minor(roomAdd) - shortAdj, roomAdd.currency) : undefined;
   const needReason = early && reason.trim().length < 3;
   const customBad = chosen === 'CUSTOM' && (custom.why.trim().length < 3 || custom.amount.trim() === '' || !(parseFloat(custom.amount) >= 0) || chargeMinor > nightMinor);
   const closedBy = ln.status === 'CHECKED_OUT';
@@ -96,9 +102,9 @@ export function CheckOut({ stay }: { stay: Stay }) {
     if (out) { stay.settle(out); navigate(`/reservations/${res.id}?done=checkout${res.lines.length > 1 ? `&line=${ln.id}` : ''}`, { replace: true }); }
     else stay.refresh();
   };
-  const primaryIsPay = owes && can('payment.take');
+  const primaryIsPay = owes && !partial && can('payment.take');
   const [feeBlocked, setFeeBlocked] = useState(false);
-  const canOut = can('frontdesk.check_out') && !offline && !busy && !lock && !needReason && !customBad && !closedBy && (settled || refundPending) && !feeBlocked;
+  const canOut = can('frontdesk.check_out') && !offline && !busy && !lock && !needReason && !customBad && !closedBy && (settled || refundPending || partial) && !feeBlocked;
 
   if (closedBy) return <Banner level="INFO" title={t('co.already')} action={<Link className="button" to={`/reservations/${res.id}`}>{t('common.back')}</Link>}>{t('co.alreadyText')}</Banner>;
   return (
@@ -111,24 +117,28 @@ export function CheckOut({ stay }: { stay: Stay }) {
       {!can('folio.view') && <Banner level="INFO" title={t('perm.noBill')}>{t('perm.noBillText')}</Banner>}
 
       {f && (<>
-        <section className="step" aria-labelledby="s-bill"><h3 id="s-bill"><span className="stepno">1</span> {t('co.bill')}</h3>
+        <section className="step" aria-labelledby="s-bill"><h3 id="s-bill"><span className="stepno">1</span> {partial ? t('co.roomBill', { room: ln.assignedRoom?.number ?? ln.roomType.name }) : t('co.bill')}</h3>
           {lines.length === 0 && (!toAdd || isZero(toAdd)) ? <p className="muted">{t('common.none')}</p> : (
             <table className="bill"><caption className="sr-only">{t('co.bill')}</caption>
               <thead><tr><th scope="col">{t('co.col.item')}</th><th scope="col" className="num">{t('co.col.amount')}</th></tr></thead>
               <tbody>{lines.map((p) => <tr key={p.id} className={p.type === 'TAX' ? 'tax' : ''}><th scope="row"><span className="muted small">{p.businessDate}</span> {p.description ?? p.txnCode}{p.type === 'TAX' && <span className="muted small"> · {t('co.tax')}</span>}</th><td className="num" dir="ltr">{money(p.amount)}</td></tr>)}</tbody>
-              <tfoot><tr><th scope="row">{t('co.balanceNow')}</th><td className="num" dir="ltr">{current ? money(current) : '—'}</td></tr>
+              <tfoot>{partial ? null : <tr><th scope="row">{t('co.balanceNow')}</th><td className="num" dir="ltr">{current ? money(current) : '—'}</td></tr>}
                 {toAdd && !isZero(toAdd) && <tr><th scope="row">{t('co.remaining')}</th><td className="num" dir="ltr">{money(toAdd)}</td></tr>}
-                <tr className="final"><th scope="row">{t('co.balanceAfter')}</th><td className="num" dir="ltr">{final ? money(final) : '—'}</td></tr></tfoot>
+                {partial
+                  ? <tr className="final"><th scope="row">{t('co.roomTotal')}</th><td className="num" dir="ltr">{roomTotal ? money(roomTotal) : '—'}</td></tr>
+                  : <tr className="final"><th scope="row">{t('co.balanceAfter')}</th><td className="num" dir="ltr">{final ? money(final) : '—'}</td></tr>}</tfoot>
             </table>)}
           {early && <p className="muted small">{t('co.early', { date: ln.departure })}{notStayed > 0 && <> {t('co.notStayed', { amount: money(asAmount(notStayed, cur)) })}</>}</p>}
         </section>
 
         <section className="step" aria-labelledby="s-settle"><h3 id="s-settle"><span className="stepno">2</span> {t('co.settle')}</h3>
-          <div className="settle" role="status" aria-live="polite">
+          {partial && <Banner level="INFO" title={t(staying === 1 ? 'co.staysTitle1' : 'co.staysTitle', { n: staying })}
+            action={owes && can('payment.take') ? <button disabled={offline} onClick={() => setPaying(true)}>{t('co.payNow')}</button> : undefined}>{t('co.staysText')}{final && <> {owes ? t('co.staysOwes', { amount: money(final) }) : credit ? t('co.staysCredit', { amount: money(asAmount(creditMinor, cur)) }) : t('co.staysEven')}</>}</Banner>}
+          {!partial && <div className="settle" role="status" aria-live="polite">
             {owes && <StatusBadge tone="warn" icon="alert">{t('ws.owes', { amount: final ? money(final) : '' })}</StatusBadge>}
             {settled && <StatusBadge tone="ok" icon="check">{t('ws.paid')}</StatusBadge>}
             {credit && final && <StatusBadge tone="info" icon="info">{t('ws.credit', { amount: money(asAmount(Math.abs(finalMinor!), cur)) })}</StatusBadge>}
-          </div>
+          </div>}
           {pending.length > 0 && <Banner level="ACTION" title={t('co.pendingTitle', { amount: money(asAmount(pendingTotal, cur)) })}>
             <p>{t('co.pendingText')}</p>
             <ul className="plain">{pending.map((p) => (
@@ -146,18 +156,19 @@ export function CheckOut({ stay }: { stay: Stay }) {
                 : <p className="muted small"><Icon name="lock" size={14} /> {t('ss.needsManager')}</p>}
             </fieldset>)}
           {early && <Field label={t('co.earlyReason')} required hint={t('co.earlyHint')}>{(p) => <input {...p} value={reason} onChange={(e) => setReason(e.target.value)} />}</Field>}
-          {owes && !can('payment.take') && <Banner level="INFO" title={t('co.askCashier')}>{t('co.askCashierText')}</Banner>}
-          {credit && refundPending && (<Banner level="INFO" title={t('co.refundPendingTitle', { amount: money(asAmount(askedMinor, cur)) })}>
+          {owes && !partial && !can('payment.take') && <Banner level="INFO" title={t('co.askCashier')}>{t('co.askCashierText')}</Banner>}
+          {partial && openRefunds.length > 0 && <RefundRequestList items={openRefunds} onChanged={() => { mine.current = true; stay.refresh(); }} />}
+          {credit && !partial && refundPending && (<Banner level="INFO" title={t('co.refundPendingTitle', { amount: money(asAmount(askedMinor, cur)) })}>
             <p>{t('co.refundPendingText')}</p>
             <RefundRequestList items={openRefunds} onChanged={() => { mine.current = true; stay.refresh(); }} /></Banner>)}
-          {credit && !refundPending && (<Banner level="INFO" title={t('co.creditTitle', { amount: money(asAmount(Math.abs(finalMinor!), cur)) })}>
+          {credit && !partial && !refundPending && (<Banner level="INFO" title={t('co.creditTitle', { amount: money(asAmount(Math.abs(finalMinor!), cur)) })}>
             <p>{t('co.creditText')}</p>
             {askedMinor > creditMinor && <p className="warnbox small" role="note">{t('co.refundTooMuch', { asked: money(asAmount(askedMinor, cur)), credit: money(asAmount(creditMinor, cur)) })}</p>}
             {openRefunds.length > 0 && <RefundRequestList items={openRefunds} onChanged={() => { mine.current = true; stay.refresh(); }} />}
             {can('payment.refund') && askedMinor === 0 ? <div className="actions">{refundFrom && <button disabled={offline} onClick={() => setRefunding(true)}>{t('co.refundCredit', { amount: money(asAmount(creditMinor, cur)) })}</button>}</div>
               : can('refund.request') && toAsk > 0 ? <div className="actions">{askFrom && <button className="primary" disabled={offline} onClick={() => setAsking(true)}>{t(askedMinor > 0 ? 'co.askRest' : 'co.askRefund', { amount: money(asAmount(toAsk, cur)) })}</button>}<span className="muted small">{t('co.askRefundHelp')}</span></div>
               : !can('payment.refund') && !can('refund.request') ? <p className="muted small"><Icon name="lock" size={14} /> {t('co.creditAsk')}</p> : null}</Banner>)}
-          {(owes || credit) && (
+          {(owes || credit) && !partial && (
             <details className="alt"><summary>{t('co.other')}</summary>
               <div className="stack">
                 {res.companyId && owes && <CompanyBillings reservationId={res.id} companyId={res.companyId} balance={current ?? null} folioOpen={f.folio?.status === 'OPEN'} onChanged={stay.refresh} />}
@@ -177,7 +188,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
       <StepUpSlot />
       <div className="actionbar" role="region" aria-label={t('co.title')}>
         <div className="ab-msg" role="status" aria-live="polite">
-          {!f ? t('common.loading') : owes ? <><Icon name="alert" size={16} /> <span>{t('co.msg.owes')}</span></> : credit && !refundPending ? <><Icon name="info" size={16} /> <span>{t('co.msg.credit')}</span></> : needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{refundPending ? t('co.msg.refundPending') : t('co.msg.ready')}</span></>}
+          {!f ? t('common.loading') : partial ? (needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{t('co.msg.stays')}</span></>) : owes ? <><Icon name="alert" size={16} /> <span>{t('co.msg.owes')}</span></> : credit && !refundPending ? <><Icon name="info" size={16} /> <span>{t('co.msg.credit')}</span></> : needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{refundPending ? t('co.msg.refundPending') : t('co.msg.ready')}</span></>}
         </div>
         <Link className="button" to={`/reservations/${res.id}`}>{t('common.cancel')}</Link>
         {primaryIsPay ? (<>
