@@ -3,6 +3,7 @@ import { api, ApiError, NetworkError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
+import { bookingLink } from '../lib/booking-link.js';
 import { StepUpSlot, useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive, useWork } from '../state.js';
 import { ApprovalBox } from '../desk/ComplianceBits.js';
@@ -56,6 +57,7 @@ export function CheckIn({ stay }: { stay: Stay }) {
   const notReady = !!roomId && (hk === 'DIRTY' || hk === 'CLEANING');
   const flagged = blockers.some((b) => b.code === 'GUEST_FLAGGED') || problem?.code === 'GUEST_BLOCKED';
   const roomNumber = picked ? undefined : ln.assignedRoom?.number;
+  const boardRoom = roomId ? stay.rack.data?.rooms.find((x) => x.id === roomId) : undefined; const stillIn = boardRoom?.inHouse && boardRoom.inHouse.lineId !== ln.id ? boardRoom.inHouse : null;      // the guest before, not checked out yet
 
   const errors = useMemo(() => occ.map((o, i) => checkOccupant(o, i, foreign, businessDate)), [occ, foreign, businessDate]);
   const missing = errors.flatMap((e, i) => (Object.keys(e) as Array<keyof Errors>).map((k) => `${t(LABEL[k])}${occ.length > 1 ? ` (${occ[i]!.fullName.trim() || i + 1})` : ''}`));
@@ -100,7 +102,8 @@ export function CheckIn({ stay }: { stay: Stay }) {
       {!can('frontdesk.check_in') && <Banner level="INFO" title={t('perm.needFrontDesk')}>{t('perm.askColleague')}</Banner>}
 
       <section className="step" aria-labelledby="s-room"><h3 id="s-room"><span className="stepno">1</span> {t('ci.step.room')}</h3>
-        {roomErr && problem && <Banner level="BLOCKER" title={t(`err.${problem.code}` as Key)}>{t('ci.roomChanged')}</Banner>}
+        {stillIn && <Banner level="BLOCKER" title={t('ci.stillIn', { room: boardRoom!.number, guest: stillIn.guestName, no: stillIn.confirmationNo })} action={<button onClick={() => navigate(bookingLink(stillIn.reservationId, stillIn.lineId))}>{t('ex.openOther')}</button>}>{t('ci.stillInHelp')}</Banner>}
+        {roomErr && problem && !(stillIn && problem.code === 'ROOM_OCCUPIED') && <Banner level="BLOCKER" title={t(`err.${problem.code}` as Key)}>{t('ci.roomChanged')}</Banner>}
         {!roomId ? (<><Banner level="ACTION" title={t('bl.NO_ROOM')}>{t('bl.d.NO_ROOM')}</Banner>
           <RoomPicker key={pickerKey} roomTypeId={ln.roomType.id} arrival={businessDate} departure={ln.departure} value={null} onChange={(id, h) => setPicked({ id, hk: h })} /></>)
           : blocked ? (<Banner level="BLOCKER" title={t('bl.ROOM_OUT_OF_SERVICE')} action={<button onClick={() => setQuery({ panel: 'move' })}>{t('d.moveRoom')}</button>}>{t('bl.d.ROOM_OUT_OF_SERVICE', { room: roomNumber ?? '' })}</Banner>)

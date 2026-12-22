@@ -59,7 +59,7 @@ export function Rack() {
                 <div className="rack-days avail">{days.map((x) => { const a = rt.availability.find((v) => v.date === x); return <div key={x} className={`rack-day${a && a.available <= 0 ? ' full' : ''}`} title={a ? `${t('rack.sellable')} ${a.sellable} · ${t('rack.reserved')} ${a.reserved}` : ''}>{a ? a.available : ''}</div>; })}</div></div>
               {rooms.filter((r) => r.roomTypeId === rt.id).map((r) => (
                 <div key={r.id} className="rack-row">
-                  <div className="rack-name"><strong>{r.number}</strong><HkBadge status={r.hkStatus} /></div>
+                  <div className="rack-name"><strong>{r.number}</strong><HkBadge status={r.hkStatus} />{r.inHouse && r.dueOutToday && <button className="link small rack-out" onClick={() => open(r.inHouse!.reservationId, r.inHouse!.lineId)} title={`${r.inHouse.guestName} · ${r.inHouse.confirmationNo}`}>{t('rack.dueOut', { guest: r.inHouse.guestName })}</button>}</div>
                   <div className="rack-lane">
                     {days.map((x, i) => (covered(r, i) || !can('reservation.create')) ? null : <button key={x} className={`cell${x === d.businessDate ? ' today' : ''}`} style={{ gridColumn: i + 1 }} aria-label={`${t('d.room')} ${r.number} ${x}`} onClick={() => setBook({ arrival: x, roomTypeId: r.roomTypeId })} />)}
                     {r.blocks.map((b) => <div key={b.id} className="bar block" style={{ gridColumn: `${col(b.from) + 1} / ${col(b.to) + 1}` }} title={b.reason}>{t(`occ.${b.type}` as Key)}</div>)}

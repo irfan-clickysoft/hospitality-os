@@ -45,6 +45,8 @@ export interface RefundRequest {
 }
 export interface RackRoom {
   id: string; number: string; roomTypeId: string; floor: string | null; hkStatus: string; occupancy: string; readyToSell: boolean; arrivingToday: boolean; dueOutToday: boolean;
+  /** who is checked in to the room now, even when their last night is over; `stays` holds the nights on screen */
+  inHouse?: { reservationId: string; lineId: string; confirmationNo: string; guestName: string; departure: string } | null;
   stays: Array<{ lineId: string; reservationId: string; confirmationNo: string; guestName: string; vip: boolean; status: string; from: string; to: string; atRisk: boolean }>;
   blocks: Array<{ id: string; type: string; from: string; to: string; reason: string }>;
 }

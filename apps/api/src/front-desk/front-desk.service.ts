@@ -111,8 +111,9 @@ export class FrontDeskService {
     if (room.status !== 'ACTIVE') throw fail(422, 'ROOM_INACTIVE', 'This room is retired');
     const blocked = await trx.selectFrom('room_block').select('id').where('room_id', '=', roomId).where('cancelled_at', 'is', null).where('start_date', '<', departure).where('end_date', '>', bd).executeTakeFirst();
     if (blocked) throw fail(409, 'ROOM_BLOCKED', `Room ${room.number} is out of order / out of service during this stay`);
-    const occupied = await trx.selectFrom('room_assignment').select('id').where('room_id', '=', roomId).where('status', '=', 'IN_HOUSE').where('assignment_ref', '<>', lineId).executeTakeFirst();
-    if (occupied) throw fail(409, 'ROOM_OCCUPIED', `Room ${room.number} still has a guest in it. Check that guest out first.`);
+    const occupied = (await sql<{ no: string }>`SELECT r.confirmation_no AS no FROM room_assignment a JOIN reservation_room l ON l.tenant_id = a.tenant_id AND l.id = a.assignment_ref JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id
+      WHERE a.tenant_id = ${currentTenant().tenantId} AND a.room_id = ${roomId} AND a.status = 'IN_HOUSE' AND a.assignment_ref <> ${lineId} LIMIT 1`.execute(trx)).rows[0];
+    if (occupied) throw fail(409, 'ROOM_OCCUPIED', `Room ${room.number} still has a guest in it (booking ${occupied.no}). Check that guest out first.`);
     if (!continuing && (room.hk_status === 'DIRTY' || room.hk_status === 'CLEANING')) {
       if (!allowNotReady) throw fail(409, 'ROOM_NOT_READY', `Room ${room.number} has not been cleaned yet`, { roomId, hkStatus: room.hk_status });
       await this.needOverride(userId, propertyId);
@@ -346,7 +347,7 @@ export class FrontDeskService {
       if (lastRoom && balance === 0n && !after.lines.some((l) => l.id !== lineId && (l.status === 'CONFIRMED' || l.status === 'OPTION'))) { await this.folios.closeIn(trx, propertyId, folio.id, userId); folioClosed = true; }
       balance = BigInt((await this.folios.folioRow(trx, propertyId, folio.id)).balance_minor);
       if (assignment) {
-        await trx.updateTable('room_assignment').set({ end_reason: continuing ? 'STAY_ON' : 'CHECK_OUT' }).where('id', '=', assignment.assignmentId).execute();
+        await trx.updateTable('room_assignment').set({ end_reason: continuing ? 'STAY_ON' : 'CHECK_OUT', ...(early ? { stay_range: this.until(newDeparture) as never } : {}) }).where('id', '=', assignment.assignmentId).execute();
         if (!continuing) await this.hk.onRoomVacated(trx, propertyId, assignment.room_id, lineId, 'CHECK_OUT', userId);
       }
       await this.res.history(trx, propertyId, id, { lineId, action: 'CHECK_OUT_DETAILS', reason: i.reason, details: { room: assignment?.number ?? null, earlyDeparture: early, originalDeparture: early ? line.departure : null, overstayNights, shortStay: shortInfo } });
@@ -357,6 +358,19 @@ export class FrontDeskService {
   }
 
   // ───────────── in-house room move ─────────────
+  /** The dates of a room the guest has left: up to the day they left it, and never less than the one night it was theirs. */
+  private until(date: string) { return sql`daterange(lower(stay_range), GREATEST(lower(stay_range) + 1, ${date}::date))`; }
+  /** Closes the old room's occupancy (keeping the history) and opens the new one from today until `to`. */
+  private async rehouse(trx: Trx, propertyId: string, lineId: string, assignmentId: string, target: { id: string; number: string }, bd: string, to: string) {
+    await trx.updateTable('room_assignment').set({ status: 'ENDED', ended_at: new Date(this.clock.now()), end_reason: 'ROOM_MOVE', stay_range: this.until(bd) as never }).where('id', '=', assignmentId).execute();
+    try {
+      await sql`INSERT INTO room_assignment (tenant_id, property_id, room_id, assignment_ref, stay_range, status)
+        VALUES (${currentTenant().tenantId}, ${propertyId}, ${target.id}, ${lineId}, daterange(${bd}::date, ${to}::date), 'IN_HOUSE')`.execute(trx);
+    } catch (e) {
+      if ((e as { code?: string }).code === '23P01') throw fail(409, 'ROOM_NOT_FREE', `Room ${target.number} is booked by someone else during this stay`);
+      throw e;
+    }
+  }
   async moveRoom(propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.MoveRoom>) {
     return this.tdb.tx(async (trx) => {
       const p = await this.res.prop(trx, propertyId);
@@ -368,6 +382,7 @@ export class FrontDeskService {
       const cur = await this.liveAssignment(trx, lineId);
       if (!cur) throw new ConflictException({ code: 'NOT_IN_HOUSE', message: 'This guest has no room' });
       if (cur.room_id === i.roomId) throw fail(422, 'SAME_ROOM', 'The guest is already in that room');
+      if (bd >= line.departure) throw fail(422, 'STAY_ENDS_TODAY', `This stay ends on ${line.departure}, so there are no nights left to move. To keep the guest longer, extend the stay: another room can be chosen there.`);
       const target = await this.checkRoomReady(trx, propertyId, i.roomId, lineId, bd, line.departure, i.allowNotReady, userId);
       const full = await trx.selectFrom('room').select(['room_type_id']).where('id', '=', i.roomId).executeTakeFirstOrThrow();
       // A different room type (a free upgrade or downgrade, for example when the room has a fault): only with the manager's say-so, and the guest keeps the price they are paying
@@ -376,16 +391,7 @@ export class FrontDeskService {
         if (!i.changeRoomType) throw fail(422, 'ROOM_TYPE_DIFFERS', 'That room is a different room type. Confirm the change of room type to move the guest there; the guest keeps the price they are paying.');
         await this.needOverride(userId, propertyId);
       }
-      // close the old room's occupancy (keep the history), open the new one for the rest of the stay
-      await trx.updateTable('room_assignment').set({ status: 'ENDED', ended_at: new Date(this.clock.now()), end_reason: 'ROOM_MOVE',
-        ...(bd > line.arrival ? { stay_range: sql`daterange(${line.arrival}::date, ${bd}::date)` as never } : {}) }).where('id', '=', cur.assignmentId).execute();
-      try {
-        await sql`INSERT INTO room_assignment (tenant_id, property_id, room_id, assignment_ref, stay_range, status)
-          VALUES (${currentTenant().tenantId}, ${propertyId}, ${i.roomId}, ${lineId}, daterange(${bd}::date, ${line.departure}::date), 'IN_HOUSE')`.execute(trx);
-      } catch (e) {
-        if ((e as { code?: string }).code === '23P01') throw fail(409, 'ROOM_NOT_FREE', `Room ${target.number} is booked by someone else during this stay`);
-        throw e;
-      }
+      await this.rehouse(trx, propertyId, lineId, cur.assignmentId, target, bd, line.departure);
       let types: { from: string; to: string } | null = null;
       if (typeChange) {
         // the rest of the stay now takes a room of the new type, and gives the old type's room back to sale
@@ -589,13 +595,24 @@ export class FrontDeskService {
     const guestCuts = added.map((n) => (carry ? ((n.room + n.extras) * carry.cut) / carry.gross : 0n));
     // the guest's own room: free for the extra nights?
     const cur = await this.liveAssignment(trx, lineId);
-    let roomFree = true; let conflictFrom: string | null = null; let blocked = false;
+    let roomFree = true; let blocked = false;
+    type Conflict = { from: string; guest: string; no: string; reservation_id: string; line_id: string; status: string }; let conflict = null as Conflict | null;
     if (cur) {
-      const other = await sql<{ from: string }>`SELECT lower(a.stay_range)::text AS "from" FROM room_assignment a WHERE a.room_id = ${cur.room_id} AND a.status IN ('ASSIGNED','IN_HOUSE') AND a.assignment_ref <> ${lineId} AND a.stay_range && daterange(${from}::date, ${departure}::date) ORDER BY lower(a.stay_range) LIMIT 1`.execute(trx);
-      if (other.rows[0]) { roomFree = false; conflictFrom = other.rows[0].from; }
+      conflict = (await sql<Conflict>`SELECT lower(a.stay_range)::text AS "from", g.full_name AS guest, r.confirmation_no AS no, r.id AS reservation_id, l.id AS line_id, l.status
+        FROM room_assignment a JOIN reservation_room l ON l.tenant_id = a.tenant_id AND l.id = a.assignment_ref JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
+        WHERE a.tenant_id = ${currentTenant().tenantId} AND a.room_id = ${cur.room_id} AND a.status IN ('ASSIGNED','IN_HOUSE') AND a.assignment_ref <> ${lineId} AND a.stay_range && daterange(${from}::date, ${departure}::date) ORDER BY lower(a.stay_range) LIMIT 1`.execute(trx)).rows[0] ?? null;
+      roomFree = !conflict;
       blocked = !!(await trx.selectFrom('room_block').select('id').where('room_id', '=', cur.room_id).where('cancelled_at', 'is', null).where('start_date', '<', departure).where('end_date', '>', from).executeTakeFirst());
     }
-    return { p, res, line, from, added, subtotal, carry, guestCuts, cur, roomFree, conflictFrom, blocked };
+    return { p, res, line, from, added, subtotal, carry, guestCuts, cur, roomFree, conflict, conflictFrom: conflict?.from ?? null, blocked };
+  }
+  /** Rooms of the guest's type with nobody in them and nothing booked or blocked from today to the new departure: where the guest can go when their own room is wanted. */
+  private async roomsToExtendInto(trx: Trx, propertyId: string, roomTypeId: string, notRoom: string, from: string, to: string) {
+    return (await sql<{ id: string; number: string; hk: string }>`SELECT r.id, r.number, r.hk_status AS hk FROM room r
+      WHERE r.tenant_id = ${currentTenant().tenantId} AND r.property_id = ${propertyId} AND r.room_type_id = ${roomTypeId} AND r.status = 'ACTIVE' AND r.id <> ${notRoom}
+        AND NOT EXISTS (SELECT 1 FROM room_assignment a WHERE a.room_id = r.id AND (a.status = 'IN_HOUSE' OR (a.status = 'ASSIGNED' AND a.stay_range && daterange(${from}::date, ${to}::date))))
+        AND NOT EXISTS (SELECT 1 FROM room_block b WHERE b.room_id = r.id AND b.cancelled_at IS NULL AND b.start_date < ${to}::date AND b.end_date > ${from}::date)
+      ORDER BY lpad(regexp_replace(r.number, '\\D', '', 'g'), 8, '0'), r.number`.execute(trx)).rows.map((r) => ({ id: r.id, number: r.number, hkStatus: r.hk }));
   }
   async extendPreview(propertyId: string, id: string, lineId: string, departure: string) {
     return this.tdb.tx(async (trx) => {
@@ -605,7 +622,10 @@ export class FrontDeskService {
       return { currentDeparture: x.line.departure, newDeparture: departure, nights: x.added.map((n, k) => ({ date: n.date, price: fmt(n.room + n.extras, cur), guestPrice: fmt(n.room + n.extras - x.guestCuts[k]!, cur) })), subtotal: fmt(x.subtotal, cur), previousTotal: fmt(BigInt(x.line.total_minor), cur), newTotal: fmt(BigInt(x.line.total_minor) + x.subtotal, cur),
         // what the guest pays now: the extra nights at that price, unless the desk chooses today's rate
         guest: x.carry ? { discountPct: x.carry.pct, rate: fmt(x.carry.gross, cur), discount: fmt(x.carry.cut, cur), price: fmt(x.carry.gross - x.carry.cut, cur), subtotal: fmt(x.subtotal - kept, cur), newTotal: fmt(BigInt(x.line.total_minor) + x.subtotal - kept, cur) } : null,
-        room: x.cur ? { number: x.cur.number, free: x.roomFree && !x.blocked, conflictFrom: x.conflictFrom, blocked: x.blocked } : null };
+        room: x.cur ? { number: x.cur.number, free: x.roomFree && !x.blocked, conflictFrom: x.conflictFrom, blocked: x.blocked,
+          // who has the room for those nights, and where this guest could go instead
+          conflict: x.conflict ? { guestName: x.conflict.guest, confirmationNo: x.conflict.no, reservationId: x.conflict.reservation_id, lineId: x.conflict.line_id, status: x.conflict.status, from: x.conflict.from } : null,
+          others: x.roomFree && !x.blocked ? [] : await this.roomsToExtendInto(trx, propertyId, x.line.room_type_id, x.cur.room_id, x.p.business_date, departure) } : null };
     });
   }
   async extendStay(propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.ExtendStay>) {
@@ -626,13 +646,28 @@ export class FrontDeskService {
         if (d.effect !== 'ALLOW') throw fail(403, 'APPROVAL_REQUIRED', how === 'GUEST' ? `This guest pays ${carry!.pct}% less than the rate. Keeping that price for more nights is above what you may give: ask a manager to extend the stay, or extend it at today's rate.` : 'This discount is above what you may give. Ask a manager to give it.', { discountPct: topPct });
       }
       const f = await this.folios.ensureGuestFolio(trx, propertyId, id); await this.folios.folioRow(trx, propertyId, f.id, true);       // the night audit waits while the stay changes
-      if (!probe.roomFree) throw fail(409, 'ROOM_NOT_FREE_FOR_EXTENSION', `Room ${cur!.number} is booked by someone else from ${probe.conflictFrom}. Move the guest to a room that is free for the extra nights first, then extend.`, { conflictFrom: probe.conflictFrom });
-      if (probe.blocked) throw fail(409, 'ROOM_BLOCKED', `Room ${cur!.number} is out of order / out of service on some of the extra nights. Move the guest to another room first.`);
+      // the guest's own room for the extra nights, or another room of the type from today on, when theirs is wanted by someone else
+      let target: { id: string; number: string } | null = null;
+      if (i.roomId && cur && i.roomId !== cur.room_id) {
+        const wanted = await trx.selectFrom('room').select(['room_type_id']).where('id', '=', i.roomId).where('property_id', '=', propertyId).executeTakeFirst();
+        if (wanted && wanted.room_type_id !== line.room_type_id) throw fail(422, 'ROOM_TYPE_DIFFERS', 'That room is a different room type. Extend the stay in a room of the same type, then move the guest.');
+        target = await this.checkRoomReady(trx, propertyId, i.roomId, lineId, p.business_date, i.departure, i.allowNotReady, userId);
+      } else {
+        if (!probe.roomFree) throw fail(409, 'ROOM_NOT_FREE_FOR_EXTENSION', `Room ${cur!.number} is booked by someone else (${probe.conflict!.no}) from ${probe.conflictFrom}. Choose another room for this guest, or change the room of that booking first.`, { conflictFrom: probe.conflictFrom });
+        if (probe.blocked) throw fail(409, 'ROOM_BLOCKED', `Room ${cur!.number} is out of order / out of service on some of the extra nights. Choose another room for this guest.`);
+      }
       // stock: the extra nights come from the room type
       await this.inv.ensureHorizon(trx, propertyId, from, i.departure, line.room_type_id);
       try { await this.inv.reserve(trx, { propertyId, roomTypeId: line.room_type_id, arrival: from, departure: i.departure }); }
       catch (e) { if (e instanceof HttpException && !(e instanceof AvailabilityError)) throw e; throw fail(409, 'NOT_AVAILABLE', 'No room of this type is free in the booking system for all of the extra nights. Try fewer nights, or another room type.'); }
-      if (cur) {
+      if (cur && target) {
+        await this.rehouse(trx, propertyId, lineId, cur.assignmentId, target, p.business_date, i.departure);
+        await this.hk.onRoomVacated(trx, propertyId, cur.room_id, lineId, 'ROOM_MOVE', userId);
+        const why = `Room ${cur.number} was not free for the extra nights`;
+        await this.res.history(trx, propertyId, id, { lineId, action: 'ROOM_MOVED', reason: why, details: { from: cur.number, to: target.number } });
+        await this.audit.record(trx, { action: 'frontdesk.room_move', resourceType: 'reservation', resourceId: id, propertyId, before: { room: cur.number }, after: { room: target.number }, note: why });
+        await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType: 'RoomChanged', propertyId, payload: { reservationId: id, lineId, roomId: target.id, roomNumber: target.number, previousRoomNumber: cur.number, inHouse: true } });
+      } else if (cur) {
         await trx.updateTable('room_assignment').set({ stay_range: sql`daterange(lower(stay_range), ${i.departure}::date)` as never }).where('id', '=', cur.assignmentId).execute()
           .catch((e) => { if ((e as { code?: string }).code === '23P01') throw fail(409, 'ROOM_NOT_FREE_FOR_EXTENSION', `Room ${cur.number} is booked by someone else for some of the extra nights. Move the guest first.`); throw e; });
       }
@@ -651,7 +686,7 @@ export class FrontDeskService {
       await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType: 'ReservationModified', propertyId, businessDate: p.business_date, payload: { reservationId: id, lineId, before, after } });
       await this.outbox.publish(trx, { aggregateType: 'room_type', aggregateId: line.room_type_id, eventType: 'InventoryChanged', propertyId, payload: { reason: 'stay_extended' } });
       const difference = BigInt(sums.total) - BigInt(line.total_minor);
-      return { reservation: await this.res.detail(trx, propertyId, id), change: { previousTotal: fmt(BigInt(line.total_minor), res.currency), newTotal: fmt(BigInt(sums.total), res.currency), difference: fmt(difference, res.currency), nights: added.length, firstNewNight: from, price: how } };
+      return { reservation: await this.res.detail(trx, propertyId, id), change: { previousTotal: fmt(BigInt(line.total_minor), res.currency), newTotal: fmt(BigInt(sums.total), res.currency), difference: fmt(difference, res.currency), nights: added.length, firstNewNight: from, price: how, movedTo: target?.number ?? null } };
     });
   }
 
@@ -943,17 +978,24 @@ export class FrontDeskService {
       const from = q.from ?? bd, to = addDays(from, q.days);
       const days = nightsOf(from, to, 62);
       const tenantId = currentTenant().tenantId;
-      const [rooms, types, floors, stays, blocks, unassigned, avail, counts] = await Promise.all([
+      // a room the guest has left shows as theirs only up to the day they left it (rooms left before the dates were cut short on leaving still hold the booked ones)
+      const shownTo = sql`CASE WHEN a.status <> 'ENDED' THEN upper(a.stay_range) ELSE GREATEST(lower(a.stay_range) + 1, LEAST(upper(a.stay_range), CASE WHEN a.end_reason = 'CHECK_OUT' THEN l.departure ELSE (a.ended_at AT TIME ZONE ${p.timezone})::date END)) END`;
+      const [rooms, types, floors, stays, inHouseRows, blocks, unassigned, avail, counts] = await Promise.all([
         trx.selectFrom('room').select(['id', 'number', 'room_type_id', 'floor_id', 'hk_status']).where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').execute(),
         trx.selectFrom('room_type').select(['id', 'code', 'name', 'sort_order']).where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').orderBy('sort_order').orderBy('code').execute(),
         trx.selectFrom('floor').select(['id', 'name']).where('property_id', '=', propertyId).execute(),
         sql<{ assignment_id: string; room_id: string; a_status: string; end_reason: string | null; lower: string; upper: string; line_id: string; line_status: string; arrival: string; departure: string; reservation_id: string; confirmation_no: string; at_risk: boolean; source: string; guest_name: string; vip: boolean; adults: number; children: number }>`
-          SELECT a.id AS assignment_id, a.room_id, a.status AS a_status, a.end_reason, lower(a.stay_range)::text AS lower, upper(a.stay_range)::text AS upper, l.id AS line_id, l.status AS line_status,
+          SELECT a.id AS assignment_id, a.room_id, a.status AS a_status, a.end_reason, lower(a.stay_range)::text AS lower, (${shownTo})::text AS upper, l.id AS line_id, l.status AS line_status,
                  l.arrival::text AS arrival, l.departure::text AS departure, r.id AS reservation_id, r.confirmation_no, r.at_risk, r.source, g.full_name AS guest_name, g.vip, l.adults, l.children
           FROM room_assignment a JOIN reservation_room l ON l.id = a.assignment_ref JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id
-          WHERE a.tenant_id = ${tenantId} AND a.property_id = ${propertyId} AND a.stay_range && daterange(${from}::date, ${to}::date)
+          WHERE a.tenant_id = ${tenantId} AND a.property_id = ${propertyId} AND lower(a.stay_range) < ${to}::date AND (${shownTo}) > ${from}::date
             AND (a.status IN ('ASSIGNED','IN_HOUSE') OR (a.status = 'ENDED' AND a.end_reason IN ('CHECK_OUT','ROOM_MOVE')))
           ORDER BY a.stay_range`.execute(trx),
+        // who is in each room now, whatever dates are on screen: a guest due out today, or overdue, has no night left on the chart but is still in the room
+        sql<{ room_id: string; reservation_id: string; line_id: string; confirmation_no: string; guest_name: string; departure: string }>`
+          SELECT a.room_id, r.id AS reservation_id, l.id AS line_id, r.confirmation_no, g.full_name AS guest_name, l.departure::text AS departure
+          FROM room_assignment a JOIN reservation_room l ON l.id = a.assignment_ref JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id
+          WHERE a.tenant_id = ${tenantId} AND a.property_id = ${propertyId} AND a.status = 'IN_HOUSE'`.execute(trx),
         trx.selectFrom('room_block').select(['id', 'room_id', 'block_type', 'start_date', 'end_date', 'reason']).where('property_id', '=', propertyId).where('cancelled_at', 'is', null).where('start_date', '<', to).where('end_date', '>', from).execute(),
         sql<{ line_id: string; reservation_id: string; confirmation_no: string; room_type_id: string; arrival: string; departure: string; line_status: string; guest_name: string; at_risk: boolean }>`
           SELECT l.id AS line_id, r.id AS reservation_id, r.confirmation_no, l.room_type_id, l.arrival::text AS arrival, l.departure::text AS departure, l.status AS line_status, g.full_name AS guest_name, r.at_risk
@@ -981,13 +1023,14 @@ export class FrontDeskService {
       const roomRows = rooms.sort((a, b) => (typeOrder.get(a.room_type_id) ?? 99) - (typeOrder.get(b.room_type_id) ?? 99) || numKey(a.number) - numKey(b.number) || a.number.localeCompare(b.number)).map((r) => {
         const myStays = stays.rows.filter((s) => s.room_id === r.id);
         const myBlocks = blocks.filter((b) => b.room_id === r.id);
-        const inHouse = myStays.find((s) => s.a_status === 'IN_HOUSE');
+        const inHouse = inHouseRows.rows.find((s) => s.room_id === r.id);
         const blockToday = myBlocks.find((b) => b.start_date <= bd && b.end_date > bd);
         const occupancy = inHouse ? 'OCCUPIED' : blockToday ? blockToday.block_type : 'VACANT';
         return {
           id: r.id, number: r.number, roomTypeId: r.room_type_id, floor: floors.find((f) => f.id === r.floor_id)?.name ?? null, hkStatus: r.hk_status, occupancy,
           readyToSell: occupancy === 'VACANT' && r.hk_status !== 'DIRTY',
           arrivingToday: myStays.some((s) => s.a_status === 'ASSIGNED' && s.lower <= bd && s.upper > bd), dueOutToday: !!inHouse && inHouse.departure <= bd,
+          inHouse: inHouse ? { reservationId: inHouse.reservation_id, lineId: inHouse.line_id, confirmationNo: inHouse.confirmation_no, guestName: inHouse.guest_name, departure: inHouse.departure } : null,
           stays: myStays.map((s) => ({ assignmentId: s.assignment_id, reservationId: s.reservation_id, lineId: s.line_id, confirmationNo: s.confirmation_no, guestName: s.guest_name, vip: s.vip,
             status: s.a_status === 'ENDED' ? 'DEPARTED' : s.line_status, from: s.lower, to: s.upper, arrival: s.arrival, departure: s.departure, adults: s.adults, children: s.children, atRisk: s.at_risk, source: s.source })),
           blocks: myBlocks.map((b) => ({ id: b.id, type: b.block_type, from: b.start_date, to: b.end_date, reason: b.reason })),

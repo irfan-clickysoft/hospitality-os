@@ -61,6 +61,8 @@ export const UndoCheckIn = z.object({ reason: z.string().min(3).max(300) });
  *  (a percentage, or an amount off each night) prices the extra nights instead, in the same step as the extension: both happen or neither does. */
 export const ExtendStay = z.object({
   departure: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), keepPrice: z.boolean().default(true),
+  /** another room of the same type, when the guest's own is wanted for the extra nights: they move there today */
+  roomId: uuid.optional(), allowNotReady: z.boolean().default(false),
   discount: z.object({ kind: z.enum(['PCT', 'OFF']), value: z.string().trim().regex(/^\d{1,9}(\.\d{1,2})?$/, 'a number'), reason: DiscountReason }).strict().optional(),
 }).strict();
 /**
