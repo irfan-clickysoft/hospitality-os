@@ -28,7 +28,7 @@ const fin = await login('accountant@sunset.local');
 await fin.getByRole('button', { name: /Alerts/ }).first().click();
 await fin.getByText(/transfer waits to be verified/i).first().click();
 check('the bell takes finance to the Cashier tab, not to the booking', await fin.getByRole('heading', { name: 'Cashier' }).waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
-check('the pending transfer is listed with a way to verify it', (await fin.getByRole('button', { name: 'Approve' }).count()) > 0);
+check('the pending transfer is listed with a way to verify it', await fin.getByRole('button', { name: 'Approve' }).first().waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
 check('finance is not asked to open a drawer', (await fin.getByRole('button', { name: /Open a drawer|Open the drawer|Open a cashier/i }).count()) === 0);
 // the front desk cancels a future booking: no false "changed by someone else"
 const desk = await login('hira@sunset.local');

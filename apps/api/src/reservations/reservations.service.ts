@@ -395,7 +395,7 @@ export class ReservationsService {
   }
   async noShow(propertyId: string, id: string, userId: string, i: z.infer<typeof S.NoShow>) {
     if (i.waiveFee) { await this.requirePermission(userId, 'reservation.waive_fee', propertyId); await this.requireFreshMfa(); }
-    return this.tdb.tx(async (trx) => { const r = await this.transition(trx, propertyId, id, 'NO_SHOW', { reason: i.reason, waive: i.waiveFee, userId, code: i.code ?? 'DID_NOT_ARRIVE', initiator: i.initiator }); return { ...r, reservation: await this.detail(trx, propertyId, id) }; });
+    return this.tdb.tx(async (trx) => { const r = await this.transition(trx, propertyId, id, 'NO_SHOW', { reason: i.reason, lineIds: i.lineIds, waive: i.waiveFee, userId, code: i.code ?? 'DID_NOT_ARRIVE', initiator: i.initiator }); return { ...r, reservation: await this.detail(trx, propertyId, id) }; });
   }
   async reinstate(propertyId: string, id: string, userId: string, i: z.infer<typeof S.Reinstate>) {
     return this.tdb.tx(async (trx) => { await this.transition(trx, propertyId, id, 'REINSTATE', { reason: i.reason, userId }); return this.detail(trx, propertyId, id); });

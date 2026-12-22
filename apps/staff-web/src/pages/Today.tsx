@@ -9,6 +9,7 @@ import { Icon } from '../ui/icons.js';
 import { useInbox } from '../shell/context.js';
 import { Link, useRoute, useSetQuery } from '../shell/router.js';
 import { inboxTarget } from './Inbox.js';
+import { bookingLink } from '../lib/booking-link.js';
 import { SalesCard, type Sales } from '../insights/SalesCard.js';
 import { personaOf } from '../shell/sections.js';
 import { Chip, Empty } from '../ui/kit.js';
@@ -141,7 +142,7 @@ function DeskToday() {
   const stale = today.offline;
   const arrivalRow = (a: Arrival) => (
     
-            <QueueRow key={a.lineId} to={`/reservations/${a.reservationId}`} name={a.guest.name} vip={a.guest.vip} done={a.status === 'CHECKED_IN'} status={a.status} blockers={a.blockers} next={nextFor(a)} room={a.room?.number}
+            <QueueRow key={a.lineId} to={bookingLink(a.reservationId, a.lineId)} name={a.guest.name} vip={a.guest.vip} done={a.status === 'CHECKED_IN'} status={a.status} blockers={a.blockers} next={nextFor(a)} room={a.room?.number}
       sub={`${a.expectedArrival ? `${t('eta.at', { time: a.expectedArrival })} · ` : ''}${a.confirmationNo} · ${a.roomType.name} · ${a.room ? `${t('d.room')} ${a.room.number}` : t('d.noRoom')} · ${t('d.nights', { n: a.nights })}`} />
   );
 
@@ -194,13 +195,13 @@ function DeskToday() {
         </>))}
         {view === 'departures' && (departures.length === 0 ? <Empty text={q ? t('d.nothing') : t('today.noDepartures')} /> : (
           <Grouped rows={departures} group={(x) => (x.status === 'CHECKED_OUT' ? 'done' : worst(x.blockers) < 2 ? 'attention' : 'ready')} render={(x) => (
-            <QueueRow key={x.lineId} to={`/reservations/${x.reservationId}${x.status === 'CHECKED_IN' ? '/check-out' : ''}`} name={x.guest.name} vip={x.guest.vip} done={x.status === 'CHECKED_OUT'} status={x.status} blockers={x.blockers} next={nextOut(x)} room={x.room}
+            <QueueRow key={x.lineId} to={bookingLink(x.reservationId, x.lineId, x.status === 'CHECKED_IN' ? '/check-out' : '')} name={x.guest.name} vip={x.guest.vip} done={x.status === 'CHECKED_OUT'} status={x.status} blockers={x.blockers} next={nextOut(x)} room={x.room}
               sub={`${x.confirmationNo} · ${x.room ? `${t('d.room')} ${x.room}` : t('d.noRoom')} · ${t('today.leaves', { date: shortDate(x.departure, locale) })}`} />)} />))}
         {view === 'inhouse' && (!inhouse.data ? <Skeleton rows={3} /> : (() => {
           const rows = inhouse.data.items.filter((i) => !q || `${i.guest.fullName} ${i.confirmationNo} ${i.assignedRoom ?? ''}`.toLowerCase().includes(q.toLowerCase()));
           return rows.length === 0 ? <Empty text={t('d.nothing')} /> : (
             <ul className="plain queue" aria-label={t('today.v.in-house')}>{rows.map((i) => (
-              <QueueRow key={i.lineId} to={`/reservations/${i.reservationId}`} name={i.guest.fullName} vip={i.guest.vip} done={false} status={i.status} blockers={[]} next={t('q.open')} room={i.assignedRoom}
+              <QueueRow key={i.lineId} to={bookingLink(i.reservationId, i.lineId)} name={i.guest.fullName} vip={i.guest.vip} done={false} status={i.status} blockers={[]} next={t('q.open')} room={i.assignedRoom}
                 sub={`${i.confirmationNo} · ${i.assignedRoom ? `${t('d.room')} ${i.assignedRoom}` : t('d.noRoom')} · ${t('today.leaves', { date: shortDate(i.departure, locale) })}`} />))}</ul>);
         })())}
         {(can('reservation.create') || can('frontdesk.check_in')) && <p className="muted small tip">{t('today.tip')}</p>}

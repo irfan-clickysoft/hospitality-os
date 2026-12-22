@@ -12,6 +12,7 @@ import { Chip, Empty, ErrorLine } from '../ui/kit.js';
 import { Link, useRoute, useSetQuery } from '../shell/router.js';
 import { GuestProfile } from './GuestProfile.js';
 import type { Section } from '../shell/sections.js';
+import { bookingLink } from '../lib/booking-link.js';
 
 /** A section is a heading and, where it holds several screens, a row of tabs. The tab and its filters live in the address, so reload and Back come back to the same place. */
 export function SectionPage({ section, missing }: { section: Section; missing?: boolean }) {
@@ -47,7 +48,7 @@ function GuestStays({ name }: { name: string }) {
   if (!stays.data) return <Skeleton rows={2} />;
   if (!stays.data.items.length) return <p className="muted small">{t('guests.noStays')}</p>;
   return <ul className="plain">{stays.data.items.filter((i) => i.guest.fullName === name).map((i) => (
-    <li key={i.lineId}><Link to={`/reservations/${i.reservationId}`} className="qrow slim"><span className="q-main"><strong>{i.confirmationNo}</strong><span className="muted small">{new Date(`${i.arrival}T00:00:00Z`).toLocaleDateString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })} → {i.departure} · {i.roomType?.code}</span></span><span className="q-badges"><ResStatus status={i.status} /></span><span className="q-next"><Icon name="chevron" size={18} /></span></Link></li>))}</ul>;
+    <li key={i.lineId}><Link to={bookingLink(i.reservationId, i.lineId)} className="qrow slim"><span className="q-main"><strong>{i.confirmationNo}</strong><span className="muted small">{new Date(`${i.arrival}T00:00:00Z`).toLocaleDateString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })} → {i.departure} · {i.roomType?.code}</span></span><span className="q-badges"><ResStatus status={i.status} /></span><span className="q-next"><Icon name="chevron" size={18} /></span></Link></li>))}</ul>;
 }
 
 /** Find a guest by name, phone or email, and see their stays. */
@@ -112,7 +113,7 @@ export function RoomsLive() {
             const dirty = r.hkStatus === 'DIRTY' || r.hkStatus === 'CLEANING';
             return (
               <li key={r.id} className="rowwrap">
-                {stay ? <Link to={`/reservations/${stay.reservationId}`} className="qrow">{inner}<span className="q-next"><Icon name="chevron" size={18} /></span></Link> : <div className="qrow static">{inner}</div>}
+                {stay ? <Link to={bookingLink(stay.reservationId, stay.lineId)} className="qrow">{inner}<span className="q-next"><Icon name="chevron" size={18} /></span></Link> : <div className="qrow static">{inner}</div>}
                 {dirty && can('frontdesk.check_in') && (asked[r.id] ? <StatusBadge tone="ok" icon="check">{t('ci.asked')}</StatusBadge> : <button disabled={ask.busy} onClick={() => void prioritise(r.id)}>{t('ci.prioritise')}</button>)}
               </li>);
           })}</ul></section>))}

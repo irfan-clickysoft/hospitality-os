@@ -71,6 +71,29 @@ describe('identity documents', () => {
 });
 
 describe('check-in', () => {
+  it('a booking of three rooms: each room is checked in by itself, and one that never arrives is a no-show without touching the others', async () => {
+    const w = await sunset();
+    const q = (await call('POST', `/v1/properties/${w.pid}/quotes`, O, { arrival: '2026-11-05', departure: '2026-11-07', adults: 2 })).json();
+    const std = q.options.find((x: any) => x.roomType.code === 'STD' && x.plan.code === 'BAR');
+    const g = await ok(call('POST', '/v1/guests', O, { fullName: `Party ${++n}`, phone: `0300${String(2000000 + n).slice(-7)}`, nationality: 'PK' }), 201);
+    const r = await ok(call('POST', `/v1/properties/${w.pid}/reservations`, O, { guestId: g.id, source: 'PHONE', lines: [std, std, std].map((x) => ({ quoteToken: x.quoteToken })) }, { 'idempotency-key': `fd3-${++n}-${Date.now()}` }), 201);
+    await setBd(w, '2026-11-05');
+    const [a, b, c] = r.lines.map((l: any) => ({ id: r.id as string, line: l.id as string }));
+    const free = Object.keys(w.room).filter((no) => no !== undefined);
+    const inOne = async (x: { id: string; line: string }) => { for (const no of free) { const y = await checkIn(w, x, no); if (y.statusCode === 200) { free.splice(free.indexOf(no), 1); return y.json(); } } throw new Error('no room of the booked type is free'); };
+    let d = await inOne(a);
+    // the first room is in the house; the other two can still be checked in
+    expect(d.lines.map((l: any) => [l.status, l.allowedActions.includes('CHECK_IN')])).toEqual([['CHECKED_IN', false], ['CONFIRMED', true], ['CONFIRMED', true]]);
+    d = await inOne(b);
+    expect(d.lines.map((l: any) => l.status)).toEqual(['CHECKED_IN', 'CHECKED_IN', 'CONFIRMED']);
+    // without a room named, a no-show is for the whole booking, and guests are already in the house
+    await code(call('POST', `/v1/properties/${w.pid}/reservations/${r.id}/no-show`, O, {}), 409, 'INVALID_STATE_TRANSITION');
+    await ok(call('POST', `/v1/properties/${w.pid}/reservations/${r.id}/no-show`, O, { lineIds: [c.line] }));
+    const after = await ok(call('GET', `/v1/properties/${w.pid}/reservations/${r.id}`, O));
+    expect(after.lines.map((l: any) => l.status)).toEqual(['CHECKED_IN', 'CHECKED_IN', 'NO_SHOW']);
+    expect(await issues(w)).toEqual([]);
+  });
+
   it('registers the guests, puts them in the room, marks the stay in-house — and keeps inventory consistent', async () => {
     const w = await sunset(); const b = await book(w);
     await setBd(w, '2026-11-05');

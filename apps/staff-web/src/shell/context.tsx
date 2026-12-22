@@ -32,7 +32,7 @@ export function useRegisterCommands(owner: string, list: Command[]) {
 }
 
 /** The inbox is read once for the shell (bell, nav badge) and shared with the Inbox page. */
-export interface InboxItem { id: string; kind: string; level: 'BLOCKER' | 'ACTION' | 'INFO'; at: string | null; reservationId?: string; roomNumber?: string; guest?: string; amount?: { amount: string; currency: string }; count?: number; title?: string }
+export interface InboxItem { id: string; kind: string; level: 'BLOCKER' | 'ACTION' | 'INFO'; at: string | null; reservationId?: string; /** the room of the booking it is about */ lineId?: string; roomNumber?: string; guest?: string; amount?: { amount: string; currency: string }; count?: number; title?: string }
 export interface InboxData { businessDate: string; summary: { blockers: number; actions: number; total: number }; items: InboxItem[] }
 const I = createContext<{ data: InboxData | null; offline: boolean; reload: () => void }>({ data: null, offline: false, reload: () => undefined });
 export const InboxProvider = I.Provider;

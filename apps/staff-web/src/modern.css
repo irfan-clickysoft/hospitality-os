@@ -43,7 +43,7 @@ h1 { font-size: 1.75rem; } h2 { font-size: 1.3rem; } h3 { font-size: 1.05rem; }
 
 /* ── buttons ── */
 button, a.button { border-radius: var(--r-md); border: 0; background: var(--tonal); color: var(--ink); font-weight: 600; min-height: 44px; padding: 0 18px; box-shadow: none; transition: background-color .15s var(--ease), box-shadow .15s var(--ease), transform .08s var(--ease); }
-a.button { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+a.button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; }
 button:hover:not(:disabled), a.button:hover { background: var(--tonal-hover); }
 button.primary, a.button.primary, .button.primary { background: var(--brand); color: var(--brand-ink); border: 0; box-shadow: 0 1px 2px color-mix(in srgb, var(--brand) 40%, transparent), 0 4px 12px color-mix(in srgb, var(--brand) 25%, transparent); font-weight: 650; }
 button.primary:hover:not(:disabled), a.button.primary:hover { background: var(--brand-hover); }
@@ -209,7 +209,9 @@ body:has(.login) { background: radial-gradient(900px 500px at 15% -10%, color-mi
 .prop { flex: 1 1 0; min-width: 0; } .prop-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 @media (min-width: 900px) { .prop { flex: 0 1 auto; } }
 .chip { font-weight: 550; }
-button kbd, a.button kbd { margin-inline-start: 10px; padding: 1px 7px; border: 0; border-radius: 6px; background: color-mix(in srgb, currentColor 16%, transparent); font-size: .7rem; font-weight: 700; opacity: 1; }
+a.button kbd { margin-inline-start: 4px; }
+button kbd { margin-inline-start: 10px; }
+button kbd, a.button kbd { padding: 1px 7px; border: 0; border-radius: 6px; background: color-mix(in srgb, currentColor 16%, transparent); font-size: .7rem; font-weight: 700; opacity: 1; }
 a:not([class]), .crumbs a { color: var(--brand); text-underline-offset: 3px; } a:not([class]):hover { text-decoration-thickness: 2px; }
 .crumbs a { text-decoration: none; } .crumbs a:hover { text-decoration: underline; }
 .room-chip { border: 0; }
