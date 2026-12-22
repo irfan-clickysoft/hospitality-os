@@ -11,6 +11,7 @@ import { AuthorizationService } from '../authz/authorization.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { FolioService } from '../folio/folio.service.js';
+import { loadRefundRequests } from '../folio/refund-request-view.js';
 import { HousekeepingService } from '../housekeeping/housekeeping.service.js';
 import { HORIZON_DAYS, InventoryService } from '../inventory/inventory.service.js';
 import { MaintenanceExtrasService } from '../maintenance/maintenance-extras.service.js';
@@ -88,6 +89,9 @@ export class NightAuditService {
 
       const bank = await trx.selectFrom('payment').select(['id', 'amount_minor', 'currency', 'reference']).where('property_id', '=', propertyId).where('status', '=', 'PENDING_VERIFICATION').execute();
       push('PENDING_BANK_TRANSFER', 'WARNING', false, 'These bank transfers or refunds are still waiting for a second person to verify them. They will carry over to the next day.', bank.map((b) => ({ paymentId: b.id, amount: fmt(b.amount_minor, b.currency).amount, reference: b.reference })));
+
+      const voids = await loadRefundRequests(trx, sql`AND q.property_id = ${propertyId} AND q.kind = 'VOID' AND q.status = 'REQUESTED'`, null, 50);
+      push('VOID_WAITING', 'WARNING', false, 'Finance has not answered these requests to cancel a payment. Ask them before you close the day: after it, cash can only be refunded.', voids.map((q) => ({ no: q.no, guest: q.guest, confirmationNo: q.confirmationNo, amount: q.amount.amount, currency: q.amount.currency, method: q.payment.method })));
 
       const inv = await this.inv.checkInvariants(trx, propertyId);
       push('INVENTORY_INVARIANT', 'BLOCKING', true, 'The availability counters disagree with the bookings. Find out why before closing the day.', inv.map((i) => ({ kind: i.kind, date: i.date ?? null, detail: i.detail })));

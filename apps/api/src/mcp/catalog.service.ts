@@ -65,8 +65,11 @@ export class CatalogService {
 
   async branchDetails(reach: Reach, input?: string | null) {
     const b = await this.branch(reach, input);
-    const outlets = await this.tdb.tx((trx) => trx.selectFrom('outlet').select(['name', 'kind', 'description', 'opening_note']).where('property_id', '=', b.id).where('status', '=', 'ACTIVE').orderBy('sort_order').orderBy('name').execute());
-    return { ...b, dining: outlets.map((o) => ({ name: o.name, kind: o.kind.toLowerCase().replace('_', ' '), description: o.description, hours: o.opening_note })) };
+    const [outlets, areas] = await this.tdb.tx(async (trx) => [
+      await trx.selectFrom('outlet').select(['name', 'kind', 'description', 'opening_note']).where('property_id', '=', b.id).where('status', '=', 'ACTIVE').orderBy('sort_order').orderBy('name').execute(),
+      await trx.selectFrom('property_feature').select(['name', 'description', 'capacity', 'hours']).where('property_id', '=', b.id).where('shown', '=', true).orderBy('sort_order').orderBy('created_at').execute(),
+    ] as const);
+    return { ...b, commonAreas: areas.map((a) => ({ name: a.name, description: a.description, people: a.capacity, hours: a.hours })), dining: outlets.map((o) => ({ name: o.name, kind: o.kind.toLowerCase().replace('_', ' '), description: o.description, hours: o.opening_note })) };
   }
 
   async roomTypes(reach: Reach, input?: string | null) {

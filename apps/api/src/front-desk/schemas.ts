@@ -48,6 +48,8 @@ export const ShortStay = z.object({ mode: z.enum(['RULE', 'FULL_NIGHT', 'CUSTOM'
   .refine((v) => v.mode !== 'CUSTOM' || (v.amount !== undefined && !!v.reason), { message: 'Give the amount and the reason', path: ['amount'] });
 export const CheckOut = z.object({
   shortStay: ShortStay.optional(),
+  /** While the night audit is late: the date the guest really left, when they had gone before last night. It takes a night off the bill, so it needs the rate override permission and a reason. */
+  leftOn: businessDate.optional(),
   reason: z.string().min(3).max(300).optional(),
   /** Let the guest leave with an unpaid or overpaid folio. Needs the checkout-with-balance permission and a fresh second factor. */
   balanceReason: z.string().min(3).max(300).optional(),

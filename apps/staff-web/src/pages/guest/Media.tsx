@@ -20,7 +20,7 @@ export function Gallery({ media, name, one }: { media: Media[]; name: string; on
       {media.slice(0, show).map((m, i) => (
         <button key={m.url} type="button" className="bk-shot" onClick={() => setOpen(i)} aria-label={t(m.kind === 'IMAGE' ? 'gk.openPhoto' : 'gk.openFilm', { n: i + 1, of: media.length, what: m.caption ?? name })}>
           {m.kind === 'IMAGE' ? <img src={`${m.url}?w=960`} srcSet={srcSet(m.url)} sizes={i ? '(min-width: 1024px) 180px, 25vw' : '(min-width: 1024px) 720px, 100vw'} alt="" loading="lazy" decoding="async" /> : <><video src={still(m.url)} preload="metadata" muted playsInline tabIndex={-1} aria-hidden="true" /><span className="bk-play"><GIcon name="play" fill size={i ? 18 : 26} /></span></>}
-          {i === 0 && <span className="bk-count noprint"><GIcon name="camera" size={16} />{one ? media.length : label}</span>}
+          {i === 0 && !(one && media.length === 1) && <span className="bk-count noprint"><GIcon name="camera" size={16} />{one ? media.length : label}</span>}
           {i === 4 && more > 0 && <span className="bk-more">+{more}</span>}
         </button>))}
       {open !== null && <Viewer media={media} name={name} start={open} onClose={() => setOpen(null)} />}

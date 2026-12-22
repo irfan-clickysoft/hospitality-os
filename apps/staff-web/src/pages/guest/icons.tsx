@@ -68,7 +68,30 @@ const P = {
   rules: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 1.8-2M4 12l1 1 1.8-2M4 18l1 1 1.8-2',
   id: 'M3 5.5h18v13H3zM8.5 12.5a2 2 0 100-4 2 2 0 000 4zM5.5 16c.3-1.5 1.5-2.3 3-2.3s2.7.8 3 2.3M14.5 10h4M14.5 13.5h4',
   hourglass: 'M6.5 3.5h11M6.5 20.5h11M8 3.5v3.5l4 5 4-5V3.5M8 20.5V17l4-5 4 5v3.5',
+  clock: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 7.5V12l3 2',
   swap: 'M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7',
+  book: 'M12 6.5C10.3 5 7.8 4.5 4 4.5v13.5c3.8 0 6.3.5 8 2 1.7-1.5 4.2-2 8-2V4.5c-3.8 0-6.3.5-8 2zM12 6.5V20',
+  meeting: 'M3 13h18M5 13v7M19 13v7M12 9.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM8 13c.3-1.6 1.9-2.5 4-2.5s3.7.9 4 2.5M4.5 9.5a1.7 1.7 0 100-3.4 1.7 1.7 0 000 3.4zM19.5 9.5a1.7 1.7 0 100-3.4 1.7 1.7 0 000 3.4z',
+  leaf: 'M5 19C4 11 9 5 20 4.5 20 14 14.5 19.5 7.5 17.5M4 21c1.5-5 5-8.5 10-10.5',
+  gym: 'M3 12h2M19 12h2M5 8.5h3v7H5zM16 8.5h3v7h-3zM8 12h8',
+  shield: 'M12 3l8 3v5.5c0 4.7-3.2 8-8 9.5-4.8-1.5-8-4.8-8-9.5V6zM8.5 12l2.5 2.5 4.5-5',
+  hotel: 'M4 21V4.5A1.5 1.5 0 015.5 3h13A1.5 1.5 0 0120 4.5V21M2.5 21h19M10 21v-4.5h4V21M8 7h2M14 7h2M8 11.5h2M14 11.5h2',
+  smoke: 'M2.5 14.5h14v4h-14zM12.5 14.5v4M19 14.5v4M21.5 14.5v4M19 11.500c0-2-2-2-2-4 0-1.7 1.2-2 1.2-3.500M21.5 11.500c0-2.7-1.7-2.7-1.7-5',
+  paw: 'M12 12.500c-2.8 0-5 2.4-5 4.8 0 1.6 1.2 2.5 2.6 2.5 1 0 1.5-.4 2.4-.4s1.4.4 2.4.4c1.4 0 2.6-.9 2.6-2.5 0-2.4-2.2-4.8-5-4.800zM5.3 12.500a1.6 2 0 100-4 1.6 2 0 000 4zM9.3 8.500a1.6 2 0 100-4 1.6 2 0 000 4zM14.7 8.500a1.6 2 0 100-4 1.6 2 0 000 4zM18.7 12.500a1.6 2 0 100-4 1.6 2 0 000 4z',
+  loud: 'M4 9.500h3.500L12 5.500v13l-4.5-4H4zM15.5 9a4.2 4.2 0 010 6M18 6.500a8 8 0 010 11',
+  people: 'M9 11a3 3 0 100-6 3 3 0 000 6zM3 19.500c.3-3.3 2.7-5.3 6-5.300s5.7 2 6 5.300M16 5.300a3 3 0 010 5.500M17.5 14.500c2 .7 3.3 2.4 3.5 5',
+  family: 'M8.5 8a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM3.5 20.5v-5a5 5 0 019-3M17 13.5a2 2 0 100-4 2 2 0 000 4zM13.2 20.5v-1a3.8 3.8 0 017.6 0v1',
+  fire: 'M12 21a6.5 6.5 0 006.5-6.500c0-4-3-5.5-3.5-9.5-2 1-3.5 3-3.5 5.5-1-.5-1.7-1.5-2-2.8-2 1.8-4 4.1-4 6.800A6.5 6.5 0 0012 21z',
+  bottle: 'M10 3h4v4.500l1.5 2.500v11h-7V10L10 7.500zM8.5 13h7M8.5 17.500h7',
+  cctv: 'M3.5 9.500L16 5l2.5 6L6 15.500zM17.3 8h3.200M9.5 14.200V18H4M4 15.500v5',
+  music: 'M9 17.500V5.500l10-2v12M9 17.500a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM19 15.500a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z',
+  clean: 'M19.5 3.500l-7 7M9.5 9l5.5 5.5-2 6H4c2-2 3-5.5 5.5-11.500zM8.5 20.500c.7-1.1 1.3-2.3 1.6-3.7',
+  broken: 'M6 3.500h12l-1.5 17h-9zM12.5 3.500l-2.5 5 4 2-2.5 5',
+  heart: 'M12 20c-5-3.6-8-6.6-8-10.200A4.3 4.3 0 0112 7.500a4.3 4.3 0 018 2.300C20 13.4 17 16.4 12 20z',
+  luggage: 'M6 8h12v11.500H6zM9.5 8V4h5v4M10 11.500V16M14 11.500V16M8.5 19.500V21M15.5 19.500V21',
+  knife: 'M4 20l7-7M9.5 11.500L19 3.500c1 4-1 8-6 11.500z',
+  find: 'M10.5 17a6.5 6.5 0 100-13 6.5 6.5 0 000 13zM15.2 15.200l5.3 5.3',
+  info: 'M12 11v6M12 7.200h.01',
   back: 'M9 14l-5-5 5-5M4 9h10a6 6 0 010 12h-3',
   external: 'M13.5 4H20v6.5M20 4l-9 9M17.5 14v6H4V6.5h6',
 } as const;
@@ -79,9 +102,10 @@ export function GIcon({ name, size = 22, fill = false }: { name: GuestIcon; size
 
 /** The hotel writes its own amenity names, so the picture is picked from the words. The first rule that matches wins; anything unknown gets a tick. */
 const AMENITY: Array<[RegExp, GuestIcon]> = [
+  [/library|\bbooks?\b|reading/i, 'book'], [/study/i, 'desk'], [/meeting|conference|board.?room|co.?working/i, 'meeting'], [/garden|lawn|courtyard|patio/i, 'leaf'], [/\bgym\b|fitness|exercise/i, 'gym'], [/prayer|namaz|mosque|masjid|musalla/i, 'moon'], [/security|cctv|guard/i, 'shield'], [/roof/i, 'balcony'],
   [/wi-?fi|internet/i, 'wifi'], [/heat(er|ing)|geyser|hot water/i, 'warm'], [/\bac\b|air.?con|cool|fan\b/i, 'cold'], [/\btv\b|television|led\b|netflix|cable/i, 'tv'], [/hair/i, 'dryer'], [/\biron/i, 'iron'],
   [/fridge|refrigerat|minibar|mini.bar/i, 'fridge'], [/kettle|tea|coffee/i, 'kettle'], [/breakfast|meal|dining|kitchen/i, 'meal'], [/tub|jacuzzi/i, 'bath'], [/shower|bath|toilet|wash.?room/i, 'shower'],
   [/laundry|washing/i, 'washer'], [/water/i, 'water'], [/safe|locker/i, 'safe'], [/balcony|terrace|view|window/i, 'balcony'], [/wardrobe|closet|cupboard/i, 'wardrobe'], [/sofa|seating|lounge|couch/i, 'sofa'],
   [/desk|work|table/i, 'desk'], [/ups|generator|backup|power/i, 'power'], [/lift|elevator/i, 'lift'], [/parking/i, 'parking'], [/phone|intercom/i, 'landline'], [/bed|linen|pillow/i, 'bed'], [/room service/i, 'bell'], [/wheel|accessib/i, 'wheelchair'],
 ];
-export const amenityIcon = (name: string): GuestIcon => AMENITY.find(([re]) => re.test(name))?.[1] ?? 'tick';
+export const amenityIcon = (name: string, other: GuestIcon = 'tick'): GuestIcon => AMENITY.find(([re]) => re.test(name))?.[1] ?? other;

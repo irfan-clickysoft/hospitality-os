@@ -31,7 +31,7 @@ const page = await login(ctx);
 // 1. every branch's setup page opens, with its room types
 for (const p of props) {
   errors.length = 0;
-  await go(page, `/admin?tab=properties&p=${p.id}`);
+  await go(page, `/admin?tab=properties&p=${p.id}&part=rooms`);
   await page.getByRole('heading', { name: p.name, level: 2 }).waitFor({ timeout: 10000 }).catch(() => undefined);
   await page.getByRole('heading', { name: 'Room types' }).waitFor({ timeout: 10000 }).catch(() => undefined);
   const types = (await api.get(`/v1/properties/${p.id}/room-types`)).items.length;
@@ -46,10 +46,10 @@ if (shots) await page.screenshot({ path: `${shots}/property-open.png`, fullPage:
   const p = props[0];
   const before = (await api.get(`/v1/properties/${p.id}/setup-status`)).property;
   await go(page, `/admin?tab=properties&p=${p.id}`);
-  await page.getByRole('heading', { name: 'Room types' }).waitFor();
+  await page.getByRole('heading', { name: 'Details' }).waitFor();
   const address = `Plot 12, Boulevard, Karachi ${Date.now() % 1000}`; const phone = '+92 21 3456 7890';
   await page.getByLabel('Address', { exact: true }).fill(address);
-  await page.getByLabel('Phone', { exact: true }).fill(phone);
+  await page.getByLabel('Mobile phone', { exact: true }).fill(phone);
   const box = page.getByLabel('Address', { exact: true }).locator('xpath=ancestor::*[.//button][1]');
   await box.getByRole('button', { name: /^Save/ }).first().click();
   await page.waitForTimeout(800);
@@ -58,7 +58,7 @@ if (shots) await page.screenshot({ path: `${shots}/property-open.png`, fullPage:
   const same = ['name', 'timezone', 'city', 'mapsUrl', 'terms', 'registrationStrict', 'receiptFooter'].filter((k) => JSON.stringify(after[k]) !== JSON.stringify(before[k]));
   if ((after.brandColor ?? '#1d4e5f') !== (before.brandColor ?? '#1d4e5f')) same.push('brandColor'); // no colour prints as the default teal
   ok(same.length === 0 && JSON.stringify(after.weekendDays) === JSON.stringify(before.weekendDays), `no other setting changed ${JSON.stringify(same)}`);
-  await page.reload(); await page.getByRole('heading', { name: 'Room types' }).waitFor();
+  await page.reload(); await page.getByRole('heading', { name: 'Details' }).waitFor();
   ok(await page.getByLabel('Address', { exact: true }).inputValue() === address, 'after a reload the page shows the saved address');
   await api.patch(`/v1/properties/${p.id}`, { address: before.address ?? null, phone: before.phone ?? null, version: after.version }).catch(() => undefined);
 }
@@ -97,7 +97,8 @@ if (shots) await page.screenshot({ path: `${shots}/property-open.png`, fullPage:
   await p2.unroute('**/assets/PropertyAdmin-*.js');
   await p2.getByRole('button', { name: 'Reload' }).click();
   await p2.getByRole('heading', { name: 'Properties' }).waitFor({ timeout: 10000 }).catch(() => undefined);
-  ok(await p2.locator('a.qrow').count() === props.length, 'after Reload the screen opens');
+  await p2.locator('a.qrow').nth(props.length - 1).waitFor({ timeout: 10000 }).catch(() => undefined); // the heading is there before the list
+  ok(await p2.locator('a.qrow').count() === props.length, `after Reload the screen opens (${await p2.locator('a.qrow').count()} of ${props.length})`);
 }
 
 await browser.close();

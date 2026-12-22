@@ -1,13 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
-import { Banner, ConfirmCard, Field, SidePanel, Skeleton, StatusBadge } from '../ui/ds.js';
+import { Banner, ConfirmCard, Field, SidePanel, Skeleton, StatusBadge, Tabs } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
 import { Empty, ErrorLine } from '../ui/kit.js';
-import { Link, navigate, useRoute } from '../shell/router.js';
+import { forgetRecords, Link, navigate, useRoute, useSetQuery } from '../shell/router.js';
+import { branchNames } from '../lib/format.js';
+import { FeaturesPart } from './property/Features.js';
+import { Pictures } from './property/Pictures.js';
+import { RoomList, RoomPanel, type RoomRow } from './property/RoomPanel.js';
+import { SaveRow } from '../ui/SaveRow.js';
 import { TimingFeeRule } from './TimingFeeRule.js';
 import { ShortStayRule } from './ShortStayRule.js';
 
@@ -28,7 +33,7 @@ export function PropertiesTab() {
   const open = route.query.get('p');
   const list = useLive<{ items: Prop[] }>('/v1/properties', 60_000);
   const [adding, setAdding] = useState(false);
-  if (open) return <PropertySetup key={open} id={open} />; // a fresh page per property: no form keeps the last branch's details
+  if (open) return <><BranchRow open={open} part={route.query.get('part')} /><PropertySetup key={open} id={open} /></>; // a fresh page per property: no form keeps the last branch's details
   return (
     <section aria-labelledby="h-props">
       <div className="page-head"><h2 id="h-props">{t('ps.title')}</h2><button className="primary" onClick={() => setAdding(true)}><Icon name="rooms" size={16} /> {t('ps.add')}</button></div>
@@ -42,6 +47,13 @@ export function PropertiesTab() {
   );
 }
 
+/** The branches side by side, so it is plain whose page is open and the next one is a press away, on the same part. */
+function BranchRow({ open, part }: { open: string; part: string | null }) {
+  const { t } = useT(); const { properties } = useAuth(); const names = useMemo(() => branchNames(properties.map((p) => p.name)), [properties]);
+  if (properties.length < 2) return null;
+  return <nav className="chips wrap branchrow" aria-label={t('ps.whichBranch')}>{properties.map((p, i) => <Link key={p.id} className={`chip${p.id === open ? ' on' : ''}`} aria-current={p.id === open ? 'page' : undefined} to={`/admin?tab=properties&p=${p.id}${part ? `&part=${part}` : ''}`}>{names[i]}</Link>)}</nav>;
+}
+
 function AddProperty({ onClose }: { onClose: () => void }) {
   const { t } = useT();
   const { refreshProperties, setPropertyId } = useAuth();
@@ -53,7 +65,7 @@ function AddProperty({ onClose }: { onClose: () => void }) {
   const valid = f.name.trim().length >= 2 && /^[A-Za-z0-9_-]{2,20}$/.test(f.code) && /^[A-Z]{3}$/.test(f.currency) && !!entity;
   const go = async () => {
     const p = await run(() => api<Prop>('POST', '/v1/properties', { name: f.name.trim(), code: f.code, timezone: f.timezone.trim(), currency: f.currency, legalEntityId: entity }));
-    if (p) { await refreshProperties().catch(() => undefined); setPropertyId(p.id); onClose(); navigate(`/admin?tab=properties&p=${p.id}`); }
+    if (p) { await refreshProperties().catch(() => undefined); setPropertyId(p.id); onClose(); forgetRecords(); navigate(`/admin?tab=properties&p=${p.id}`); }
   };
   return (
     <SidePanel title={t('ps.add')} subtitle={t('ps.addSub')} onClose={onClose}
@@ -71,32 +83,43 @@ function AddProperty({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** One property's setup, top to bottom: what is missing, its details, floors, room types, rooms, and going live. */
+const PARTS = ['details', 'rooms', 'areas'] as const; type Part = (typeof PARTS)[number];
+/** One property's setup in three parts: its details; its floors, room types and rooms; its common areas. While it is being set up, what is missing stays on top. */
 function PropertySetup({ id }: { id: string }) {
   const { t } = useT();
-  const { refreshProperties } = useAuth();
+  const { refreshProperties, property, properties, setPropertyId } = useAuth(); const route = useRoute(); const setQuery = useSetQuery();
+  const part: Part = PARTS.find((x) => x === route.query.get('part')) ?? 'details';
+  // the branch at the top and the property on the page are always the same one, however the page was reached (the list, a link, the Back button)
+  const mine = properties.some((x) => x.id === id); const top = property?.id;
+  useEffect(() => { if (mine && top !== id) { forgetRecords(); setPropertyId(id); } }, [id, mine]); // eslint-disable-line react-hooks/exhaustive-deps
   const base = `/v1/properties/${id}`;
   const st = useLive<Status>(`${base}/setup-status`, 20_000);
   const structure = useLive<{ floors: Floor[] }>(`${base}/structure`, 20_000);
   const types = useLive<{ items: RoomType[] }>(`${base}/room-types`, 20_000); const typeList = types.data?.items; // the API answers { items }, like every other list
   const amenities = useLive<{ items: Amenity[] }>('/v1/amenities', 120_000);
-  const [typePanel, setTypePanel] = useState<RoomType | 'new' | null>(null); const [bulk, setBulk] = useState(false);
-  const reload = () => { st.reload(); structure.reload(); types.reload(); void refreshProperties().catch(() => undefined); };
+  const rooms = useLive<{ items: RoomRow[] }>(`${base}/rooms`, 60_000);
+  const [typePanel, setTypePanel] = useState<RoomType | 'new' | null>(null); const [bulk, setBulk] = useState(false); const [room, setRoom] = useState<RoomRow | 'new' | null>(null);
+  const reload = () => { st.reload(); structure.reload(); types.reload(); rooms.reload(); void refreshProperties().catch(() => undefined); };
   if (!st.data || !structure.data || !typeList) return <Skeleton rows={5} />;
-  const p = st.data.property; const live = p.status === 'LIVE';
+  const p = st.data.property; const live = p.status === 'LIVE'; const anyType = typeList.some((x) => x.status === 'ACTIVE');
   const steps: Array<[boolean, string]> = [[st.data.counts.floors > 0, t('ps.s.floors', { n: st.data.counts.floors })], [st.data.counts.roomTypes > 0, t('ps.s.types', { n: st.data.counts.roomTypes })], [st.data.counts.rooms > 0, t('ps.s.rooms', { n: st.data.counts.rooms })]];
   return (
     <section aria-labelledby="h-setup">
       <p className="crumbs"><Link to="/admin?tab=properties">{t('ps.title')}</Link> <Icon name="chevron" size={14} /> <span>{p.name}</span></p>
       <div className="page-head"><h2 id="h-setup">{p.name}</h2>{live ? <StatusBadge tone="ok" icon="check">{t('ps.live')}</StatusBadge> : <StatusBadge tone="warn" icon="alert">{t('ps.setup')}</StatusBadge>}</div>
 
-      <section className="block" aria-labelledby="h-check"><h3 id="h-check">{t('ps.checklist')}</h3>
+      {(!live || part === 'details') && <section className="block" aria-labelledby="h-check"><h3 id="h-check">{t('ps.checklist')}</h3>
         <ul className="plain">{steps.map(([ok, label]) => <li key={label} className="row">{ok ? <StatusBadge tone="ok" icon="check">{label}</StatusBadge> : <StatusBadge tone="warn" icon="alert">{label}</StatusBadge>}</li>)}</ul>
         <p className="muted small">{t('ps.moreSteps')}</p>
         {!live && <GoLive id={id} ready={st.data.readyToGoLive} blockers={st.data.blockers} date={p.businessDate ?? ''} onDone={reload} />}
-      </section>
+      </section>}
 
-      <Details prop={p} onSaved={reload} />
+      <Tabs label={p.name} value={part} onChange={(x) => setQuery({ part: x === 'details' ? null : x })} tabs={[{ id: 'details', label: t('ps.part.details') }, { id: 'rooms', label: t('ps.part.rooms') }, { id: 'areas', label: t('ps.part.areas') }]} />
+
+      {/* every part stays on the page, so what was typed in one is still there after a look at another */}
+      <div id="panel-details" role="tabpanel" aria-labelledby="tab-details" hidden={part !== 'details'}><Details prop={p} onSaved={reload} /></div>
+      <div id="panel-areas" role="tabpanel" aria-labelledby="tab-areas" hidden={part !== 'areas'}><FeaturesPart id={id} name={p.name} /></div>
+      <div id="panel-rooms" role="tabpanel" aria-labelledby="tab-rooms" hidden={part !== 'rooms'}>
 
       <section className="block" aria-labelledby="h-floors"><h3 id="h-floors">{t('ps.floors')}</h3>
         <ul className="plain">{structure.data.floors.map((f) => <li key={f.id}>{f.name}</li>)}</ul>{structure.data.floors.length === 0 && <p className="muted small">{t('ps.noFloors')}</p>}
@@ -110,11 +133,14 @@ function PropertySetup({ id }: { id: string }) {
               <span className="q-badges">{rt.status === 'ARCHIVED' && <StatusBadge tone="neutral" icon="x">{t('ps.archived')}</StatusBadge>}</span><span className="q-next"><Icon name="chevron" size={18} /></span></button></li>))}</ul>)}
       </section>
 
-      <section className="block" aria-labelledby="h-rooms"><div className="block-head"><h3 id="h-rooms">{t('ps.rooms')}</h3><button onClick={() => setBulk(true)} disabled={typeList.filter((x) => x.status === 'ACTIVE').length === 0}>{t('ps.addRooms')}</button></div>
+      <section className="block" aria-labelledby="h-rooms"><div className="block-head"><h3 id="h-rooms">{t('ps.rooms')}</h3><div className="actions"><button onClick={() => setRoom('new')} disabled={!anyType}>{t('rm.add')}</button><button onClick={() => setBulk(true)} disabled={!anyType}>{t('ps.addRooms')}</button></div></div>
         <p className="muted small">{t('ps.roomsNote')}</p>
+        {!rooms.data ? <Skeleton rows={3} /> : <RoomList rooms={rooms.data.items} types={typeList} floors={structure.data.floors} onOpen={setRoom} />}
       </section>
+      </div>
 
       {typePanel && <RoomTypePanel base={base} rt={typePanel === 'new' ? null : typePanel} amenities={amenities.data?.items ?? []} onAmenity={() => amenities.reload()} onClose={() => setTypePanel(null)} onDone={() => { setTypePanel(null); reload(); }} />}
+      {room && <RoomPanel key={room === 'new' ? 'new' : room.id} base={base} room={room === 'new' ? null : room} types={typeList} floors={structure.data.floors} onPictures={rooms.reload} onClose={() => setRoom(null)} onSaved={(made) => { setRoom(made); reload(); }} />}
       {bulk && <BulkRooms base={base} types={typeList.filter((x) => x.status === 'ACTIVE')} floors={structure.data.floors} onClose={() => setBulk(false)} onDone={() => { setBulk(false); reload(); }} />}
     </section>
   );
@@ -137,7 +163,7 @@ function GoLive({ id, ready, blockers, date, onDone }: { id: string; ready: bool
 
 function Details({ prop, onSaved }: { prop: Status['property']; onSaved: () => void }) {
   const { t } = useT();
-  const [f, setF] = useState({ name: prop.name, timezone: prop.timezone, weekend: prop.weekendDays ?? [], city: prop.city ?? '', mapsUrl: prop.mapsUrl ?? '', terms: prop.terms ?? '', strict: prop.registrationStrict ?? false, nicop: prop.nicopAloneOk ?? false, checkIn: prop.checkInTime ?? '14:00', checkOut: prop.checkOutTime ?? '12:00', rules: prop.registrationRules ?? '' }); const { busy, problem, run } = useAction(); const [saved, setSaved] = useState(false); const { refreshProperties } = useAuth();
+  const [f, setF] = useState({ name: prop.name, timezone: prop.timezone, weekend: prop.weekendDays ?? [], city: prop.city ?? '', mapsUrl: prop.mapsUrl ?? '', strict: prop.registrationStrict ?? false, nicop: prop.nicopAloneOk ?? false, checkIn: prop.checkInTime ?? '14:00', checkOut: prop.checkOutTime ?? '12:00', rules: prop.registrationRules ?? '' }); const [kept, setKept] = useState(f); const { busy, problem, run } = useAction(); const [saved, setSaved] = useState(false); const { refreshProperties } = useAuth();
   const edit = (patch: Partial<typeof f>) => { setSaved(false); setF((x) => ({ ...x, ...patch })); };
   const toggle = (d: number) => { setSaved(false); setF((x) => ({ ...x, weekend: x.weekend.includes(d) ? x.weekend.filter((y) => y !== d) : [...x.weekend, d].sort() })); };
   return (
@@ -150,19 +176,19 @@ function Details({ prop, onSaved }: { prop: Status['property']; onSaved: () => v
         <Field label={t('ps.checkIn')}>{(p) => <input {...p} type="time" dir="ltr" value={f.checkIn} onChange={(e) => edit({ checkIn: e.target.value })} />}</Field>
         <Field label={t('ps.checkOut')}>{(p) => <input {...p} type="time" dir="ltr" value={f.checkOut} onChange={(e) => edit({ checkOut: e.target.value })} />}</Field>
       </div>
-      <Field label={t('ps.terms')} hint={t('ps.termsHint')}>{(p) => <textarea {...p} rows={6} maxLength={8000} value={f.terms} onChange={(e) => edit({ terms: e.target.value })} />}</Field>
       <Field label={t('rc.rulesLabel')} hint={t('rc.rulesHint')}>{(p) => <textarea {...p} rows={8} maxLength={8000} value={f.rules} onChange={(e) => edit({ rules: e.target.value })} />}</Field>
-      <ShortStayRule prop={prop as never} onSaved={onSaved} />
-      <TimingFeeRule prop={prop as never} onSaved={onSaved} />
       <fieldset className="guestcard"><legend>{t('rg.title')}</legend>
         <label className="check"><input type="checkbox" checked={f.strict} onChange={(e) => edit({ strict: e.target.checked })} /> {t('ps.strict')}</label><p className="hint">{t('ps.strictHint')}</p>
         <label className="check"><input type="checkbox" checked={f.nicop} onChange={(e) => edit({ nicop: e.target.checked })} /> {t('ps.nicop')}</label><p className="hint">{t('ps.nicopHint')}</p>
       </fieldset>
-      <Branding prop={prop as never} onSaved={onSaved} />
       <datalist id="zones2">{ZONES.map((z) => <option key={z} value={z} />)}</datalist>
       <fieldset className="guestcard"><legend>{t('ps.weekend')}</legend><div className="chips">{DAYS.map(([d, k]) => <label key={d} className="check"><input type="checkbox" checked={f.weekend.includes(d)} onChange={() => toggle(d)} /> {t(k)}</label>)}</div><p className="hint">{t('ps.weekendHint')}</p></fieldset>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
-      <div className="actions"><button disabled={busy || f.name.trim().length < 2} onClick={async () => { if (await run(() => api('PATCH', `/v1/properties/${prop.id}`, { name: f.name.trim(), timezone: f.timezone.trim(), weekendDays: f.weekend, city: f.city.trim() || null, mapsUrl: f.mapsUrl.trim() || null, terms: f.terms.trim() || null, registrationStrict: f.strict, registrationRules: f.rules.trim() || null, nicopAloneOk: f.nicop, checkInTime: f.checkIn, checkOutTime: f.checkOut, version: prop.version }))) { setSaved(true); onSaved(); void refreshProperties(); } }}>{t('common.save')}</button>{saved && <StatusBadge tone="ok" icon="check">{t('ps.saved')}</StatusBadge>}</div>
+      <SaveRow label={t('ps.saveDetails')} unsaved={f !== kept} saved={saved ? t('ps.savedFor', { name: prop.name }) : null} busy={busy} disabled={f.name.trim().length < 2} onSave={async () => { if (await run(() => api('PATCH', `/v1/properties/${prop.id}`, { name: f.name.trim(), timezone: f.timezone.trim(), weekendDays: f.weekend, city: f.city.trim() || null, mapsUrl: f.mapsUrl.trim() || null, registrationStrict: f.strict, registrationRules: f.rules.trim() || null, nicopAloneOk: f.nicop, checkInTime: f.checkIn, checkOutTime: f.checkOut, version: prop.version }))) { setKept(f); setSaved(true); onSaved(); void refreshProperties(); } }} />
+      <p className="muted small">{t('ps.guestWords')} <Link to="/admin?tab=guestinfo">{t('gi.nav')}</Link></p>
+      <Branding prop={prop as never} onSaved={onSaved} />
+      <ShortStayRule prop={prop as never} onSaved={onSaved} />
+      <TimingFeeRule prop={prop as never} onSaved={onSaved} />
     </section>
   );
 }
@@ -225,47 +251,9 @@ function RoomTypePanel({ base, rt, amenities, onAmenity, onClose, onDone }: { ba
         <div className="row"><Field label={t('ps.newAmenity')}>{(p) => <input {...p} value={newAm} onChange={(e) => setNewAm(e.target.value)} placeholder={t('ps.newAmenityEx')} />}</Field><button disabled={am.busy || newAm.trim().length < 2} onClick={() => void addAmenity()}>{t('ps.addAmenity')}</button></div>
         <ErrorLine code={am.problem?.code} detail={am.problem?.detail} />
       </fieldset>
-      {rt ? <RoomMedia base={`${base}/room-types/${rt.id}/media`} /> : <p className="muted small">{t('ps.mediaAfterSave')}</p>}
+      {rt ? <Pictures base={`${base}/room-types/${rt.id}/media`} hint={t('ps.typeMediaHint', { type: rt.name })} /> : <p className="muted small">{t('ps.mediaAfterSave')}</p>}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
     </SidePanel>
-  );
-}
-
-interface Media { id: string; kind: 'IMAGE' | 'VIDEO'; url: string; caption: string | null }
-/** The pictures and videos guests see in their booking confirmation. Changes apply at once (no Save needed). */
-function RoomMedia({ base }: { base: string }) {
-  const { t } = useT();
-  const list = useLive<{ items: Media[] }>(base, 600_000);
-  const { busy, problem, run } = useAction();
-  const items = list.data?.items ?? []; const pick = useRef<HTMLInputElement>(null);
-  const upload = async (files: FileList | null) => {
-    for (const file of Array.from(files ?? [])) { const fd = new FormData(); fd.append('file', file); if (!(await run(() => api('POST', base, fd)))) break; }
-    list.reload();
-  };
-  const act = async (fn: () => Promise<unknown>) => { if (await run(fn)) list.reload(); };
-  return (
-    <fieldset className="guestcard"><legend>{t('ps.media')}</legend>
-      <p className="muted small">{t('ps.mediaHint')}</p>
-      {items.length === 0 && !list.loading && <p className="muted small">{t('ps.mediaNone')}</p>}
-      <div className="media-grid">
-        {items.map((m, i) => (
-          <figure key={m.id} className="media-tile">
-            {m.kind === 'IMAGE' ? <img src={m.url} alt={m.caption ?? ''} loading="lazy" /> : <video src={m.url} controls preload="metadata" />}
-            {i === 0 && <StatusBadge tone="info" icon="check">{t('ps.cover')}</StatusBadge>}
-            <figcaption>
-              <input aria-label={t('ps.caption')} placeholder={t('ps.caption')} defaultValue={m.caption ?? ''} maxLength={160} onBlur={(e) => { if (e.target.value !== (m.caption ?? '')) void act(() => api('PATCH', `${base}/${m.id}`, { caption: e.target.value })); }} />
-              <span className="row">
-                {i > 0 && <button onClick={() => void act(() => api('PATCH', `${base}/${m.id}`, { makeFirst: true }))} disabled={busy}>{t('ps.makeCover')}</button>}
-                <button onClick={() => void act(() => api('DELETE', `${base}/${m.id}`))} disabled={busy}>{t('ps.removeMedia')}</button>
-              </span>
-            </figcaption>
-          </figure>
-        ))}
-      </div>
-      <input ref={pick} type="file" hidden accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" multiple onChange={(e) => { void upload(e.target.files); e.target.value = ''; }} />
-      <button type="button" disabled={busy} onClick={() => pick.current?.click()}>{busy ? t('ps.uploading') : t('ps.addMedia')}</button>
-      <ErrorLine code={problem?.code} detail={problem?.detail} />
-    </fieldset>
   );
 }
 

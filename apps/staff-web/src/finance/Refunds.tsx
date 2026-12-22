@@ -7,6 +7,7 @@ import { money, shortDate } from '../lib/format.js';
 import { StepUpSlot, useStepUp } from '../lib/stepup.js';
 import { useLive } from '../state.js';
 import { AccountPicker } from '../desk/AccountPicker.js';
+import { CancelEffect } from '../desk/CancelEffect.js';
 import { statusText } from '../desk/RefundRequests.js';
 import type { RefundRequest } from '../desk/types.js';
 import { Badge, Chip, ErrorLine, Spinner } from '../ui/kit.js';
@@ -66,11 +67,12 @@ function Card({ q, onDone }: { q: RefundRequest; onDone: () => void }) {
       {q.decisionNote && q.status !== 'REQUESTED' && <span className="small">{q.decisionNote}</span>}
       {!open && <div className="row"><Badge tone={q.status === 'DONE' ? 'clean' : 'neutral'}>{statusText(q, t)}</Badge>{q.doneBy && <span className="muted small">{t('rq.doneBy', { n: q.doneBy })}</span>}{(q.reference || q.refundReceiptNo) && <span className="muted small" dir="ltr">{[q.refundReceiptNo, q.reference].filter(Boolean).join(' · ')}</span>}</div>}
 
+      {q.status === 'REQUESTED' && q.cancel && <CancelEffect c={q.cancel} />}
       {open && (q.mine ? <p className="muted small">{t('rq.yours')}</p> : (
         <div className="stack">
           {q.status === 'APPROVED' && q.method === 'CASH' && <p className="muted small">{t('rq.deskPays')}</p>}
           {mode === '' && <div className="row">
-            {q.status === 'REQUESTED' && <button className="primary" disabled={busy} onClick={() => void act('approve', {})}>{q.kind === 'VOID' ? t('rq.approveVoid') : t('rq.approve')}</button>}
+            {q.status === 'REQUESTED' && <button className="primary" disabled={busy || q.cancel?.can === false} onClick={() => void act('approve', {})}>{q.kind === 'VOID' ? t('rq.approveVoid') : t('rq.approve')}</button>}
             {q.status === 'APPROVED' && q.method !== 'CASH' && <button className="primary" disabled={busy} onClick={() => setMode('sent')}>{t('rq.markSent')}</button>}
             <button disabled={busy} onClick={() => setMode('reject')}>{t('rq.turnDown')}</button>
           </div>}

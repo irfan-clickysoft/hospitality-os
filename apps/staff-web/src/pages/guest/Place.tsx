@@ -3,6 +3,9 @@ import { policyLines } from '../../desk/policy.js';
 import { useT } from '../../i18n/index.js';
 import { whatsappNumber } from '../../lib/format.js';
 import { canShowMap, mapEmbedUrl, mapLink, type Place } from '../../lib/maps.js';
+import { rulesFromText, signed } from '../../lib/house-rules.js';
+import { readTerms } from '../../lib/terms.js';
+import { HouseRulesView } from '../../ui/HouseRules.js';
 import { GIcon, type GuestIcon } from './icons.js';
 import { moment, Section } from './kit.js';
 import type { Key } from '../../i18n/en.js';
@@ -57,21 +60,42 @@ export function FindUs({ page }: { page: Page }) {
   );
 }
 
-const lines = (text: string) => text.split(/\r?\n/).map((x) => x.replace(/^\s*(?:[-–•*]|\d{1,2}[.)])\s*/, '').trim()).filter(Boolean);
-/** The house rules, as a document and as a list, the hotel's terms, what cancelling costs, and when the guest accepted them. */
+function Terms({ text }: { text: string }) {
+  return <div className="gb-terms">{readTerms(text).map((b, i) => (b.kind === 'heading' ? <h4 key={i}>{b.mark && <span className="gb-mark"><bdi>{b.mark}</bdi></span>}<bdi>{b.text}</bdi></h4>
+    : b.kind === 'text' ? <p key={i}><bdi>{b.text}</bdi></p>
+    : <ul key={i} className={b.items[0]!.mark === null ? 'bk-list' : 'gb-points'}>{b.items.map((x, k) => <li key={k}>{x.mark !== null && <span className="gb-mark"><bdi>{x.mark}</bdi></span>}<bdi>{x.text}</bdi></li>)}</ul>))}</div>;
+}
+
+/** The rules a guest is shown: the hotel's list, or what it wrote as one text before there was a list. */
+const rulesOf = (page: Page) => (page.rules.list.length ? page.rules.list : rulesFromText(page.rules.text ?? '')).map(signed);
+export const hasRules = (page: Page) => !!page.rules.file || rulesOf(page).length > 0;
+const Agreed = ({ page }: { page: Page }) => { const { t, locale } = useT(); const at = page.preCheckin?.sent?.agreedAt; return at ? <p className="bk-note ok"><GIcon name="tick" /><span>{t('gk.accepted', { when: moment(at, locale) })}</span></p> : null; };
+
+/** The house rules as signs, with the hotel's own designed sheet or document where it has one. */
 export function RulesSection({ page, token }: { page: Page; token: string }) {
-  const { t, locale } = useT(); const { rules, property: p } = page;
-  const words: typeof t = (k, v) => t((k === 'pol.nights' && v?.n === 1 ? 'gk.pol.night1' : `gk.${k}`) as Key, v);       // the desk's short lines, said in full for a guest
-  const policy = [...new Set(page.rooms.flatMap((r) => policyLines(words, r.policy)))]; const agreed = page.preCheckin?.sent?.agreedAt ?? null;
-  const list = rules.text ? lines(rules.text) : [];
+  const { t } = useT(); const list = rulesOf(page); const file = page.rules.file; const url = `/v1/guest/booking/${token}/house-rules`;
   return (
-    <Section id="bk-rules" icon="rules" title={t('gk.rulesTitle')} className="bk-rules">
-      {agreed && <p className="bk-note ok"><GIcon name="tick" /><span>{t('gk.accepted', { when: moment(agreed, locale) })}</span></p>}
-      {(list.length > 0 || rules.file) && <div><h3>{t('gp.houseRules')}</h3>
-        {rules.file && <a className="bk-doc noprint" href={`/v1/guest/booking/${token}/house-rules`} target="_blank" rel="noreferrer"><span className="bk-ic"><GIcon name="doc" /></span><span><strong>{t('gk.openRules')}</strong><small>{t(rules.file.pdf ? 'gk.pdfDoc' : 'gk.pictureDoc')}</small></span><span className="bk-go"><GIcon name="external" size={18} /></span></a>}
-        {list.length > 1 ? <ul className="bk-list">{list.map((x) => <li key={x}><bdi>{x}</bdi></li>)}</ul> : list.length === 1 && <p><bdi>{list[0]}</bdi></p>}</div>}
+    <Section id="bk-rules" icon="rules" title={t('gp.houseRules')} lead={t('gk.rulesLead', { name: page.property.name })} className="bk-rules">
+      <Agreed page={page} />
+      {file && !file.pdf && <a className="hr-poster" href={url} target="_blank" rel="noreferrer"><img src={url} alt={t('gk.rulesPicture', { name: page.property.name })} loading="lazy" /></a>}
+      {file?.pdf && <a className="bk-doc noprint" href={url} target="_blank" rel="noreferrer"><span className="bk-ic"><GIcon name="doc" /></span><span><strong>{t('gk.openRules')}</strong><small>{t('gk.pdfDoc')}</small></span><span className="bk-go"><GIcon name="external" size={18} /></span></a>}
+      {list.length > 0 && (file && !file.pdf ? <details className="hr-words"><summary>{t('gk.rulesInWords', { n: list.length })}</summary><HouseRulesView rules={list} /></details> : <HouseRulesView rules={list} />)}
+    </Section>
+  );
+}
+
+/** What cancelling costs, and the hotel's terms in its own words. */
+export function TermsSection({ page }: { page: Page }) {
+  const { t } = useT(); const p = page.property; const [all, setAll] = useState(false); const long = (p.terms?.length ?? 0) > 1500;
+  const words: typeof t = (k, v) => t((k === 'pol.nights' && v?.n === 1 ? 'gk.pol.night1' : `gk.${k}`) as Key, v);       // the desk's short lines, said in full for a guest
+  const policy = [...new Set(page.rooms.flatMap((r) => policyLines(words, r.policy)))];
+  return (
+    <Section id="bk-terms" icon="doc" title={t('gk.termsTitle')} className="bk-terms">
+      {!hasRules(page) && <Agreed page={page} />}
       {policy.length > 0 && <div><h3>{t('gk.policy')}</h3><ul className="bk-list">{policy.map((x) => <li key={x}>{x}</li>)}</ul></div>}
-      <div><h3 id="gb-terms">{t('gp.terms')}</h3>{p.terms ? <div className="gb-terms">{p.terms.split(/\r?\n/).filter((x) => x.trim()).map((x, i) => <p key={i}><bdi>{x}</bdi></p>)}</div> : <p className="muted small">{t('gp.noTerms')}</p>}</div>
+      {p.terms ? <div><h3 id="gb-terms">{t('gp.terms')}</h3><div className={long && !all ? 'bk-fold' : undefined}><Terms text={p.terms} /></div>
+        {long && <button type="button" className="noprint bk-unfold" aria-expanded={all} onClick={() => setAll(!all)}>{t(all ? 'gk.termsLess' : 'gk.termsAll')}</button>}</div>
+        : policy.length === 0 && <p className="muted small">{t('gp.noTerms')}</p>}
     </Section>
   );
 }
