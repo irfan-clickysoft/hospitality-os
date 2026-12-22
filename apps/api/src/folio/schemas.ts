@@ -17,7 +17,8 @@ export const RecordPayment = z.object({
   reference: z.string().trim().min(3).max(80).nullish(), cardLast4: z.string().regex(/^\d{4}$/).nullish(), approvalCode: z.string().trim().max(40).nullish(),
   counterparty: z.string().trim().max(80).nullish(), note: z.string().max(300).nullish(), paymentAccountId: z.string().uuid().nullish(),
 });
-export const VerifyPayment = z.object({ approve: z.boolean(), note: z.string().trim().max(300).nullish() });
+export const VerifyPayment = z.object({ approve: z.boolean(), note: z.string().trim().max(300).nullish(),
+  /** when rejecting: the same payment is already on the bill, so nobody has to do anything about it */ duplicate: z.boolean().default(false) });
 export const VoidPayment = z.object({ reason });
 export const RefundPayment = z.object({
   amount: money, reason, method: z.enum(['CASH', 'BANK_TRANSFER', 'CARD_SLIP', 'WALLET']).optional(),

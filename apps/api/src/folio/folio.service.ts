@@ -16,6 +16,7 @@ import { currentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
 import { SYSTEM_CODES } from './txn-codes.js';
 import { loadRefundRequests } from './refund-request-view.js';
+import { openRejections } from './open-rejections.js';
 
 export type Trx = Transaction<DB>;
 export const fmt = (m: bigint | string | number, cur: string) => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
@@ -172,6 +173,8 @@ export class FolioService {
       // the hotel account each transfer or card payment went into, so whoever reads the bill sees it without opening the slip
       const accIds = [...new Set(payments.map((x) => x.payment_account_id).filter((x): x is string => !!x))];
       const accts = new Map((accIds.length ? await trx.selectFrom('payment_account').select(['id', 'name', 'bank_name', sql<string | null>`coalesce(last4, right(account_number, 4), right(iban, 4))`.as('last4')]).where('id', 'in', accIds).execute() : []).map((x) => [x.id, x]));
+      // the rejected payments somebody still has to act on, by the same rule as the bell
+      const rejOpen = new Set(folio && payments.some((x) => x.status === 'REJECTED') ? (await openRejections(trx, this, propertyId, sql`p.folio_id = ${folio.id}`)).map((x) => x.id) : []);
       const posted = new Set(postings.filter((x) => x.source_type === 'ROOM_NIGHT').map((x) => x.source_ref));
       const nights = live.length ? await trx.selectFrom('stay_night').select(['reservation_room_id', 'business_date', 'total_minor']).where('reservation_room_id', 'in', live.map((l) => l.id)).orderBy('business_date').execute() : [];
       const unposted = nights.filter((n) => !posted.has(`${n.reservation_room_id}:${n.business_date}`));
@@ -197,7 +200,7 @@ export class FolioService {
         requests: folio ? await loadRefundRequests(trx, sql`AND q.folio_id = ${folio.id}`, currentTenant().actorId ?? null, 50) : [],
         postings: postings.map((x) => ({ id: x.id, lineId: roomOf(x), type: x.posting_type, txnCode: x.txn_code, description: x.description, amount: fmt(x.amount_minor, cur), quantity: Number(x.quantity), businessDate: x.business_date, postedAt: x.posted_at,
           sourceType: x.source_type, parentId: x.parent_posting_id, reversesId: x.reverses_posting_id, reversed: reversed.has(x.id), paymentId: x.payment_id, reason: x.note, createdBy: x.created_by })),
-        payments: payments.map((x) => { const a = x.payment_account_id ? accts.get(x.payment_account_id) : undefined; return { ...this.paymentView(x, cur), account: a ? { name: a.name, bankName: a.bank_name, last4: a.last4 } : null }; }),
+        payments: payments.map((x) => { const a = x.payment_account_id ? accts.get(x.payment_account_id) : undefined; return { ...this.paymentView(x, cur), needsAction: rejOpen.has(x.id), account: a ? { name: a.name, bankName: a.bank_name, last4: a.last4 } : null }; }),
       };
     });
   }

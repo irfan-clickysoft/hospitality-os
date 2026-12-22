@@ -6,6 +6,8 @@ import { CLOCK, type ClockLike } from '../common/clock.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { FolioService } from '../folio/folio.service.js';
+import { openRejections } from '../folio/open-rejections.js';
+import { requestNeeded } from '../guest-portal/request-needed.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 
 export type Level = 'BLOCKER' | 'ACTION' | 'INFO';
@@ -198,7 +200,7 @@ export class WorkdayService {
         for (const x of answered.rows) items.push({ id: `QUOTATION_${x.status}:${x.id}`, kind: `QUOTATION_${x.status}`, level: x.status === 'ACCEPTED' ? 'ACTION' : 'INFO', at: x.responded_at.toISOString(), guest: x.customer_name, title: x.number });
         const reqs = await sql<{ id: string; kind: string; created_at: Date; reservation_id: string; guest: string | null }>`
           SELECT q.id, q.kind, q.created_at, q.reservation_id, g.full_name AS guest FROM guest_request q JOIN reservation r ON r.tenant_id = q.tenant_id AND r.id = q.reservation_id
-          LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id WHERE q.tenant_id = ${t} AND q.property_id = ${propertyId} AND q.status = 'NEW' ORDER BY q.created_at LIMIT 30`.execute(trx);
+          LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id WHERE q.tenant_id = ${t} AND q.property_id = ${propertyId} AND q.status = 'NEW' AND ${requestNeeded(bd)} ORDER BY q.created_at LIMIT 30`.execute(trx);
         for (const q of reqs.rows) items.push({ id: `GUEST_REQUEST:${q.id}`, kind: `GUEST_REQUEST_${q.kind}`, level: 'ACTION', at: q.created_at.toISOString(), reservationId: q.reservation_id, guest: q.guest ?? undefined });
         if (today.summary.noShowCandidates > 0) items.push({ id: 'NO_SHOWS', kind: 'NO_SHOW_CANDIDATES', level: 'ACTION', at: null, count: today.summary.noShowCandidates });
       }
@@ -209,14 +211,9 @@ export class WorkdayService {
           WHERE p.tenant_id = ${t} AND p.property_id = ${propertyId} AND p.status = 'PENDING_VERIFICATION' ORDER BY p.created_at`.execute(trx);
         for (const r of rows.rows) items.push({ id: `PAYMENT_TO_VERIFY:${r.id}`, kind: 'PAYMENT_TO_VERIFY', level: 'ACTION', at: r.created_at.toISOString(), reservationId: r.reservation_id ?? undefined, guest: r.guest ?? undefined, amount: fmt(r.amount, cur) });
       }
-      // a payment finance refused (a wrong screenshot, money not seen): the person who recorded it, and those who verify payments, are told until another payment is recorded on that bill (or 14 days pass)
-      const rej = await sql<{ id: string; amount: string; currency: string; note: string | null; created_by: string; verified_at: Date; reservation_id: string | null; guest: string | null }>`
-        SELECT p.id, p.amount_minor::text AS amount, p.currency, p.note, p.created_by, p.verified_at, f.reservation_id, g.full_name AS guest FROM payment p JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id
-        LEFT JOIN reservation r ON r.tenant_id = f.tenant_id AND r.id = f.reservation_id LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
-        WHERE p.tenant_id = ${t} AND p.property_id = ${propertyId} AND p.status = 'REJECTED' AND p.verified_at >= (${bd}::date - 14) AND f.status = 'OPEN'
-          AND NOT EXISTS (SELECT 1 FROM payment q WHERE q.tenant_id = p.tenant_id AND q.folio_id = p.folio_id AND q.id <> p.id AND q.kind <> 'REFUND' AND q.created_at > p.verified_at AND q.status IN ('CAPTURED','PENDING_VERIFICATION'))
-        ORDER BY p.verified_at DESC LIMIT 20`.execute(trx);
-      for (const r of rej.rows) if (verify || r.created_by === userId) items.push({ id: `PAYMENT_REJECTED:${r.id}`, kind: 'PAYMENT_REJECTED', level: 'ACTION', at: r.verified_at.toISOString(), reservationId: r.reservation_id ?? undefined, guest: r.guest ?? undefined, amount: fmt(r.amount, r.currency), title: `${fmt(r.amount, r.currency).amount} ${r.currency}${r.note ? ` · ${r.note}` : ''}` });
+      // a payment finance refused (a wrong screenshot, money not seen): the person who recorded it, and those who verify payments, are told until nothing more is needed (or 14 days pass)
+      const rej = await openRejections(trx, this.folios, propertyId, sql`p.verified_at >= (${bd}::date - 14)`);
+      for (const r of rej) if (verify || r.created_by === userId) items.push({ id: `PAYMENT_REJECTED:${r.id}`, kind: 'PAYMENT_REJECTED', level: 'ACTION', at: r.verified_at.toISOString(), reservationId: r.reservation_id ?? undefined, guest: r.guest ?? undefined, amount: fmt(r.amount, r.currency), title: `${fmt(r.amount, r.currency).amount} ${r.currency}${r.note ? ` · ${r.note}` : ''}` });
       // season, date-price and restriction changes: those who may approve see what waits for them (not their own); the person who proposed one is told how it was decided for three days
       const rc = await sql<{ id: string; summary: string; status: string; created_by: string; at: Date; note: string | null }>`
         SELECT id, summary, status, created_by, coalesce(decided_at, created_at) AS at, decision_note AS note FROM rate_change

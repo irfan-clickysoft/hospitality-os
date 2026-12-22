@@ -21,7 +21,7 @@ import type { Line, ReservationDetail } from '../desk/types.js';
 import { Banner, ConfirmCard, InlineConfirm, ResStatus, RoomState, SaveState, Skeleton, StatusBadge, Tabs, type SaveStatus } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
 import { ErrorLine } from '../ui/kit.js';
-import { useRegisterCommands } from '../shell/context.js';
+import { useInbox, useRegisterCommands } from '../shell/context.js';
 import { Link, navigate, useRoute, useSetQuery } from '../shell/router.js';
 import { CheckIn } from './CheckIn.js';
 import { CheckOut } from './CheckOut.js';
@@ -44,13 +44,17 @@ export function ConflictBanner({ stay }: { stay: Stay }) {
   return <Banner level="BLOCKER" title={t('conflict.title')} action={<button className="primary" onClick={stay.acknowledge}>{t('conflict.review')}</button>}>{what}{when ? ` · ${t('conflict.at', { time: when })}` : ''}</Banner>;
 }
 
-/** A payment finance refused (a wrong screenshot, money not seen) stays in view on the booking until another payment is recorded, so it cannot be missed. */
+/** A payment finance refused (a wrong screenshot, money not seen) stays in view on the booking until nothing more is needed, so it cannot be missed. The server decides when, for this and for the bell alike. */
 function RejectedPayments({ stay, onPay }: { stay: Stay; onPay: () => void }) {
-  const { t } = useT(); const { can } = useAuth();
-  const pays = stay.folio.data?.payments ?? [];
-  const rej = pays.filter((p) => p.status === 'REJECTED' && p.kind !== 'REFUND').filter((p) => !pays.some((q) => q.id !== p.id && q.kind !== 'REFUND' && (q.status === 'CAPTURED' || q.status === 'PENDING_VERIFICATION') && (q.createdAt ?? '') > (p.createdAt ?? '')));
+  const { t } = useT(); const { can, me, property } = useAuth(); const { busy, problem, run } = useAction(); const inbox = useInbox();
+  const clear = async (id: string) => { if (await run(() => api('POST', `/v1/properties/${property!.id}/payments/${id}/rejection/clear`))) { stay.refresh(); inbox.reload(); } };
+  const rej = (stay.folio.data?.payments ?? []).filter((p) => p.needsAction);
   if (rej.length === 0) return null;
-  return <>{rej.map((p) => <Banner key={p.id} level="BLOCKER" title={t('rj.title', { amount: money(p.amount) })} action={can('payment.take') ? <button className="primary" onClick={onPay}>{t('rj.record')}</button> : undefined}>{t('rj.text', { reason: p.note ?? '—' })}</Banner>)}</>;
+  return <>{rej.map((p) => (
+    <Banner key={p.id} level="BLOCKER" title={t('rj.title', { amount: money(p.amount) })} action={<div className="actions">
+      {can('payment.take') && <button className="primary" onClick={onPay}>{t('rj.record')}</button>}
+      {(can('payment.verify') || p.createdBy === me?.user.id) && <button disabled={busy} onClick={() => void clear(p.id)}>{t('rj.clear')}</button>}
+    </div>}>{t('rj.text', { reason: p.note ?? '—' })}</Banner>))}<ErrorLine code={problem?.code} detail={problem?.detail} /></>;
 }
 
 function BlockerBanners({ stay, openPanel, onPay }: { stay: Stay; openPanel: (p: string) => void; onPay: () => void }) {

@@ -142,7 +142,9 @@ export class PaymentsService {
       const pay = await this.row(trx, propertyId, paymentId, true);
       if (pay.status !== 'PENDING_VERIFICATION') throw fail(409, 'NOT_PENDING', 'This payment is not waiting for verification');
       if (pay.created_by === userId) throw fail(403, 'SELF_VERIFICATION', 'A different person must verify this entry');
-      if (!i.approve && !i.note) throw fail(422, 'NOTE_REQUIRED', 'Say why the payment is rejected');
+      const duplicate = !i.approve && i.duplicate; const note = i.note || (duplicate ? 'Duplicate entry' : null);
+      if (!i.approve && !note) throw fail(422, 'NOTE_REQUIRED', 'Say why the payment is rejected');
+      if (duplicate && !(await this.anotherOnBill(trx, pay))) throw fail(422, 'NO_OTHER_PAYMENT', 'There is no other payment on this bill, so this is not a duplicate here. Reject it with the reason, and the front desk is told to put it right.');
       const folio = await this.folios.folioRow(trx, propertyId, pay.folio_id, true);
       if (i.approve) {
         if (folio.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed');
@@ -151,11 +153,28 @@ export class PaymentsService {
           .where('id', '=', paymentId).where('status', '=', 'PENDING_VERIFICATION').returningAll().executeTakeFirstOrThrow();
         await this.capture(trx, propertyId, upd, folio.currency, userId);
       } else {
-        await trx.updateTable('payment').set({ status: 'REJECTED', verified_by: userId, verified_at: new Date(this.clock.now()), note: i.note }).where('id', '=', paymentId).execute();
-        await this.outbox.publish(trx, { aggregateType: 'payment', aggregateId: paymentId, eventType: 'PaymentRejected', propertyId, payload: { paymentId, folioId: pay.folio_id, reason: i.note } });
+        await trx.updateTable('payment').set({ status: 'REJECTED', verified_by: userId, verified_at: new Date(this.clock.now()), note, ...(duplicate ? { reject_cleared_at: new Date(this.clock.now()), reject_cleared_by: userId } : {}) }).where('id', '=', paymentId).execute();
+        await this.outbox.publish(trx, { aggregateType: 'payment', aggregateId: paymentId, eventType: 'PaymentRejected', propertyId, payload: { paymentId, folioId: pay.folio_id, reason: note } });
       }
-      await this.audit.record(trx, { action: i.approve ? 'payment.verify' : 'payment.reject', resourceType: 'payment', resourceId: paymentId, propertyId, after: { amount: pay.amount_minor, kind: pay.kind }, note: i.note ?? undefined });
+      await this.audit.record(trx, { action: i.approve ? 'payment.verify' : 'payment.reject', resourceType: 'payment', resourceId: paymentId, propertyId, after: { amount: pay.amount_minor, kind: pay.kind, ...(duplicate ? { duplicate: true } : {}) }, note: note ?? undefined });
       return { payment: this.folios.paymentView(await this.row(trx, propertyId, paymentId), folio.currency), balance: fmt((await this.folios.folioRow(trx, propertyId, pay.folio_id)).balance_minor, folio.currency) };
+    });
+  }
+  /** Another payment that counts, or waits to be verified, on the same bill. */
+  private async anotherOnBill(trx: Trx, pay: { id: string; folio_id: string }) {
+    return !!(await trx.selectFrom('payment').select('id').where('folio_id', '=', pay.folio_id).where('id', '<>', pay.id).where('kind', '<>', 'REFUND').where('status', 'in', ['CAPTURED', 'PENDING_VERIFICATION']).executeTakeFirst());
+  }
+  /** Nothing more has to be done about a rejected payment. Said by whoever is told of it: the person who recorded it, or those who verify payments. The payment stays rejected and is never counted. */
+  async clearRejection(propertyId: string, paymentId: string, userId: string) {
+    const verifies = (await this.authz.check(userId, { permission: 'payment.verify', scope: { propertyId } })).effect === 'ALLOW';
+    return this.tdb.tx(async (trx) => {
+      const pay = await this.row(trx, propertyId, paymentId, true);
+      if (!verifies && pay.created_by !== userId) throw fail(403, 'FORBIDDEN', 'Only the person who recorded this payment, or someone who verifies payments, can do this');
+      if (pay.status !== 'REJECTED') throw fail(409, 'NOT_REJECTED', 'This payment was not rejected');
+      if (pay.reject_cleared_at) return { id: paymentId, cleared: true };
+      await trx.updateTable('payment').set({ reject_cleared_at: new Date(this.clock.now()), reject_cleared_by: userId }).where('id', '=', paymentId).execute();
+      await this.audit.record(trx, { action: 'payment.reject_clear', resourceType: 'payment', resourceId: paymentId, propertyId, after: { amount: pay.amount_minor, kind: pay.kind }, note: pay.note ?? undefined });
+      return { id: paymentId, cleared: true };
     });
   }
   async pending(propertyId: string) {
