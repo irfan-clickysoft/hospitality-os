@@ -41,6 +41,7 @@ const roomNumber = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 -]{0,11}$/, 'room nu
 export const CreateRoom = z.object({
   roomTypeId: uuid, number: roomNumber, floorId: uuid.nullish(), capacityOverride: z.number().int().min(1).max(30).nullish(), bedConfig: z.string().max(120).nullish(),
   smoking: z.boolean().default(false), accessible: z.boolean().default(false), connectingRoomId: uuid.nullish(), notes: z.string().max(1000).nullish(),
+  sizeSqm: z.number().positive().max(10000).nullish(), description: z.string().trim().max(2000).nullish(),
 });
 export const BulkRooms = z.object({
   roomTypeId: uuid, floorId: uuid.nullish(), from: z.number().int().min(0).max(99999), to: z.number().int().min(0).max(99999),
@@ -49,6 +50,7 @@ export const BulkRooms = z.object({
 export const UpdateRoom = z.object({
   number: roomNumber.optional(), roomTypeId: uuid.optional(), floorId: uuid.nullish(), capacityOverride: z.number().int().min(1).max(30).nullish(), bedConfig: z.string().max(120).nullish(),
   smoking: z.boolean().optional(), accessible: z.boolean().optional(), connectingRoomId: uuid.nullish(), notes: z.string().max(1000).nullish(),
+  sizeSqm: z.number().positive().max(10000).nullish(), description: z.string().trim().max(2000).nullish(),
   status: z.enum(['ACTIVE', 'INACTIVE']).optional(), version: z.number().int(),
 });
 

@@ -129,14 +129,22 @@ export function WorkProvider({ userId, children }: { userId: string; children: R
 export const BUSINESS_DAY_CHANGED = 'hos:business-day-changed';
 export const businessDayChanged = (): void => { try { window.dispatchEvent(new Event(BUSINESS_DAY_CHANGED)); } catch { /* no window */ } };
 
+/** The branch an address is about, if it is about one. */
+const branchIn = (path: string | null): string | null => path?.match(/^\/v1\/properties\/([0-9a-f-]{36})/)?.[1] ?? null;
+
 export function useLive<T>(path: string | null, intervalMs = 30_000, cacheKey?: string): { data: T | null; error: ApiError | null; offline: boolean; reload: () => void; loading: boolean; updatedAt: number | null } {
-  const [data, setData] = useState<T | null>(() => { try { return cacheKey ? JSON.parse(localStorage.getItem(`hos.cache.${cacheKey}`) ?? 'null') : null; } catch { return null; } });
+  const cached = () => { try { return cacheKey ? JSON.parse(localStorage.getItem(`hos.cache.${cacheKey}`) ?? 'null') as T | null : null; } catch { return null; } };
+  const [data, setData] = useState<T | null>(cached);
+  // the same screen turned to another branch: what is held belongs to the branch just left, so it goes before anything is drawn (with no signal it would otherwise stay)
+  const [branch, setBranch] = useState(branchIn(path)); const now = branchIn(path);
+  const turned = path !== null && now !== branch; const start = turned ? cached() : null;
   const [error, setError] = useState<ApiError | null>(null);
   const [offline, setOffline] = useState(false);
   const [loading, setLoading] = useState(true);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [tick, setTick] = useState(0);
   const { lastSent } = useWork();
+  if (turned) { setBranch(now); setData(start); setError(null); setLoading(true); setUpdatedAt(null); }
   useEffect(() => {
     if (!path) return;
     let dead = false;
@@ -147,5 +155,5 @@ export function useLive<T>(path: string | null, intervalMs = 30_000, cacheKey?: 
     const t = intervalMs > 0 ? setInterval(go, intervalMs) : undefined;
     return () => { dead = true; if (t) clearInterval(t); };
   }, [path, intervalMs, cacheKey, tick, lastSent]);
-  return { data, error, offline, reload: () => setTick((n) => n + 1), loading, updatedAt };
+  return { data: turned ? start : data, error: turned ? null : error, offline, reload: () => setTick((n) => n + 1), loading: turned || loading, updatedAt };
 }

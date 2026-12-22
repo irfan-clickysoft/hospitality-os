@@ -12,6 +12,7 @@ import { mapLink } from '../lib/maps.js';
 import { ChangeSection, openChange } from './guest/Changes.js';
 import { GIcon, type GuestIcon } from './guest/icons.js';
 import { datePart, scrollToId } from './guest/kit.js';
+import { HotelSection } from './guest/Hotel.js';
 import { srcSet } from './guest/Media.js';
 import { M, MoneySummary, PaymentSection, useMoney } from './guest/Payments.js';
 import { contacts, FindUs, placeOf, RulesSection } from './guest/Place.js';
@@ -48,7 +49,7 @@ export function GuestBooking({ token }: { token: string }) {
 function Booking({ page, token, setPage, load }: { page: Page; token: string; setPage: (f: (p: Page | null) => Page | null) => void; load: () => void }) {
   const { t, locale, setLocale } = useT(); const { property: p, booking: b } = page; const stage = stageOf(b.status); const c = brandShades(p.color);
   const where = p.city && !p.name.toLowerCase().includes(p.city.toLowerCase()) ? `${p.name}, ${p.city}` : p.name; const patch = (x: Partial<Page>) => setPage((q) => (q ? { ...q, ...x } : q));
-  const photo = page.rooms.flatMap((r) => r.media).find((m) => m.kind === 'IMAGE'); const live = stage !== 'cancelled'; const pre = page.preCheckin;
+  const photo = [...p.photos, ...page.rooms.flatMap((r) => r.media)].find((m) => m.kind === 'IMAGE'); const live = stage !== 'cancelled'; const pre = page.preCheckin;
 
   /** Every part of the page once, with the name it has in the section bar. A part with nothing to show is left out of both. */
   const parts: Record<string, { id: string; icon: GuestIcon; label: Key; node: ReactNode } | null> = {
@@ -57,6 +58,7 @@ function Booking({ page, token, setPage, load }: { page: Page; token: string; se
     food: live && page.roomService && (page.roomService.offered || page.roomService.orders.length) ? { id: 'bk-food', icon: 'meal', label: 'gk.n.food', node: <RoomServiceBlock token={token} rs={page.roomService} upcoming={stage === 'before'} onChange={(x) => patch({ roomService: x })} /> } : null,
     help: live && page.problems ? { id: 'bk-help', icon: 'tools', label: 'gk.n.help', node: <ProblemsBlock token={token} data={page.problems} onChange={(x) => patch({ problems: x })} /> } : null,
     rooms: page.rooms.length ? { id: 'bk-rooms', icon: 'bed', label: page.rooms.length > 1 ? 'gk.n.rooms' : 'gk.n.room', node: <RoomsSection page={page} /> } : null,
+    hotel: page.features.length || p.photos.length > 1 ? { id: 'bk-hotel', icon: 'hotel', label: 'gk.n.hotel', node: <HotelSection page={page} /> } : null,
     pay: page.pricing || page.payments?.items.length || page.closed ? { id: 'bk-pay', icon: 'wallet', label: 'gk.n.pay', node: <PaymentSection page={page} token={token} onSent={load} /> } : null,
     change: live && (page.change.blocked !== 'CLOSED' || page.requests.some((q) => q.change)) ? { id: 'bk-change', icon: 'calendar', label: 'gk.n.change', node: <ChangeSection page={page} token={token} reload={load} /> } : page.requests.some((q) => q.change) ? { id: 'bk-change', icon: 'calendar', label: 'gk.n.change', node: <ChangeSection page={page} token={token} reload={load} /> } : null,
     ask: b.canRequest || page.requests.some((q) => !q.change) ? { id: 'bk-ask', icon: 'bell', label: 'gk.n.ask', node: <AskSection page={page} token={token} reload={load} /> } : null,
@@ -65,8 +67,8 @@ function Booking({ page, token, setPage, load }: { page: Page; token: string; se
     fb: page.feedback.canGive || page.feedback.given ? { id: 'bk-fb', icon: 'star', label: 'gk.n.fb', node: <FeedbackSection token={token} given={page.feedback.given} onDone={load} /> } : null,
   };
   const ORDER: Record<Stage, string[]> = {
-    before: ['pre', 'rooms', 'pay', 'change', 'ask', 'find', 'stay', 'food', 'help', 'rules'], here: ['stay', 'food', 'help', 'ask', 'pay', 'rooms', 'change', 'pre', 'find', 'rules'],
-    after: ['fb', 'pay', 'rooms', 'ask', 'find', 'stay', 'food', 'help', 'change', 'rules'], cancelled: ['pay', 'rooms', 'change', 'find', 'rules'],
+    before: ['pre', 'rooms', 'hotel', 'pay', 'change', 'ask', 'find', 'stay', 'food', 'help', 'rules'], here: ['stay', 'food', 'help', 'ask', 'pay', 'hotel', 'rooms', 'change', 'pre', 'find', 'rules'],
+    after: ['fb', 'pay', 'rooms', 'hotel', 'ask', 'find', 'stay', 'food', 'help', 'change', 'rules'], cancelled: ['pay', 'rooms', 'change', 'find', 'rules'],
   };
   const shown = ORDER[stage].map((k) => parts[k]).filter((x): x is NonNullable<typeof x> => !!x);
   const status: [GuestIcon, string, string] = stage === 'cancelled' ? ['calendarX', t('gp.cancelled'), 'bad'] : b.status === 'OPTION' ? ['hourglass', t('gp.option'), 'warn'] : stage === 'here' ? ['key', t('gk.checkedIn'), 'ok'] : stage === 'after' ? ['tick', t('gk.stayOver'), 'ok'] : ['tick', t('gp.confirmed'), 'ok'];

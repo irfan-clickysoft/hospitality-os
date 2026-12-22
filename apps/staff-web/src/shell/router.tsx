@@ -31,11 +31,21 @@ export function Link({ to, onClick, children, ...rest }: { to: string } & Omit<A
 }
 
 /** Remembers the last place visited inside each top-level section, so coming back to "Reservations" returns to the same tab and filters. */
-const LAST = 'hos.last.v1';
+const LAST = 'hos.last.v2';                                              // v1 could bring back a property of another branch
 export const lastIn = (section: string): string | null => { try { return (JSON.parse(sessionStorage.getItem(LAST) ?? '{}') as Record<string, string>)[section] ?? null; } catch { return null; } };
 export function useRememberPlace(section: string | null, full: string): void {
   useEffect(() => { if (!section) return; try { const m = JSON.parse(sessionStorage.getItem(LAST) ?? '{}') as Record<string, string>; m[section] = full; sessionStorage.setItem(LAST, JSON.stringify(m)); } catch { /* private mode */ } }, [section, full]);
 }
+
+/** On a change of branch: an open record, property or filter belongs to the branch just left, so every section goes back to its front page, on the same tab. */
+export function forgetRecords(): void {
+  try {
+    const m = JSON.parse(sessionStorage.getItem(LAST) ?? '{}') as Record<string, string>;
+    for (const [section, full] of Object.entries(m)) { const [p = '', q = ''] = full.split('?'); const tab = new URLSearchParams(q).get('tab'); m[section] = `/${p.split('/').filter(Boolean)[0] ?? 'today'}${tab ? `?tab=${encodeURIComponent(tab)}` : ''}`; }
+    sessionStorage.setItem(LAST, JSON.stringify(m));
+  } catch { /* private mode */ }
+}
+export const here = read;
 
 /** Keeps each page's scroll position while you step into a record and back. */
 export function useScrollMemory(path: string): void {

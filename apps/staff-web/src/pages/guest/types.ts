@@ -7,7 +7,7 @@ export interface Amt { amount: string; currency: string }
 export interface Media { kind: 'IMAGE' | 'VIDEO'; url: string; caption: string | null }
 export interface Room {
   id: string; roomType: { name: string; description: string | null; bedConfig: string | null; sizeSqm: string | null; maxOccupancy: number }; adults: number; children: number; arrival: string; departure: string; status: string;
-  policy?: Parameters<typeof policyLines>[1]; roomNumber: string | null; floor: string | null; amenities: Array<{ en: string; ur: string | null; category: string }>; media: Media[];
+  policy?: Parameters<typeof policyLines>[1]; roomNumber: string | null; floor: string | null; about: string | null; amenities: Array<{ en: string; ur: string | null; category: string }>; media: Media[];
 }
 export type Pricing = { billedTo: 'COMPANY'; company: string | null } | {
   billedTo: 'GUEST'; currency: string;
@@ -38,10 +38,12 @@ export interface StayInfo {
   callNumber: string | null; landline: string | null; whatsapp: string | null; address: string | null; mealTimes: string | null; parking: string | null; goodToKnow: string | null;
   wifi: Array<{ label: string | null; network: string; password: string | null }> | null; wifiAtCheckIn: boolean;
 }
+/** A common area or feature of the branch: a library, a meeting room for ten, parking. */
+export interface Feature { id: string; name: string; nameUr: string | null; description: string | null; capacity: number | null; hours: string | null; media: Media[] }
 export interface Slip { id: string; status: string; claimed: Amt | null; reference: string | null; rejectReason: string | null; submittedAt: string }
 export interface Page {
   account: { code: string; business: string } | null; stay: StayInfo; preCheckin: PreState | null; roomService: RoomServiceState | null; problems: ProblemsState | null;
-  property: { name: string; city: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; terms: string | null; color: string | null; logoUrl: string | null; footer: string | null };
+  property: { name: string; city: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; terms: string | null; color: string | null; logoUrl: string | null; footer: string | null; photos: Media[] }; features: Feature[];
   rules: { text: string | null; file: { pdf: boolean } | null }; change: CanChange;
   booking: { confirmationNo: string; status: string; guestName: string; arrival: string | null; departure: string | null; canRequest: boolean; specialRequests: string | null };
   feedback: { canGive: boolean; given: boolean }; pricing: Pricing | null; payments: Payments | null; closed: Closed | null; rooms: Room[]; requests: Req[];
