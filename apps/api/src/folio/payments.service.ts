@@ -98,6 +98,19 @@ export class PaymentsService {
     return { payment: this.folios.paymentView(pay, folio.currency), balance: fmt((await this.folios.folioRow(trx, propertyId, folio.id)).balance_minor, folio.currency), folioId: folio.id };
   }
 
+  /**
+   * Enters a deposit the guest paid online, once the gateway has confirmed it (see online-payments). The gateway's word is the check, so it counts at once and no cashier's drawer is involved.
+   * It is entered in the name of whoever asked the guest for it. The caller holds the transaction and has made sure the bill is open.
+   */
+  async recordOnlineIn(trx: Trx, propertyId: string, folioId: string, i: { amountMinor: bigint; currency: string; method: 'CARD_SLIP' | 'WALLET'; accountId: string; reference: string; gateway: string; ref: string; requestedBy: string }) {
+    const p = await this.folios.property(trx, propertyId);
+    const pay = await trx.insertInto('payment').values({ receipt_no: await this.nextReceiptNo(trx, propertyId, p.code, p.business_date, 'RCT'), payment_account_id: i.accountId, tenant_id: currentTenant().tenantId, property_id: propertyId, folio_id: folioId,
+      kind: 'DEPOSIT', method: i.method, status: 'CAPTURED', amount_minor: i.amountMinor.toString(), currency: i.currency, reference: i.reference, counterparty: i.gateway, note: `Paid online by the guest (${i.ref})`, business_date: p.business_date, created_by: i.requestedBy } as never).returningAll().executeTakeFirstOrThrow();
+    await this.capture(trx, propertyId, pay, i.currency, i.requestedBy);
+    await this.audit.record(trx, { action: 'payment.record', resourceType: 'payment', resourceId: pay.id, propertyId, after: { kind: 'DEPOSIT', method: i.method, amount: i.amountMinor.toString(), status: 'CAPTURED', folioId, online: i.gateway, ref: i.ref } });
+    return pay.id;
+  }
+
   /** Puts a verified payment on the ledger. Idempotent per payment. */
   private async capture(trx: Trx, propertyId: string, pay: PaymentRow, currency: string, userId: string) {
     const p = await this.folios.property(trx, propertyId);
