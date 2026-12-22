@@ -197,6 +197,8 @@ stateDiagram-v2
 ### U.1 Principle
 **System date ≠ business date.** `property.business_date` is a stored value advanced only by a successful audit. Everything financial uses it. Users can keep working during the audit window unless the run reaches the *posting freeze* step (short, atomic).
 
+**The day a guest leaves is not the business date.** Until the audit is run, the business date is still yesterday's while guests check out in the morning. Check-out therefore takes the day of leaving from the branch's own calendar (`leaving-date.ts`): from midnight, last night is on the bill, posted on the open business date, so the bill is the same whether or not the audit has been run. A stay that was both booked and started while the branch was already behind has its dates behind too, and those days are taken off. If the guest had really gone before last night, the owner or a General Manager (`reservation.override_rate`) names the day they left, with a reason; the first night is always charged.
+
 ### U.2 Workflow
 ```mermaid
 flowchart TD

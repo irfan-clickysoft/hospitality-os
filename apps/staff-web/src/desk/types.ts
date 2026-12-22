@@ -28,7 +28,9 @@ export interface FolioView {
     /** what the bill is if every room still in the house leaves today: a guest leaving early is not charged for tonight */
     leavingTodayDue?: Amount; balanceLeavingToday?: Amount;
     /** each room still in the house by itself: what is on the bill for it, and the nights still to be added */
-    rooms?: Array<{ lineId: string; charged: Amount; unpostedRemainingStay: Amount; leavingTodayDue: Amount }> };
+    rooms?: Array<{ lineId: string; charged: Amount; unpostedRemainingStay: Amount; leavingTodayDue: Amount;
+      /** the day this guest leaves on if checked out now: a day after the business date while last night's audit has not been run. The choices are the days the guest may have left on, last first, with the nights each adds to the bill */
+      leavesOn?: string; leaveChoices?: Array<{ date: string; nights: number; due: Amount }> }> };
   postings: Posting[]; payments: PaymentRow[];
   /** refunds and voids asked for on this bill (an older server sends none) */
   requests?: RefundRequest[];
