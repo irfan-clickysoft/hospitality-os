@@ -15,6 +15,7 @@ import { TaxService } from '../tax/tax.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
 import { SYSTEM_CODES } from './txn-codes.js';
+import { loadRefundRequests } from './refund-request-view.js';
 
 export type Trx = Transaction<DB>;
 export const fmt = (m: bigint | string | number, cur: string) => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
@@ -186,6 +187,8 @@ export class FolioService {
         folio: folio ? { id: folio.id, folioNo: folio.folio_no, status: folio.status, currency: cur, balance: fmt(balance, cur), version: folio.version } : null,
         projection: { unpostedDue: fmt(sum(due), cur), unpostedRemainingStay: fmt(sum(unposted), cur), balanceAfterDue: fmt(balance + sum(due), cur), balanceAtEndOfStay: fmt(balance + sum(unposted), cur), unpostedNights: unposted.length,
           leavingTodayDue: fmt(sum(leavingToday), cur), balanceLeavingToday: fmt(balance + sum(leavingToday), cur) },
+        // refunds and voids asked for on this bill: open ones first is the order they were asked in, newest first
+        requests: folio ? await loadRefundRequests(trx, sql`AND q.folio_id = ${folio.id}`, currentTenant().actorId ?? null, 50) : [],
         postings: postings.map((x) => ({ id: x.id, type: x.posting_type, txnCode: x.txn_code, description: x.description, amount: fmt(x.amount_minor, cur), quantity: Number(x.quantity), businessDate: x.business_date, postedAt: x.posted_at,
           sourceType: x.source_type, parentId: x.parent_posting_id, reversesId: x.reverses_posting_id, reversed: reversed.has(x.id), paymentId: x.payment_id, reason: x.note, createdBy: x.created_by })),
         payments: payments.map((x) => { const a = x.payment_account_id ? accts.get(x.payment_account_id) : undefined; return { ...this.paymentView(x, cur), account: a ? { name: a.name, bankName: a.bank_name, last4: a.last4 } : null }; }),

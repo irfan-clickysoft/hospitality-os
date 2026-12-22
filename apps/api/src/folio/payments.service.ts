@@ -171,18 +171,25 @@ export class PaymentsService {
 
   // ───────────── void ─────────────
   async void(propertyId: string, paymentId: string, userId: string, reason: string) {
-    return this.tdb.tx(async (trx) => {
+    return this.tdb.tx((trx) => this.voidIn(trx, propertyId, paymentId, userId, reason));
+  }
+  /** Checks a void could be made now, without making it: a cash payment only while the drawer it went into is still open, and never once part of it was refunded. */
+  async assertVoidable(trx: Trx, propertyId: string, pay: PaymentRow) {
+    if (pay.status !== 'CAPTURED' || pay.kind === 'REFUND') throw fail(409, 'NOT_VOIDABLE', 'Only a captured payment or deposit can be voided');
+    if (pay.method === 'CASH') {
+      const s = pay.cashier_session_id ? await trx.selectFrom('cashier_session').select('status').where('id', '=', pay.cashier_session_id).executeTakeFirst() : null;
+      if (!s || s.status !== 'OPEN') throw fail(409, 'USE_REFUND', 'The cashier session for this cash payment is closed. Refund it instead.');
+    }
+    const refunds = await trx.selectFrom('payment').select('id').where('refund_of_payment_id', '=', pay.id).where('status', 'in', ['CAPTURED', 'PENDING_VERIFICATION']).executeTakeFirst();
+    if (refunds) throw fail(409, 'HAS_REFUNDS', 'This payment already has a refund against it');
+  }
+  async voidIn(trx: Trx, propertyId: string, paymentId: string, userId: string, reason: string) {
+    {
       const p = await this.folios.property(trx, propertyId);
       const pay = await this.row(trx, propertyId, paymentId, true);
-      if (pay.status !== 'CAPTURED' || pay.kind === 'REFUND') throw fail(409, 'NOT_VOIDABLE', 'Only a captured payment or deposit can be voided');
       const folio = await this.folios.folioRow(trx, propertyId, pay.folio_id, true);
+      await this.assertVoidable(trx, propertyId, pay);
       if (folio.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed');
-      if (pay.method === 'CASH') {
-        const s = pay.cashier_session_id ? await trx.selectFrom('cashier_session').select('status').where('id', '=', pay.cashier_session_id).executeTakeFirst() : null;
-        if (!s || s.status !== 'OPEN') throw fail(409, 'USE_REFUND', 'The cashier session for this cash payment is closed. Refund it instead.');
-      }
-      const refunds = await trx.selectFrom('payment').select('id').where('refund_of_payment_id', '=', paymentId).where('status', 'in', ['CAPTURED', 'PENDING_VERIFICATION']).executeTakeFirst();
-      if (refunds) throw fail(409, 'HAS_REFUNDS', 'This payment already has a refund against it');
       const posting = await trx.selectFrom('folio_posting').selectAll().where('payment_id', '=', paymentId).where('posting_type', 'in', ['PAYMENT', 'DEPOSIT_RECEIVED']).executeTakeFirstOrThrow();
       await this.folios.post(trx, { folioId: pay.folio_id, propertyId, currency: folio.currency, type: 'REVERSAL', txnCode: posting.txn_code, amount: -BigInt(posting.amount_minor), businessDate: p.business_date, sourceType: 'REVERSAL',
         reversesId: posting.id, paymentId, sessionId: pay.cashier_session_id, description: `Void: ${posting.description ?? posting.txn_code}`, reasonCode: 'PAYMENT_VOID', note: reason, userId });
@@ -191,10 +198,57 @@ export class PaymentsService {
       await this.audit.record(trx, { action: 'payment.void', resourceType: 'payment', resourceId: paymentId, propertyId, before: { amount: pay.amount_minor, method: pay.method }, reasonCode: 'PAYMENT_VOID', note: reason });
       await this.outbox.publish(trx, { aggregateType: 'payment', aggregateId: paymentId, eventType: 'PaymentVoided', propertyId, payload: { paymentId, folioId: pay.folio_id, amountMinor: pay.amount_minor, reason } });
       return { payment: this.folios.paymentView(await this.row(trx, propertyId, paymentId), folio.currency), balance: fmt((await this.folios.folioRow(trx, propertyId, pay.folio_id)).balance_minor, folio.currency) };
-    });
+    }
   }
 
   // ───────────── refund ─────────────
+  /** What of a payment can still be refunded: its amount less the refunds made or waiting to be checked. */
+  async refundableLeft(trx: Trx, originalId: string): Promise<bigint> {
+    const orig = await trx.selectFrom('payment').select('amount_minor').where('id', '=', originalId).executeTakeFirstOrThrow();
+    const taken = (await trx.selectFrom('payment').select('amount_minor').where('refund_of_payment_id', '=', originalId).where('status', 'in', ['CAPTURED', 'PENDING_VERIFICATION']).execute()).reduce((a, x) => a + BigInt(x.amount_minor), 0n);
+    return BigInt(orig.amount_minor) - taken;
+  }
+  /**
+   * Pays a refund that finance has approved (a refund request). The approval is the authority, so the payer's own refund limit does not apply:
+   * cash comes out of the payer's open drawer; a bank or wallet refund is recorded by the finance person who sent it, with its reference, and is final
+   * (entered in the name of whoever asked for it and checked by finance, so it needs no second check).
+   * Once the money is back and nobody is still staying, the bill closes.
+   */
+  async payApprovedRefund(trx: Trx, propertyId: string, r: { payment_id: string; amount_minor: string; method: PaymentMethod; counterparty: string | null; reason: string; seq: number; requested_by: string }, userId: string, i: { reference?: string | null; paymentAccountId?: string | null }) {
+    const p = await this.folios.property(trx, propertyId);
+    const orig = await this.row(trx, propertyId, r.payment_id, true);
+    if (orig.status !== 'CAPTURED' || orig.kind === 'REFUND') throw fail(409, 'NOT_REFUNDABLE', 'Only a captured payment or deposit can be refunded');
+    const folio = await this.folios.folioRow(trx, propertyId, orig.folio_id, true);
+    if (folio.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed. Reopen it to refund.');
+    const amount = BigInt(r.amount_minor);
+    await this.assertRefundable(trx, orig.id, amount);
+    const cash = r.method === 'CASH';
+    const session = await this.openSession(trx, propertyId, userId);
+    if (cash && !session) throw fail(409, 'NO_OPEN_SESSION', 'Open your cashier session to pay cash out');
+    if (!cash && !i.reference?.trim()) throw fail(422, 'REFERENCE_REQUIRED', 'Enter the reference of the transfer you sent');
+    const accountId = await this.accounts.resolve(trx, propertyId, r.method, i.paymentAccountId ?? undefined, folio.currency);
+    const now = new Date(this.clock.now());
+    const pay = await trx.insertInto('payment').values({ receipt_no: await this.nextReceiptNo(trx, propertyId, p.code, p.business_date, 'RFD'), payment_account_id: accountId, tenant_id: currentTenant().tenantId, property_id: propertyId, folio_id: orig.folio_id,
+      kind: 'REFUND', method: r.method, status: 'CAPTURED', amount_minor: amount.toString(), currency: folio.currency, reference: cash ? null : i.reference!.trim(), counterparty: r.counterparty, note: `${r.reason} (RFR-${String(r.seq).padStart(4, '0')})`,
+      refund_of_payment_id: orig.id, cashier_session_id: cash ? session!.id : null, business_date: p.business_date,
+      // cash: whoever hands it over enters it; a transfer: the desk asked for it, finance sent and checked it (two people, as for every transfer)
+      ...(cash ? { created_by: userId } : { created_by: r.requested_by, verified_by: userId, verified_at: now }) } as never).returningAll().executeTakeFirstOrThrow();
+    await this.capture(trx, propertyId, pay, folio.currency, userId);
+    await this.audit.record(trx, { action: 'payment.refund', resourceType: 'payment', resourceId: pay.id, propertyId, before: { originalPayment: orig.id }, after: { amount: amount.toString(), method: r.method, status: 'CAPTURED', request: r.seq }, reasonCode: 'REFUND', note: r.reason });
+    await this.closeIfSettled(trx, propertyId, orig.folio_id, userId);
+    return pay;
+  }
+  /** A guest's bill that is back to zero after everyone has left (a refund paid after check-out) closes, as it would have at check-out. */
+  async closeIfSettled(trx: Trx, propertyId: string, folioId: string, userId: string) {
+    const f = await this.folios.folioRow(trx, propertyId, folioId);
+    if (f.status !== 'OPEN' || BigInt(f.balance_minor) !== 0n || !f.reservation_id) return false;
+    const staying = await trx.selectFrom('reservation_room').select('id').where('reservation_id', '=', f.reservation_id).where('status', 'in', ['CHECKED_IN', 'CONFIRMED', 'OPTION']).executeTakeFirst();
+    if (staying) return false;
+    const anyOut = await trx.selectFrom('reservation_room').select('id').where('reservation_id', '=', f.reservation_id).where('status', '=', 'CHECKED_OUT').executeTakeFirst();
+    if (!anyOut) return false;
+    await this.folios.closeIn(trx, propertyId, folioId, userId);
+    return true;
+  }
   private async assertRefundable(trx: Trx, originalId: string, amount: bigint, excludingId?: string) {
     const orig = await trx.selectFrom('payment').selectAll().where('id', '=', originalId).executeTakeFirstOrThrow();
     let q = trx.selectFrom('payment').select('amount_minor').where('refund_of_payment_id', '=', originalId).where('status', 'in', ['CAPTURED', 'PENDING_VERIFICATION']);

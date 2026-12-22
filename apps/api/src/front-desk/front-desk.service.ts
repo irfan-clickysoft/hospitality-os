@@ -11,6 +11,7 @@ import { SecretBox } from '../common/secret-box.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { residencyOf } from '../guests/schemas.js';
 import { FolioService, fmt } from '../folio/folio.service.js';
+import { openRefundTotal } from '../folio/refund-request-view.js';
 import { HousekeepingService } from '../housekeeping/housekeeping.service.js';
 import { IdempotencyService, hashRequest } from '../idempotency/idempotency.service.js';
 import { AvailabilityError, InventoryService } from '../inventory/inventory.service.js';
@@ -329,7 +330,10 @@ export class FrontDeskService {
       const folio = await this.folios.ensureGuestFolio(trx, propertyId, id);
       let balance = BigInt((await this.folios.folioRow(trx, propertyId, folio.id)).balance_minor);
       let settledWithBalance = false;
-      if (lastRoom && balance !== 0n) {
+      // a guest leaving with a credit need not wait for finance: once a refund of exactly that credit has been asked for, they may go, and the bill closes when it is paid
+      const refundPending = lastRoom && balance < 0n && !i.balanceReason ? await openRefundTotal(trx, folio.id) : 0n;
+      if (refundPending > 0n && refundPending !== -balance) throw fail(409, 'REFUND_NOT_CREDIT', `The refund asked for (${fmt(refundPending, folio.currency).amount}) is not the guest's credit (${fmt(-balance, folio.currency).amount}). Withdraw it and ask for the right amount.`, { balance: fmt(balance, folio.currency), requested: fmt(refundPending, folio.currency) });
+      if (lastRoom && balance !== 0n && refundPending === 0n) {
         if (!i.balanceReason) throw fail(409, 'BALANCE_DUE', balance > 0n ? `The guest still owes ${fmt(balance, folio.currency).amount}. Take payment before check-out.` : `The folio is overpaid by ${fmt(-balance, folio.currency).amount}. Refund it before check-out.`,
           { balance: fmt(balance, folio.currency) });
         await this.res.requirePermission(userId, 'folio.checkout_with_balance', propertyId);
@@ -346,9 +350,9 @@ export class FrontDeskService {
         if (!continuing) await this.hk.onRoomVacated(trx, propertyId, assignment.room_id, lineId, 'CHECK_OUT', userId);
       }
       await this.res.history(trx, propertyId, id, { lineId, action: 'CHECK_OUT_DETAILS', reason: i.reason, details: { room: assignment?.number ?? null, earlyDeparture: early, originalDeparture: early ? line.departure : null, overstayNights, shortStay: shortInfo } });
-      await this.audit.record(trx, { action: 'frontdesk.check_out', resourceType: 'reservation', resourceId: id, propertyId, after: { room: assignment?.number ?? null, earlyDeparture: early, overstayNights, shortStay: shortInfo }, note: i.shortStay?.reason ?? i.reason });
+      await this.audit.record(trx, { action: 'frontdesk.check_out', resourceType: 'reservation', resourceId: id, propertyId, after: { room: assignment?.number ?? null, earlyDeparture: early, overstayNights, shortStay: shortInfo, ...(refundPending > 0n ? { refundPending: refundPending.toString() } : {}) }, note: i.shortStay?.reason ?? i.reason });
       if (shortInfo) await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType: 'ShortStayCharged', propertyId, businessDate: bd, payload: { reservationId: id, lineId, ...shortInfo } });
-      return { ...(await this.res.detail(trx, propertyId, id)), checkOut: { earlyDeparture: early, originalDeparture: early ? line.departure : null, overstayNights, shortStay: shortInfo ? { mode: shortInfo.mode, percent: shortInfo.percent, hoursStayed: shortInfo.hours, charged: fmt(shortInfo.charged, folio.currency), waived: fmt(shortInfo.waived, folio.currency) } : null, roomMarkedDirty: !!assignment, folio: { id: folio.id, balance: fmt(balance, folio.currency), closed: folioClosed, checkedOutWithBalance: settledWithBalance } } };
+      return { ...(await this.res.detail(trx, propertyId, id)), checkOut: { refundPending: refundPending > 0n ? fmt(refundPending, folio.currency) : null, earlyDeparture: early, originalDeparture: early ? line.departure : null, overstayNights, shortStay: shortInfo ? { mode: shortInfo.mode, percent: shortInfo.percent, hoursStayed: shortInfo.hours, charged: fmt(shortInfo.charged, folio.currency), waived: fmt(shortInfo.waived, folio.currency) } : null, roomMarkedDirty: !!assignment, folio: { id: folio.id, balance: fmt(balance, folio.currency), closed: folioClosed, checkedOutWithBalance: settledWithBalance } } };
     }
   }
 

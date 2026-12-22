@@ -16,6 +16,7 @@ import type { FolioView, Line, Posting, ReservationDetail } from './types.js';
 import { DiscountReasonField, noWhy, type DiscountWhy } from './DiscountApproval.js';
 import { DocButtons } from './Documents.js';
 import { AccountName } from '../ui/AccountName.js';
+import { RefundRequestList, RefundRequestSheet, isOpenRequest } from './RefundRequests.js';
 
 /** Pieces of the reservation workspace that are dialogs or panels in their own right: cancel / no-show, the bill, and fixing a payment. */
 export function CancelSheet({ r, line, noShow, onDone, onClose }: { r: ReservationDetail; line?: Line; noShow: boolean; onDone: () => void; onClose: () => void }) {
@@ -48,8 +49,13 @@ export function CancelSheet({ r, line, noShow, onDone, onClose }: { r: Reservati
 export function FolioPanel({ f, r, open, onChanged }: { f: FolioView | null; r: ReservationDetail; open: (k: 'pay' | 'deposit' | 'charge' | 'void' | 'refund' | 'pdiscount' | 'reverse', paymentId?: string, postingId?: string) => void; onChanged: () => void }) {
   const { t } = useT();
   const { can } = useAuth();
+  // the desk without a manager's refund or void asks finance for one instead
+  const [ask, setAsk] = useState<{ kind: 'REFUND' | 'VOID'; p: FolioView['payments'][number] } | null>(null);
   if (!f) return <Spinner />;
   const bal = f.folio?.balance;
+  const requests = f.requests ?? [];
+  const asked = (paymentId: string) => requests.some((q) => q.payment.id === paymentId && isOpenRequest(q));
+  const canAsk = (p: FolioView['payments'][number]) => p.status === 'CAPTURED' && p.kind !== 'REFUND' && f.folio?.status === 'OPEN' && can('refund.request') && !asked(p.id);
   return (
     <div className="stack">
       <div className="card inner">
@@ -70,8 +76,12 @@ export function FolioPanel({ f, r, open, onChanged }: { f: FolioView | null; r: 
             {p.account && <span className="muted">{t('pay.paidInto')}: <AccountName a={p.account} /></span>}
             <div className="row between"><Badge tone={p.status === 'CAPTURED' ? 'clean' : p.status === 'PENDING_VERIFICATION' ? 'warn' : 'neutral'}>{t(`pay.s.${p.status}` as Key)}</Badge>
               <span className="row">{p.status === 'CAPTURED' && p.kind !== 'REFUND' && can('folio.adjust') && <button className="link" onClick={() => open('void', p.id)}>{t('fo.void')}</button>}
-                {p.status === 'CAPTURED' && p.kind !== 'REFUND' && can('payment.refund') && <button className="link" onClick={() => open('refund', p.id)}>{t('fo.refund')}</button>}</span></div>
+                {p.status === 'CAPTURED' && p.kind !== 'REFUND' && can('payment.refund') && <button className="link" onClick={() => open('refund', p.id)}>{t('fo.refund')}</button>}
+                {canAsk(p) && !can('folio.adjust') && <button className="link" onClick={() => setAsk({ kind: 'VOID', p })}>{t('rq.askVoid')}</button>}
+                {canAsk(p) && !can('payment.refund') && <button className="link" onClick={() => setAsk({ kind: 'REFUND', p })}>{t('rq.askRefund')}</button>}</span></div>
             {['CAPTURED', 'PENDING_VERIFICATION'].includes(p.status) && <DocButtons kind="payment" refId={p.id} />}</li>))}</ul></>}
+      {requests.length > 0 && <section className="stack" aria-labelledby="h-rq"><h3 id="h-rq">{t('rq.onBill')}</h3><RefundRequestList items={requests} onChanged={onChanged} /></section>}
+      {ask && <RefundRequestSheet kind={ask.kind} payment={ask.p} onDone={onChanged} onClose={() => setAsk(null)} />}
       <h3>{t('fo.postings')}</h3>
       {f.postings.length === 0 ? <p className="muted small">{t('common.none')}</p> : (
         <ul className="plain small">{f.postings.map((p) => {

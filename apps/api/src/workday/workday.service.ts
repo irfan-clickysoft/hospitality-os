@@ -308,6 +308,25 @@ export class WorkdayService {
           for (const r of reqs) items.push({ id: `PETTY_TO_ISSUE:${r.id}`, kind: 'PETTY_TO_ISSUE', level: 'ACTION', at: r.requested_at?.toISOString() ?? null, amount: fmt(r.amount_minor, f.currency) });
         }
       }
+      // refunds and voids: what waits for approval (every branch the approver covers), the bank refunds finance must send, the approved cash the desk here must pay out, and a request of yours that was turned down
+      {
+        const reqs = await sql<{ id: string; seq: number; status: string; method: string | null; property_id: string; branch: string; amount: string; currency: string; requested_by: string; requested_at: Date; decided_at: Date | null; decision_note: string | null; reservation_id: string | null; guest: string | null }>`
+          SELECT q.id, q.seq, q.status, q.method, q.property_id, p.name AS branch, q.amount_minor::text AS amount, q.currency, q.requested_by, q.requested_at, q.decided_at, q.decision_note, f.reservation_id, coalesce(g.full_name, fg.full_name) AS guest
+          FROM refund_request q JOIN property p ON p.tenant_id = q.tenant_id AND p.id = q.property_id JOIN folio f ON f.tenant_id = q.tenant_id AND f.id = q.folio_id
+            LEFT JOIN reservation r ON r.tenant_id = f.tenant_id AND r.id = f.reservation_id LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id LEFT JOIN guest fg ON fg.tenant_id = f.tenant_id AND fg.id = f.guest_id
+          WHERE q.tenant_id = ${t} AND (q.status IN ('REQUESTED','APPROVED') OR (q.status = 'REJECTED' AND q.requested_by = ${userId} AND q.decided_at > ${new Date(this.clock.now() - 3 * 86_400_000)}))
+          ORDER BY q.requested_at LIMIT 200`.execute(trx);
+        const approver = new Map<string, boolean>();
+        const approves = async (pid: string) => { if (!approver.has(pid)) approver.set(pid, await this.can(userId, 'refund.approve', pid)); return approver.get(pid)!; };
+        const paysHere = reqs.rows.some((q) => q.status === 'APPROVED' && q.method === 'CASH' && q.property_id === propertyId) && (await this.can(userId, 'refund.request', propertyId));
+        for (const q of reqs.rows) {
+          const no = `RFR-${String(q.seq).padStart(4, '0')}`; const amount = fmt(q.amount, q.currency);
+          if (q.status === 'REQUESTED' && q.requested_by !== userId && (await approves(q.property_id))) items.push({ id: `REFUND_TO_APPROVE:${q.id}`, kind: 'REFUND_TO_APPROVE', level: 'ACTION', at: q.requested_at.toISOString(), title: `${no} · ${q.guest ?? ''} · ${q.branch}`, amount });
+          else if (q.status === 'APPROVED' && q.method !== null && q.method !== 'CASH' && (await approves(q.property_id))) items.push({ id: `REFUND_TO_SEND:${q.id}`, kind: 'REFUND_TO_SEND', level: 'ACTION', at: q.decided_at?.toISOString() ?? null, title: `${no} · ${q.guest ?? ''} · ${q.branch}`, amount });
+          else if (q.status === 'APPROVED' && q.method === 'CASH' && q.property_id === propertyId && paysHere) items.push({ id: `REFUND_TO_PAY:${q.id}`, kind: 'REFUND_TO_PAY', level: 'ACTION', at: q.decided_at?.toISOString() ?? null, reservationId: q.reservation_id ?? undefined, guest: q.guest ?? undefined, title: no, amount });
+          else if (q.status === 'REJECTED' && q.requested_by === userId) items.push({ id: `REFUND_TURNED_DOWN:${q.id}`, kind: 'REFUND_TURNED_DOWN', level: 'INFO', at: q.decided_at?.toISOString() ?? null, reservationId: q.reservation_id ?? undefined, guest: q.guest ?? undefined, title: `${no}: ${(q.decision_note ?? '').slice(0, 160)}`, amount });
+        }
+      }
       items.sort((a, b) => RANK[a.level] - RANK[b.level]);
       return { businessDate: bd, summary: { blockers: items.filter((i) => i.level === 'BLOCKER').length, actions: items.filter((i) => i.level === 'ACTION').length, total: items.length }, items };
     });

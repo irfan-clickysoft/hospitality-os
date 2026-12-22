@@ -1,5 +1,5 @@
 // Browser test: a guest who paid for the whole stay leaves a day early (an emergency). The check-out page must show the night not stayed as the guest's credit,
-// not "paid in full": the front desk is told a manager refunds it, and someone who may refund (here the owner) refunds exactly the credit from the same page and checks the guest out.
+// not "paid in full": the front desk is offered to ask finance for it, and someone who may refund (here the owner) refunds exactly the credit from the same page and checks the guest out.
 // It moves Boulevard's business day forward one day to make the guest "early", gives the owner a second factor to sign in with, and undoes both at the end.
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
@@ -65,7 +65,7 @@ try {
   check('front desk: the page says the guest paid more than the bill', (await desk.getByText(new RegExp(`paid PKR ${shown.replace('.', '\\.')} more than the bill`)).count()) === 1);
   check('front desk: no "paid in full"', (await desk.getByText(/Paid in full/).count()) === 0);
   check('front desk: the nights not stayed are shown as not charged', (await desk.getByText(new RegExp(`Not charged for the nights not stayed: PKR ${shown.replace('.', '\\.')}`)).count()) === 1);
-  check('front desk: told that a manager refunds it', (await desk.getByText(/A manager does refunds/).count()) === 1);
+  check('front desk: offered to ask finance to refund it (the desk does not refund by itself)', (await desk.getByRole('button', { name: new RegExp(`Ask finance to refund PKR ${shown.replace('.', '\\.')}`) }).count()) === 1 && (await desk.getByRole('button', { name: /^Refund PKR/ }).count()) === 0);
   check('front desk: check out is not offered yet', (await desk.getByRole('region', { name: 'Check out' }).getByRole('button', { name: 'Check out' }).getAttribute('aria-disabled')) === 'true');
   await desk.screenshot({ path: process.env.SHOT ?? 'early-checkout-desk.png', fullPage: true });
 
