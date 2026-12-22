@@ -85,7 +85,8 @@ describe('what a branch tells its guests', () => {
     const b = await book(w); await setBd(w, '2026-11-05');
 
     const before = await page(w, b);
-    expect(before.stay).toMatchObject({ callNumber: '021 3456 7890', whatsapp: '0300 1112223', mealTimes: INFO.mealTimes, parking: INFO.parking, houseRules: INFO.houseRules, goodToKnow: null, wifi: null, wifiAtCheckIn: true });
+    expect(before.stay).toMatchObject({ callNumber: '021 3456 7890', whatsapp: '0300 1112223', mealTimes: INFO.mealTimes, parking: INFO.parking, goodToKnow: null, wifi: null, wifiAtCheckIn: true });
+    expect(before.rules).toEqual({ text: INFO.houseRules, file: null });                                              // beside the terms, with the document when the branch uploads one
     expect(JSON.stringify(before)).not.toContain('sunset2026');
     expect(await compose(w, b, 'CHECK_IN')).not.toContain('Wi-Fi');                                   // not in the house yet
     expect(await compose(w, b, 'RESERVATION_CONFIRMED')).not.toContain('sunset2026');

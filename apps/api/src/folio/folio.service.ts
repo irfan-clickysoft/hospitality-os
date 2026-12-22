@@ -354,7 +354,7 @@ export class FolioService {
   }
 
   // ───────────── penalties (called by reservations) ─────────────
-  async postPenalty(trx: Trx, propertyId: string, reservationId: string, kind: 'CANCEL_FEE' | 'NOSHOW_FEE', amount: bigint, cumulative: bigint, userId: string) {
+  async postPenalty(trx: Trx, propertyId: string, reservationId: string, kind: 'CANCEL_FEE' | 'NOSHOW_FEE', amount: bigint, cumulative: bigint, userId: string | null) {
     if (amount <= 0n) return;
     const p = await this.property(trx, propertyId);
     const f = await this.ensureGuestFolio(trx, propertyId, reservationId);
@@ -364,7 +364,7 @@ export class FolioService {
     const undone = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM folio_posting x WHERE x.tenant_id = ${currentTenant().tenantId} AND x.folio_id = ${f.id} AND x.source_type = 'PENALTY' AND x.txn_code = ${kind}
       AND EXISTS (SELECT 1 FROM folio_posting r WHERE r.tenant_id = x.tenant_id AND r.reverses_posting_id = x.id)`.execute(trx)).rows[0]!.n;
     await this.post(trx, { folioId: f.id, propertyId, currency: f.currency, type: 'CHARGE', txnCode: kind, amount, businessDate: p.business_date, sourceType: 'PENALTY',
-      idempotencyKey: `penalty:${reservationId}:${kind}:${cumulative}${undone ? `:after${undone}` : ''}`, description: SYSTEM_CODES[kind], userId });
+      idempotencyKey: `penalty:${reservationId}:${kind}:${cumulative}${undone ? `:after${undone}` : ''}`, description: SYSTEM_CODES[kind], userId: userId ?? undefined });
   }
   async reversePenalties(trx: Trx, propertyId: string, reservationId: string, userId: string, reason: string) {
     const f = await trx.selectFrom('folio').selectAll().where('reservation_id', '=', reservationId).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').executeTakeFirst();

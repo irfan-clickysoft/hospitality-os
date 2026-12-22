@@ -1,0 +1,49 @@
+import type { policyLines } from '../../desk/policy.js';
+import type { PreState } from '../PreCheckin.js';
+import type { ProblemsState } from '../Problems.js';
+import type { RoomServiceState } from '../RoomService.js';
+
+export interface Amt { amount: string; currency: string }
+export interface Media { kind: 'IMAGE' | 'VIDEO'; url: string; caption: string | null }
+export interface Room {
+  id: string; roomType: { name: string; description: string | null; bedConfig: string | null; sizeSqm: string | null; maxOccupancy: number }; adults: number; children: number; arrival: string; departure: string; status: string;
+  policy?: Parameters<typeof policyLines>[1]; roomNumber: string | null; floor: string | null; amenities: Array<{ en: string; ur: string | null; category: string }>; media: Media[];
+}
+export type Pricing = { billedTo: 'COMPANY'; company: string | null } | {
+  billedTo: 'GUEST'; currency: string;
+  rooms: Array<{ ratePlan: string | null; mealPlan: string | null; periods: Array<{ from: string; to: string; nights: number; rate: Amt; amount: Amt }>; subtotal: Amt; discount: Amt | null; total: Amt }>;
+  roomTotal: Amt; taxes: Array<{ name: string; ratePercent: number; amount: Amt }>; taxTotal: Amt; total: Amt; other: Amt | null; paid: Amt; checking: Amt | null; balance: Amt;
+  deposit: { required: Amt; outstanding: Amt | null; received: boolean; dueBy: string | null } | null;
+};
+export type PayState = 'RECEIVED' | 'CHECKING' | 'NOT_RECEIVED' | 'PAID_BACK' | 'PAYING_BACK' | 'NOT_ACCEPTED';
+export interface PayItem {
+  id: string; type: 'PAYMENT' | 'SLIP'; state: PayState; amount: Amt | null; on: string; method: string; reference: string | null; receiptNo: string | null;
+  bank: { name: string; last4: string | null } | null; fromBank: string | null; reason: string | null; slips: Array<{ id: string; pdf: boolean }>;
+}
+export interface Payments { items: PayItem[]; checking: Amt | null; left: Amt }
+export interface Closed { fee: Amt | null; paid: Amt; owed: Amt | null; refund: Amt | null }
+
+export type ChangeKind = 'CHANGE_DATES' | 'ADD_ROOM' | 'REMOVE_ROOM' | 'CANCEL_BOOKING';
+export const CHANGE_KINDS: readonly string[] = ['CHANGE_DATES', 'ADD_ROOM', 'REMOVE_ROOM', 'CANCEL_BOOKING'] satisfies ChangeKind[];
+export type Ask = { kind: 'CHANGE_DATES'; arrival: string; departure: string; roomIds?: string[] } | { kind: 'ADD_ROOM'; roomTypeId: string; adults: number; children: number } | { kind: 'REMOVE_ROOM'; roomId: string } | { kind: 'CANCEL_BOOKING'; reason: string };
+export interface Side { rooms: number; arrival: string | null; departure: string | null; nights: number; total: Amt; paid: Amt; balance: Amt }
+export interface Figures { before: Side; after: Side; difference: Amt; fee: Amt | null; refund: Amt | null; anotherRoom: boolean }
+export interface CanChange { dates: boolean; stayLonger: boolean; addRoom: boolean; removeRoom: boolean; cancel: boolean; blocked: 'BOOKED_ELSEWHERE' | 'COMPANY' | 'GROUP' | 'CLOSED' | null }
+
+export interface Req {
+  id: string; kind: string; neededOn: string | null; neededTime: string | null; flightNo: string | null; passengers: number | null; note: string | null; status: string; staffNote: string | null; createdAt: string;
+  change: { ask: Ask; shown: Figures; askedAt: string; applied?: Figures } | null;
+}
+export interface StayInfo {
+  callNumber: string | null; landline: string | null; whatsapp: string | null; address: string | null; mealTimes: string | null; parking: string | null; goodToKnow: string | null;
+  wifi: Array<{ label: string | null; network: string; password: string | null }> | null; wifiAtCheckIn: boolean;
+}
+export interface Slip { id: string; status: string; claimed: Amt | null; reference: string | null; rejectReason: string | null; submittedAt: string }
+export interface Page {
+  account: { code: string; business: string } | null; stay: StayInfo; preCheckin: PreState | null; roomService: RoomServiceState | null; problems: ProblemsState | null;
+  property: { name: string; city: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; terms: string | null; color: string | null; logoUrl: string | null; footer: string | null };
+  rules: { text: string | null; file: { pdf: boolean } | null }; change: CanChange;
+  booking: { confirmationNo: string; status: string; guestName: string; arrival: string | null; departure: string | null; canRequest: boolean; specialRequests: string | null };
+  feedback: { canGive: boolean; given: boolean }; pricing: Pricing | null; payments: Payments | null; closed: Closed | null; rooms: Room[]; requests: Req[];
+  payInto: Array<{ id: string; bankName: string; title: string | null; last4: string | null }>; slips: Slip[];
+}

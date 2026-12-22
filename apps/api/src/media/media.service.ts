@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
@@ -10,6 +10,8 @@ import { currentTenant } from '../tenancy/tenant-context.js';
 export const MAX_IMAGE = 8 * 1024 * 1024;
 export const MAX_VIDEO = 40 * 1024 * 1024;
 export const MAX_PER_ROOM_TYPE = 12;
+/** The widths a picture can be asked for in: a phone, a tablet or a wide phone, a computer. */
+export const WIDTHS = [480, 960, 1600];
 const TYPES = { jpg: { type: 'image/jpeg', kind: 'IMAGE' }, png: { type: 'image/png', kind: 'IMAGE' }, webp: { type: 'image/webp', kind: 'IMAGE' }, mp4: { type: 'video/mp4', kind: 'VIDEO' }, webm: { type: 'video/webm', kind: 'VIDEO' } } as const;
 type Ext = keyof typeof TYPES;
 
@@ -26,6 +28,7 @@ export function sniff(b: Buffer): Ext | null {
 
 const dir = () => process.env.MEDIA_DIR ?? join(process.cwd(), 'data', 'media');
 /** Absolute address of the public file route, for emails. Falls back to a relative path. */
+const smallName = (fileName: string, w: number) => `.w${w}-${fileName.split('.')[0]}.webp`;
 export const mediaUrl = (tenantId: string, fileName: string, base = process.env.PUBLIC_BASE_URL ?? '') => `${base.replace(/\/$/, '')}/v1/media/${tenantId}/${fileName}`;
 
 @Injectable()
@@ -96,16 +99,37 @@ export class MediaService {
       await this.audit.record(trx, { action: 'room_type.media_remove', resourceType: 'room_type', resourceId: roomTypeId, propertyId, after: { mediaId: id } });
       return m.file_name;
     });
-    await rm(join(dir(), tenantId, gone), { force: true });
+    await this.drop(tenantId, gone);
   }
 
   /** Public read of one file: the name is 128 random bits, so possession of the link is the permission (the same way an emailed picture works). */
-  async open(tenantId: string, fileName: string) {
+  /**
+   * A picture made smaller for the screen it is shown on: phones take kilobytes instead of megabytes. Made on first use and kept beside the original (its name starts with a dot, so it is never
+   * mistaken for an upload). Only the widths in WIDTHS exist, so nobody can fill the disk by asking for others. If it cannot be made, the original is served.
+   */
+  private async sized(tenantId: string, fileName: string, path: string, w: number) {
+    const out = join(dir(), tenantId, smallName(fileName, w));
+    const had = await stat(out).catch(() => null);
+    if (had?.isFile()) return { path: out, size: had.size };
+    try {
+      const { default: sharp } = await import('sharp');
+      const data = await sharp(path, { limitInputPixels: 60_000_000 }).rotate().resize({ width: w, withoutEnlargement: true }).webp({ quality: 78 }).toBuffer();
+      const tmp = `${out}.${randomBytes(6).toString('hex')}`; await writeFile(tmp, data); await rename(tmp, out);
+      return { path: out, size: data.length };
+    } catch { return null; }
+  }
+  /** Removes a public file and the smaller copies made from it. */
+  private async drop(tenantId: string, fileName: string) { for (const n of [fileName, ...WIDTHS.map((w) => smallName(fileName, w))]) await rm(join(dir(), tenantId, n), { force: true }); }
+  async open(tenantId: string, fileName: string, width?: string) {
     if (!/^[0-9a-f-]{36}$/.test(tenantId) || !/^[0-9a-f]{32}\.(jpg|png|webp|mp4|webm)$/.test(fileName)) throw new NotFoundException();
     const path = join(dir(), tenantId, fileName);
     const st = await stat(path).catch(() => null);
     if (!st?.isFile()) throw new NotFoundException();
     const ext = fileName.split('.')[1] as Ext;
+    if (width && TYPES[ext].kind === 'IMAGE' && WIDTHS.includes(Number(width))) {
+      const small = await this.sized(tenantId, fileName, path, Number(width));
+      if (small) return { size: small.size, type: 'image/webp', stream: (range?: { start: number; end: number }) => createReadStream(small.path, range) };
+    }
     return { size: st.size, type: TYPES[ext].type, stream: (range?: { start: number; end: number }) => createReadStream(path, range) };
   }
 
@@ -121,7 +145,7 @@ export class MediaService {
     await writeFile(join(folder, fileName), data, { flag: 'wx' });
     return { fileName, kind, contentType: type, size: data.length };
   }
-  async removePublic(fileName: string) { if (/^[0-9a-f]{32}\.(jpg|png|webp|mp4|webm)$/.test(fileName)) await rm(join(dir(), currentTenant().tenantId, fileName), { force: true }); }
+  async removePublic(fileName: string) { if (/^[0-9a-f]{32}\.(jpg|png|webp|mp4|webm)$/.test(fileName)) await this.drop(currentTenant().tenantId, fileName); }
   /** A picture that only signed-in staff may fetch (an account's QR code): same checks as room pictures, but kept out of the public folder and the public route. */
   async savePrivateImage(data: Buffer, maxBytes = 2 * 1024 * 1024): Promise<string> {
     const ext = sniff(data);

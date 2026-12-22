@@ -3,8 +3,8 @@ import { requestNeeded } from '../guest-portal/request-needed.js';
 import type { Def, Row } from './types.js';
 import { dec, local, pctOf } from './util.js';
 
-const KIND: Record<string, string> = { AIRPORT_PICKUP: 'Airport pick-up', AIRPORT_DROP: 'Airport drop', GROUND_FLOOR: 'Ground floor', WHEELCHAIR: 'Wheelchair access', EARLY_CHECKIN: 'Early check-in', LATE_CHECKOUT: 'Late checkout', EXTRA_BED: 'Extra bed', OTHER: 'Other' };
-const RSTAT: Record<string, string> = { NEW: 'New', ACKNOWLEDGED: 'Acknowledged', DONE: 'Done', DECLINED: 'Declined', LAPSED: 'No longer needed' };
+const KIND: Record<string, string> = { AIRPORT_PICKUP: 'Airport pick-up', AIRPORT_DROP: 'Airport drop', GROUND_FLOOR: 'Ground floor', WHEELCHAIR: 'Wheelchair access', EARLY_CHECKIN: 'Early check-in', LATE_CHECKOUT: 'Late checkout', EXTRA_BED: 'Extra bed', OTHER: 'Other', CHANGE_DATES: 'Change dates', ADD_ROOM: 'Add a room', REMOVE_ROOM: 'Take away a room', CANCEL_BOOKING: 'Cancel the booking' };
+const RSTAT: Record<string, string> = { NEW: 'New', ACKNOWLEDGED: 'Acknowledged', DONE: 'Done', DECLINED: 'Declined', WITHDRAWN: 'Taken back by the guest', LAPSED: 'No longer needed' };
 const hrs = (ms: number) => Math.round((ms / 3_600_000) * 10) / 10;
 
 export const requests: Def = {
@@ -12,7 +12,7 @@ export const requests: Def = {
   purpose: 'What guests asked for from their booking page (transfers, ground floor, wheelchair access and more), how long each waited for an answer, and which are still unanswered.',
   basis: [{ id: 'asked', label: 'Date asked' }], range: 'last30',
   params: [{ key: 'group', label: 'Group by', default: 'list', options: [{ value: 'list', label: 'Each request' }, { value: 'kind', label: 'Kind of request' }, { value: 'status', label: 'Outcome' }] }],
-  definitions: [{ term: 'Waiting', text: 'Hours since asked, for requests not yet answered. No response target is set in the system, so none is applied here.' }, { term: 'Response time', text: 'Hours from asked until a member of staff answered (acknowledged, done or declined).' }, { term: 'Outcome', text: 'New (unanswered), acknowledged, done, declined, or no longer needed: never answered, and the booking was cancelled or the moment for it has passed.' }],
+  definitions: [{ term: 'Waiting', text: 'Hours since asked, for requests not yet answered. No response target is set in the system, so none is applied here.' }, { term: 'Response time', text: 'Hours from asked until a member of staff answered (acknowledged, done or declined).' }, { term: 'Outcome', text: 'New (unanswered), acknowledged, done, declined, taken back by the guest, or no longer needed: never answered, and the booking was cancelled or the moment for it has passed.' }],
   async run(c) {
     const r = await sql<Record<string, any>>`SELECT q.id, q.kind, CASE WHEN q.status = 'NEW' AND NOT ${requestNeeded(c.prop.businessDate)} THEN 'LAPSED' ELSE q.status END AS status, q.needed_on::text AS needed, q.needed_time AS ntime, q.note, q.staff_note, ${local(sql.raw('q.created_at'), c)} AS asked, extract(epoch FROM (coalesce(q.handled_at, now()) - q.created_at))*1000 AS ms, (q.handled_at IS NOT NULL) AS handled, u.full_name AS by, r.id AS rid, r.confirmation_no AS conf, g.full_name AS guest
       FROM guest_request q JOIN reservation r ON r.tenant_id = q.tenant_id AND r.id = q.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id LEFT JOIN staff_user u ON u.id = q.handled_by

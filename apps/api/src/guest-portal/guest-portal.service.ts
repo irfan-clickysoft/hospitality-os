@@ -1,90 +1,35 @@
 import { randomBytes } from 'node:crypto';
-import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { sql, type Selectable } from 'kysely';
+import { ConflictException, HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { sql } from 'kysely';
 import type { z } from 'zod';
-import type { DB } from '@hos/db';
 import { AuditService } from '../audit/audit.service.js';
 import { fmt, type Trx } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
-import { FolioService } from '../folio/folio.service.js';
-import { mediaUrl } from '../media/media.service.js';
+import { MediaService, mediaUrl } from '../media/media.service.js';
 import { readGuestInfo } from '../property-setup/guest-info.js';
+import { GuestChangesService, isChange, type SendBody } from './changes.js';
 import { PreCheckinService } from './pre-checkin.js';
+import { GuestPricing } from './pricing.js';
 import { GuestRoomService } from './room-service.js';
 import { GuestProblemService } from './problems.js';
 import type { GuestInstall } from './install.js';
 import { requestNeeded } from './request-needed.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { usableAt } from '../payment-accounts/payment-accounts.service.js';
-import { TaxService } from '../tax/tax.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
 
-const UUID = /^[0-9a-f]{32}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;           // a made-up link need not start with a real id
 const TOKEN = /^[0-9a-f]{32}-[0-9a-f]{32}$/;
 const toUuid = (h: string) => `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 const MAX_REQUESTS = 20, MAX_PER_HOUR = 6;
 const OPEN = ['CONFIRMED', 'OPTION', 'CHECKED_IN'];
-const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
 @Injectable()
 export class GuestPortalService {
   constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(OutboxService) private readonly outbox: OutboxService,
-    @Inject(TaxService) private readonly tax: TaxService, @Inject(FolioService) private readonly folios: FolioService, @Inject(PreCheckinService) private readonly pre: PreCheckinService,
+    @Inject(MediaService) private readonly media: MediaService, @Inject(GuestPricing) private readonly pricing: GuestPricing, @Inject(GuestChangesService) private readonly changes: GuestChangesService, @Inject(PreCheckinService) private readonly pre: PreCheckinService,
     @Inject(GuestRoomService) private readonly roomService: GuestRoomService, @Inject(GuestProblemService) private readonly problems: GuestProblemService) {}
-
-  /**
-   * What the stay costs the guest: each room's rate per night (nights at the same rate shown together), its discount, the taxes worked out the way the bill will charge them,
-   * what has been paid and what is still owed. A stay billed to a company shows only that, since its rates are agreed with the company.
-   */
-  private async pricing(trx: Trx, r: Selectable<DB['reservation']>, live: Array<Selectable<DB['reservation_room']>>) {
-    if (!live.length) return null;
-    const cur = r.currency;
-    if (r.company_id) {
-      const c = await trx.selectFrom('company').select('name').where('id', '=', r.company_id).executeTakeFirst();
-      return { billedTo: 'COMPANY' as const, company: c?.name ?? null };
-    }
-    const [nights, plans, folio] = await Promise.all([
-      trx.selectFrom('stay_night').selectAll().where('reservation_room_id', 'in', live.map((l) => l.id)).orderBy('business_date').execute(),
-      trx.selectFrom('rate_plan').select(['id', 'name', 'meal_plan']).where('id', 'in', [...new Set(live.map((l) => l.rate_plan_id))]).execute(),
-      trx.selectFrom('folio').select('id').where('reservation_id', '=', r.id).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').executeTakeFirst(),
-    ]);
-    const taxBy = new Map<string, { code: string; rateBp: number; taxMinor: bigint }>();
-    for (const n of nights) {
-      const t = await this.tax.previewIn(trx, r.property_id, { date: n.business_date, residency: r.residency, lines: [{ txnCode: 'ROOM', netMinor: BigInt(n.room_minor) }, { txnCode: 'ROOM_EXTRAS', netMinor: BigInt(n.extras_minor) }, { txnCode: 'ROOM', netMinor: -BigInt(n.discount_minor) }] });
-      for (const e of t.byCode) { const k = `${e.code}:${e.rateBp}`; const x = taxBy.get(k) ?? { code: e.code, rateBp: e.rateBp, taxMinor: 0n }; x.taxMinor += e.taxMinor; taxBy.set(k, x); }
-    }
-    const taxes = [...taxBy.values()].filter((e) => e.taxMinor !== 0n);
-    const names = taxes.length ? await trx.selectFrom('tax_code').select(['code', 'name']).where('code', 'in', taxes.map((e) => e.code)).execute() : [];
-    const rooms = live.map((l) => {
-      const ns = nights.filter((n) => n.reservation_room_id === l.id); const plan = plans.find((p) => p.id === l.rate_plan_id);
-      const periods: Array<{ from: string; to: string; nights: number; rate: bigint }> = [];
-      for (const n of ns) {
-        const rate = BigInt(n.room_minor) + BigInt(n.extras_minor); const d = String(n.business_date).slice(0, 10); const last = periods[periods.length - 1];
-        if (last && last.rate === rate && last.to === d) { last.to = nextDay(d); last.nights++; } else periods.push({ from: d, to: nextDay(d), nights: 1, rate });
-      }
-      const sum = (f: (n: (typeof ns)[number]) => bigint) => ns.reduce((a, n) => a + f(n), 0n);
-      const discount = sum((n) => BigInt(n.discount_minor));
-      return { ratePlan: plan?.name ?? null, mealPlan: plan?.meal_plan ?? null, periods: periods.map((p) => ({ from: p.from, to: p.to, nights: p.nights, rate: fmt(p.rate, cur), amount: fmt(p.rate * BigInt(p.nights), cur) })),
-        subtotal: fmt(sum((n) => BigInt(n.room_minor) + BigInt(n.extras_minor)), cur), discount: discount > 0n ? fmt(discount, cur) : null, total: fmt(sum((n) => BigInt(n.total_minor)), cur) };
-    });
-    const roomTotal = nights.reduce((a, n) => a + BigInt(n.total_minor), 0n); const taxTotal = taxes.reduce((a, e) => a + e.taxMinor, 0n);
-    const pays = folio ? await trx.selectFrom('payment').select(['kind', 'status', 'amount_minor']).where('folio_id', '=', folio.id).where('status', 'in', ['CAPTURED', 'PENDING_VERIFICATION']).execute() : [];
-    const paid = pays.filter((p) => p.status === 'CAPTURED').reduce((a, p) => a + (p.kind === 'REFUND' ? -BigInt(p.amount_minor) : BigInt(p.amount_minor)), 0n);
-    const checking = pays.filter((p) => p.status === 'PENDING_VERIFICATION' && p.kind !== 'REFUND').reduce((a, p) => a + BigInt(p.amount_minor), 0n);
-    const balance = await this.folios.bookingOwedIn(trx, r.property_id, r.id, r.residency);
-    const other = balance - (roomTotal + taxTotal - paid);                  // charges added to the bill during the stay, and any corrections to it
-    const depositRequired = BigInt(r.deposit_required_minor);
-    // the advance still needed to guarantee the booking: never more than what is missing once every payment so far is counted
-    const outstanding = depositRequired - (paid > BigInt(r.deposit_paid_minor) ? paid : BigInt(r.deposit_paid_minor));
-    return {
-      billedTo: 'GUEST' as const, currency: cur, rooms,
-      roomTotal: fmt(roomTotal, cur), taxes: taxes.map((e) => ({ name: names.find((x) => x.code === e.code)?.name ?? e.code, ratePercent: e.rateBp / 100, amount: fmt(e.taxMinor, cur) })), taxTotal: fmt(taxTotal, cur), total: fmt(roomTotal + taxTotal, cur),
-      other: other !== 0n ? fmt(other, cur) : null, paid: fmt(paid, cur), checking: checking > 0n ? fmt(checking, cur) : null, balance: fmt(balance, cur),
-      deposit: !(depositRequired > 0n && ['CONFIRMED', 'OPTION'].includes(r.status)) ? null : BigInt(r.deposit_paid_minor) >= depositRequired ? { required: fmt(depositRequired, cur), outstanding: null, received: true, dueBy: null }
-        : r.at_risk && outstanding > 0n ? { required: fmt(depositRequired, cur), outstanding: fmt(outstanding, cur), received: false, dueBy: r.guarantee_deadline } : null,
-    };
-  }
 
   /** The private link's secret for staff to put in the message. Made on first use for bookings that pre-date the page. */
   async tokenFor(propertyId: string, reservationId: string) {
@@ -103,7 +48,7 @@ export class GuestPortalService {
   async withToken<T>(token: string, fn: (reservationId: string) => Promise<T>): Promise<T> {
     if (!TOKEN.test(token)) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid' });
     const tenantId = toUuid(token.slice(0, 32));
-    if (!UUID.test(token.slice(0, 32))) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid' });
+    if (!UUID.test(tenantId)) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid' });
     return runWithTenant({ tenantId }, async () => {
       const found = await this.tdb.tx((trx) => trx.selectFrom('reservation').select('id').where('guest_token', '=', token).executeTakeFirst());
       if (!found) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid' });
@@ -127,7 +72,7 @@ export class GuestPortalService {
     return this.tdb.tx(async (trx) => {
       const r = await trx.selectFrom('reservation').selectAll().where('id', '=', reservationId).executeTakeFirstOrThrow();
       const [p, g, lines, reqs] = await Promise.all([
-        trx.selectFrom('property').select(['name', 'city', 'maps_url', 'check_in_time', 'check_out_time', 'terms_text', 'phone', 'address', 'guest_info']).where('id', '=', r.property_id).executeTakeFirstOrThrow(),
+        trx.selectFrom('property').select(['name', 'city', 'maps_url', 'check_in_time', 'check_out_time', 'terms_text', 'registration_rules', 'phone', 'landline', 'address', 'guest_info', 'house_rules_file', 'brand_color', 'logo_file', 'receipt_footer']).where('id', '=', r.property_id).executeTakeFirstOrThrow(),
         trx.selectFrom('guest').select('full_name').where('id', '=', r.guest_id).executeTakeFirstOrThrow(),
         trx.selectFrom('reservation_room').selectAll().where('reservation_id', '=', reservationId).orderBy('line_no').execute(),
         trx.selectFrom('guest_request').selectAll().where('reservation_id', '=', reservationId).orderBy('created_at').execute(),
@@ -144,21 +89,25 @@ export class GuestPortalService {
       const shown = live.length ? live : lines;
       // what the branch tells its guests; the Wi-Fi only while someone on the booking is checked in
       const info = readGuestInfo(p.guest_info); const inHouse = lines.some((l) => l.status === 'CHECKED_IN');
-      const stay = { callNumber: p.phone, whatsapp: info.whatsapp, address: p.address, mealTimes: info.mealTimes, houseRules: info.houseRules, parking: info.parking, goodToKnow: info.goodToKnow,
+      const stay = { callNumber: p.phone, landline: p.landline, whatsapp: info.whatsapp, address: p.address, mealTimes: info.mealTimes, parking: info.parking, goodToKnow: info.goodToKnow,
         wifi: inHouse ? info.wifi.map((w) => ({ label: w.label || null, network: w.network, password: w.password || null })) : null, wifiAtCheckIn: !inHouse && info.wifi.length > 0 && OPEN.includes(r.status) };
       const business = await trx.selectFrom('tenant').select(['slug', 'name']).where('id', '=', tenantId).executeTakeFirst();
       return {
         account: business ? { code: String(business.slug), business: business.name } : null,
         stay, preCheckin: await this.pre.forGuest(trx, reservationId), roomService: await this.roomService.forPage(trx, reservationId), problems: await this.problems.forPage(trx, reservationId),
-        property: { name: p.name, city: p.city, mapsUrl: p.maps_url, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5), terms: p.terms_text },
+        property: { name: p.name, city: p.city, mapsUrl: p.maps_url, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5), terms: p.terms_text,
+          color: p.brand_color, logoUrl: p.logo_file ? mediaUrl(tenantId, p.logo_file, '') : null, footer: p.receipt_footer },
+        // the branch's own list for guests, or the rules it prints on its registration card where it has written none; and the document, where it has uploaded one
+        rules: { text: info.houseRules ?? p.registration_rules, file: p.house_rules_file ? { pdf: p.house_rules_file.endsWith('.pdf') } : null },
+        change: this.changes.can(r, lines),
         booking: { confirmationNo: r.confirmation_no, status: r.status, guestName: g.full_name, arrival: shown.map((l) => l.arrival).sort()[0] ?? null, departure: shown.map((l) => l.departure).sort().slice(-1)[0] ?? null,
           canRequest: OPEN.includes(r.status), specialRequests: r.special_requests },
         feedback: { canGive: lines.some((l) => l.status === 'CHECKED_OUT'), given: !!fb },
-        pricing: await this.pricing(trx, r, live),
+        pricing: await this.pricing.of(trx, r, live), payments: await this.pricing.payments(trx, r), closed: live.length ? null : await this.pricing.closed(trx, r),
         rooms: shown.map((l) => {
           const t = types.find((x) => x.id === l.room_type_id)!; const a = assigns.find((x) => x.assignment_ref === l.id);
           return {
-            roomType: { name: t.name, description: t.description, bedConfig: t.bed_config, sizeSqm: t.size_sqm, maxOccupancy: t.max_occupancy },
+            id: l.id, roomType: { name: t.name, description: t.description, bedConfig: t.bed_config, sizeSqm: t.size_sqm, maxOccupancy: t.max_occupancy },
             adults: l.adults, children: l.children, arrival: l.arrival, departure: l.departure, status: l.status, policy: l.policy,
             roomNumber: a?.number ?? null, floor: a?.floor ?? null,
             amenities: ams.filter((x) => x.room_type_id === t.id).map((x) => ({ en: x.name_en, ur: x.name_ur, category: x.category })),
@@ -171,7 +120,7 @@ export class GuestPortalService {
         payInto: (await trx.selectFrom('payment_account').select(['id', 'name', 'bank_name', 'account_title', sql<string | null>`coalesce(last4, right(account_number, 4), right(iban, 4))`.as('last4')])
           .where('kind', '=', 'BANK').where('status', '=', 'ACTIVE').where('currency', '=', r.currency).where(usableAt(r.property_id)).orderBy('name').execute())
           .map((a) => ({ id: a.id, bankName: a.bank_name ?? a.name, title: a.account_title, last4: a.last4 })),
-        requests: reqs.map((q) => ({ id: q.id, kind: q.kind, neededOn: q.needed_on, neededTime: q.needed_time, flightNo: q.flight_no, passengers: q.passengers, note: q.note, status: q.status, staffNote: q.staff_note, createdAt: q.created_at })),
+        requests: reqs.map((q) => ({ id: q.id, kind: q.kind, neededOn: q.needed_on, neededTime: q.needed_time, flightNo: q.flight_no, passengers: q.passengers, note: q.note, status: q.status, staffNote: q.staff_note, createdAt: q.created_at, change: q.change ?? null })),
       };
     });
   }
@@ -189,14 +138,26 @@ export class GuestPortalService {
     });
   }
 
+  /** The branch's house rules as the document it uploaded, for the guest to read. */
+  async houseRules(reservationId: string) {
+    const p = await this.tdb.tx((trx) => trx.selectFrom('reservation as r').innerJoin('property as p', 'p.id', 'r.property_id').select('p.house_rules_file').where('r.id', '=', reservationId).executeTakeFirst());
+    if (!p?.house_rules_file) throw new NotFoundException({ code: 'NOT_FOUND', message: 'There is no document' });
+    return this.media.openPrivate(p.house_rules_file);
+  }
+
+  /** One guest can only send so much: twenty requests on a booking, six in an hour, changes included. */
+  private async limit(trx: Trx, reservationId: string) {
+    const mine = await trx.selectFrom('guest_request').select(['created_at']).where('reservation_id', '=', reservationId).execute();
+    if (mine.length >= MAX_REQUESTS || mine.filter((q) => Date.now() - new Date(q.created_at as never).getTime() < 3_600_000).length >= MAX_PER_HOUR)
+      throw new ConflictException({ code: 'TOO_MANY_REQUESTS', message: 'You have sent several requests already. Please call the hotel for anything urgent.' });
+  }
+  sendChange(reservationId: string, i: z.infer<typeof SendBody>) { return this.changes.send(reservationId, i, (trx) => this.limit(trx, reservationId)); }
+
   async request(reservationId: string, i: z.infer<typeof S.GuestRequest>) {
     return this.tdb.tx(async (trx) => {
       const r = await trx.selectFrom('reservation').select(['id', 'property_id', 'status', 'confirmation_no']).where('id', '=', reservationId).forUpdate().executeTakeFirstOrThrow();
       if (!OPEN.includes(r.status)) throw new ConflictException({ code: 'BOOKING_CLOSED', message: 'This booking is no longer open for requests. Please call the hotel.' });
-      const mine = await trx.selectFrom('guest_request').select(['created_at']).where('reservation_id', '=', reservationId).execute();
-      if (mine.length >= MAX_REQUESTS || mine.filter((q) => Date.now() - new Date(q.created_at as never).getTime() < 3_600_000).length >= MAX_PER_HOUR) {
-        throw new ConflictException({ code: 'TOO_MANY_REQUESTS', message: 'You have sent several requests already. Please call the hotel for anything urgent.' });
-      }
+      await this.limit(trx, reservationId);
       const row = await trx.insertInto('guest_request').values({
         tenant_id: currentTenant().tenantId, property_id: r.property_id, reservation_id: reservationId, kind: i.kind, needed_on: i.neededOn ?? null, needed_time: i.neededTime ?? null,
         flight_no: i.flightNo ?? null, passengers: i.passengers ?? null, note: i.note || null,
@@ -212,12 +173,16 @@ export class GuestPortalService {
     return this.tdb.tx(async (trx) => {
       const { business_date } = await trx.selectFrom('property').select('business_date').where('id', '=', propertyId).executeTakeFirstOrThrow(); const needed = requestNeeded(business_date);
       let b = trx.selectFrom('guest_request as q').innerJoin('reservation as r', 'r.id', 'q.reservation_id').innerJoin('guest as g', 'g.id', 'r.guest_id')
-        .select(['q.id', 'q.reservation_id', 'q.kind', 'q.needed_on', 'q.needed_time', 'q.flight_no', 'q.passengers', 'q.note', 'q.status', 'q.staff_note', 'q.created_at', 'r.confirmation_no', 'r.status as booking_status', 'g.full_name', needed.as('needed')])
+        .select(['q.id', 'q.reservation_id', 'q.kind', 'q.needed_on', 'q.needed_time', 'q.flight_no', 'q.passengers', 'q.note', 'q.change', 'q.status', 'q.staff_note', 'q.created_at', 'r.confirmation_no', 'r.status as booking_status', 'g.full_name', needed.as('needed')])
         .where('q.property_id', '=', propertyId);
       if (q.status === 'OPEN') b = b.where('q.status', 'in', ['NEW', 'ACKNOWLEDGED']).where(needed);
       if (q.reservationId) b = b.where('q.reservation_id', '=', q.reservationId);
       const rows = await b.orderBy('q.created_at', 'desc').limit(200).execute();
-      return { items: rows.map((x) => ({ id: x.id, reservationId: x.reservation_id, confirmationNo: x.confirmation_no, guestName: x.full_name, kind: x.kind, neededOn: x.needed_on, neededTime: x.needed_time, flightNo: x.flight_no, passengers: x.passengers, note: x.note, status: x.status, staffNote: x.staff_note, createdAt: x.created_at, bookingStatus: x.booking_status, needed: x.needed })) };
+      const types = rows.some((x) => x.kind === 'ADD_ROOM') ? await trx.selectFrom('room_type').select(['id', 'name']).where('property_id', '=', propertyId).execute() : [];
+      const roomsOf = rows.some((x) => x.change) ? await trx.selectFrom('reservation_room as l').innerJoin('room_type as t', 't.id', 'l.room_type_id').leftJoin('room_assignment as a', (j) => j.onRef('a.assignment_ref', '=', 'l.id').on('a.status', 'in', ['ASSIGNED', 'IN_HOUSE'])).leftJoin('room as rm', 'rm.id', 'a.room_id')
+        .select(['l.id', 'l.reservation_id', 't.name', 'rm.number']).where('l.reservation_id', 'in', rows.filter((x) => x.change).map((x) => x.reservation_id)).orderBy('l.line_no').execute() : [];
+      return { items: rows.map((x) => ({ id: x.id, reservationId: x.reservation_id, confirmationNo: x.confirmation_no, guestName: x.full_name, kind: x.kind, neededOn: x.needed_on, neededTime: x.needed_time, flightNo: x.flight_no, passengers: x.passengers, note: x.note, status: x.status, staffNote: x.staff_note, createdAt: x.created_at, bookingStatus: x.booking_status, needed: x.needed,
+        change: x.change ? describe(x.change as never, types, roomsOf.filter((l) => l.reservation_id === x.reservation_id)) : null })) };
     });
   }
 
@@ -225,9 +190,21 @@ export class GuestPortalService {
     return this.tdb.tx(async (trx) => {
       const cur = await trx.selectFrom('guest_request').selectAll().where('id', '=', id).where('property_id', '=', propertyId).forUpdate().executeTakeFirst();
       if (!cur) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Request not found' });
+      if (cur.status === 'WITHDRAWN') throw new ConflictException({ code: 'ALREADY_ANSWERED', message: 'The guest has taken this back.' });
+      if (isChange(cur.kind)) {          // a change to the booking is answered once: the booking may already be different because of the answer
+        if (cur.status === 'DONE' || cur.status === 'DECLINED') throw new ConflictException({ code: 'ALREADY_ANSWERED', message: 'This has already been answered.' });
+        if (i.status === 'DECLINED' && !i.staffNote) throw new HttpException({ code: 'NOTE_NEEDED', message: 'Tell the guest why, in a few words: they read it on their booking page.', field: 'staffNote' }, 422);
+      }
       await trx.updateTable('guest_request').set({ status: i.status, staff_note: i.staffNote ?? cur.staff_note, handled_by: currentTenant().actorId!, handled_at: new Date() as never }).where('id', '=', id).execute();
       await this.audit.record(trx, { action: 'guest_request.handle', resourceType: 'reservation', resourceId: cur.reservation_id, propertyId, before: { status: cur.status }, after: { requestId: id, status: i.status } });
       return { id, status: i.status };
     });
   }
+}
+
+/** A guest's change in the words the desk needs: which rooms, which kind of room, and the figures the guest was shown. */
+function describe(c: { ask: { kind: string; roomTypeId?: string; roomId?: string; roomIds?: string[]; [k: string]: unknown }; shown: unknown; applied?: unknown; askedAt: string }, types: Array<{ id: string; name: string }>, rooms: Array<{ id: string; name: string; number: string | null }>) {
+  const label = (id: string) => { const k = rooms.findIndex((r) => r.id === id); return k < 0 ? null : { no: k + 1, type: rooms[k]!.name, number: rooms[k]!.number }; };
+  const ids = c.ask.roomId ? [c.ask.roomId] : c.ask.roomIds ?? [];
+  return { ...c, roomType: c.ask.roomTypeId ? types.find((t) => t.id === c.ask.roomTypeId)?.name ?? null : null, rooms: ids.map(label).filter((x) => x !== null) };
 }

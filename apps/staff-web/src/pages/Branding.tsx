@@ -5,14 +5,14 @@ import { useAction } from '../lib/action.js';
 import { ErrorLine } from '../ui/kit.js';
 import { Field } from '../ui/ds.js';
 
-interface Prop { id: string; version?: number; address?: string | null; phone?: string | null; receiptFooter?: string | null; brandColor?: string | null; logoUrl?: string | null }
+interface Prop { id: string; version?: number; address?: string | null; phone?: string | null; landline?: string | null; receiptFooter?: string | null; brandColor?: string | null; logoUrl?: string | null }
 
-/** The look of the hotel's receipts and statements: logo, colour, address, phone, and a line for the foot of every page. */
+/** The look of the hotel's receipts and statements: logo, colour, address, both phone numbers, and a line for the foot of every page. The guest's booking page carries them too. */
 export function Branding({ prop, onSaved }: { prop: Prop; onSaved: () => void }) {
   const { t } = useT(); const { busy, problem, run } = useAction(); const pick = useRef<HTMLInputElement>(null);
-  const [f, setF] = useState({ address: prop.address ?? '', phone: prop.phone ?? '', footer: prop.receiptFooter ?? '', color: prop.brandColor ?? '#1d4e5f' }); const [saved, setSaved] = useState(false);
+  const [f, setF] = useState({ address: prop.address ?? '', phone: prop.phone ?? '', landline: prop.landline ?? '', footer: prop.receiptFooter ?? '', color: prop.brandColor ?? '#1d4e5f' }); const [saved, setSaved] = useState(false);
   const edit = (p: Partial<typeof f>) => { setSaved(false); setF((x) => ({ ...x, ...p })); };
-  const save = async () => { if (await run(() => api('PATCH', `/v1/properties/${prop.id}`, { address: f.address.trim() || null, phone: f.phone.trim() || null, receiptFooter: f.footer.trim() || null, brandColor: f.color, version: prop.version }))) { setSaved(true); onSaved(); } };
+  const save = async () => { if (await run(() => api('PATCH', `/v1/properties/${prop.id}`, { address: f.address.trim() || null, phone: f.phone.trim() || null, landline: f.landline.trim() || null, receiptFooter: f.footer.trim() || null, brandColor: f.color, version: prop.version }))) { setSaved(true); onSaved(); } };
   const logo = async (files: FileList | null) => { const file = files?.[0]; if (!file) return; const fd = new FormData(); fd.append('file', file); if (await run(() => api('POST', `/v1/properties/${prop.id}/branding/logo`, fd))) onSaved(); };
   const dropLogo = async () => { if (await run(() => api('DELETE', `/v1/properties/${prop.id}/branding/logo`))) onSaved(); };
   return (
@@ -25,8 +25,9 @@ export function Branding({ prop, onSaved }: { prop: Prop; onSaved: () => void })
       <Field label={t('doc.address')}>{(p) => <input {...p} maxLength={300} value={f.address} onChange={(e) => edit({ address: e.target.value })} />}</Field>
       <div className="grid2">
         <Field label={t('doc.phone')}>{(p) => <input {...p} dir="ltr" inputMode="tel" maxLength={40} value={f.phone} onChange={(e) => edit({ phone: e.target.value })} />}</Field>
-        <Field label={t('doc.color')}>{(p) => <input {...p} type="color" value={f.color} onChange={(e) => edit({ color: e.target.value })} />}</Field>
+        <Field label={t('doc.landline')}>{(p) => <input {...p} dir="ltr" inputMode="tel" maxLength={40} value={f.landline} onChange={(e) => edit({ landline: e.target.value })} />}</Field>
       </div>
+      <Field label={t('doc.color')}>{(p) => <input {...p} type="color" value={f.color} onChange={(e) => edit({ color: e.target.value })} />}</Field>
       <Field label={t('doc.footer')} hint={t('doc.footerHint')}>{(p) => <input {...p} maxLength={300} value={f.footer} onChange={(e) => edit({ footer: e.target.value })} />}</Field>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       <div className="actions"><button disabled={busy} onClick={save}>{t('common.save')}</button>{saved && <span className="ok small" role="status">✓ {t('ps.saved')}</span>}</div>

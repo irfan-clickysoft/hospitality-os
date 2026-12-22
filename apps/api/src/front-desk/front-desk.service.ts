@@ -570,7 +570,7 @@ export class FrontDeskService {
   // ───────────── extend an in-house stay ─────────────
   /** Works out an extension without changing anything: the extra nights at the rates in force now and at the guest's own price (the share off the rate their last night has),
    *  whether the guest's own room is free for them, and whether the room type has room. */
-  private async extendPlan(trx: Trx, propertyId: string, id: string, lineId: string, departure: string, lock: boolean) {
+  async extendPlan(trx: Trx, propertyId: string, id: string, lineId: string, departure: string, lock: boolean) {
     const p = await this.res.prop(trx, propertyId);
     const { res, lines } = await this.res.load(trx, propertyId, id, lock);
     const line = lines.find((l) => l.id === lineId);
@@ -607,7 +607,7 @@ export class FrontDeskService {
     return { p, res, line, from, added, subtotal, carry, guestCuts, cur, roomFree, conflict, conflictFrom: conflict?.from ?? null, blocked };
   }
   /** Rooms of the guest's type with nobody in them and nothing booked or blocked from today to the new departure: where the guest can go when their own room is wanted. */
-  private async roomsToExtendInto(trx: Trx, propertyId: string, roomTypeId: string, notRoom: string, from: string, to: string) {
+  async roomsToExtendInto(trx: Trx, propertyId: string, roomTypeId: string, notRoom: string, from: string, to: string) {
     return (await sql<{ id: string; number: string; hk: string }>`SELECT r.id, r.number, r.hk_status AS hk FROM room r
       WHERE r.tenant_id = ${currentTenant().tenantId} AND r.property_id = ${propertyId} AND r.room_type_id = ${roomTypeId} AND r.status = 'ACTIVE' AND r.id <> ${notRoom}
         AND NOT EXISTS (SELECT 1 FROM room_assignment a WHERE a.room_id = r.id AND (a.status = 'IN_HOUSE' OR (a.status = 'ASSIGNED' AND a.stay_range && daterange(${from}::date, ${to}::date))))
@@ -629,7 +629,11 @@ export class FrontDeskService {
     });
   }
   async extendStay(propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.ExtendStay>) {
-    return this.tdb.tx(async (trx) => {
+    return this.tdb.tx((trx) => this.extendIn(trx, propertyId, id, lineId, userId, i));
+  }
+  /** `userId` null: a price being worked out for the guest, on a transaction that is always undone, so nobody's discount limit applies. */
+  async extendIn(trx: Trx, propertyId: string, id: string, lineId: string, userId: string | null, i: z.infer<typeof S.ExtendStay>) {
+    {
       const probe = await this.extendPlan(trx, propertyId, id, lineId, i.departure, true);
       const { p, res, line, from, added, carry, cur } = probe;
       // what each extra night is charged: a discount given now, else the guest's own price carried on, else today's rate
@@ -641,7 +645,7 @@ export class FrontDeskService {
       const how: 'DISCOUNT' | 'GUEST' | 'RATE' = i.discount ? 'DISCOUNT' : i.keepPrice && carry ? 'GUEST' : 'RATE';
       const cuts = added.map((n, k) => { const g = n.room + n.extras; return how === 'DISCOUNT' ? (bp > 0n ? (g * bp) / 10000n : off > g ? g : off) : how === 'GUEST' ? probe.guestCuts[k]! : 0n; });
       const topPct = Math.max(0, ...added.map((n, k) => (n.room + n.extras > 0n ? Number((cuts[k]! * 10000n) / (n.room + n.extras)) / 100 : 0)));
-      if (topPct > 0) {          // the same limits as any discount: carrying the guest's discount onto more nights is giving it again
+      if (topPct > 0 && userId !== null) {          // the same limits as any discount: carrying the guest's discount onto more nights is giving it again
         const d = await this.authz.check(userId, { permission: 'reservation.modify', scope: { propertyId }, discountPct: topPct });
         if (d.effect !== 'ALLOW') throw fail(403, 'APPROVAL_REQUIRED', how === 'GUEST' ? `This guest pays ${carry!.pct}% less than the rate. Keeping that price for more nights is above what you may give: ask a manager to extend the stay, or extend it at today's rate.` : 'This discount is above what you may give. Ask a manager to give it.', { discountPct: topPct });
       }
@@ -651,7 +655,7 @@ export class FrontDeskService {
       if (i.roomId && cur && i.roomId !== cur.room_id) {
         const wanted = await trx.selectFrom('room').select(['room_type_id']).where('id', '=', i.roomId).where('property_id', '=', propertyId).executeTakeFirst();
         if (wanted && wanted.room_type_id !== line.room_type_id) throw fail(422, 'ROOM_TYPE_DIFFERS', 'That room is a different room type. Extend the stay in a room of the same type, then move the guest.');
-        target = await this.checkRoomReady(trx, propertyId, i.roomId, lineId, p.business_date, i.departure, i.allowNotReady, userId);
+        target = await this.checkRoomReady(trx, propertyId, i.roomId, lineId, p.business_date, i.departure, i.allowNotReady, userId!);
       } else {
         if (!probe.roomFree) throw fail(409, 'ROOM_NOT_FREE_FOR_EXTENSION', `Room ${cur!.number} is booked by someone else (${probe.conflict!.no}) from ${probe.conflictFrom}. Choose another room for this guest, or change the room of that booking first.`, { conflictFrom: probe.conflictFrom });
         if (probe.blocked) throw fail(409, 'ROOM_BLOCKED', `Room ${cur!.number} is out of order / out of service on some of the extra nights. Choose another room for this guest.`);
@@ -662,7 +666,7 @@ export class FrontDeskService {
       catch (e) { if (e instanceof HttpException && !(e instanceof AvailabilityError)) throw e; throw fail(409, 'NOT_AVAILABLE', 'No room of this type is free in the booking system for all of the extra nights. Try fewer nights, or another room type.'); }
       if (cur && target) {
         await this.rehouse(trx, propertyId, lineId, cur.assignmentId, target, p.business_date, i.departure);
-        await this.hk.onRoomVacated(trx, propertyId, cur.room_id, lineId, 'ROOM_MOVE', userId);
+        await this.hk.onRoomVacated(trx, propertyId, cur.room_id, lineId, 'ROOM_MOVE', userId!);
         const why = `Room ${cur.number} was not free for the extra nights`;
         await this.res.history(trx, propertyId, id, { lineId, action: 'ROOM_MOVED', reason: why, details: { from: cur.number, to: target.number } });
         await this.audit.record(trx, { action: 'frontdesk.room_move', resourceType: 'reservation', resourceId: id, propertyId, before: { room: cur.number }, after: { room: target.number }, note: why });
@@ -687,7 +691,7 @@ export class FrontDeskService {
       await this.outbox.publish(trx, { aggregateType: 'room_type', aggregateId: line.room_type_id, eventType: 'InventoryChanged', propertyId, payload: { reason: 'stay_extended' } });
       const difference = BigInt(sums.total) - BigInt(line.total_minor);
       return { reservation: await this.res.detail(trx, propertyId, id), change: { previousTotal: fmt(BigInt(line.total_minor), res.currency), newTotal: fmt(BigInt(sums.total), res.currency), difference: fmt(difference, res.currency), nights: added.length, firstNewNight: from, price: how, movedTo: target?.number ?? null } };
-    });
+    }
   }
 
   // ───────────── stay on after a group booking ─────────────

@@ -3,6 +3,7 @@ import { api, ApiError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { Chip } from '../ui/kit.js';
+import { Section } from './guest/kit.js';
 
 const KINDS = ['AC', 'WATER', 'POWER', 'TV_WIFI', 'LOCK', 'CLEANING', 'SUPPLIES', 'NOISE', 'OTHER'] as const;
 type Kind = (typeof KINDS)[number];
@@ -37,7 +38,7 @@ export function ProblemsBlock({ token, data, onChange }: { token: string; data: 
     return () => clearInterval(id);
   }, [waiting, base, data, onChange]);
   return (
-    <section className="gb-block noprint" aria-labelledby="gb-pr"><h2 id="gb-pr">{t('pr.title')}</h2>
+    <Section id="bk-help" icon="tools" title={t('pr.title')} noprint>
       {done && <p className="okbox" role="status">{done.ref ? t('pr.sent', { ref: done.ref }) : done.photo ? t('pr.photoAdded') : t('pr.reopened')}</p>}
       {done?.photoFailed && <p className="warnbox" role="alert">{t('pr.photoFailed', { why: done.photoFailed })}</p>}
       {data.canReport && (open
@@ -47,7 +48,7 @@ export function ProblemsBlock({ token, data, onChange }: { token: string; data: 
         <div className="stack" aria-labelledby="gb-pr-mine"><h3 id="gb-pr-mine">{t('pr.yours')}</h3>
           {data.items.map((x) => <ReportCard key={x.id} base={base} x={x} onChange={(items, what) => { setDone(what === 'photo' ? { photo: true } : { again: true }); onChange({ ...data, items }); }} />)}
         </div>)}
-    </section>
+    </Section>
   );
 }
 
