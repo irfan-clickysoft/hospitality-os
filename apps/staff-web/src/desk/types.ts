@@ -24,7 +24,9 @@ export interface Posting { id: string; type: string; txnCode: string; descriptio
 export interface PaymentRow { id: string; kind: string; method: string; status: string; amount: Amount; reference: string | null; businessDate: string; refundOf: string | null; note?: string | null; createdBy?: string; verifiedBy?: string | null; createdAt?: string; account?: { name: string; bankName: string | null; last4: string | null } | null }
 export interface FolioView {
   reservationId: string; folio: { id: string; folioNo: string; status: string; balance: Amount } | null;
-  projection: { unpostedDue: Amount; unpostedRemainingStay: Amount; balanceAfterDue: Amount; balanceAtEndOfStay: Amount; unpostedNights: number };
+  projection: { unpostedDue: Amount; unpostedRemainingStay: Amount; balanceAfterDue: Amount; balanceAtEndOfStay: Amount; unpostedNights: number;
+    /** what the bill is if every room still in the house leaves today: a guest leaving early is not charged for tonight */
+    leavingTodayDue?: Amount; balanceLeavingToday?: Amount };
   postings: Posting[]; payments: PaymentRow[];
 }
 export interface RackRoom {

@@ -240,6 +240,21 @@ describe('check-out settles the bill', () => {
     const out = await ok(checkOut(w, b, { reason: 'Left early' }));
     expect(out.checkOut).toMatchObject({ earlyDeparture: true, folio: { balance: { amount: '0.00' }, closed: true } });
   });
+  it('a guest who paid for the whole stay and leaves early sees the credit before check-out; refunding it lets them leave', async () => {
+    const w = await sunset(); const b = await book(w, { departure: '2026-11-08' }); await setBd(w, '2026-11-05'); await checkIn(w, b, '101');
+    await openCash(w); await ok(pay(w, b, { method: 'CASH', amount: '36000' }), 201);                 // all three nights, paid at check-in
+    // leaving on the day of arrival still pays that night: a stay is never shorter than one night
+    expect((await folio(w, b)).projection).toMatchObject({ leavingTodayDue: { amount: '12000.00' }, balanceLeavingToday: { amount: '-24000.00' } });
+    await setBd(w, '2026-11-07');                                                                       // an emergency: leaving a day before the booked date
+    const f = await folio(w, b);
+    // tonight is still "due" for a guest who stays, but not for one who leaves today: the night of the 7th is not stayed, so 12,000 is the guest's
+    expect(f.projection).toMatchObject({ unpostedDue: { amount: '36000.00' }, balanceAfterDue: { amount: '0.00' }, leavingTodayDue: { amount: '24000.00' }, balanceLeavingToday: { amount: '-12000.00' } });
+    const refused = await code(checkOut(w, b, { reason: 'Family emergency' }), 409, 'BALANCE_DUE');
+    expect(refused.balance.amount).toBe(f.projection.balanceLeavingToday.amount);                       // the figure the screen shows is the one check-out checks
+    await ok(call('POST', u(w, `payments/${f.payments[0].id}/refund`), OM, { amount: '12000', reason: 'Left early: last night refunded' }, key()), 201);
+    const out = await ok(checkOut(w, b, { reason: 'Family emergency' }));
+    expect(out.checkOut).toMatchObject({ earlyDeparture: true, folio: { balance: { amount: '0.00' }, closed: true } });
+  });
 });
 
 describe('cancellation fees on the folio', () => {

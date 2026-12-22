@@ -3,7 +3,7 @@ import { ConflictException, ForbiddenException, HttpException, Inject, Injectabl
 import { sql, type Selectable, type Transaction } from 'kysely';
 import type { z } from 'zod';
 import type { DB } from '@hos/db';
-import { Money } from '@hos/domain-types';
+import { Money, addDays } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
@@ -175,13 +175,17 @@ export class FolioService {
       const nights = live.length ? await trx.selectFrom('stay_night').select(['reservation_room_id', 'business_date', 'total_minor']).where('reservation_room_id', 'in', live.map((l) => l.id)).orderBy('business_date').execute() : [];
       const unposted = nights.filter((n) => !posted.has(`${n.reservation_room_id}:${n.business_date}`));
       const due = unposted.filter((n) => n.business_date <= p.business_date);
+      // what check-out today would charge: a guest leaving before the booked date pays only the nights before today (the night of the day they leave is not stayed), and never less than one night
+      const leaveBy = new Map(live.map((l) => [l.id, p.business_date > l.arrival ? p.business_date : addDays(l.arrival, 1)]));
+      const leavingToday = unposted.filter((n) => n.business_date < leaveBy.get(n.reservation_room_id)!);
       const sum = (xs: Array<{ total_minor: string }>) => xs.reduce((a, x) => a + BigInt(x.total_minor), 0n);
       const reversed = new Set(postings.filter((x) => x.reverses_posting_id).map((x) => x.reverses_posting_id));
       const balance = BigInt(folio?.balance_minor ?? '0');
       return {
         reservationId, confirmationNo: res.confirmation_no,
         folio: folio ? { id: folio.id, folioNo: folio.folio_no, status: folio.status, currency: cur, balance: fmt(balance, cur), version: folio.version } : null,
-        projection: { unpostedDue: fmt(sum(due), cur), unpostedRemainingStay: fmt(sum(unposted), cur), balanceAfterDue: fmt(balance + sum(due), cur), balanceAtEndOfStay: fmt(balance + sum(unposted), cur), unpostedNights: unposted.length },
+        projection: { unpostedDue: fmt(sum(due), cur), unpostedRemainingStay: fmt(sum(unposted), cur), balanceAfterDue: fmt(balance + sum(due), cur), balanceAtEndOfStay: fmt(balance + sum(unposted), cur), unpostedNights: unposted.length,
+          leavingTodayDue: fmt(sum(leavingToday), cur), balanceLeavingToday: fmt(balance + sum(leavingToday), cur) },
         postings: postings.map((x) => ({ id: x.id, type: x.posting_type, txnCode: x.txn_code, description: x.description, amount: fmt(x.amount_minor, cur), quantity: Number(x.quantity), businessDate: x.business_date, postedAt: x.posted_at,
           sourceType: x.source_type, parentId: x.parent_posting_id, reversesId: x.reverses_posting_id, reversed: reversed.has(x.id), paymentId: x.payment_id, reason: x.note, createdBy: x.created_by })),
         payments: payments.map((x) => { const a = x.payment_account_id ? accts.get(x.payment_account_id) : undefined; return { ...this.paymentView(x, cur), account: a ? { name: a.name, bankName: a.bank_name, last4: a.last4 } : null }; }),

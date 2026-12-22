@@ -133,11 +133,12 @@ export function PostingFixSheet({ kind, folioId, posting, onDone, onClose }: { k
 }
 
 /** Void a payment entered by mistake, or refund part of it. Both need a reason; both are manager actions (second factor on request). */
-export function PaymentFixSheet({ kind, payment, onDone, onClose }: { kind: 'void' | 'refund'; payment: { id: string; amount: { amount: string; currency: string }; method: string }; onDone: () => void; onClose: () => void }) {
+/** `suggested`: the amount to start the refund at (at check-out, the guest's credit rather than the whole payment). */
+export function PaymentFixSheet({ kind, payment, suggested, onDone, onClose }: { kind: 'void' | 'refund'; payment: { id: string; amount: { amount: string; currency: string }; method: string }; suggested?: string; onDone: () => void; onClose: () => void }) {
   const { t } = useT();
   const { property } = useAuth();
   const withStepUp = useStepUp();
-  const [reason, setReason] = useState(''); const [amount, setAmount] = useState(payment.amount.amount); const [who, setWho] = useState(''); const [account, setAccount] = useState(''); const key = useState(() => `ui-${crypto.randomUUID()}`)[0];
+  const [reason, setReason] = useState(''); const [amount, setAmount] = useState(suggested ?? payment.amount.amount); const [who, setWho] = useState(''); const [account, setAccount] = useState(''); const key = useState(() => `ui-${crypto.randomUUID()}`)[0];
   const { busy, problem, run } = useAction();
   const go = async () => {
     const base = `/v1/properties/${property!.id}/payments/${payment.id}`;
