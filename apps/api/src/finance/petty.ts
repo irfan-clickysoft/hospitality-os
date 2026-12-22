@@ -8,6 +8,7 @@ import { parse } from '../common/validate.js';
 import { fmt } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { BookPostingService } from './book-posting.js';
 import { BooksService, number } from './books.js';
 import { FinanceScope } from './scope.js';
 
@@ -21,7 +22,7 @@ const opt = (max: number) => z.string().trim().max(max).optional().transform((v)
 const FundIn = z.object({ issueAmount: amount, refillPct: z.number().int().min(10).max(100).default(80), keeper: opt(80), openingBalance: amount.default('0'), openingDate: date }).strict();
 const EntryIn = z.object({
   branchId: uuid, kind: z.enum(['EXPENSE', 'RECEIPT']), date, amount, party: z.string().trim().min(2).max(120), category: opt(60), purpose: z.string().trim().min(3).max(300),
-  reference: opt(80), noBillReason: z.string().trim().min(3).max(200).optional(),
+  reference: opt(80), noBillReason: z.string().trim().min(3).max(200).optional(), ledgerAccountId: uuid.optional(),
 }).strict();
 const VoidIn = z.object({ reason: z.string().trim().min(3).max(300) }).strict();
 const ClaimIn = z.object({ branchId: uuid, note: opt(500) }).strict();
@@ -43,7 +44,7 @@ const pct = (part: bigint, whole: bigint) => (whole > 0n ? Number((part * 1000n)
  */
 @Injectable()
 export class PettyService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(FinanceScope) private readonly scope: FinanceScope, @Inject(BooksService) private readonly books: BooksService) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(FinanceScope) private readonly scope: FinanceScope, @Inject(BooksService) private readonly books: BooksService, @Inject(BookPostingService) private readonly posting: BookPostingService) {}
 
   private async fund(trx: Trx, branchId: string) {
     const f = await trx.selectFrom('petty_fund as f').innerJoin('property as p', (j) => j.onRef('p.id', '=', 'f.property_id').onRef('p.tenant_id', '=', 'f.tenant_id'))
@@ -101,7 +102,7 @@ export class PettyService {
         funds.push({ ...this.fundView(full, await this.position(trx, full), userId), businessDate: p.business_date, setUp: true as const });
       }
       const waiting = await this.claimRows(trx, sql`c.status = 'SUBMITTED'`);
-      return { funds, waiting: waiting.filter((c) => this.scope.allows(sc, c.property_id)).map((c) => this.claimView(c, userId)) };
+      return { funds, waiting: waiting.filter((c) => this.scope.allows(sc, c.property_id)).map((c) => this.claimView(c, userId)), ledger: await this.posting.ledger(trx) };
     });
   }
 
@@ -182,6 +183,8 @@ export class PettyService {
         if (live) { if (e.direction === 'IN') { run += a; if (e.kind === 'TRANSFER') issued += a; else other += a; } else { run -= a; paid += a; byCat.set(e.category ?? '', (byCat.get(e.category ?? '') ?? 0n) + a); } }
         return { ...this.entryView(e, cur), balance: live ? fmt(run, cur) : null, bills: files.get(e.id) ?? [] };
       });
+      const led = await this.posting.info(trx, rows.map((e) => ({ id: e.id, transfer_id: e.transfer_id, date: e.entry_date, voided: !!e.voided_at })));
+      for (const l of lines) Object.assign(l, { ledger: led.get(l.id) ?? null });
       const claims = await this.claimRows(trx, sql`c.property_id = ${branchId}`);
       const p = await this.position(trx, f);
       return {
@@ -222,11 +225,13 @@ export class PettyService {
         const p = await this.position(trx, f);
         if (minor > p.balance) throw err(409, 'PETTY_SHORT', `Only ${fmt(p.balance, f.currency).amount} is left in petty cash. Apply for the next issue, or pay this another way.`);
       }
+      const gl = await this.posting.accountFor(trx, i.kind, i.date, i.ledgerAccountId, i.category);
       const seq = await this.books.nextSeq(trx, 'PETTY');
       const r = await trx.insertInto('book_entry').values({
         tenant_id: currentTenant().tenantId, seq, book: 'PETTY', payment_account_id: null, property_id: i.branchId, direction: i.kind === 'EXPENSE' ? 'OUT' : 'IN', kind: i.kind, entry_date: i.date, amount_minor: minor.toString(),
-        currency: f.currency, party: i.party, category: i.category ?? null, purpose: i.purpose, reference: i.reference ?? null, no_bill_reason: i.kind === 'EXPENSE' ? i.noBillReason ?? null : null, created_by: userId,
+        currency: f.currency, party: i.party, category: i.category ?? null, purpose: i.purpose, reference: i.reference ?? null, no_bill_reason: i.kind === 'EXPENSE' ? i.noBillReason ?? null : null, gl_account_id: gl, created_by: userId,
       } as never).returning('id').executeTakeFirstOrThrow();
+      await this.posting.onEntry(trx, r.id);
       await this.audit.record(trx, { action: 'petty.entry.add', resourceType: 'book_entry', resourceId: r.id, propertyId: i.branchId, after: { number: number('PETTY', seq), kind: i.kind, amount: i.amount, party: i.party, date: i.date, noBill: i.noBillReason ?? null } });
       return { id: r.id, number: number('PETTY', seq) };
     });
@@ -241,6 +246,7 @@ export class PettyService {
       if (e.kind === 'TRANSFER') throw err(409, 'PETTY_ISSUE', 'This is an issue of petty cash; finance undoes it');
       if (e.petty_claim_id) throw err(409, 'IN_SUMMARY', 'This entry is in a summary that was sent for approval. Ask for it to be sent back to correct it.');
       await trx.updateTable('book_entry').set({ voided_by: userId, voided_at: sql`now()`, void_reason: i.reason } as never).where('id', '=', id).execute();
+      await this.posting.onVoid(trx, e, i.reason);
       await this.audit.record(trx, { action: 'petty.entry.void', resourceType: 'book_entry', resourceId: id, propertyId: e.property_id ?? undefined, before: { number: number('PETTY', e.seq), amount: fmt(e.amount_minor, e.currency).amount }, after: { reason: i.reason } });
       return { voided: number('PETTY', e.seq) };
     });
@@ -337,6 +343,7 @@ export class PettyService {
       const set = { status: 'ISSUED', amount_minor: minor.toString(), source: i.source, payment_account_id: i.source === 'BANK' ? i.accountId! : null, entry_id: pe.id, issued_by: userId, issued_at: sql`now()` };
       const id = req ? (await trx.updateTable('petty_issue').set(set as never).where('id', '=', req.id).returning('id').executeTakeFirstOrThrow()).id
         : (await trx.insertInto('petty_issue').values({ tenant_id: t, fund_id: f.id, property_id: i.branchId, claim_id: null, ...set } as never).returning('id').executeTakeFirstOrThrow()).id;
+      await this.posting.onTransfer(trx, tid);
       await this.audit.record(trx, { action: 'petty.issue', resourceType: 'petty_issue', resourceId: id, propertyId: i.branchId, after: { amount: fmt(minor, cur).amount, source: i.source, account: i.accountId ?? null, date: i.date, entry: number('PETTY', pseq) } });
       return { id, entry: number('PETTY', pseq), amount: fmt(minor, cur) };
     });
@@ -351,6 +358,7 @@ export class PettyService {
       const p = await this.position(trx, await this.fund(trx, x.property_id));
       if (p.balance < BigInt(x.amount_minor)) throw err(409, 'ISSUE_SPENT', 'Part of this issue has already been spent, so it cannot be undone');
       await trx.updateTable('book_entry').set({ voided_by: userId, voided_at: sql`now()`, void_reason: i.reason } as never).where('transfer_id', '=', e.transfer_id!).where('voided_at', 'is', null).execute();
+      await this.posting.onVoid(trx, { id: x.entry_id!, transfer_id: e.transfer_id, property_id: x.property_id }, i.reason);
       await trx.updateTable('petty_issue').set({ status: 'REQUESTED', source: null, payment_account_id: null, entry_id: null, issued_by: null, issued_at: null, ...(x.requested_at ? {} : { requested_by: userId, requested_at: sql`now()` }) } as never).where('id', '=', id).execute();
       await this.audit.record(trx, { action: 'petty.issue.undo', resourceType: 'petty_issue', resourceId: id, propertyId: x.property_id, after: { reason: i.reason } });
       return { undone: true };

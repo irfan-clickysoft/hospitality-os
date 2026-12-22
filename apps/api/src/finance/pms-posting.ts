@@ -8,6 +8,7 @@ import { RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { BookPostingService } from './book-posting.js';
 import { FinanceService } from './finance.js';
 
 type Trx = Transaction<DB>;
@@ -35,7 +36,7 @@ interface PRow { id: string; property_id: string; folio_id: string; posting_type
 /** Turns what the PMS already records into balanced ledger entries, in the same transaction, once per source event. A failure never blocks the hotel: it goes to the exceptions list. */
 @Injectable()
 export class PmsPostingService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(FinanceService) private readonly fin: FinanceService) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(FinanceService) private readonly fin: FinanceService, @Inject(BookPostingService) private readonly books: BookPostingService) {}
 
   async enabledFrom(trx: Trx): Promise<string | null> { return this.from(trx); }
   private async from(trx: Trx): Promise<string | null> { return (await trx.selectFrom('gl_settings').select('pms_posting_from').executeTakeFirst())?.pms_posting_from ?? null; }
@@ -180,7 +181,7 @@ export class PmsPostingService {
       const pa = await trx.selectFrom('payment_account').select(['id', 'name', 'bank_name', 'status']).where('status', '=', 'ACTIVE').orderBy('name').execute();
       const open = await trx.selectFrom('finance_exception').select(sql<number>`count(*)::int`.as('n')).where('status', '=', 'OPEN').executeTakeFirstOrThrow();
       return {
-        enabledFrom: s.pms_posting_from ?? null, openExceptions: open.n,
+        enabledFrom: s.pms_posting_from ?? null, openExceptions: open.n, booksWaiting: await this.books.waiting(trx),
         mappings: Object.entries(DEFAULT_MAP).map(([key, d]) => ({ key, label: d.label, account: by.get(key)?.code ?? null, accountName: by.get(key)?.name ?? null })),
         paymentAccounts: pa.map((x) => ({ key: `PAYACC:${x.id}`, label: `${x.name}${x.bank_name ? ` (${x.bank_name})` : ''}`, account: by.get(`PAYACC:${x.id}`)?.code ?? null, accountName: by.get(`PAYACC:${x.id}`)?.name ?? null })),
       };
@@ -242,6 +243,7 @@ export class PmsPostingService {
         await sql`SAVEPOINT pms_retry`.execute(trx);
         try {
           if (x.source_module === 'PMS_FOLIO') { const p = await trx.selectFrom('folio_posting').select(['id', 'property_id', 'folio_id', 'posting_type', 'txn_code', 'description', 'amount_minor', 'business_date', 'reverses_posting_id', 'parent_posting_id', 'payment_id']).where('id', '=', x.source_event_id).executeTakeFirst() as PRow | undefined; if (p) await this.postFolio(trx, p); }
+          else if (x.source_module.startsWith('BOOK_')) await this.books.retryOne(trx, x.source_module, x.source_event_id);
           else if (x.source_module === 'PMS_AR_RECEIPT') { await trx.updateTable('finance_exception').set({ status: 'RESOLVED', resolved_at: new Date() } as never).where('id', '=', x.id).execute(); await this.onCompanyReceipt(trx, x.source_event_id); continue; }
           await trx.updateTable('finance_exception').set({ status: 'RESOLVED', resolved_at: new Date() } as never).where('id', '=', x.id).execute();
           await sql`RELEASE SAVEPOINT pms_retry`.execute(trx); fixed++;
@@ -250,8 +252,9 @@ export class PmsPostingService {
           await trx.updateTable('finance_exception').set({ reason: ((e instanceof HttpException ? String((e.getResponse() as { message?: string }).message) : (e as Error).message)).slice(0, 400), attempts: x.attempts + 1 } as never).where('id', '=', x.id).execute();
         }
       }
-      await this.audit.record(trx, { action: 'finance.pms.retry', resourceType: 'finance_exception', resourceId: 'batch', after: { tried: open.length, fixed } });
-      return { tried: open.length, fixed };
+      const booksPosted = await this.books.catchUp(trx);          // book entries made before posting was switched on, or that never reached the list
+      await this.audit.record(trx, { action: 'finance.pms.retry', resourceType: 'finance_exception', resourceId: 'batch', after: { tried: open.length, fixed, booksPosted } });
+      return { tried: open.length, fixed, booksPosted };
     });
   }
   /** Guest-folio money in the PMS against the same money in the ledger, for a period. They should agree. */

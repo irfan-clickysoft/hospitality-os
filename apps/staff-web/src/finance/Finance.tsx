@@ -5,6 +5,7 @@ import { BankSetupFields, type BankSetupValue } from '../desk/BankSetupFields.js
 import { useAction } from '../lib/action.js';
 import { useStepUp } from '../lib/stepup.js';
 import { FIELDS, parseTable, tableToRows } from '../lib/table.js';
+import { useRoute, useSetQuery } from '../shell/router.js';
 import { useAuth } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 
@@ -26,6 +27,9 @@ export function FinVouchers() {
   const load = () => api<{ items: VRow[] }>('GET', `/v1/finance/vouchers${status ? `?status=${status}` : ''}`).then((r) => setRows(r.items)).catch((e) => setErr(String(e?.message ?? e)));
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [status]);
   const view = async (id: string) => setOpen(await api<VFull>('GET', `/v1/finance/vouchers/${id}`));
+  // opened from a Bank Book, Cash Book or Petty Cash entry
+  const route = useRoute(); const setQuery = useSetQuery(); const openId = route.query.get('open');
+  useEffect(() => { if (openId) void view(openId).catch((e) => setErr(String(e?.message ?? e))); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [openId]);
   const act = async (path: string, body?: unknown) => { if (!open) return; const call = () => api('POST', `/v1/finance/vouchers/${open.id}/${path}`, body ?? {}); const r = await run(() => (path === 'approve' || path === 'reject' ? withStepUp(call) : call())); if (r) { await view(open.id); void load(); } };
   if (err) return <p className="warnbox" role="alert">{err}</p>;
   if (!rows) return <Spinner />;
@@ -39,7 +43,7 @@ export function FinVouchers() {
         <tbody>{rows.length === 0 && <tr><td colSpan={6} className="muted">{t('fin.none')}</td></tr>}{rows.map((v) => (
           <tr key={v.id}><th scope="row"><button className="link" onClick={() => void view(v.id)}>{v.voucherNo ?? t('fin.draftNo')}</button></th><td dir="ltr">{v.postingDate}</td><td>{v.narration}</td><td dir="ltr">{fmt(v.total)}</td><td>{v.preparedBy}</td><td><Badge tone={TONE[v.status] ?? 'neutral'}>{t(`fin.st.${v.status}` as never)}</Badge></td></tr>))}</tbody></table></div>
       {open && (
-        <Sheet title={open.voucherNo ?? t('fin.draftNo')} onClose={() => setOpen(null)} wide>
+        <Sheet title={open.voucherNo ?? t('fin.draftNo')} onClose={() => { setOpen(null); if (openId) setQuery({ open: null }); }} wide>
           <p><Badge tone={TONE[open.status] ?? 'neutral'}>{t(`fin.st.${open.status}` as never)}</Badge> · <span dir="ltr">{open.postingDate}</span></p><p>{open.narration}</p>
           {open.rejectReason && <p className="warnbox">{t('fin.rejected')}: {open.rejectReason}</p>}
           <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('fin.account')}</th><th scope="col">{t('fin.branch')}</th><th scope="col">{t('fin.debit')}</th><th scope="col">{t('fin.credit')}</th></tr></thead>
@@ -190,7 +194,7 @@ export function FinPeriods() {
 }
 
 interface PmsMap { key: string; label: string; account: string | null; accountName: string | null }
-interface PmsStatus { enabledFrom: string | null; openExceptions: number; mappings: PmsMap[]; paymentAccounts: PmsMap[] }
+interface PmsStatus { enabledFrom: string | null; openExceptions: number; booksWaiting?: number; mappings: PmsMap[]; paymentAccounts: PmsMap[] }
 interface PmsRec { pmsEntries: number; postedEntries: number; pmsNet: string; ledgerNet: string; difference: string; agrees: boolean; openExceptions: number; from: string; to: string }
 interface PmsExc { id: string; module: string; reason: string; attempts: number }
 
@@ -219,6 +223,9 @@ export function FinPosting() {
       {rec && st.enabledFrom && (
         <div className="card inner stack"><h3>{t('fin.recon')}</h3>
           <p className={rec.agrees ? 'okbox' : 'warnbox'} role="status">{rec.agrees ? t('fin.reconOk', { n: rec.pmsEntries }) : t('fin.reconBad', { d: fmt(rec.difference), a: rec.pmsEntries, b: rec.postedEntries })}</p></div>)}
+      {!!st.enabledFrom && !!st.booksWaiting && st.booksWaiting > exc.filter((x) => x.module.startsWith('BOOK_')).length && (
+        <div className="card inner stack"><h3>{t('led.booksWaiting', { n: st.booksWaiting })}</h3><p className="muted small">{t('led.booksWaitingHelp')}</p>
+          {setup && <div className="actions"><button className="primary" disabled={busy} onClick={async () => { if (await run(() => withStepUp(() => api('POST', '/v1/finance/pms/retry')))) void load(); }}>{t('led.postNow')}</button></div>}</div>)}
       {exc.length > 0 && (
         <div className="card inner stack"><h3>{t('fin.exceptions')} ({exc.length})</h3><p className="muted small">{t('fin.exceptionsHelp')}</p>
           <ul>{exc.slice(0, 10).map((x) => <li key={x.id}>{x.reason}</li>)}</ul>

@@ -9,6 +9,7 @@ import { parse } from '../common/validate.js';
 import { fmt } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { BookPostingService } from './book-posting.js';
 import { FinanceScope } from './scope.js';
 
 const ANY = { anyScope: true } as const;
@@ -22,8 +23,9 @@ const opt = (max: number) => z.string().trim().max(max).optional().transform((v)
 
 const EntryIn = z.object({
   book: z.enum(['BANK', 'CASH']), accountId: uuid.optional(), branchId: uuid.optional(),
-  kind: z.enum(['EXPENSE', 'RECEIPT']), date, amount, party: text(2, 120), category: opt(60), purpose: text(3, 300), reference: opt(80),
+  kind: z.enum(['EXPENSE', 'RECEIPT']), date, amount, party: text(2, 120), category: opt(60), purpose: text(3, 300), reference: opt(80), ledgerAccountId: uuid.optional(),
 }).strict();
+const AccountIn = z.object({ accountId: uuid }).strict();
 const Side = z.object({ book: z.enum(['BANK', 'CASH']), accountId: uuid.optional(), branchId: uuid.optional() }).strict();
 const TransferIn = z.object({ from: Side, to: Side, date, amount, purpose: text(3, 300), reference: opt(80) }).strict();
 const VoidIn = z.object({ reason: text(3, 300) }).strict();
@@ -54,7 +56,7 @@ export const accountLabel = (a: { name: string | null; bank_name: string | null;
  */
 @Injectable()
 export class BooksService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(FinanceScope) private readonly scope: FinanceScope, @Inject(CLOCK) private readonly clock: ClockLike) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(FinanceScope) private readonly scope: FinanceScope, @Inject(CLOCK) private readonly clock: ClockLike, @Inject(BookPostingService) private readonly posting: BookPostingService) {}
 
   // ───────────── what there is to keep a book of ─────────────
   async setup() {
@@ -73,7 +75,7 @@ export class BooksService {
         .map((a) => ({ id: a.id, kind: a.kind, name: a.name, label: accountLabel(a), bankName: a.bank_name, title: a.account_title, last4: a.last4, currency: a.currency, closed: a.status !== 'ACTIVE', personal: a.owner_type !== 'COMPANY' ? a.owner_name : null, branches: where(a.id), opening: op(opens.find((o) => o.book === 'BANK' && o.payment_account_id === a.id)) }));
       const cats = (await trx.selectFrom('book_entry').select('category').distinct().where('category', 'is not', null).where('voided_at', 'is', null).execute()).map((x) => x.category!).sort((a, b) => a.localeCompare(b));
       return {
-        banks, categories: cats, companyWide: sc.all,
+        banks, categories: cats, companyWide: sc.all, ledger: await this.posting.ledger(trx),
         branches: branches.map((p) => ({ id: p.id, code: p.code, name: p.name, currency: p.currency, businessDate: p.business_date, opening: op(opens.find((o) => o.book === 'CASH' && o.property_id === p.id)) })),
       };
     });
@@ -204,6 +206,8 @@ export class BooksService {
         note: m.src !== 'ENTRY' ? m.purpose : null,
       };
     });
+    const led = await this.posting.info(trx, rows.filter((m) => m.src === 'ENTRY').map((m) => ({ id: m.id, transfer_id: m.transfer_id, date: m.d, voided: !!m.voided_at })));
+    for (const l of lines) if (l.entry) Object.assign(l.entry, { ledger: led.get(l.id) ?? null });
     let day = openMinor;
     const perDay = [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([d, v]) => { const o = day; day += v.inn - v.out; return { date: d, opening: fmt(o, cur), in: fmt(v.inn, cur), out: fmt(v.out, cur), closing: fmt(day, cur) }; });
     return {
@@ -248,11 +252,13 @@ export class BooksService {
     return this.tdb.tx(async (trx) => {
       const s = await this.side(trx, i); await this.checkDate(trx, i.date, s.startsOn);
       const minor = Money.parse(i.amount, s.currency).minor; if (minor <= 0n) throw err(400, 'AMOUNT_INVALID', 'The amount must be more than zero');
+      const gl = await this.posting.accountFor(trx, i.kind, i.date, i.ledgerAccountId, i.category);
       const seq = await this.nextSeq(trx, s.book);
       const r = await trx.insertInto('book_entry').values({
         tenant_id: currentTenant().tenantId, seq, book: s.book, payment_account_id: s.accountId, property_id: s.branchId, direction: i.kind === 'EXPENSE' ? 'OUT' : 'IN', kind: i.kind,
-        entry_date: i.date, amount_minor: minor.toString(), currency: s.currency, party: i.party, category: i.category ?? null, purpose: i.purpose, reference: i.reference ?? null, created_by: userId,
+        entry_date: i.date, amount_minor: minor.toString(), currency: s.currency, party: i.party, category: i.category ?? null, purpose: i.purpose, reference: i.reference ?? null, gl_account_id: gl, created_by: userId,
       } as never).returning('id').executeTakeFirstOrThrow();
+      await this.posting.onEntry(trx, r.id);
       await this.audit.record(trx, { action: 'books.entry.add', resourceType: 'book_entry', resourceId: r.id, propertyId: s.branchId ?? undefined, after: { book: s.book, number: number(s.book, seq), kind: i.kind, amount: i.amount, party: i.party, date: i.date, account: s.accountId } });
       return { id: r.id, number: number(s.book, seq) };
     });
@@ -279,6 +285,7 @@ export class BooksService {
         } as never).returning('id').executeTakeFirstOrThrow();
         out.push({ id: r.id, number: number(s.book, seq) });
       }
+      await this.posting.onTransfer(trx, tid);
       await this.audit.record(trx, { action: 'books.transfer', resourceType: 'book_entry', resourceId: out[0]!.id, after: { from: a.label, to: b.label, amount: i.amount, date: i.date, entries: out.map((x) => x.number) } });
       return { transferId: tid, entries: out };
     });
@@ -294,8 +301,28 @@ export class BooksService {
       if (all.some((x) => x.book === 'PETTY')) throw err(409, 'PETTY_ISSUE', 'This money went into petty cash. Undo the issue from Petty Cash, so the branch’s petty cash is corrected too');
       await this.scope.assert('books.record', all.map((x) => x.property_id));
       await trx.updateTable('book_entry').set({ voided_by: userId, voided_at: sql`now()`, void_reason: i.reason } as never).where('id', 'in', all.map((x) => x.id)).where('voided_at', 'is', null).execute();
+      await this.posting.onVoid(trx, e, i.reason);
       for (const x of all) await this.audit.record(trx, { action: 'books.entry.void', resourceType: 'book_entry', resourceId: x.id, propertyId: x.property_id ?? undefined, before: { number: number(x.book, x.seq), amount: fmt(x.amount_minor, x.currency).amount }, after: { reason: i.reason } });
       return { voided: all.map((x) => number(x.book, x.seq)) };
+    });
+  }
+
+  /** The expense head (ledger account) of an expense or other receipt is corrected; if it is already in the ledger, a journal moves it. Works for petty cash entries too. */
+  async setAccount(userId: string, id: string, i: z.infer<typeof AccountIn>) {
+    return this.tdb.tx(async (trx) => {
+      const e = await trx.selectFrom('book_entry').select(['id', 'seq', 'book', 'kind', 'direction', 'property_id', 'transfer_id', 'gl_account_id', 'category', 'voided_at']).where('id', '=', id).executeTakeFirst(); if (!e) throw err(404, 'NOT_FOUND', 'No such entry');
+      if (e.voided_at) throw err(409, 'ALREADY_VOIDED', 'This entry is voided');
+      if (e.kind === 'TRANSFER') throw err(409, 'NOT_FOR_TRANSFER', 'A move between books has no expense head: it goes from one money account to the other');
+      await this.scope.assert('books.record', [e.property_id]);
+      const to = await this.posting.check(trx, i.accountId);
+      if (e.gl_account_id === to.id) return { id, account: { code: to.code, name: to.name } };
+      const was = e.gl_account_id ? await trx.selectFrom('gl_account').select(['code', 'name']).where('id', '=', e.gl_account_id).executeTakeFirst() : undefined;
+      // a category that was just the old account's name follows the account
+      const cat = !e.category || (was && e.category === was.name) ? to.name.slice(0, 60) : e.category;
+      await trx.updateTable('book_entry').set({ gl_account_id: to.id, category: cat } as never).where('id', '=', id).execute();
+      await this.posting.reclass(trx, e, e.gl_account_id, to.id, userId);
+      await this.audit.record(trx, { action: 'books.entry.account', resourceType: 'book_entry', resourceId: id, propertyId: e.property_id ?? undefined, before: { number: number(e.book, e.seq), account: was ? `${was.code} ${was.name}` : null }, after: { account: `${to.code} ${to.name}` } });
+      return { id, account: { code: to.code, name: to.name } };
     });
   }
 
@@ -326,6 +353,7 @@ export class BooksController {
   @Post('entries') @RequirePermission('books.record', ANY) record(@Body() b: unknown) { return this.svc.record(this.me(), parse(EntryIn, b)); }
   @Post('transfers') @RequirePermission('books.record', ANY) transfer(@Body() b: unknown) { return this.svc.transfer(this.me(), parse(TransferIn, b)); }
   @Post('entries/:id/void') @HttpCode(200) @RequirePermission('books.record', ANY) void(@Param('id', new ParseUUIDPipe()) id: string, @Body() b: unknown) { return this.svc.void(this.me(), id, parse(VoidIn, b)); }
+  @Put('entries/:id/account') @RequirePermission('books.record', ANY) account(@Param('id', new ParseUUIDPipe()) id: string, @Body() b: unknown) { return this.svc.setAccount(this.me(), id, parse(AccountIn, b)); }
   @Put('openings') @RequirePermission('books.record', ANY) opening(@Body() b: unknown) { return this.svc.setOpening(this.me(), parse(OpeningIn, b)); }
 }
 

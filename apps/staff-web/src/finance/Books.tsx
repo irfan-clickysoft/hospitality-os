@@ -8,14 +8,15 @@ import { Link } from '../shell/router.js';
 import { useAuth } from '../state.js';
 import { ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { FinFiles } from './Finance.js';
+import { HeadPicker, LedgerFacts, headDefault, headName, postsOn, type Ledger, type LedgerInfo } from './LedgerHead.js';
 
 type Book = 'BANK' | 'CASH';
 interface Amount { amount: string; currency: string }
 interface Opening { asOf: string; amount: Amount }
 interface BankAcct { id: string; kind: string; name: string; label: string; title: string | null; currency: string; closed: boolean; personal: string | null; branches: string[]; opening: Opening | null }
 interface BranchRow { id: string; code: string; name: string; currency: string; businessDate: string; opening: Opening | null }
-interface Setup { banks: BankAcct[]; branches: BranchRow[]; categories: string[]; companyWide: boolean }
-interface Entry { id: string; number: string; category: string | null; purpose: string | null; files: number; by: string | null; voided: { at: string; reason: string } | null; transferWith: string | null }
+interface Setup { banks: BankAcct[]; branches: BranchRow[]; categories: string[]; companyWide: boolean; ledger: Ledger | null }
+interface Entry { id: string; number: string; category: string | null; purpose: string | null; files: number; by: string | null; voided: { at: string; reason: string } | null; transferWith: string | null; ledger?: LedgerInfo | null }
 interface Line {
   key: string; source: string; id: string; date: string; branch: { id: string; name: string } | null; party: string | null; what: string; doc: string | null; receiptNo: string | null; reference: string | null; method: string | null;
   in: Amount | null; out: Amount | null; balance: Amount | null; entry: Entry | null; note: string | null;
@@ -152,7 +153,7 @@ function BookScreen({ book }: { book: Book }) {
       {sheet && typeof sheet === 'object' && 'kind' in sheet && sheet.kind && (book === 'BANK' ? acct : br) && <EntrySheet book={book} kind={sheet.kind} setup={setup} acct={acct} branchRow={br} bd={bd} onClose={() => setSheet(null)} onDone={done} />}
       {sheet === 'move' && <MoveSheet setup={setup} book={book} sel={sel} bd={bd} onClose={() => setSheet(null)} onDone={done} />}
       {sheet === 'opening' && <OpeningSheet book={book} sel={sel} current={(book === 'BANK' ? acct?.opening : br?.opening) ?? null} name={heading} defaultDate={res?.from ?? from} onClose={() => setSheet(null)} onDone={done} />}
-      {sheet && typeof sheet === 'object' && 'key' in sheet && <LineSheet line={sheet} canRecord={record} onClose={() => setSheet(null)} onDone={done} />}
+      {sheet && typeof sheet === 'object' && 'key' in sheet && <LineSheet line={sheet} canRecord={record} ledger={setup.ledger} canSeeVouchers={can('finance.view')} onClose={() => setSheet(null)} onDone={done} />}
     </section>
   );
 }
@@ -170,11 +171,14 @@ function EntrySheet({ book, kind, setup, acct, branchRow, bd, onClose, onDone }:
   const branches = book === 'BANK' && acct ? setup.branches.filter((b) => acct.branches.includes(b.id)) : [];
   const [f, setF] = useState({ date: bd, amount: '', party: '', category: '', purpose: '', reference: '', branchId: book === 'BANK' ? (setup.companyWide ? '' : branches[0]?.id ?? '') : branchRow?.id ?? '' });
   const [files, setFiles] = useState<File[]>([]);
+  const [head, setHead] = useState(setup.ledger ? headDefault(setup.ledger, kind) : '');
+  const posts = postsOn(setup.ledger, f.date);
   const cats = useMemo(() => [...new Set([...setup.categories, ...COMMON])].sort((a, b) => a.localeCompare(b)), [setup.categories]);
   const valid = amountRe.test(f.amount) && Number(f.amount) > 0 && f.party.trim().length >= 2 && f.purpose.trim().length >= 3 && (book === 'CASH' || setup.companyWide || f.branchId);
   const save = async () => {
     const r = await run(() => api<{ id: string; number: string }>('POST', '/v1/books/entries', {
-      book, kind, date: f.date, amount: f.amount, party: f.party, purpose: f.purpose, category: f.category || undefined, reference: f.reference || undefined,
+      book, kind, date: f.date, amount: f.amount, party: f.party, purpose: f.purpose, reference: f.reference || undefined,
+      ...(posts && head ? { ledgerAccountId: head, category: headName(setup.ledger!, head)?.slice(0, 60) } : { category: f.category || undefined }),
       ...(book === 'BANK' ? { accountId: acct!.id, ...(f.branchId ? { branchId: f.branchId } : {}) } : { branchId: branchRow!.id }),
     }));
     if (!r) return;
@@ -188,7 +192,7 @@ function EntrySheet({ book, kind, setup, acct, branchRow, bd, onClose, onDone }:
         <div className="grid2"><label>{t('bk.date')}<input type="date" value={f.date} max={bd} onChange={(e) => setF({ ...f, date: e.target.value })} dir="ltr" required /></label>
           <label>{t('bk.amount')}<input inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: clean(e.target.value) })} dir="ltr" required placeholder="15000" /></label></div>
         <label>{kind === 'EXPENSE' ? t('bk.paidTo') : t('bk.receivedFrom')}<input value={f.party} onChange={(e) => setF({ ...f, party: e.target.value })} maxLength={120} required placeholder={kind === 'EXPENSE' ? 'K-Electric' : ''} /></label>
-        {kind === 'EXPENSE' && <label>{t('bk.category')}<input list="bk-cats" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} maxLength={60} /><datalist id="bk-cats">{cats.map((c) => <option key={c} value={c} />)}</datalist></label>}
+        {posts ? <HeadPicker ledger={setup.ledger!} kind={kind} value={head} onChange={setHead} /> : kind === 'EXPENSE' && <label>{t('bk.category')}<input list="bk-cats" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} maxLength={60} /><datalist id="bk-cats">{cats.map((c) => <option key={c} value={c} />)}</datalist></label>}
         <label>{t('bk.purpose')}<input value={f.purpose} onChange={(e) => setF({ ...f, purpose: e.target.value })} maxLength={300} required placeholder={kind === 'EXPENSE' ? t('bk.purposeEg') : ''} /></label>
         <label>{t('bk.reference')}<input value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} maxLength={80} dir="ltr" placeholder={t('bk.referenceEg')} /></label>
         {book === 'BANK' && branches.length > 0 && <label>{t('bk.forBranch')}<select value={f.branchId} onChange={(e) => setF({ ...f, branchId: e.target.value })}>{setup.companyWide && <option value="">{t('bk.headOffice')}</option>}{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
@@ -245,7 +249,7 @@ function OpeningSheet({ book, sel, current, name, defaultDate, onClose, onDone }
 const Fact = ({ k, children }: { k: string; children: ReactNode }) => <div><dt>{k}</dt><dd>{children}</dd></div>;
 
 /** One entry: what it was, its bills, and voiding it (with a reason) if it was wrong. */
-function LineSheet({ line, canRecord, onClose, onDone }: { line: Line; canRecord: boolean; onClose: () => void; onDone: () => void }) {
+function LineSheet({ line, canRecord, ledger, canSeeVouchers, onClose, onDone }: { line: Line; canRecord: boolean; ledger: Ledger | null; canSeeVouchers: boolean; onClose: () => void; onDone: () => void }) {
   const { t } = useT(); const { busy, problem, run } = useAction(); const [reason, setReason] = useState('');
   const e = line.entry!;
   return (
@@ -255,7 +259,7 @@ function LineSheet({ line, canRecord, onClose, onDone }: { line: Line; canRecord
           <Fact k={t('bk.date')}><span dir="ltr">{line.date}</span></Fact>
           <Fact k={line.out ? t('bk.paidTo') : t('bk.receivedFrom')}><bdi>{line.party}</bdi></Fact>
           <Fact k={t('bk.amount')}><strong dir="ltr">{money((line.out ?? line.in)!)}</strong></Fact>
-          {e.category && <Fact k={t('bk.category')}>{e.category}</Fact>}
+          {e.category && e.category !== e.ledger?.account?.name && <Fact k={t('bk.category')}>{e.category}</Fact>}
           <Fact k={t('bk.purpose')}>{e.purpose}</Fact>
           {line.reference && <Fact k={t('bk.reference')}><span dir="ltr">{line.reference}</span></Fact>}
           {line.branch && <Fact k={t('bk.branch')}>{line.branch.name}</Fact>}
@@ -263,6 +267,7 @@ function LineSheet({ line, canRecord, onClose, onDone }: { line: Line; canRecord
           {e.by && <Fact k={t('bk.by')}>{e.by}</Fact>}
         </dl>
         {e.voided && <p className="warnbox">{t('bk.voided')}: {e.voided.reason}</p>}
+        <LedgerFacts info={e.ledger} ledger={ledger} kind={e.transferWith ? 'TRANSFER' : line.out ? 'EXPENSE' : 'RECEIPT'} entryId={e.id} canFix={canRecord && !e.voided} canSeeVouchers={canSeeVouchers} onDone={onDone} />
         <FinFiles kind="books" id={e.id} />
         {canRecord && !e.voided && (
           <form className="card inner stack" onSubmit={async (ev) => { ev.preventDefault(); if (await run(() => api('POST', `/v1/books/entries/${e.id}/void`, { reason }))) onDone(); }}>
