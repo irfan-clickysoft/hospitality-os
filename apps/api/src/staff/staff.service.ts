@@ -1,4 +1,5 @@
 import { ConflictException, ForbiddenException, HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { DESK_DISCOUNT_PCT, discountsFree, discountsLimited, type Limits } from '@hos/auth';
 import { sql } from 'kysely';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
@@ -14,6 +15,11 @@ import type * as S from './schemas.js';
 
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
 const INVITE_DAYS = 7;
+type Place = { scope_type: string; scope_id: string | null };
+type Held = Place & { id: string; key: string; limits: Limits; perms: string[] };
+const samePlace = (a: Place, b: Place) => a.scope_type === b.scope_type && (a.scope_id ?? null) === (b.scope_id ?? null);
+/** What a person may take off a price with the roles they hold at one place: the most generous of them counts, and one without a limit means no limit (null). */
+const limitOf = (rows: readonly Held[]): number | null => rows.reduce<number | null>((m, r) => (m === null || r.limits.maxDiscountPct === undefined ? null : Math.max(m, r.limits.maxDiscountPct)), 0);
 
 /** Who may use the system and what they may do. Nobody can lift themselves or others above their own authority, lock the business out of itself, or touch an account they do not outrank. */
 @Injectable()
@@ -33,7 +39,8 @@ export class StaffService {
       const perms = await trx.selectFrom('role_permission').select(['role_id', 'permission_key']).execute();
       const labels = await trx.selectFrom('permission').select(['key', 'description']).execute();
       const have = new Set(roles.map((r) => r.key));
-      return { permissionLabels: Object.fromEntries(labels.map((p) => [p.key, p.description])), presets: ROLE_PRESETS.map((p) => ({ ...p, roles: p.roles.filter((k) => have.has(k)) })).filter((p) => p.roles.length >= 2), items: roles.map((r) => ({ key: r.key, name: r.name, system: r.is_system, permissions: perms.filter((p) => p.role_id === r.id).map((p) => p.permission_key).sort() })) };
+      return { permissionLabels: Object.fromEntries(labels.map((p) => [p.key, p.description])), presets: ROLE_PRESETS.map((p) => ({ ...p, roles: p.roles.filter((k) => have.has(k)) })).filter((p) => p.roles.length >= 2), usualDiscountPct: DESK_DISCOUNT_PCT,
+        items: roles.map((r) => { const permissions = perms.filter((p) => p.role_id === r.id).map((p) => p.permission_key).sort(); return { key: r.key, name: r.name, system: r.is_system, permissions, discounts: discountsFree(permissions) ? 'FREE' : discountsLimited(permissions) ? 'LIMITED' : 'NONE' }; }) };
     });
   }
   /** A number to reach the person on, e.g. to message a technician about an urgent job. */
@@ -49,14 +56,32 @@ export class StaffService {
   async list() {
     return this.tdb.tx(async (trx) => {
       const users = await trx.selectFrom('staff_user').select(['id', 'email', 'full_name', 'phone', 'status', 'mfa_enabled', 'preferred_locale', 'created_at']).orderBy('full_name').execute();
-      const asg = await sql<{ id: string; user_id: string; key: string; name: string; scope_type: string; scope_id: string | null; scope_name: string | null; valid_to: string | null; limits: unknown }>`
-        SELECT ra.id, ra.user_id, r.key, r.name, ra.scope_type, ra.scope_id, p.name AS scope_name, ra.valid_to::text, ra.limits FROM role_assignment ra JOIN role r ON r.tenant_id = ra.tenant_id AND r.id = ra.role_id
+      const asg = await sql<{ id: string; user_id: string; key: string; name: string; scope_type: string; scope_id: string | null; scope_name: string | null; valid_to: string | null; limits: Limits; perms: string[] }>`
+        SELECT ra.id, ra.user_id, r.key, r.name, ra.scope_type, ra.scope_id, p.name AS scope_name, ra.valid_to::text, ra.limits,
+          ARRAY(SELECT rp.permission_key FROM role_permission rp WHERE rp.tenant_id = ra.tenant_id AND rp.role_id = ra.role_id) AS perms FROM role_assignment ra JOIN role r ON r.tenant_id = ra.tenant_id AND r.id = ra.role_id
         LEFT JOIN property p ON p.tenant_id = ra.tenant_id AND p.id = ra.scope_id AND ra.scope_type = 'PROPERTY'
         WHERE ra.tenant_id = ${currentTenant().tenantId} AND ra.valid_from <= now() AND (ra.valid_to IS NULL OR ra.valid_to > now()) ORDER BY r.name`.execute(trx);
       const lastSeen = await sql<{ user_id: string; at: string }>`SELECT user_id, max(created_at)::text AS at FROM user_session WHERE tenant_id = ${currentTenant().tenantId} GROUP BY user_id`.execute(trx);
       return { items: users.map((u) => ({ id: u.id, email: u.email, fullName: u.full_name, phone: u.phone, status: u.status, mfaEnabled: u.mfa_enabled, locale: u.preferred_locale, lastLogin: lastSeen.rows.find((x) => x.user_id === u.id)?.at ?? null,
-        assignments: asg.rows.filter((a) => a.user_id === u.id).map((a) => ({ id: a.id, roleKey: a.key, role: a.name, scopeType: a.scope_type, scopeId: a.scope_id, scope: a.scope_type === 'TENANT' ? null : a.scope_name, validTo: a.valid_to, limits: a.limits })) })) };
+        assignments: asg.rows.filter((a) => a.user_id === u.id).map((a) => ({ id: a.id, roleKey: a.key, role: a.name, scopeType: a.scope_type, scopeId: a.scope_id, scope: a.scope_type === 'TENANT' ? null : a.scope_name, validTo: a.valid_to, limits: a.limits })),
+        discountLimits: this.discountLimits(asg.rows.filter((a) => a.user_id === u.id)) })) };
     });
+  }
+
+  /** The discount limit of a person at each place, for the places where one applies: not where they also hold a manager's role. */
+  private discountLimits(rows: Array<Held & { scope_name: string | null }>) {
+    const free = rows.filter((r) => discountsFree(r.perms)); const out: Array<{ scopeType: string; scopeId: string | null; scope: string | null; maxDiscountPct: number | null }> = [];
+    for (const r of rows.filter((x) => discountsLimited(x.perms))) {
+      if (free.some((f) => f.scope_type === 'TENANT' || samePlace(f, r)) || out.some((o) => samePlace({ scope_type: o.scopeType, scope_id: o.scopeId }, r))) continue;
+      out.push({ scopeType: r.scope_type, scopeId: r.scope_id, scope: r.scope_type === 'TENANT' ? null : r.scope_name, maxDiscountPct: limitOf(rows.filter((x) => discountsLimited(x.perms) && samePlace(x, r))) });
+    }
+    return out;
+  }
+  /** The roles a person holds now, with what each allows. */
+  private async held(trx: Trx, userId: string): Promise<Held[]> {
+    return (await sql<Held>`SELECT ra.id, r.key, ra.scope_type, ra.scope_id, ra.limits, ARRAY(SELECT rp.permission_key FROM role_permission rp WHERE rp.tenant_id = ra.tenant_id AND rp.role_id = ra.role_id) AS perms
+      FROM role_assignment ra JOIN role r ON r.tenant_id = ra.tenant_id AND r.id = ra.role_id
+      WHERE ra.tenant_id = ${currentTenant().tenantId} AND ra.user_id = ${userId} AND (ra.valid_to IS NULL OR ra.valid_to > now())`.execute(trx)).rows;
   }
 
   // ───────────── authority ─────────────
@@ -165,8 +190,11 @@ export class StaffService {
       await this.user(trx, id, true);
       if (actorId === id) throw fail(403, 'SELF_ACTION', 'You cannot change your own roles. Ask another administrator.');
       const given: Array<{ roleKey: string; role: string }> = []; const already: string[] = [];
+      // the discount limit is for the desk's roles; a manager's role given in the same go does not carry it
+      const perms = await trx.selectFrom('role').innerJoin('role_permission as rp', (j) => j.onRef('rp.tenant_id', '=', 'role.tenant_id').onRef('rp.role_id', '=', 'role.id')).select(['role.key', 'rp.permission_key']).where('role.key', 'in', i.roleKeys).execute();
+      const limitedKeys = new Set(i.roleKeys.filter((k) => discountsLimited(perms.filter((p) => p.key === k).map((p) => p.permission_key))));
       for (const roleKey of [...new Set(i.roleKeys)]) {
-        try { const r = await this.assignIn(trx, actorId, id, { roleKey, scopeType: i.scopeType, scopeId: i.scopeId, validTo: i.validTo, limits: i.limits }); given.push({ roleKey, role: r.role }); }
+        try { const r = await this.assignIn(trx, actorId, id, { roleKey, scopeType: i.scopeType, scopeId: i.scopeId, validTo: i.validTo, limits: limitedKeys.has(roleKey) ? i.limits : { ...i.limits, maxDiscountPct: undefined } }); given.push({ roleKey, role: r.role }); }
         catch (e) {
           const c = (e as { response?: { code?: string } }).response?.code;
           if (c === 'ALREADY_ASSIGNED') { already.push(roleKey); continue; }
@@ -178,17 +206,49 @@ export class StaffService {
       return { given, already };
     });
   }
+  /**
+   * The limits a new role is given with. A role that can take something off a price but not approve discounts always gets a limit unless "none" is asked for (null):
+   * what the person already has at that place, else the usual one for the desk.
+   */
+  private async limitsFor(trx: Trx, id: string, perms: readonly string[], place: Place, want: z.infer<typeof S.AssignRole>['limits']): Promise<Limits> {
+    const { maxDiscountPct: asked, ...rest } = want;
+    let pct = asked ?? null;
+    if (asked === undefined && discountsLimited(perms)) {
+      const here = (await this.held(trx, id)).filter((h) => samePlace(h, place) && discountsLimited(h.perms));
+      pct = here.length ? limitOf(here) : DESK_DISCOUNT_PCT;
+    }
+    return { ...rest, ...(pct === null ? {} : { maxDiscountPct: pct }) };
+  }
+  /** One limit for everything the person does at a place: it is set on each of their roles there that can take something off a price, so none of them is a way round it. It applies at once. */
+  async setDiscountLimit(actorId: string, id: string, i: z.infer<typeof S.DiscountLimit>) {
+    return this.tdb.tx(async (trx) => {
+      await this.user(trx, id, true);
+      if (actorId === id) throw fail(403, 'SELF_ACTION', 'You cannot change your own limit. Ask another administrator.');
+      const place = { scope_type: i.scopeType, scope_id: i.scopeId ?? null };
+      const rows = (await this.held(trx, id)).filter((h) => samePlace(h, place) && discountsLimited(h.perms));
+      if (!rows.length) throw fail(404, 'NOT_FOUND', 'This person has no role there that a discount limit applies to');
+      const was = limitOf(rows);
+      for (const r of rows) {
+        const { maxDiscountPct: _old, ...rest } = r.limits; const limits: Limits = { ...rest, ...(i.maxDiscountPct === null ? {} : { maxDiscountPct: i.maxDiscountPct }) };
+        for (const l of [r.limits, limits]) if (!(await this.mayAssign(actorId, r.perms, i.scopeType, place.scope_id, l))) throw fail(403, 'INSUFFICIENT_AUTHORITY', 'You can only change the limit of someone you outrank, and not above your own');
+        await trx.updateTable('role_assignment').set({ limits: JSON.stringify(limits) } as never).where('id', '=', r.id).execute();
+      }
+      await this.audit.record(trx, { action: 'staff.discount_limit', resourceType: 'staff_user', resourceId: id, before: { maxDiscountPct: was }, after: { maxDiscountPct: i.maxDiscountPct, scopeType: i.scopeType, scopeId: place.scope_id, roles: rows.map((r) => r.key) } });
+      return { id, scopeType: i.scopeType, scopeId: place.scope_id, maxDiscountPct: i.maxDiscountPct };
+    });
+  }
   private async assignIn(trx: Trx, actorId: string, id: string, i: z.infer<typeof S.AssignRole>) {
       const role = await trx.selectFrom('role').select(['id', 'key', 'name']).where('key', '=', i.roleKey).executeTakeFirst();
       if (!role) throw fail(404, 'NOT_FOUND', 'Role not found');
       if (i.scopeType === 'PROPERTY' && !(await trx.selectFrom('property').select('id').where('id', '=', i.scopeId!).executeTakeFirst())) throw fail(404, 'NOT_FOUND', 'Property not found');
       const perms = (await trx.selectFrom('role_permission').select('permission_key').where('role_id', '=', role.id).execute()).map((p) => p.permission_key);
-      if (!(await this.mayAssign(actorId, perms, i.scopeType, i.scopeId ?? null, i.limits))) throw fail(403, 'INSUFFICIENT_AUTHORITY', 'You can only give roles made of permissions you hold yourself, at places and limits within your own');
+      const limits = await this.limitsFor(trx, id, perms, { scope_type: i.scopeType, scope_id: i.scopeId ?? null }, i.limits);
+      if (!(await this.mayAssign(actorId, perms, i.scopeType, i.scopeId ?? null, limits))) throw fail(403, 'INSUFFICIENT_AUTHORITY', 'You can only give roles made of permissions you hold yourself, at places and limits within your own');
       const dup = await trx.selectFrom('role_assignment').select('id').where('user_id', '=', id).where('role_id', '=', role.id).where('scope_type', '=', i.scopeType).where((eb) => i.scopeId ? eb('scope_id', '=', i.scopeId) : eb('scope_id', 'is', null))
         .where((eb) => eb.or([eb('valid_to', 'is', null), eb('valid_to', '>', new Date(this.clock.now()))])).executeTakeFirst();
       if (dup) throw fail(409, 'ALREADY_ASSIGNED', 'This person already has that role there');
-      const a = await trx.insertInto('role_assignment').values({ tenant_id: currentTenant().tenantId, user_id: id, role_id: role.id, scope_type: i.scopeType, scope_id: i.scopeId ?? null, limits: JSON.stringify(i.limits), valid_to: i.validTo ? new Date(i.validTo) : null } as never).returning('id').executeTakeFirstOrThrow();
-      await this.audit.record(trx, { action: 'staff.role_assign', resourceType: 'staff_user', resourceId: id, after: { role: role.key, scopeType: i.scopeType, scopeId: i.scopeId ?? null, validTo: i.validTo ?? null, limits: i.limits } });
+      const a = await trx.insertInto('role_assignment').values({ tenant_id: currentTenant().tenantId, user_id: id, role_id: role.id, scope_type: i.scopeType, scope_id: i.scopeId ?? null, limits: JSON.stringify(limits), valid_to: i.validTo ? new Date(i.validTo) : null } as never).returning('id').executeTakeFirstOrThrow();
+      await this.audit.record(trx, { action: 'staff.role_assign', resourceType: 'staff_user', resourceId: id, after: { role: role.key, scopeType: i.scopeType, scopeId: i.scopeId ?? null, validTo: i.validTo ?? null, limits } });
       return { id: a.id, roleKey: role.key, role: role.name, scopeType: i.scopeType, scopeId: i.scopeId ?? null };
   }
   async revoke(actorId: string, id: string, assignmentId: string, reason: string) {

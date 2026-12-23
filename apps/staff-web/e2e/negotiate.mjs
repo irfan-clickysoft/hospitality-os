@@ -1,4 +1,4 @@
-// Browser test: a walk-in negotiates a special price (first night only, then the whole stay) and is booked at exactly that price.
+// Browser test: a walk-in negotiates a special price (first night only, then the whole stay) and is booked at exactly that price. A manager is at the desk: a price this low is above the front desk's limit (see desklimit.mjs).
 import { chromium } from 'playwright';
 import { session, BASE, goTab, mainNav } from './lib.mjs';
 const browser = await chromium.launch({ args: ['--no-sandbox'] });
@@ -7,7 +7,7 @@ const num = (s) => Number(s.replace(/[^0-9.]/g, ''));
 const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
 page.on('pageerror', (e) => { console.log('PAGEERROR', e.message); fail.push('pageerror ' + e.message); });
 await page.goto(BASE);
-await page.getByLabel(/Company code/).fill('sunset'); await page.getByLabel(/^Email/).fill('hira@sunset.local'); await page.getByLabel(/^Password/).fill(process.env.E2E_PASSWORD ?? 'sunset-demo-passphrase');
+await page.getByLabel(/Company code/).fill('sunset'); await page.getByLabel(/^Email/).fill('manager@sunset.local'); await page.getByLabel(/^Password/).fill(process.env.E2E_PASSWORD ?? 'sunset-demo-passphrase');
 await page.locator('form button.primary').click(); await mainNav(page).waitFor();
 await goTab(page, 'Bookings'); await page.getByRole('button', { name: 'Walk-in' }).first().click();
 const sheet = page.locator('.sheet').last(); await sheet.getByLabel('Full name').first().waitFor();
@@ -30,6 +30,6 @@ await sheet.getByLabel(/Reason for discount/).selectOption('NEGOTIATED');
 await sheet.getByRole('button', { name: /check in|book|walk/i }).last().click();
 await sheet.getByText(/BLVD-/).first().waitFor({ timeout: 20000 }); check('the walk-in is booked', true);
 const s = await session('hira@sunset.local'); const pid = (await s.get('/v1/me/properties')).items.find((p) => p.name.endsWith('Boulevard')).id;
-const list = (await s.get(`/v1/properties/${pid}/reservations?limit=3`)).items; const res = await s.get(`/v1/properties/${pid}/reservations/${list[0].reservationId}`);
+const list = (await s.get(`/v1/properties/${pid}/reservations?limit=50`)).items; const mine = list.find((x) => JSON.stringify(x).includes(`Negotiator ${stamp}`)); const res = await s.get(`/v1/properties/${pid}/reservations/${mine.reservationId}`);          // by name: the list is not in the order of booking
 check('the booking is at the agreed price', res.lines[0].total.amount === '20000.00');
 await browser.close(); if (fail.length) { console.log('FAILED', fail); process.exit(1); } console.log('all passed');

@@ -6,7 +6,7 @@ let app: NestFastifyApplication;
 let T: Awaited<ReturnType<typeof provision>>;
 let OM: Record<string, string>;
 let n = 0;
-const call = (method: 'GET' | 'POST' | 'DELETE', url: string, headers: Record<string, string>, body?: unknown) => app.inject({ method, url, headers, payload: body as object | undefined });
+const call = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, headers: Record<string, string>, body?: unknown) => app.inject({ method, url, headers, payload: body as object | undefined });
 const ok = async (r: Promise<any>, status = 200) => { const x = await r; expect(x.statusCode, x.body).toBe(status); return x.json(); };
 const code = async (r: Promise<any>, status: number, c: string) => { const x = await r; expect(x.statusCode, x.body).toBe(status); expect(x.json().code).toBe(c); return x.json(); };
 const SLUG = 'staff';
@@ -54,7 +54,8 @@ describe('roles', () => {
     const u = await ok(mk(`d${++n}@staff.test`), 201);
     const body = (o: Record<string, unknown> = {}) => ({ roleKey: 'front_desk_agent', scopeType: 'PROPERTY', scopeId: p1, ...o });
     await code(call('POST', `/v1/users/${u.id}/roles`, OM, body({ scopeType: 'TENANT', scopeId: p1 })), 400, 'VALIDATION_FAILED');
-    const a = await ok(call('POST', `/v1/users/${u.id}/roles`, boss.h, body({ limits: { max_discount_pct: 5 } })), 201);
+    await code(call('POST', `/v1/users/${u.id}/roles`, boss.h, body({ limits: { max_discount_pct: 5 } })), 400, 'VALIDATION_FAILED');                // a name the rules do not read is refused, never stored
+    const a = await ok(call('POST', `/v1/users/${u.id}/roles`, boss.h, body({ limits: { maxDiscountPct: 5 } })), 201);
     expect(a).toMatchObject({ roleKey: 'front_desk_agent', scopeType: 'PROPERTY' });
     await code(call('POST', `/v1/users/${u.id}/roles`, boss.h, body()), 409, 'ALREADY_ASSIGNED');
     await code(call('POST', `/v1/users/${u.id}/roles`, boss.h, body({ scopeId: p2 })), 403, 'INSUFFICIENT_AUTHORITY');                       // another property
@@ -145,5 +146,57 @@ describe('several roles at once', () => {
     expect(r.permissionLabels['fnb.manage']).toBeTruthy();
     expect(r.presets.find((p: any) => p.key === 'desk_and_cash').roles).toEqual(['front_desk_agent', 'cashier']);
     expect(r.presets.every((p: any) => p.roles.length >= 2 && p.roles.every((k: string) => r.items.some((x: any) => x.key === k)))).toBe(true);
+  });
+});
+
+describe('the discount limit', () => {
+  const see = async (id: string) => (await ok(call('GET', '/v1/users', OM))).items.find((x: any) => x.id === id);
+  const limits = async (id: string) => Object.fromEntries((await see(id)).assignments.map((a: any) => [a.roleKey, a.limits]));
+  const give = (id: string, roleKeys: string[], o: Record<string, unknown> = {}, h = OM) => call('POST', `/v1/users/${id}/roles/bulk`, h, { roleKeys, scopeType: 'PROPERTY', scopeId: T.propertyIds[0], ...o });
+
+  it('the desk’s roles are given with 10% unless told otherwise; a manager’s and a housekeeper’s are not; the screen is told which is which', async () => {
+    const roles = await ok(call('GET', '/v1/roles', OM)); const kind = (k: string) => roles.items.find((r: any) => r.key === k).discounts;
+    expect(roles.usualDiscountPct).toBe(10);
+    expect(['front_desk_agent', 'cashier', 'night_auditor', 'reservation_agent', 'property_admin', 'general_manager', 'group_owner', 'housekeeper'].map(kind)).toEqual(['LIMITED', 'LIMITED', 'LIMITED', 'LIMITED', 'FREE', 'FREE', 'FREE', 'NONE']);
+    const desk = await ok(mk(`l${++n}@staff.test`), 201);
+    await ok(give(desk.id, ['front_desk_agent', 'cashier', 'housekeeper']), 201);
+    expect(await limits(desk.id)).toEqual({ front_desk_agent: { maxDiscountPct: 10 }, cashier: { maxDiscountPct: 10 }, housekeeper: {} });
+    expect((await see(desk.id)).discountLimits).toEqual([{ scopeType: 'PROPERTY', scopeId: T.propertyIds[0], scope: 'staff P1', maxDiscountPct: 10 }]);
+    const asked = await ok(mk(`l${++n}@staff.test`), 201);
+    await ok(give(asked.id, ['front_desk_agent', 'property_admin'], { limits: { maxDiscountPct: 20 } }), 201);
+    expect(await limits(asked.id)).toEqual({ front_desk_agent: { maxDiscountPct: 20 }, property_admin: {} });                       // a manager's role does not carry the desk's limit
+    expect((await see(asked.id)).discountLimits).toEqual([]);                                                                        // and makes it pointless there, so none is shown
+    const none = await ok(mk(`l${++n}@staff.test`), 201);
+    await ok(give(none.id, ['front_desk_agent'], { limits: { maxDiscountPct: null } }), 201);
+    expect((await see(none.id)).discountLimits[0].maxDiscountPct).toBeNull();
+    for (const bad of [-1, 101, '10']) await code(give(none.id, ['cashier'], { limits: { maxDiscountPct: bad } }), 400, 'VALIDATION_FAILED');
+  });
+
+  it('is one number for all the person’s roles at a place; a role added later takes it over; changing it is a manager’s act, and on record', async () => {
+    const [p1, p2] = T.propertyIds; const boss = await gm(p1);
+    const u = await ok(mk(`l${++n}@staff.test`), 201);
+    const set = (o: Record<string, unknown>, h = boss.h, id = u.id) => call('PUT', `/v1/users/${id}/discount-limit`, h, { scopeType: 'PROPERTY', scopeId: p1, ...o });
+    await code(set({ maxDiscountPct: 5 }), 404, 'NOT_FOUND');                                                                        // no role yet
+    await ok(give(u.id, ['front_desk_agent', 'cashier'], {}, boss.h), 201);
+    await ok(give(u.id, ['front_desk_agent'], { scopeId: p2 }), 201);
+    await ok(set({ maxDiscountPct: 15 }));
+    await ok(give(u.id, ['night_auditor'], {}, boss.h), 201);
+    const at = (await see(u.id)).assignments.map((a: any) => [a.roleKey, a.scope, a.limits.maxDiscountPct]).sort();
+    expect(at).toEqual([['cashier', 'staff P1', 15], ['front_desk_agent', 'staff P1', 15], ['front_desk_agent', 'staff P2', 10], ['night_auditor', 'staff P1', 15]]);
+    await ok(set({ maxDiscountPct: null })); expect((await see(u.id)).discountLimits.map((l: any) => [l.scope, l.maxDiscountPct]).sort()).toEqual([['staff P1', null], ['staff P2', 10]]);
+    await ok(set({ maxDiscountPct: 0 })); expect((await see(u.id)).discountLimits.find((l: any) => l.scopeId === p1).maxDiscountPct).toBe(0);
+    const log = await adminDb.selectFrom('audit_log').select(['before', 'after']).where('action', '=', 'staff.discount_limit').where('resource_id', '=', u.id).orderBy('occurred_at').execute();
+    expect(log.map((l: any) => [l.before.maxDiscountPct, l.after.maxDiscountPct])).toEqual([[10, 15], [15, null], [null, 0]]);
+    // who may
+    await code(set({ maxDiscountPct: 50, scopeId: p2 }), 403, 'INSUFFICIENT_AUTHORITY');                                             // another branch
+    const desk = await addUser(T.tenantId, `l${++n}@staff.test`); await assignRole(T.tenantId, desk, 'front_desk_agent', 'PROPERTY', p1);
+    await code(set({ maxDiscountPct: 50 }, as(T.tenantId, desk, { mfa: true })), 403, 'PERMISSION_DENIED');
+    await code(set({ maxDiscountPct: 50 }, as(T.tenantId, boss.id)), 403, 'MFA_REQUIRED');
+    await code(set({ maxDiscountPct: 50 }, boss.h, boss.id), 403, 'SELF_ACTION');
+    await code(call('PUT', `/v1/users/${u.id}/discount-limit`, boss.h, { scopeType: 'PROPERTY', scopeId: p1 }), 400, 'VALIDATION_FAILED');
+    const low = await addUser(T.tenantId, `l${++n}@staff.test`); await assignRole(T.tenantId, low, 'general_manager', 'PROPERTY', p1, { limits: { maxDiscountPct: 20 } });
+    await ok(set({ maxDiscountPct: 20 }, as(T.tenantId, low, { mfa: true })));                                                        // a manager with a limit of their own: up to it,
+    await code(set({ maxDiscountPct: 21 }, as(T.tenantId, low, { mfa: true })), 403, 'INSUFFICIENT_AUTHORITY');                       // not above it,
+    await code(set({ maxDiscountPct: null }, as(T.tenantId, low, { mfa: true })), 403, 'INSUFFICIENT_AUTHORITY');                     // and never without one
   });
 });

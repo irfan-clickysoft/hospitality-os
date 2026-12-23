@@ -57,3 +57,13 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
   { key: 'kitchen_support', name: 'Kitchen Support', permissions: ['fnb.order'] },
   { key: 'gate_security', name: 'Gate Security', permissions: ['arrivals.view_masked', 'visitor.log', 'compliance.view', 'compliance.task'] },
 ];
+
+// ───────────── how much a person may take off a price ─────────────
+/** What the desk may take off a price before a manager has to agree, unless the administrator gives the person another limit. */
+export const DESK_DISCOUNT_PCT = 10;
+/** The rights a discount can be given with: on a new booking, on a stay, and on a charge on the bill. */
+const DISCOUNT_RIGHTS = ['reservation.create', 'reservation.modify', 'folio.post'] as const;
+/** A role that can take something off a price but cannot approve a bigger discount for someone else: these carry a limit. */
+export const discountsLimited = (permissions: readonly string[]): boolean => DISCOUNT_RIGHTS.some((k) => permissions.includes(k)) && !permissions.includes('reservation.approve_discount');
+/** A manager's role: every kind of discount, and the approval of other people's. Held at a place, it makes the limits of the person's other roles there meaningless. */
+export const discountsFree = (permissions: readonly string[]): boolean => DISCOUNT_RIGHTS.every((k) => permissions.includes(k)) && permissions.includes('reservation.approve_discount');

@@ -172,7 +172,7 @@ export class MessagesService {
   async composeQuotation(propertyId: string, quotationId: string, origin?: string, channel: Channel = 'WHATSAPP') {
     const actorId = currentTenant().actorId;
     const link = (await this.quotes.linkFor(propertyId, actorId!, quotationId, origin)).url;
-    const q = await this.quotes.get(propertyId, quotationId);
+    const q = await this.quotes.get(propertyId, actorId!, quotationId);
     const d = await this.tdb.tx(async (trx) => {
       const [p, actor, stored] = await Promise.all([
         trx.selectFrom('property').select(['name', 'city']).where('id', '=', propertyId).executeTakeFirstOrThrow(),
