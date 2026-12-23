@@ -1,6 +1,6 @@
 # Stay360 Channel Manager — Blueprint
 
-**Status: DRAFT FOR APPROVAL · 22 December 2026 · no production code written.**
+**Status: DRAFT FOR APPROVAL · 22 December 2026 · no production code written.** Decided so far: N-02, product for sale (23 December 2026).
 Answers the master brief, Parts 1–25. Start with **A** (6 minutes), then the decisions in **N**.
 
 ---
@@ -28,7 +28,7 @@ Answers the master brief, Parts 1–25. Start with **A** (6 minutes), then the d
 
 ## 2. What must happen before code is written
 
-1. Founder answers N, at least N-01 to N-07, N-15 and N-18.
+1. Founder answers N, at least N-01, N-03 to N-07, N-15 and N-18. (N-02 is answered.)
 2. Founder approves the architecture (F).
 3. The provider confirms the five conditions in D §D.6.
 
@@ -109,7 +109,7 @@ If these are approved, the Phase 0 decision register should be updated. This pac
 
 ## 6. Evidence and its limits
 
-- **Code:** read at commit `ec4f63f`. The tests were read, not run.
+- **Code:** read at commit `ec4f63f`; findings AUD-D01 to D04 and D10 to D12 re-checked at `67ced7d`. The tests were read, not run.
 - **OTA and provider facts:** read through a search index, not on the live pages. Labels and dates are in C §C.1. Pages marked ◆ must be opened before a contract is signed (P0-05).
 - **Legal, tax and card rules:** items marked ⚖ need a local professional.
 - **Hours, prices, targets:** estimates and proposals, with assumptions stated beside them.

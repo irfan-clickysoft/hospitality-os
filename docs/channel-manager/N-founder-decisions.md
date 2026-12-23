@@ -1,6 +1,6 @@
 # Deliverable N — Founder Decision Register
 
-Each decision has a recommended default. **If you simply agree, answer "defaults accepted" and name the exceptions.** Nothing here is approved yet.
+Each decision has a recommended default. **If you simply agree, answer "defaults accepted" and name the exceptions.** **N-02 was answered on 23 December 2026: a product for sale.** All others are open.
 
 ---
 
@@ -9,7 +9,7 @@ Each decision has a recommended default. **If you simply agree, answer "defaults
 | # | Decision | Recommended default | Needed before |
 |---|---|---|---|
 | **N-01** | How to reach the OTAs | Hybrid, through Channex if it passes five conditions | Phase 0 trial |
-| **N-02** | Product for sale, or tool for Sunset only | Product for sale | **Everything** |
+| **N-02** ✔ | Product for sale, or tool for Sunset only | **Decided 23 December 2026: product for sale** | – |
 | **N-03** | Order of work | Core fixes, booking page, channel engine overlapping | Phase 1 |
 | **N-04** | Team and budget | Six people; approve Phases 0 and 1 now, Phase 2 after the trial | Phase 1 |
 | **N-05** | Payment on the booking page at launch | Pay at hotel and bank transfer; online when PayFast is ready | Phase 1 |
@@ -38,11 +38,12 @@ Each decision has a recommended default. **If you simply agree, answer "defaults
 **Otherwise:** A has no route to the two most important OTAs. B makes Stay360 replaceable.
 **You also decide:** may we contact Channex, Su and NextPax, and send the Agoda and Expedia applications, in the company's name?
 
-### N-02 Product for sale, or tool for Sunset only
-**Options:** **sell it to other hotels (recommended, because the brief asks for it)** · use it only at Sunset.
+### N-02 Product for sale, or tool for Sunset only ✔ DECIDED
+**Decision of the founder, 23 December 2026: product for sale.**
+**Options that were open:** **sell it to other hotels (recommended, because the brief asks for it)** · use it only at Sunset.
 **Consequences of selling:** 5,544 hours to four live OTAs; about 12 paying hotels cover running costs, many more the development (M §M.6).
 **Consequences of Sunset only:** then **do not build this.** Do the core fixes (P1-01 to P1-05) and the booking page, and connect the three hotels through an existing product (Option B). It costs a fraction.
-**This decision comes first, because it changes all others.**
+**What follows from it:** the build case in M §M.1 applies. Provider conditions 1 and 2 in D §D.6 (use under Stay360's brand, service in Pakistan) cannot be waived, because other hotels will depend on them. The place of storage (N-15) now concerns other hotels' guests too. Two outside pilot hotels are needed by the end of Phase 3 (M §M.8). **It does not approve the architecture, the budget or contact with providers;** those are still open (N-01, N-04, F).
 
 ### N-03 Order of work
 **Options:** **core fixes, booking page, channel engine overlapping (recommended)** · channels first · strictly one after another.
@@ -124,7 +125,7 @@ They follow from the brief: one inventory · no scraping, no shared passwords ·
 ## N.4 Answer form
 
 > Defaults accepted except: ________
-> N-02: product / Sunset only · N-04: team ________, average hourly cost ________ · N-11: limit ________ · N-12: lowest/highest prices by ________
+> N-02: **product** (answered 23 December 2026) · N-04: team ________, average hourly cost ________ · N-11: limit ________ · N-12: lowest/highest prices by ________
 > May we contact Channex, Su, NextPax, Agoda and Expedia? yes / no
 > Architecture (F) approved: yes / with changes ________
 > Name, date: ________

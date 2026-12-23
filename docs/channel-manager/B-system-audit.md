@@ -4,6 +4,8 @@
 **Method:** I read the schema, the services that write inventory, reservations, rates and OTA finance, the event backbone, the public endpoints and the tests. A capability counts as **Implemented** only where code enforces it and a test exercises it. A table or a menu entry on its own is not enough.
 **Live system:** production for Sunset BnB runs on AWS at `stay360.sunsetbb.com`. It is promoted from staging by `deploy-aws-production.yml`, with GitHub OIDC and a named reviewer. The only calls made to it during this audit were three unauthenticated `GET` requests to health paths (`/healthz` answered `{"status":"ok"}`; `/api/healthz` and `/v1/healthz` are not health endpoints). No tenant data was read. The test suite was read, not run, for this audit. **Any channel-manager work therefore changes a system a hotel already runs on.** That is a constraint on the roadmap (see K).
 
+**Re-checked on 23 December 2026 at `67ced7d` (#221):** findings AUD-D01 to D04 and D10 to D12 still stand; #221 fixes none of them. Two line references moved: `night-audit.service.ts` 221 → 225 (D03) and `front-desk.service.ts` 403 → 415 (D11). New and reusable for the booking page: pictures of each branch, its common areas and rooms (`property_media`), and a list of facilities per branch (`property_feature`). The hours in K are left as they are.
+
 Status key: **I** Implemented · **P** Partially implemented · **M** Missing · **D** Defective (works, but has a defect relevant to distribution) · **R** Needs refactoring before the channel manager can rely on it.
 
 ---

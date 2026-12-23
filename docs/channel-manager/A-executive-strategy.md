@@ -1,6 +1,6 @@
 # Deliverable A — Executive Strategy
 
-**For the founder. Reading time: about 6 minutes. Status: draft for approval, 22 December 2026.**
+**For the founder. Reading time: about 6 minutes. Status: draft for approval, 22 December 2026; decision N-02 added 23 December.**
 
 ---
 
@@ -10,7 +10,7 @@
 2. **Start with Channex**, if it confirms in writing that it serves Pakistan and allows use under Stay360's name. Public price: USD 130 a month plus USD 7 a hotel, so **USD 151 a month for your three hotels**.
 3. **Fix the core first.** Stay360's booking core is strong, but five defects would send wrong availability to every channel. The work on them also helps the front desk at once.
 4. **Launch your own booking page before the first OTA.** It brings bookings without commission and is required for Google.
-5. **Decide first whether this is a product to sell.** For three hotels alone, an existing channel manager is cheaper.
+5. **It will be a product to sell** (decided 23 December 2026, N-02). For three hotels alone, an existing channel manager would be cheaper; about 12 paying hotels cover the running costs.
 
 ```mermaid
 flowchart LR

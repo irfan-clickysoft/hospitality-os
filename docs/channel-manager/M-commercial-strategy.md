@@ -8,7 +8,7 @@
 
 Three findings the founder should have before spending the build budget.
 
-1. **For Sunset's three hotels alone, buying is cheaper than building.** Public entry prices for hotel channel managers start at about USD 20–40 a month per hotel (§M.3). The build is justified only if Stay360 will be **sold to other hotels**, or if one system for front desk, money and channels is worth it in itself (decision N-02).
+1. **For Sunset's three hotels alone, buying is cheaper than building.** Public entry prices for hotel channel managers start at about USD 20–40 a month per hotel (§M.3). The build is justified only if Stay360 will be **sold to other hotels**, or if one system for front desk, money and channels is worth it in itself. **Decided on 23 December 2026: it will be sold (N-02).**
 2. **At prices Pakistani hotels are likely to accept, the channel manager covers its running costs at about 12 hotels**, and repays its development only with many more (§M.6).
 3. **Its larger value is indirect.** Hotels choose a PMS that fills rooms and ends double entry. Expect the channel manager to sell Stay360 subscriptions more than to earn on its own.
 
