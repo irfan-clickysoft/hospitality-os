@@ -121,6 +121,7 @@ describe('background jobs', () => {
       process.env.ROLE = 'api'; const web = make(); web.onApplicationBootstrap(); await pause(1_300); await web.beforeApplicationShutdown(); expect(runs).toBe(0);
       process.env.ROLE = 'worker'; const worker = make(); worker.onApplicationBootstrap(); expect(worker.alive()).toBe(true); expect(worker.alive(Date.now() + 20 * 60_000)).toBe(false);
       await vi.waitFor(() => expect(runs).toBe(2), { timeout: 5_000, interval: 5 }); await worker.beforeApplicationShutdown(); expect(finished).toBe(2); await pause(500); expect(runs).toBe(2);
+      const patient = make(); let early = 0; patient.add({ name: 't-later', everyMs: 1_000, firstMs: 60_000, run: async () => { early++; } }); patient.onApplicationBootstrap(); await pause(1_600); await patient.beforeApplicationShutdown(); expect(early).toBe(0); expect(runs).toBeGreaterThan(2);
       expect(() => new JobRunner(null).onApplicationBootstrap()).toThrow(/DATABASE_URL_ADMIN/);
     } finally { for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   });
@@ -165,6 +166,9 @@ describe('an alarm reaches a person', () => {
       expect(counts(good.pid)).toMatchObject([{ code: 'ROOM_COUNTS', status: 'OK' }]); expect(work()).toMatchObject([{ code: 'JOBS', status: 'OK' }]);
       await sql`UPDATE platform_job SET last_success_at = now() - interval '1 day' WHERE name = 'expire-holds'`.execute(adminDb);
       r = await items(); expect(work()).toMatchObject([{ code: 'JOBS_TROUBLE', status: 'ACTION', detail: 'JOB_SILENT expire-holds' }]);
+      // after a long stop the others run first, and the check does not take its own old time for a fault
+      await sql`UPDATE platform_job SET last_success_at = now() - interval '1 day' WHERE name = 'watch'`.execute(adminDb); await run('expire-holds'); const log = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      try { await run('watch'); expect(log.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('JOB_SILENT'))).toEqual([]); } finally { log.mockRestore(); }
     } finally { await set(1); }
   }, 60_000);
 

@@ -35,7 +35,7 @@ export class PlatformJobs {
   ) {
     runner.add({ name: 'event-relay', everyMs: 5 * SECOND, run: async () => ({ ...(await this.relay.drain()) }) });
     runner.add({ name: 'expire-holds', everyMs: 30 * SECOND, run: () => this.expireHolds() });
-    runner.add({ name: 'watch', everyMs: MINUTE, run: () => this.watch() });
+    runner.add({ name: 'watch', everyMs: MINUTE, firstMs: MINUTE, run: () => this.watch() });                  // the others first: after a long stop they would all look dead
     if (process.env.ONLINE_PAYMENT_SCHEDULER !== '0') runner.add({ name: 'online-payments', everyMs: 5 * MINUTE, run: () => online.round() });
     if (process.env.DIGEST_SCHEDULER !== '0') runner.add({ name: 'owner-digest', everyMs: 10 * MINUTE, run: () => digest.round() });
     runner.add({ name: 'inventory-check', everyMs: HOUR, run: () => this.checkInventory() });
@@ -87,7 +87,7 @@ export class PlatformJobs {
 
   /** Says loudly in the log what needs a person: when it changes, and once an hour while it lasts. */
   async watch() {
-    const n = await this.ops.numbers(), alarms = this.ops.alarms(n), kinds = alarms.map(alarmKind).sort().join(','), now = Date.now();
+    const n = await this.ops.numbers(), alarms = this.ops.alarms({ ...n, jobs: n.jobs.filter((j) => j.name !== 'watch') }), kinds = alarms.map(alarmKind).sort().join(','), now = Date.now();
     if (alarms.length && (kinds !== this.said.what || now - this.said.at > HOUR)) { for (const a of alarms) this.log.error(`ALARM ${a}`); this.said = { what: kinds, at: now }; }
     if (!alarms.length && this.said.what) { this.log.log('ALARM cleared: background work is back to normal'); this.said = { what: '', at: now }; }
     return { alarms: alarms.length, mailed: await this.mailAlarms(alarms, kinds, n.jobs.find((j) => j.name === 'watch')?.result.mailed as Mailed | undefined, now) };
