@@ -6,10 +6,11 @@ import { useAction } from '../lib/action.js';
 import { BANKS, OTHER_BANK, sentFrom, WALLETS } from '../lib/banks.js';
 import { money } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import type { Amount } from './types.js';
 import { AccountPicker } from './AccountPicker.js';
 import { AccountName, accountText } from '../ui/AccountName.js';
+import { Waiting } from '../ui/Waiting.js';
 
 type Kind = 'payment' | 'statement' | 'order' | 'invoice';
 
@@ -50,7 +51,7 @@ export function PaymentSlips() {
     <div className="stack">
       <h3>{t('doc.slips')}</h3>
       <label className="check"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> {t('gr.showAll')}</label>
-      {!list.data ? <Spinner /> : list.data.items.length === 0 ? <Empty text={t('doc.noSlips')} /> : (
+      {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('doc.noSlips')} /> : (
         <ul className="plain">{list.data.items.map((s) => (
           <li key={s.id} className="card inner stack small">
             <div className="row between"><strong>{s.confirmationNo} · {s.guest}</strong><Badge tone={s.status === 'LINKED' ? 'clean' : s.status === 'REJECTED' ? 'neutral' : 'warn'}>{t(`doc.s.${s.status}` as Key)}</Badge></div>

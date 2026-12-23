@@ -6,6 +6,7 @@ import { withTenant } from '@hos/db';
 import { loadConfig } from '../src/config.js';
 import { JobRunner, type Job } from '../src/jobs/job-runner.js';
 import { OperationsService } from '../src/jobs/operations.js';
+import { MailService } from '../src/mail/mail.service.js';
 import { PlatformJobs } from '../src/jobs/platform-jobs.js';
 import { backoffMs, OutboxRelay, type OutboxRecord } from '../src/outbox/outbox.relay.js';
 import { OutboxService } from '../src/outbox/outbox.service.js';
@@ -120,6 +121,7 @@ describe('background jobs', () => {
       process.env.ROLE = 'api'; const web = make(); web.onApplicationBootstrap(); await pause(1_300); await web.beforeApplicationShutdown(); expect(runs).toBe(0);
       process.env.ROLE = 'worker'; const worker = make(); worker.onApplicationBootstrap(); expect(worker.alive()).toBe(true); expect(worker.alive(Date.now() + 20 * 60_000)).toBe(false);
       await vi.waitFor(() => expect(runs).toBe(2), { timeout: 5_000, interval: 5 }); await worker.beforeApplicationShutdown(); expect(finished).toBe(2); await pause(500); expect(runs).toBe(2);
+      const patient = make(); let early = 0; patient.add({ name: 't-later', everyMs: 1_000, firstMs: 60_000, run: async () => { early++; } }); patient.onApplicationBootstrap(); await pause(1_600); await patient.beforeApplicationShutdown(); expect(early).toBe(0); expect(runs).toBeGreaterThan(2);
       expect(() => new JobRunner(null).onApplicationBootstrap()).toThrow(/DATABASE_URL_ADMIN/);
     } finally { for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   });
@@ -144,6 +146,52 @@ describe('background jobs', () => {
       log.mockClear(); await jobs.watch(); await jobs.watch();
       const said = log.mock.calls.map((c) => String(c[0])).filter((m) => m.startsWith('ALARM COUNTS_DIFFER')); expect(said).toHaveLength(1);        // said once, not every minute
     } finally { log.mockRestore(); await adminDb.updateTable('inventory_day').set({ reserved: 1 }).where('property_id', '=', bad.pid).where('room_type_id', '=', bad.rt.STD!).where('business_date', '=', '2026-11-05').execute(); }
+  });
+});
+
+describe('an alarm reaches a person', () => {
+  const run = async (name: string) => expect(await app.get(JobRunner).runDue(app.get(JobRunner).list().find((j) => j.name === name)!, true)).toBe('done');
+
+  it('Setup check shows each hotel its own room counts, and the owner whether the background work runs', async () => {
+    const good = await hotel(app, T), bad = await hotel(app, T); await good.book(); await bad.book();
+    const items = async () => (await bad.ok(bad.call('GET', '/v1/readiness'))).items as Array<{ code: string; status: string; propertyId: string | null; count: number; detail: string }>;
+    let r = await items(); const counts = (pid: string) => r.filter((x) => x.propertyId === pid && x.code.startsWith('ROOM_COUNTS')), work = () => r.filter((x) => x.code.startsWith('JOBS'));
+    expect(counts(bad.pid)).toMatchObject([{ code: 'ROOM_COUNTS', status: 'OK' }]); expect(work()).toMatchObject([{ code: 'JOBS', status: 'OK' }]);
+    const set = (reserved: number) => adminDb.updateTable('inventory_day').set({ reserved }).where('property_id', '=', bad.pid).where('room_type_id', '=', bad.rt.STD!).where('business_date', '=', '2026-11-05').execute();
+    await set(0);
+    try {
+      for (const j of app.get(JobRunner).list()) await run(j.name);
+      r = await items();
+      expect(counts(bad.pid)).toMatchObject([{ code: 'ROOM_COUNTS_DIFFER', status: 'ACTION', count: 1, detail: '2026-11-05 STD' }]);                                                     // wrong in two ways, still one night
+      expect(counts(good.pid)).toMatchObject([{ code: 'ROOM_COUNTS', status: 'OK' }]); expect(work()).toMatchObject([{ code: 'JOBS', status: 'OK' }]);
+      await sql`UPDATE platform_job SET last_success_at = now() - interval '1 day' WHERE name = 'expire-holds'`.execute(adminDb);
+      r = await items(); expect(work()).toMatchObject([{ code: 'JOBS_TROUBLE', status: 'ACTION', detail: 'JOB_SILENT expire-holds' }]);
+      // after a long stop the others run first, and the check does not take its own old time for a fault
+      await sql`UPDATE platform_job SET last_success_at = now() - interval '1 day' WHERE name = 'watch'`.execute(adminDb); await run('expire-holds'); const log = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      try { await run('watch'); expect(log.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('JOB_SILENT'))).toEqual([]); } finally { log.mockRestore(); }
+    } finally { await set(1); }
+  }, 60_000);
+
+  it('a system whose background work never started says so, instead of saying all is well', async () => {
+    const never = new JobRunner(adminDb); never.add({ name: 't-never', everyMs: 1_000, run: async () => {} }); const clock = { now: () => Date.now() };
+    expect(await new OperationsService(adminDb, never, clock).troubles()).toEqual(['JOBS_OFF']); expect(await new OperationsService(null, never, clock).troubles()).toEqual(['JOBS_OFF']);
+  });
+
+  it('by email to ALARM_EMAIL: when it changes, not every minute and not again after a restart, and once more when it is over', async () => {
+    const mail = app.get(MailService), was = mail.transport, sent: Array<{ to: string; subject: string; text: string }> = []; let broken = false;
+    mail.transport = { send: async (m) => { if (broken) throw new Error('mail is down'); sent.push(m); return { id: null }; } }; process.env.MAIL_FROM = 'stay@hotel.test';
+    const alarms = vi.spyOn(app.get(OperationsService), 'alarms'), quiet = [vi.spyOn(Logger.prototype, 'error'), vi.spyOn(Logger.prototype, 'warn')].map((s) => s.mockImplementation(() => undefined));
+    const later = (minutes: number) => sql`UPDATE platform_job SET last_result = jsonb_set(last_result, '{mailed,at}', to_jsonb((last_result #>> '{mailed,at}')::bigint - ${minutes * 60_000}::bigint)) WHERE name = 'watch'`.execute(adminDb);
+    try {
+      alarms.mockReturnValue(['HOLDS_LATE 2 hold(s) have run out']); await run('watch'); expect(sent).toHaveLength(0);                       // nobody named: only the log
+      process.env.ALARM_EMAIL = 'ops@hotel.test'; await run('watch'); expect(sent).toMatchObject([{ to: 'ops@hotel.test', subject: 'Stay360 needs attention: HOLDS_LATE' }]);
+      alarms.mockReturnValue(['HOLDS_LATE 3 hold(s) have run out']); await run('watch'); await later(60); await run('watch'); expect(sent).toHaveLength(1);       // another number is not news
+      alarms.mockReturnValue(['HOLDS_LATE 3 hold(s) have run out', 'JOB_FAILING owner-digest failed 3 times in a row: x']); await run('watch'); expect(sent[1]!.subject).toBe('Stay360 needs attention: HOLDS_LATE, JOB_FAILING owner-digest');
+      alarms.mockReturnValue([]); await run('watch'); expect(sent).toHaveLength(2);                                                           // on and off again within 15 minutes: wait
+      await later(16); broken = true; await run('watch'); broken = false; await run('watch'); expect(sent).toHaveLength(2);                   // mail down: the job goes on, and tries again later
+      await later(16); await run('watch'); await later(16); await run('watch'); expect(sent).toHaveLength(3); expect(sent[2]!.subject).toBe('Stay360: all clear again');
+      alarms.mockReturnValue(['EVENTS_PARKED 1 event(s)']); await run('watch'); expect(sent).toHaveLength(4); await later(25 * 60); await run('watch'); expect(sent).toHaveLength(5);     // still there a day later: once more
+    } finally { mail.transport = was; delete process.env.MAIL_FROM; delete process.env.ALARM_EMAIL; for (const s of [alarms, ...quiet]) s.mockRestore(); }
   });
 });
 

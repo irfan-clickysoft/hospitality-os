@@ -50,7 +50,9 @@ describe('roster and staffing forecast', () => {
     await ok(call('PUT', u('roster/rules/HOUSEKEEPING'), O, { roomsPerStaff: 2, minStaff: 1 }));      // 3 rooms → 2 people
     const s1 = await ok(call('POST', u('roster/shifts'), O, { userId: fdId, date: '2026-11-03', department: 'HOUSEKEEPING', start: '08:00', end: '16:00' }), 201);
     await code(call('POST', u('roster/shifts'), O, { userId: fdId, date: '2026-11-03', department: 'HOUSEKEEPING', start: '08:00', end: '14:00' }), 409, 'SHIFT_EXISTS');
-    const w = await ok(call('GET', u('roster?from=2026-11-02&to=2026-11-08'), fd)); expect(w.shifts).toEqual([expect.objectContaining({ id: s1.id, userId: fdId, date: '2026-11-03', department: 'HOUSEKEEPING', start: '08:00', end: '16:00' })]);
+    await code(call('GET', u('roster?from=2026-11-02&to=2026-11-08'), fd), 403, 'PERMISSION_DENIED');
+    const naId = await addUser(T.tenantId, `na${++n}@ros.test`); await assignRole(T.tenantId, naId, 'night_auditor', 'PROPERTY', pid);
+    const w = await ok(call('GET', u('roster?from=2026-11-02&to=2026-11-08'), as(T.tenantId, naId))); expect(w.shifts).toEqual([expect.objectContaining({ id: s1.id, userId: fdId, date: '2026-11-03', department: 'HOUSEKEEPING', start: '08:00', end: '16:00' })]);
     expect(w.rules.find((r: any) => r.department === 'HOUSEKEEPING')).toMatchObject({ roomsPerStaff: 2, minStaff: 1 });
     const r = await ok(call('GET', u('insights/staffing-forecast?from=2026-11-03&to=2026-11-04&group=day'), O));
     expect(r.rows[0]).toMatchObject({ d: '2026-11-03', rooms: 3, src: 'On the books', HOUSEKEEPING: -1, short: 1 }); expect(r.rows[1]).toMatchObject({ d: '2026-11-04', rooms: 0, HOUSEKEEPING: -1 });   // minimum of 1 and nobody rostered

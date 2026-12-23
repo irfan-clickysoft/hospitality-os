@@ -90,11 +90,31 @@ describe('outlets and menus', () => {
     await code(call('POST', R(w, 'menu-items'), O, { categoryId: s.cat, name: 'Bad disc', price: '100', discountedPrice: '200' }), 422, 'VALIDATION_FAILED');
   });
 
-  it('only fnb.manage changes the menu; fnb.order reads it', async () => {
-    const w = await sunset(); const s = await shop(w);
-    const fd = await staff(w, 'kitchen_support');
-    await ok(call('GET', R(w, `outlets/${s.outlet}/menu`), fd.h));
-    expect((await call('POST', R(w, 'outlets'), fd.h, { name: 'Nope' })).statusCode).toBe(403);
+  it('the head chef and the managers change the menu; a cook only says what has run out; a helper reads it', async () => {
+    const w = await sunset(); const s = await shop(w); const d = await dish(w, s.cat, { name: 'Haleem', price: '700' });
+    const v = (await ok(call('POST', R(w, `menu-items/${d.id}/variants`), O, { name: 'Half', price: '400' }), 201)).id; const g = (await ok(call('POST', R(w, 'modifier-groups'), O, { name: 'Bread', minSelect: 0, maxSelect: 1 }), 201)).id;
+    const opt = (await ok(call('POST', R(w, `modifier-groups/${g}/options`), O, { name: 'Naan', priceDelta: '50' }), 201)).id;
+    const helper = await staff(w, 'kitchen_support'); const cook = await staff(w, 'kitchen_cook'); const chef = await staff(w, 'head_chef'); const gm = await staff(w, 'general_manager');
+    const now = async () => ok(call('GET', R(w, `menu-items/${d.id}`), O));
+    for (const p of [helper, cook]) {
+      await ok(call('GET', R(w, `outlets/${s.outlet}/menu`), p.h)); const { version } = await now();
+      const no: Array<[string, string, object]> = [['POST', 'outlets', { name: 'Nope' }], ['PATCH', `outlets/${s.outlet}`, { guestOrders: true }], ['POST', `outlets/${s.outlet}/menus`, { name: 'Nope' }], ['PATCH', `menus/${s.menu}`, { status: 'INACTIVE' }],
+        ['POST', `menus/${s.menu}/categories`, { name: 'Nope' }], ['PATCH', `categories/${s.cat}`, { name: 'Nope' }], ['DELETE', `categories/${s.cat}`, {}], ['POST', 'menu-items', { categoryId: s.cat, name: 'Nope', price: '1' }],
+        ['PATCH', `menu-items/${d.id}`, { price: '1', version }], ['PATCH', `menu-items/${d.id}`, { discountedPrice: '1', version }], ['PATCH', `menu-items/${d.id}`, { active: false, version }], ['PATCH', `menu-items/${d.id}`, { availability: 'SOLD_OUT', price: '1', version }],
+        ['POST', `menu-items/${d.id}/variants`, { name: 'Tiny', price: '1' }], ['PATCH', `menu-items/${d.id}/variants/${v}`, { price: '1' }], ['PUT', `menu-items/${d.id}/modifier-groups`, { groupIds: [g] }],
+        ['POST', 'modifier-groups', { name: 'Nope' }], ['PATCH', `modifier-groups/${g}`, { name: 'Nope' }], ['POST', `modifier-groups/${g}/options`, { name: 'Nope', priceDelta: '0' }], ['PATCH', `modifier-groups/${g}/options/${opt}`, { priceDelta: '0' }]];
+      for (const [m, path, body] of no) await code(call(m as 'POST', R(w, path), p.h, body), 403, 'PERMISSION_DENIED');
+    }
+    expect(await now()).toMatchObject({ price: { amount: '700.00' }, availability: 'AVAILABLE', active: true });
+
+    // what a cook does say
+    await code(call('PATCH', R(w, `menu-items/${d.id}`), helper.h, { availability: 'SOLD_OUT', version: (await now()).version }), 403, 'PERMISSION_DENIED');
+    await ok(call('PATCH', R(w, `menu-items/${d.id}`), cook.h, { availability: 'SOLD_OUT', limitedQuantity: null, version: (await now()).version })); expect(await now()).toMatchObject({ availability: 'SOLD_OUT', orderable: false });
+    await ok(call('PATCH', R(w, `menu-items/${d.id}`), cook.h, { availability: 'LIMITED', limitedQuantity: 3, version: (await now()).version })); expect(await now()).toMatchObject({ availability: 'LIMITED', limitedQuantity: 3, price: { amount: '700.00' } });
+
+    // the price is the head chef's and the manager's
+    await ok(call('PATCH', R(w, `menu-items/${d.id}`), chef.h, { price: '750', version: (await now()).version })); await ok(call('PATCH', R(w, `menu-items/${d.id}`), gm.h, { price: '800', version: (await now()).version }));
+    expect(await now()).toMatchObject({ price: { amount: '800.00' }, limitedQuantity: 3 });
   });
 
   it('an order uses the size price, adds option prices, keeps removals, and enforces the rules', async () => {

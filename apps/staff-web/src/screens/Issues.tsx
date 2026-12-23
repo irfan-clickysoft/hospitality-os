@@ -3,7 +3,8 @@ import { api, ApiError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAuth, useLive, useWork } from '../state.js';
-import { Badge, Empty, ErrorLine, PriorityBadge, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Empty, ErrorLine, PriorityBadge, Sheet } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 const CATEGORIES = ['PLUMBING', 'ELECTRICAL', 'AC', 'FURNITURE', 'APPLIANCE', 'CLEANLINESS', 'OTHER'] as const;
 interface RoomOpt { id: string; number: string }
@@ -59,7 +60,7 @@ export function Issues() {
     <section>
       <div className="row between"><h2>{t('issue.title')}</h2>{can('housekeeping.update') && <button className="primary small" onClick={() => setOpen(true)}>{t('issue.new')}</button>}</div>
       <ErrorLine code={err} />
-      {live.loading && !live.data ? <Spinner /> : (live.data?.items.length ?? 0) === 0 ? <Empty text={t('issue.empty')} /> : (
+      {live.loading && !live.data ? <Waiting on={live} /> : (live.data?.items.length ?? 0) === 0 ? <Empty text={t('issue.empty')} /> : (
         <ul className="cards">{live.data!.items.map((i) => (
           <li key={i.id} className="card">
             <div className="row between"><strong>{i.roomNumber ? `${t('common.room')} ${i.roomNumber}` : i.area}</strong><div className="row"><Badge tone="neutral">{t(`cat.${i.category}` as Key)}</Badge><PriorityBadge p={i.priority} /></div></div>

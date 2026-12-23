@@ -3,7 +3,8 @@ import { api, ApiError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Chip, ErrorLine, HkBadge, PriorityBadge, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, ErrorLine, HkBadge, PriorityBadge, Sheet } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface BoardTask { id: string; type: string; priority: number; status: string; assignee: { id: string; name: string | null } | null; inspection: string | null; reworkCount: number; notes: string | null }
 interface BoardRoom { id: string; number: string; type: string; floor: string | null; hkStatus: string; dnd: boolean; occupancy: string; departingToday: boolean; arrivingToday: boolean; vipArrival: boolean; tasks: BoardTask[] }
@@ -48,7 +49,7 @@ export function Board() {
       <div className="row between"><h2>{t('board.title')}</h2><button className="link" onClick={live.reload}>{t('common.refresh')}</button></div>
       {live.data && <p className="muted small">{t('property.businessDate')}: {live.data.businessDate}{s?.avgMinutesPerRoom ? ` · ${t('board.avg', { n: s.avgMinutesPerRoom })}` : ''}</p>}
       <ErrorLine code={err} />{msg && <p className="ok" role="status">{msg}</p>}
-      {!live.data ? <Spinner /> : (<>
+      {!live.data ? <Waiting on={live} /> : (<>
         <div className="chips" role="group">
           <Chip active={filter === 'ALL'} onClick={() => setFilter('ALL')}>{t('board.filter.all')} {live.data.rooms.length}</Chip>
           {(['DIRTY', 'CLEANING', 'CLEAN', 'INSPECTED'] as const).map((k) => <Chip key={k} active={filter === k} onClick={() => setFilter(k)}>{t(`hk.${k}` as Key)} {s!.byStatus[k] ?? 0}</Chip>)}

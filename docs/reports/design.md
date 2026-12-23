@@ -13,6 +13,7 @@ Not built yet: Scheduled reports, shared (manager-published) views, Custom repor
 ## 2. Role-to-report access (what ships)
 
 Access is by permission at the property, not by role name; the "suggested" column is only the default shelf.
+Opening the reporting centre at all needs `report.center` as well (migration 0118). The front desk agent and the cashier do not hold it, on purpose: they have no reports, whatever the table below says about the rights each report needs. "Front desk" below means people at the desk who also have a role with reports, such as a manager on duty or the night auditor.
 
 | Report | Opens with any of | Suggested for |
 |---|---|---|

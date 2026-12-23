@@ -5,8 +5,9 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface RecipeRow { id: string; name: string; kind: 'DISH' | 'SUB_RECIPE'; active: boolean; menuItemId: string | null; dish: string | null; approvedVersion: number | null; hasDraft: boolean; costPerUnit: Amount | null; yieldQty: number | null; price: Amount | null; foodCostPct: number | null }
 interface Line { id?: string; stockItemId: string | null; subRecipeId: string | null; name?: string; unit?: string; qty: number; wastePct: number; note: string | null }
@@ -41,7 +42,7 @@ function RecipeList() {
   return (
     <div className="stack">
       <div className="actions"><button className="primary" onClick={() => setAdding(true)}>{t('rc.newRecipe')}</button></div>
-      {!list.data ? <Spinner /> : list.data.items.length === 0 ? <Empty text={t('rc.noRecipes')} /> : (
+      {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('rc.noRecipes')} /> : (
         <ul className="plain">{list.data.items.map((r) => (
           <li key={r.id} className={`card stack small${r.active ? '' : ' struck'}`}>
             <div className="row between"><strong>{r.name}</strong><span className="row"><Badge tone="neutral">{t(`rc.kind.${r.kind}` as Key)}</Badge>{r.approvedVersion ? <Badge tone="clean">{t('rc.approvedV', { n: r.approvedVersion })}</Badge> : <Badge tone="warn">{t('rc.notApproved')}</Badge>}{r.hasDraft && r.approvedVersion ? <Badge tone="warn">{t('rc.hasDraft')}</Badge> : null}</span></div>
@@ -85,7 +86,7 @@ function Editor({ b, id, onClose }: { b: string; id: string; onClose: () => void
   const cost = useLive<Cost>(d.data ? `${b}/recipe-versions/${d.data.version.id}/cost` : null, 300_000);
   const pick = useRef<HTMLInputElement>(null);
   useEffect(() => { const v = d.data?.version; if (!v || loaded.current === v.id + JSON.stringify(v.lines.length) + v.status) return; loaded.current = v.id + JSON.stringify(v.lines.length) + v.status; setF(toForm(v)); }, [d.data]);
-  if (!d.data || !f) return <Sheet title="…" onClose={onClose}><Spinner /></Sheet>;
+  if (!d.data || !f) return <Sheet title="…" onClose={onClose}><Waiting on={d} /></Sheet>;
   const v = d.data.version; const draft = v.status === 'DRAFT'; const dish = d.data.kind === 'DISH';
   const set = (p: Partial<Form>) => setF({ ...f, ...p });
   const setLine = (i: number, p: Partial<Form['lines'][number]>) => set({ lines: f.lines.map((l, k) => (k === i ? { ...l, ...p } : l)) });
@@ -142,7 +143,7 @@ function Editor({ b, id, onClose }: { b: string; id: string; onClose: () => void
         {draft && <div className="row"><input ref={pick} type="file" hidden accept="video/mp4,video/webm" onChange={(e) => { void upload(e.target.files); e.target.value = ''; }} /><button type="button" disabled={busy} onClick={() => pick.current?.click()}>{busy ? t('ps.uploading') : v.video ? t('rc.replaceVideo') : t('rc.addVideo')}</button>{v.video && <button type="button" className="link" disabled={busy} onClick={dropVideo}>{t('mn.remove')}</button>}</div>}
       </fieldset>
       <fieldset className="stack"><legend>{t('rc.sec.cost')}</legend>
-        {!cost.data ? <Spinner /> : (<>
+        {!cost.data ? <Waiting on={cost} /> : (<>
           <div className="row between"><span>{t('rc.batch')}</span><strong>{money(cost.data.batch)}</strong></div>
           <div className="row between"><span>{t(dish ? 'rc.perPortion' : 'rc.perUnit')}</span><strong>{money(cost.data.perUnit)}</strong></div>
           {cost.data.price && <div className="row between"><span>{t('rc.menuPrice')}</span><span>{money(cost.data.price)}{cost.data.foodCostPct != null ? ` · ${t('rc.foodCost')} ${cost.data.foodCostPct}%` : ''}</span></div>}
@@ -172,7 +173,7 @@ function StockList() {
   return (
     <div className="stack">
       <div className="actions"><button className="primary" onClick={() => setAdding(true)}>{t('rc.addStock')}</button></div>
-      {!list.data ? <Spinner /> : list.data.items.length === 0 ? <Empty text={t('rc.noStock')} /> : (
+      {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('rc.noStock')} /> : (
         <ul className="plain">{list.data.items.map((s) => (
           <li key={s.id} className="card stack small">
             <div className="row between"><strong>{s.name}</strong>{s.low && <Badge tone="warn">{t('rc.low')}</Badge>}</div>
@@ -226,7 +227,7 @@ export function RecipeCard({ base, itemId, name, onClose }: { base: string; item
   const c = useLive<{ available: boolean; versionNo: number; yieldQty: number; prepMinutes: number | null; cookMinutes: number | null; steps: string[]; equipment: string[]; cookingMethod: string | null; temperature: string | null; plating: string | null; foodSafety: string | null; video: string | null; ingredients: Array<{ name: string; qty: number; unit: string; note: string | null }> }>(`${base}/menu-items/${itemId}/recipe-card`, 600_000);
   return (
     <Sheet title={name} onClose={onClose}>
-      {!c.data ? <Spinner /> : !c.data.available ? <Empty text={t('rc.noCard')} /> : (<>
+      {!c.data ? <Waiting on={c} /> : !c.data.available ? <Empty text={t('rc.noCard')} /> : (<>
         <span className="muted small">{t('rc.cardMakes', { n: c.data.yieldQty })}{c.data.prepMinutes != null ? ` · ${t('rc.prepShort', { n: c.data.prepMinutes })}` : ''}{c.data.cookMinutes != null ? ` · ${t('rc.cookShort', { n: c.data.cookMinutes })}` : ''}</span>
         {c.data.video && <video src={c.data.video} controls preload="metadata" style={{ maxWidth: '100%' }} aria-label={t('rc.video')} />}
         <h3>{t('rc.sec.ingredients')}</h3><ul className="plain small">{c.data.ingredients.map((i, k) => <li key={k}>{i.qty} {i.unit} {i.name}{i.note ? ` — ${i.note}` : ''}</li>)}</ul>

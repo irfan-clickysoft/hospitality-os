@@ -4,7 +4,7 @@ import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
-import { Banner, ConfirmCard, Field, SidePanel, Skeleton, StatusBadge, Tabs } from '../ui/ds.js';
+import { Banner, ConfirmCard, Field, SidePanel, StatusBadge, Tabs } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
 import { Empty, ErrorLine } from '../ui/kit.js';
 import { forgetRecords, Link, navigate, useRoute, useSetQuery } from '../shell/router.js';
@@ -23,6 +23,7 @@ interface Floor { id: string; name: string }
 interface RoomType { id: string; code: string; name: string; description: string | null; maxAdults: number; maxChildren: number; maxOccupancy: number; baseOccupancy: number; bedConfig: string | null; sizeSqm: number | null; status: string; version: number; amenityIds: string[] }
 interface Amenity { id: string; code: string; nameEn: string; nameUr: string | null; category: string }
 import { Branding } from './Branding.js';
+import { Waiting } from '../ui/Waiting.js';
 const ZONES = ['Asia/Karachi', 'Asia/Dubai', 'Asia/Riyadh', 'Europe/London', 'America/New_York', 'UTC'];
 const DAYS: Array<[number, Key]> = [[1, 'ps.d1'], [2, 'ps.d2'], [3, 'ps.d3'], [4, 'ps.d4'], [5, 'ps.d5'], [6, 'ps.d6'], [7, 'ps.d7']];
 const codeFrom = (name: string) => name.replace(/[^A-Za-z0-9]+/g, '').toUpperCase().slice(0, 6);
@@ -39,7 +40,7 @@ export function PropertiesTab() {
     <section aria-labelledby="h-props">
       <div className="page-head"><h2 id="h-props">{t('ps.title')}</h2><button className="primary" onClick={() => setAdding(true)}><Icon name="rooms" size={16} /> {t('ps.add')}</button></div>
       <p className="muted">{t('ps.intro')}</p>
-      {!list.data ? <Skeleton rows={3} /> : list.data.items.length === 0 ? <Empty text={t('common.none')} /> : (
+      {!list.data ? <Waiting on={list} rows={3} /> : list.data.items.length === 0 ? <Empty text={t('common.none')} /> : (
         <ul className="plain queue" aria-label={t('ps.title')}>{list.data.items.map((p) => (
           <li key={p.id}><Link to={`/admin?tab=properties&p=${p.id}`} className="qrow"><span className="q-main"><strong>{p.name}</strong><span className="muted small">{p.code} · {p.timezone}</span></span>
             <span className="q-badges">{p.status === 'LIVE' ? <StatusBadge tone="ok" icon="check">{t('ps.live')}</StatusBadge> : <StatusBadge tone="warn" icon="alert">{t('ps.setup')}</StatusBadge>}</span><span className="q-next"><Icon name="chevron" size={18} /></span></Link></li>))}</ul>)}
@@ -101,7 +102,7 @@ function PropertySetup({ id }: { id: string }) {
   const rooms = useLive<{ items: RoomRow[] }>(`${base}/rooms`, 60_000);
   const [typePanel, setTypePanel] = useState<RoomType | 'new' | null>(null); const [bulk, setBulk] = useState(false); const [room, setRoom] = useState<RoomRow | 'new' | null>(null);
   const reload = () => { st.reload(); structure.reload(); types.reload(); rooms.reload(); void refreshProperties().catch(() => undefined); };
-  if (!st.data || !structure.data || !typeList) return <Skeleton rows={5} />;
+  if (!st.data || !structure.data || !typeList) return <Waiting on={[st, structure, types]} rows={5} />;
   const p = st.data.property; const live = p.status === 'LIVE'; const anyType = typeList.some((x) => x.status === 'ACTIVE');
   const steps: Array<[boolean, string]> = [[st.data.counts.floors > 0, t('ps.s.floors', { n: st.data.counts.floors })], [st.data.counts.roomTypes > 0, t('ps.s.types', { n: st.data.counts.roomTypes })], [st.data.counts.rooms > 0, t('ps.s.rooms', { n: st.data.counts.rooms })]];
   return (
@@ -136,7 +137,7 @@ function PropertySetup({ id }: { id: string }) {
 
       <section className="block" aria-labelledby="h-rooms"><div className="block-head"><h3 id="h-rooms">{t('ps.rooms')}</h3><div className="actions"><button onClick={() => setRoom('new')} disabled={!anyType}>{t('rm.add')}</button><button onClick={() => setBulk(true)} disabled={!anyType}>{t('ps.addRooms')}</button></div></div>
         <p className="muted small">{t('ps.roomsNote')}</p>
-        {!rooms.data ? <Skeleton rows={3} /> : <RoomList rooms={rooms.data.items} types={typeList} floors={structure.data.floors} onOpen={setRoom} />}
+        {!rooms.data ? <Waiting on={rooms} rows={3} /> : <RoomList rooms={rooms.data.items} types={typeList} floors={structure.data.floors} onOpen={setRoom} />}
       </section>
       </div>
 

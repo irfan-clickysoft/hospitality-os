@@ -4,7 +4,8 @@ import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Arrival { confirmationNo: string; guest: string; roomType: string; adults: number; children: number; arrived: boolean; room: string | null }
 interface Visit { id: string; kind: 'VISITOR' | 'VEHICLE' | 'DELIVERY' | 'CONTRACTOR'; name: string | null; phone: string | null; idLast4: string | null; plate: string | null; visiting: string | null; purpose: string | null; inAt: string; outAt: string | null; guestId: string | null }
@@ -35,11 +36,11 @@ export function Gate() {
       {can('visitor.log') && <div className="actions"><button className="primary" onClick={() => setAdding(true)}>{t('gt.log')}</button></div>}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       {can('arrivals.view_masked') && (<div className="stack"><h3>{t('gt.expected')}{arrivals.data ? ` · ${t('gt.inHouse', { n: arrivals.data.inHouse })}` : ''}</h3>
-        {!arrivals.data ? <Spinner /> : arrivals.data.items.length === 0 ? <Empty text={t('gt.noArrivals')} /> : (
+        {!arrivals.data ? <Waiting on={arrivals} /> : arrivals.data.items.length === 0 ? <Empty text={t('gt.noArrivals')} /> : (
           <ul className="plain">{arrivals.data.items.map((a) => (
             <li key={a.confirmationNo} className="card inner row between small"><span><strong>{a.guest}</strong> · {a.roomType} · {a.adults + a.children} {t('gt.people')}{a.room ? ` · ${t('d.room')} ${a.room}` : ''}<br /><span className="muted" dir="ltr">{a.confirmationNo}</span></span><Badge tone={a.arrived ? 'clean' : 'warn'}>{a.arrived ? t('gt.arrived') : t('gt.coming')}</Badge></li>))}</ul>)}</div>)}
       {can('visitor.log') && (<div className="stack"><h3>{t('gt.here')}</h3>
-        {!visits.data ? <Spinner /> : visits.data.open.length === 0 ? <Empty text={t('gt.nobody')} /> : (
+        {!visits.data ? <Waiting on={visits} /> : visits.data.open.length === 0 ? <Empty text={t('gt.nobody')} /> : (
           <ul className="plain">{visits.data.open.map((v) => (
             <li key={v.id} className="card inner stack small"><div className="row between"><strong>{t(`gt.k.${v.kind}` as Key)} · {label(v)}</strong><span className="muted" dir="ltr">{hhmm(v.inAt, locale)}</span></div>
               <span className="muted">{[v.visiting && `${t('gt.visiting')}: ${v.visiting}`, v.purpose, v.phone].filter(Boolean).join(' · ')}</span>

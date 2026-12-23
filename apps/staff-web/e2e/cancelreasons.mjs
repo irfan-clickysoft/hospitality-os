@@ -2,7 +2,7 @@
 import { chromium } from 'playwright';
 import { session, book, addDays, BASE } from './lib.mjs';
 const fail = []; const check = (name, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + name); if (!cond) fail.push(name); };
-const hira = await session('hira@sunset.local');
+const hira = await session('hira@sunset.local'); const manager = await session('manager@sunset.local');   // the desk cancels, the manager reads the report
 const pid = (await hira.get('/v1/me/properties')).items.find((p) => p.name.endsWith('Boulevard')).id; const P = `/v1/properties/${pid}`;
 const bd = (await hira.get(P)).businessDate;
 const b = await book(hira, pid, { name: 'Cancelling Guest', phone: `0300${String(Date.now()).slice(-7)}`, arrival: addDays(bd, 20), nights: 2 });
@@ -23,8 +23,8 @@ await sheet.getByLabel('Note').fill('Two rooms were out of order');
 await sheet.getByRole('button', { name: 'Confirm' }).click();
 await page.getByText('Cancelled', { exact: true }).first().waitFor({ timeout: 15000 }); check('the booking is cancelled', true);
 const line = (await hira.get(`${P}/reservations/${b.id}`)).lines[0];
-const rep = await hira.get(`${P}/insights/cancellations?from=${bd}&to=${addDays(bd, 1)}&group=reason`);
+const rep = await manager.get(`${P}/insights/cancellations?from=${bd}&to=${addDays(bd, 1)}&group=reason`);
 check('the report groups by the reason', rep.rows.some((r) => r.what === 'We could not honour it (overbooked)' && r.n >= 1));
-const list = await hira.get(`${P}/insights/cancellations?from=${bd}&to=${addDays(bd, 1)}`);
+const list = await manager.get(`${P}/insights/cancellations?from=${bd}&to=${addDays(bd, 1)}`);
 check('and lists who started it', list.rows.some((r) => r.reason === 'We could not honour it (overbooked)' && r.initiator === 'Property' && r.why === 'Two rooms were out of order'));
 await browser.close(); if (fail.length) { console.log('FAILED', fail); process.exit(1); } console.log('all passed');

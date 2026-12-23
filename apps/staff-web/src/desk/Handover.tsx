@@ -6,7 +6,8 @@ import { useAction } from '../lib/action.js';
 import { shortDate } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { Field } from '../ui/ds.js';
-import { Empty, ErrorLine, Spinner } from '../ui/kit.js';
+import { Empty, ErrorLine } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Item { text: string; done: boolean; doneBy: string | null }
 interface Row { id: string; businessDate: string; shift: string; author: string; mine: boolean; notes: string; items: Item[]; openItems: number; acknowledgedBy: string | null; acknowledgedAt: string | null; createdAt: string }
@@ -34,7 +35,7 @@ export function Handover() {
             {items.length < 10 && <button type="button" className="link" onClick={() => setItems([...items, ''])}>+ {t('ho.addItem')}</button>}</div>
           <div className="actions"><button className="primary" disabled={busy || notes.trim().length < 3} onClick={() => void send()}>{t('ho.send')}</button></div>
         </fieldset>)}
-      {!list.data ? <Spinner /> : list.data.items.length === 0 ? <Empty text={t('ho.none')} /> : (
+      {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('ho.none')} /> : (
         <ul className="plain">{list.data.items.map((r) => (
           <li key={r.id} className="card inner stack small">
             <div className="row between"><strong>{t(`ho.s.${r.shift}` as Key)} · {shortDate(r.businessDate, locale)}</strong><span className="muted">{t('ho.by', { name: r.author })}</span></div>

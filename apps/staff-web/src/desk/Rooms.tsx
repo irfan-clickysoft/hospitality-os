@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useT } from '../i18n/index.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Spinner } from '../ui/kit.js';
+import { Badge } from '../ui/kit.js';
 import { PictureCount, RoomPanel, type RoomRow as Room, type TypeRow as RoomType } from '../pages/property/RoomPanel.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Floor { id: string; name: string; sortOrder: number }
 
@@ -15,7 +16,7 @@ export function Rooms() {
   const types = useLive<{ items: RoomType[] }>(`${base}/room-types`, 120_000);
   const structure = useLive<{ floors: Floor[] }>(`${base}/structure`, 120_000);
   const [edit, setEdit] = useState<Room | 'new' | null>(null);
-  if (!rooms.data || !types.data || !structure.data) return <Spinner />;
+  if (!rooms.data || !types.data || !structure.data) return <Waiting on={[rooms, types, structure]} />;
   const type = (id: string) => types.data!.items.find((x) => x.id === id);
   const floors = [...structure.data.floors, { id: '', name: t('rm.noFloor'), sortOrder: 999 }];
   const manage = can('property.manage');

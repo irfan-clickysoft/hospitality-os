@@ -9,6 +9,7 @@ import { Link } from '../shell/router.js';
 import { businessDayChanged, useAuth, useLive } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 /** What stops a reopen, in words: "1 payment", not "1 payments" (the counted kinds have their own text for one). */
 const blockerKey = (kind: string, n: number): Key => (n === 1 && `reo.b1.${kind}` in en ? `reo.b1.${kind}` : `reo.b.${kind}`) as Key;
@@ -52,7 +53,7 @@ export function NightAudit() {
   const [reasons, setReasons] = useState<Record<string, string>>({}); const [run, setRun] = useState<Run | null>(null); const [report, setReport] = useState<string | null>(null);
   const a = useAction();
   const s = st.data;
-  if (!s) return <Spinner />;
+  if (!s) return <Waiting on={st} />;
   const need = s.exceptions.filter((e) => e.severity === 'BLOCKING' && e.overridable);
   // The day is not over yet and this person may not close it early (only the owner or a General Manager may): nothing to do until the evening,
   // so no reason boxes and no button that invites closing tomorrow's day by mistake. A stopped run can still be resumed.
@@ -112,7 +113,7 @@ function ReportSheet({ date, onClose }: { date: string; onClose: () => void }) {
   const d = r.data;
   const row = (k: string, v: string) => <div className="row between" key={k}><span>{k}</span><strong>{v}</strong></div>;
   return (<Sheet title={`${t('au.report')} · ${date}`} onClose={onClose}>
-    {!d ? <Spinner /> : (<>
+    {!d ? <Waiting on={r} /> : (<>
       <div className="card inner stack small">
         {row(t('au.occupancy'), `${d.occupancy.occupancyPct}% (${d.occupancy.roomsSold}/${d.occupancy.roomsAvailable})`)}
         {row(t('au.roomRevenue'), money(d.revenue.room))}{row(t('au.adr'), money(d.revenue.adr))}{row(t('au.revpar'), money(d.revenue.revPar))}

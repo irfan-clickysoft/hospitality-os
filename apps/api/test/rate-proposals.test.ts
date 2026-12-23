@@ -56,8 +56,10 @@ describe('corporate rate proposals', () => {
   it('is limited to people who manage companies, and refuses a table with no rates or a backwards period', async () => {
     const w = await sunset();
     const fd = await addUser(T.tenantId, `fd${++n}@rp.test`); await assignRole(T.tenantId, fd, 'front_desk_agent', 'PROPERTY', w.pid);
-    expect((await call('GET', u(w, 'rate-proposals'), as(T.tenantId, fd))).statusCode).toBe(200);
-    expect((await call('POST', u(w, 'rate-proposals'), as(T.tenantId, fd), await body(w))).statusCode).toBe(403);
+    for (const method of ['GET', 'POST'] as const) expect((await call(method, u(w, 'rate-proposals'), as(T.tenantId, fd), method === 'POST' ? await body(w) : undefined)).statusCode, `desk ${method}`).toBe(403);
+    const cb = await addUser(T.tenantId, `cb${++n}@rp.test`); await assignRole(T.tenantId, cb, 'central_bookings_manager', 'PROPERTY', w.pid);          // sees companies, does not manage them
+    expect((await call('GET', u(w, 'rate-proposals'), as(T.tenantId, cb))).statusCode).toBe(200);
+    expect((await call('POST', u(w, 'rate-proposals'), as(T.tenantId, cb), await body(w))).statusCode).toBe(403);
     const hk = await addUser(T.tenantId, `hk${++n}@rp.test`); await assignRole(T.tenantId, hk, 'housekeeper', 'PROPERTY', w.pid);
     expect((await call('GET', u(w, 'rate-proposals'), as(T.tenantId, hk))).statusCode).toBe(403);
     await code(call('POST', u(w, 'rate-proposals'), O, await body(w, { rows: [{ label: 'Standard Room', p1: '', p2: null }] })), 400, 'VALIDATION_FAILED');

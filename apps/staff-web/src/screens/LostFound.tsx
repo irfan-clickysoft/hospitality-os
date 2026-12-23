@@ -5,7 +5,8 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { shortDate, whatsappNumber } from '../lib/format.js';
 import { useAuth, useLive, useWork } from '../state.js';
-import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 const CATS = ['DOCUMENT', 'ELECTRONICS', 'JEWELLERY', 'CLOTHING', 'BAG', 'KEYS', 'MONEY', 'MEDICINE', 'OTHER'] as const;
 interface Row { id: string; ref: string | null; item: string; category: string; status: string; highValue: boolean; roomNumber: string | null; location: string | null; storageLocation: string | null; guestName: string | null; foundAt: string; dueForDisposal: boolean; coverPhotoId: string | null }
@@ -32,7 +33,7 @@ export function LostFound() {
       <div className="row between"><h2>{t('lf.title')}</h2>{can('housekeeping.update') && <button className="primary small" onClick={() => setCreating(true)}>{t('lf.new')}</button>}</div>
       <div className="chips">{(['OPEN', 'RETURNED', 'DISPOSED'] as const).map((f) => <Chip key={f} active={filter === f} onClick={() => setFilter(f)}>{t(`lfw.f.${f}` as Key)}</Chip>)}</div>
       <label>{t('lfw.search')}<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('lfw.searchEx')} /></label>
-      {!live.data ? <Spinner /> : live.data.items.length === 0 ? <Empty text={t('lf.empty')} /> : (
+      {!live.data ? <Waiting on={live} /> : live.data.items.length === 0 ? <Empty text={t('lf.empty')} /> : (
         <ul className="plain rows">{live.data.items.map((i) => (
           <li key={i.id}><button className="row-card" onClick={() => setOpen(i.id)}>
             {i.coverPhotoId ? <img className="lf-thumb" src={`${base}/${i.id}/photos/${i.coverPhotoId}`} alt="" loading="lazy" /> : <span className="lf-thumb lf-none" aria-hidden="true">?</span>}
@@ -118,7 +119,7 @@ function DetailSheet({ base, id, onChanged, onClose }: { base: string; id: strin
   const sameFinder = !!o && o.highValue && o.foundById === me?.user.id;
   return (
     <Sheet title={o ? `${o.ref ?? ''} · ${o.item}` : '…'} onClose={onClose}>
-      {!o ? <Spinner /> : (<>
+      {!o ? <Waiting on={d} /> : (<>
         <div className="card inner stack small">
           <div className="row between"><span>{t(`lfw.c.${o.category}` as Key)}{o.highValue ? ` · ${t('lfw.highValue')}` : ''}</span><Badge tone={tone(o.status)}>{t(`lfw.s.${o.status}` as Key)}</Badge></div>
           {o.description && <span>{o.description}</span>}

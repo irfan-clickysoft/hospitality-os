@@ -478,9 +478,9 @@ export const en = {
   'err.PAYMENT_ACCOUNT_INVALID': 'That account cannot take this kind of payment here.',
   'err.OWNER_REQUIRED': 'Say whose account this is.',
   // kitchen
-  'nav.kitchen': 'Kitchen', 'kt.v.queue': 'Orders', 'kt.v.done': 'Finished', 'kt.v.menu': 'Menu', 'kt.newOrder': 'New order', 'kt.nothing': 'No orders waiting.', 'kt.noMenu': 'The menu is empty. Ask the kitchen manager to add items.',
+  'nav.kitchen': 'Kitchen', 'kt.v.queue': 'To do', 'kt.v.done': 'All orders', 'kt.v.menu': 'Menu', 'kt.newOrder': 'New order', 'kt.nothing': 'No orders waiting.', 'kt.noMenu': 'The menu is empty. Ask the kitchen manager to add items.',
   'kt.s.NEW': 'New', 'kt.s.PREPARING': 'Cooking', 'kt.s.READY': 'Ready', 'kt.s.DELIVERED': 'Delivered', 'kt.s.CANCELLED': 'Cancelled', 'kt.minutes': '{n} min ago',
-  'kt.prepare': 'Start cooking', 'kt.ready': 'Ready', 'kt.deliver': 'Delivered to guest', 'kt.cancel': 'Cancel', 'kt.cancelWhy': 'Why is it cancelled?', 'kt.send': 'Send to kitchen',
+  'kt.prepare': 'Accept', 'kt.ready': 'Ready', 'kt.deliver': 'Delivered to guest', 'kt.cancel': 'Cancel', 'kt.cancelWhy': 'Why is it cancelled?', 'kt.send': 'Send to kitchen',
   'kt.category': 'Section', 'kt.name': 'Name', 'kt.nameUr': 'Name in Urdu', 'kt.price': 'Price', 'kt.addItem': 'Add to menu', 'kt.newPrice': 'New price', 'kt.off': 'Switch off', 'kt.on': 'Switch on',
   'err.NOT_IN_HOUSE': 'Room service is only for guests who are in the house.',
   'err.MENU_ITEM_INVALID': 'An item is not on this menu.',
@@ -529,6 +529,9 @@ export const en = {
   'rd.TAX_JURISDICTION': 'Tax area chosen for this property (until then charges are not taxed)', 'rd.TAX_RATES': 'Approved tax rate in force for this property’s tax area (until then charges are not taxed)',
   'rd.RATES': 'Nightly price for every room type (room types without one: {n})', 'rd.ROOMTYPE_EMPTY': 'Room types that have no rooms yet: {n}', 'rd.EXTRAS': 'Extra-person prices (room types where an extra person is free: {n})',
  'rd.PAYMENT_ACCOUNTS': 'A payment account to receive money into', 'rd.MENU': 'Kitchen menu has items', 'rd.SPACES': 'Conference room set up with prices',
+  'rd.ROOM_COUNTS': 'Room counts agree with the bookings', 'rd.JOBS': 'Background work is running (ending holds, online payments, the hourly room check)',
+  'rd.ROOM_COUNTS_DIFFER': 'Nights where the room count does not agree with the bookings: {n}. A room could be sold twice. Check these nights by hand, and tell Stay360 support before changing anything: {d}',
+  'rd.JOBS_TROUBLE': 'Background work is not running as it should, so holds may not end on time. Tell whoever looks after the server: {d}',
   'rd.OTA_TWICE': 'OTA references that are on more than one booking: {n}. If a booking was entered twice, cancel the extra one. If they are different rooms of one OTA booking, open the second and add -2 to its reference. {d}',
   // staff, account, audit
   'nav.staff': 'Staff', 'nav.audit2': 'Audit trail', 'acct.title': 'My account',

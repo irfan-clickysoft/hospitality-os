@@ -5,8 +5,9 @@ import type { Key } from '../i18n/en.js';
 import { addDays, money } from '../lib/format.js';
 import { monthStart, PERIODS, rangeFor, type PeriodKey } from '../lib/periods.js';
 import { useLive } from '../state.js';
-import { Chip, Empty, ErrorLine, Spinner } from '../ui/kit.js';
+import { Chip, Empty } from '../ui/kit.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Prop {
   id: string; name: string; businessDate: string; closedDays: number;
@@ -72,7 +73,7 @@ export function Management() {
   const qs = r ? `from=${r.from}&to=${r.to}` : '';
   const ov = useLive<Overview>(r ? `/v1/management/overview?${qs}` : null, 120_000);
   const dash = useLive<Dash>(r ? `/v1/management/dashboard?${qs}${prop ? `&propertyId=${prop}` : ''}` : null, 120_000);
-  if (!first.data || !bd || !r) return <Spinner />;
+  if (!first.data || !bd || !r) return <Waiting on={first} />;
   const d = ov.data ?? first.data; const x = dash.data;
   const shown = d.properties.filter((p) => !prop || p.id === prop);
   const pick = (k: PeriodKey) => { setPeriod(k); if (k === 'custom' && !custom) setCustom({ from: monthStart(bd), to: bd }); };
@@ -88,7 +89,7 @@ export function Management() {
         </div>)}
       <p className="muted small" dir="ltr">{r.from === r.to ? r.from : `${r.from} → ${r.to}`}</p>
 
-      {!x ? (dash.error ? <ErrorLine code={dash.error.code} detail={dash.error.message} /> : <Spinner />) : (<>
+      {!x ? <Waiting on={dash} /> : (<>
         <h3>{t('od.done')}</h3>
         {x.done.closedDays > 0 ? (<>
           <div className="grid2">

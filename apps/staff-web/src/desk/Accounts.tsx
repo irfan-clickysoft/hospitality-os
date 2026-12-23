@@ -8,10 +8,11 @@ import { groupIban, ibanValid, swiftValid, tidyIban } from '../lib/iban.js';
 import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
 import { Field } from '../ui/ds.js';
-import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { BankSetupFields, type BankSetupValue } from './BankSetupFields.js';
 import { GatewayKeys } from './GatewayKeys.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Account { accountType?: string | null; purpose?: string | null; branchIds?: string[]; branch: string | null; branchCode: string | null; branchAddress: string | null; iban: string | null; accountNumber: string | null; swiftCode: string | null; hasQr: boolean; id: string; propertyId: string | null; kind: string; name: string; bankName: string | null; accountTitle: string | null; last4: string | null; ownerType: string; ownerName: string | null; flagged: boolean; status: string; note: string | null; version: number; count: number; in: Amount; out: Amount; net: Amount }
 interface Summary { from: string; to: string; items: Account[]; totalIn: Amount; nonCompany: { accounts: number; in: Amount; net: Amount }; unassigned: { count: number; in: Amount; out: Amount } }
@@ -28,7 +29,7 @@ export function Accounts() {
   const ranged = useLive<Summary>(to && days !== 30 ? `/v1/payment-accounts/summary?from=${new Date(Date.parse(`${to}T00:00:00Z`) - (days - 1) * 86_400_000).toISOString().slice(0, 10)}&to=${to}` : null, 120_000);
   const s = days === 30 ? first.data : ranged.data;
   const [edit, setEdit] = useState<Account | 'new' | null>(null);
-  if (!s) return <Spinner />;
+  if (!s) return <Waiting on={[first, ranged]} />;
   const reload = () => { first.reload(); ranged.reload(); };
   return (
     <section className="stack">

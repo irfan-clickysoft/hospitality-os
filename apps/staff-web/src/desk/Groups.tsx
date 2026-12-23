@@ -3,7 +3,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { NewBooking } from './NewBooking.js';
 import { PaymentSheet } from './PaymentSheet.js';
 import { newKey } from '../lib/format.js';
@@ -14,6 +14,7 @@ import { FIELDS, parseTable, tableToRows, templateCsv } from '../lib/table.js';
 import { shortDate, weekday } from '../lib/format.js';
 import { Link } from '../shell/router.js';
 import { NightsProblem, PlanRange, RoomPlan, planDates, planOk, useFree, useNightsAction } from './GroupPlan.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface GroupRow { id: string; code: string; name: string; contactName: string; cutoffDate: string; status: 'OPEN' | 'CANCELLED'; arrival: string | null; departure: string | null; roomNightsHeld: number; roomNightsPickedUp: number; roomNightsWaiting: number; roomNightsReleased: number; pickupPct: number }
 interface Block { id: string; roomTypeId: string; roomType: string; arrival: string; departure: string; rooms: number; nights: number; roomNights: number; pickedNights: number; waitingNights: number; releasedAt: string | null; plan: Array<{ date: string; rooms: number; booked: number }> }
@@ -27,7 +28,7 @@ export function Groups() {
   const { t } = useT(); const { property, can } = useAuth(); const base = `/v1/properties/${property!.id}`; const bd = property!.businessDate;
   const list = useLive<{ items: GroupRow[] }>(`${base}/groups`, 30_000);
   const [open, setOpen] = useState<string | null>(null); const [adding, setAdding] = useState(false);
-  if (!list.data) return <Spinner />;
+  if (!list.data) return <Waiting on={list} />;
   const make = can('reservation.create');
   return (
     <section className="stack">
@@ -148,7 +149,7 @@ function GroupSheet({ id, base, bd, onClose }: { id: string; base: string; bd: s
   const { t } = useT(); const { can } = useAuth(); const { busy, problem, run } = useAction(); const d = useLive<Detail>(`${base}/groups/${id}`, 30_000);
   const [cancelling, setCancelling] = useState(false); const [rooming, setRooming] = useState(false); const [booking, setBooking] = useState<Block | null>(null); const [msg, setMsg] = useState<string | null>(null);
   const [planning, setPlanning] = useState<Block | null>(null); const [addingType, setAddingType] = useState(false);
-  if (!d.data) return <Sheet title="…" onClose={onClose}><Spinner /></Sheet>;
+  if (!d.data) return <Sheet title="…" onClose={onClose}><Waiting on={d} /></Sheet>;
   const g = d.data; const live = g.status === 'OPEN';
   return (
     <>
@@ -191,7 +192,7 @@ interface Bill { group: { id: string; code: string; name: string; status: string
 function GroupBill({ groupId, base, onChange }: { groupId: string; base: string; onChange: () => void }) {
   const { t } = useT(); const { can } = useAuth(); const { busy, problem, run } = useAction(); const b = useLive<Bill>(`${base}/groups/${groupId}/bill`, 20_000); const inv = useLive<{ items: Array<{ id: string; number: string; guest: string; confirmationNo: string; total: string; docType: string; credited: boolean }>; invoicedTotal: string }>(`${base}/groups/${groupId}/bill/invoices`, 30_000);
   const [pick, setPick] = useState<{ reservationId: string; guest: string; items: Array<{ id: string; date: string; description: string; total: string; status: 'FREE' | 'MOVED' | 'INVOICED' }>; chosen: Record<string, boolean> } | null>(null); const [paying, setPaying] = useState(false); const [msg, setMsg] = useState<string | null>(null); const [msg2, setMsg2] = useState<string | null>(null);
-  if (!b.data) return <Spinner />;
+  if (!b.data) return <Waiting on={b} />;
   const d = b.data; const post = can('folio.post'); const open = d.folio?.status === 'OPEN'; const done = () => { b.reload(); onChange(); };
   return (
     <section className="stack" aria-label={t('gb.title')}>

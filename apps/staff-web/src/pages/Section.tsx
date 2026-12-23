@@ -6,13 +6,14 @@ import { api } from '../api/client.js';
 import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
 import type { ListItem, RackData, RackRoom } from '../desk/types.js';
-import { Banner, PHONE, ResStatus, RoomState, Skeleton, StatusBadge, Tabs, useMedia } from '../ui/ds.js';
+import { Banner, PHONE, ResStatus, RoomState, StatusBadge, Tabs, useMedia } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
 import { Chip, Empty, ErrorLine } from '../ui/kit.js';
 import { Link, useRoute, useSetQuery } from '../shell/router.js';
 import { GuestProfile } from './GuestProfile.js';
 import type { Section } from '../shell/sections.js';
 import { bookingLink } from '../lib/booking-link.js';
+import { Waiting } from '../ui/Waiting.js';
 
 /** A section is a heading and, where it holds several screens, a row of tabs. The tab and its filters live in the address, so reload and Back come back to the same place. */
 export function SectionPage({ section, missing }: { section: Section; missing?: boolean }) {
@@ -20,7 +21,9 @@ export function SectionPage({ section, missing }: { section: Section; missing?: 
   const { can } = useAuth();
   const route = useRoute(); const setQuery = useSetQuery();
   const tabs = (section.tabs ?? []).filter((x) => x.show(can));
-  const wanted = route.query.get('tab');
+  // the reports, and the links in e-mailed copies, name their screen in the path (/reports/center?r=…); a tab picked on the page goes in the query and wins
+  const named = route.seg[1]; const wanted = route.query.get('tab') ?? named;
+  const pick = (id: string) => setQuery({ tab: id === tabs[0]!.id && !named ? null : id });
   const active = tabs.find((x) => x.id === wanted) ?? tabs[0];
   // on a phone a long row of tabs (Finance has nineteen) hides most of them off the screen: offer them as one list to pick from instead
   const picker = useMedia(PHONE) && tabs.length > 4;
@@ -31,8 +34,8 @@ export function SectionPage({ section, missing }: { section: Section; missing?: 
     <section aria-labelledby="h-section">
       <div className="page-head"><h1 id="h-section">{t(section.label)}</h1><Link style={{ fontSize: '.9rem' }} to={`/help?topic=${helpTopicFor(section.id, active.id)}`}>{t('help.here')}</Link></div>
       {tabs.length > 1 && (picker
-        ? <label className="tabpick"><span>{t('shell.screen')}</span><select value={active.id} onChange={(e) => setQuery({ tab: e.target.value === tabs[0]!.id ? null : e.target.value })}>{tabs.map((x) => <option key={x.id} value={x.id}>{t(x.label)}</option>)}</select></label>
-        : <Tabs label={t(section.label)} value={active.id} onChange={(id) => setQuery({ tab: id === tabs[0]!.id ? null : id })} tabs={tabs.map((x) => ({ id: x.id, label: t(x.label) }))} />)}
+        ? <label className="tabpick"><span>{t('shell.screen')}</span><select value={active.id} onChange={(e) => pick(e.target.value)}>{tabs.map((x) => <option key={x.id} value={x.id}>{t(x.label)}</option>)}</select></label>
+        : <Tabs label={t(section.label)} value={active.id} onChange={pick} tabs={tabs.map((x) => ({ id: x.id, label: t(x.label) }))} />)}
       {picker
         ? <div role="region" id={`panel-${active.id}`} aria-label={t(active.label)} className="legacy"><Page key={active.id} /></div>
         : <div role="tabpanel" id={`panel-${active.id}`} aria-labelledby={`tab-${active.id}`} className="legacy"><Page key={active.id} /></div>}
@@ -45,7 +48,7 @@ function GuestStays({ name }: { name: string }) {
   const { t, locale } = useT();
   const { property } = useAuth();
   const stays = useLive<{ items: ListItem[] }>(`/v1/properties/${property!.id}/reservations?q=${encodeURIComponent(name)}&limit=10`, 60_000);
-  if (!stays.data) return <Skeleton rows={2} />;
+  if (!stays.data) return <Waiting on={stays} rows={2} />;
   if (!stays.data.items.length) return <p className="muted small">{t('guests.noStays')}</p>;
   return <ul className="plain">{stays.data.items.filter((i) => i.guest.fullName === name).map((i) => (
     <li key={i.lineId}><Link to={bookingLink(i.reservationId, i.lineId)} className="qrow slim"><span className="q-main"><strong>{i.confirmationNo}</strong><span className="muted small">{new Date(`${i.arrival}T00:00:00Z`).toLocaleDateString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })} → {i.departure} · {i.roomType?.code}</span></span><span className="q-badges"><ResStatus status={i.status} /></span><span className="q-next"><Icon name="chevron" size={18} /></span></Link></li>))}</ul>;
@@ -63,7 +66,7 @@ export function Guests() {
     <section aria-labelledby="h-guests">
       <div className="page-head"><h1 id="h-guests">{t('nav.guests')}</h1></div>
       <input type="search" value={d} onChange={(e) => setD(e.target.value)} className="filter wide" placeholder={t('guests.search')} aria-label={t('guests.search')} />
-      {q.length < 2 ? <Empty text={t('guests.hint')} /> : !hits.data ? <Skeleton rows={3} /> : hits.data.items.length === 0 ? <Empty text={t('d.nothing')} /> : (
+      {q.length < 2 ? <Empty text={t('guests.hint')} /> : !hits.data ? <Waiting on={hits} rows={3} /> : hits.data.items.length === 0 ? <Empty text={t('d.nothing')} /> : (
         <ul className="plain queue" aria-label={t('nav.guests')}>{hits.data.items.map((g) => (
           <li key={g.id}>
             <button className="qrow" aria-haspopup="dialog" onClick={() => setQuery({ guest: g.id })}>
@@ -101,7 +104,7 @@ export function RoomsLive() {
       {rack.offline && <Banner level="ACTION" title={t('state.staleTitle')}>{t('state.staleText')}</Banner>}
       {s && <p className="muted" role="status">{t('rooms.summary', { occupied: s.occupied, clean: s.vacantClean, dirty: s.vacantDirty, out: s.outOfOrder + s.outOfService })}</p>}
       <div className="chips" role="group" aria-label={t('inbox.filter')}>{(['all', 'ready', 'dirty', 'occupied', 'blocked'] as const).map((x) => <Chip key={x} active={f === x} onClick={() => setQuery({ f: x === 'all' ? null : x })}>{t(`rooms.f.${x}` as Key)}</Chip>)}</div>
-      {!rack.data ? <Skeleton rows={5} /> : floors.length === 0 ? <Empty text={t('d.nothing')} /> : floors.map(([floor, rooms]) => (
+      {!rack.data ? <Waiting on={rack} rows={5} /> : floors.length === 0 ? <Empty text={t('d.nothing')} /> : floors.map(([floor, rooms]) => (
         <section key={floor} aria-label={floor || t('rm.noFloor')}><h2 className="floor">{floor || t('rm.noFloor')}</h2>
           <ul className="plain queue">{rooms.map((r) => {
             const next = r.stays.find((x) => x.status === 'CONFIRMED'); const stay = r.inHouse ?? r.stays.find((x) => x.status === 'CHECKED_IN') ?? next;      // the guest in the room comes first, even on their last day

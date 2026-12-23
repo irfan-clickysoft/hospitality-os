@@ -4,7 +4,7 @@ import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { money, shortDate } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
-import { Banner, LevelBadge, ResStatus, Skeleton, type Level } from '../ui/ds.js';
+import { Banner, LevelBadge, ResStatus, type Level } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
 import { useInbox } from '../shell/context.js';
 import { Link, useRoute, useSetQuery } from '../shell/router.js';
@@ -14,6 +14,7 @@ import { SalesCard, type Sales } from '../insights/SalesCard.js';
 import { personaOf } from '../shell/sections.js';
 import { Chip, Empty } from '../ui/kit.js';
 import type { Amount, ListItem } from '../desk/types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 const MyRooms = lazy(() => import('../screens/MyRooms.js').then((m) => ({ default: m.MyRooms })));
 const Gate = lazy(() => import('../desk/Gate.js').then((m) => ({ default: m.Gate })));
@@ -160,12 +161,11 @@ function DeskToday() {
           </div>)}
       </header>
       {stale && <Banner level="ACTION" title={t('state.staleTitle')}>{t('state.staleText')}</Banner>}
-      {today.error && !d && <Banner level="BLOCKER" title={t('state.errorTitle')} action={<button onClick={today.reload}>{t('common.retry')}</button>}>{t(`err.${today.error.code}` as Key) === `err.${today.error.code}` ? t('err.generic') : t(`err.${today.error.code}` as Key)}</Banner>}
       {d?.closing && <ClosingBanner bd={d.businessDate} c={d.closing} />}
       {inbox.data && inbox.data.summary.blockers > 0 && can('management.view') && <Banner level="BLOCKER" title={t('today.mgrBlockers', { n: inbox.data.summary.blockers })} action={<Link className="button" to="/inbox">{t('shell.openInbox')}</Link>} />}
       {can('management.view') && <SalesToday />}
       {can('management.view') && <ManagerQueue />}
-      {!d ? <Skeleton rows={5} /> : (<>
+      {!d ? <Waiting on={today} rows={5} /> : (<>
         <div className="kpis stat-cards" role="group" aria-label={t('today.summary')}>
           <StatCard on={view === 'arrivals'} onClick={() => setQuery({ view: 'arrivals' })} icon="key" tone="arrive" n={s!.arrivalsPending} label={t('today.toArrive')} done={s!.arrivalsDone} total={s!.arrivalsDone + s!.arrivalsPending} flag={s!.arrivalsWithProblems} />
           <StatCard on={view === 'departures'} onClick={() => setQuery({ view: 'departures' })} icon="swap" tone="leave" n={s!.departuresPending} label={t('today.toLeave')} done={s!.departuresDone} total={s!.departuresDone + s!.departuresPending} flag={s!.departuresWithProblems} />
@@ -197,7 +197,7 @@ function DeskToday() {
           <Grouped rows={departures} group={(x) => (x.status === 'CHECKED_OUT' ? 'done' : worst(x.blockers) < 2 ? 'attention' : 'ready')} render={(x) => (
             <QueueRow key={x.lineId} to={bookingLink(x.reservationId, x.lineId, x.status === 'CHECKED_IN' ? '/check-out' : '')} name={x.guest.name} vip={x.guest.vip} done={x.status === 'CHECKED_OUT'} status={x.status} blockers={x.blockers} next={nextOut(x)} room={x.room}
               sub={`${x.confirmationNo} · ${x.room ? `${t('d.room')} ${x.room}` : t('d.noRoom')} · ${t('today.leaves', { date: shortDate(x.departure, locale) })}`} />)} />))}
-        {view === 'inhouse' && (!inhouse.data ? <Skeleton rows={3} /> : (() => {
+        {view === 'inhouse' && (!inhouse.data ? <Waiting on={inhouse} rows={3} /> : (() => {
           const rows = inhouse.data.items.filter((i) => !q || `${i.guest.fullName} ${i.confirmationNo} ${i.assignedRoom ?? ''}`.toLowerCase().includes(q.toLowerCase()));
           return rows.length === 0 ? <Empty text={t('d.nothing')} /> : (
             <ul className="plain queue" aria-label={t('today.v.in-house')}>{rows.map((i) => (

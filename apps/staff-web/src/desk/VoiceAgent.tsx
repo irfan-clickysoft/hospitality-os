@@ -5,7 +5,8 @@ import { useAction } from '../lib/action.js';
 import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
 import { Banner } from '../ui/ds.js';
-import { ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { ErrorLine, Sheet } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Conn { id: string; name: string; kind: 'KEY' | 'OAUTH'; propertyIds: string[]; scopes: string[]; approvedBy: string | null; createdAt: string; revokedAt: string | null; lastUsedAt: string | null; calls: number; lastWeek: { n: number; failed: number } }
 
@@ -15,7 +16,7 @@ export function VoiceAgent() {
   const list = useLive<{ items: Conn[]; enabled: boolean; mcpUrl: string }>('/v1/integrations', 60_000);
   const [adding, setAdding] = useState(false); const [shown, setShown] = useState<{ key: string; url: string } | null>(null);
   const { busy, problem, run } = useAction();
-  if (!list.data) return <Spinner />;
+  if (!list.data) return <Waiting on={list} />;
   const name = (id: string) => properties.find((p) => p.id === id)?.name ?? '?';
   const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : t('va.never'));
   const live = list.data.items.filter((c) => !c.revokedAt); const gone = list.data.items.filter((c) => c.revokedAt).slice(0, 10);

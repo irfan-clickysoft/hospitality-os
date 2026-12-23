@@ -76,8 +76,10 @@ It adapts to what already exists (the staff app, its components, its API and its
 | **Guests** | Guest directory and profile | guest.view |
 | **Inbox** | The shared queue of things waiting on someone (grouped by kind) | Everyone (content follows permissions) |
 | **Tasks & Maintenance** | Maintenance · Compliance & reviews · Kitchen · Gate | maintenance.view, compliance.view, fnb.order, visitor.log |
-| **Reports** | Overview · Downloads · Night audit · Audit trail | report.view, management.view, nightaudit.run, audit.view |
+| **Reports** | Overview · Downloads · Night audit · Audit trail | report.center (each report also needs one of its own rights), nightaudit.run, audit.view, books.view. The front desk and the cashier have no reports |
 | **Administration** | Property (Rooms, Rates, Tax, Payment accounts, Setup check) · People (Staff) · Data (Import) | property.manage, rate.manage, tax.*, user.manage… |
+
+**The kitchen has a menu of its own.** A cook, a chef or a kitchen helper with no other job at the branch gets three places in place of the ones above: **Orders** (their first screen: to accept, cooking, ready to take up; all orders; new order; add a charge; report something broken), **Menu** and **Recipes & stock** (both need fnb.manage, so a helper has the orders only). On the Menu a cook says what has run out or how many are left; dishes, prices and everything else about the menu need **menu.manage**, which the head chef and the managers have. Links to Today, Tasks or Administration take them to the matching place. Someone who also has another job keeps the usual menu, with the kitchen under Tasks. The rule is `kitchenOnly` in `shell/sections.tsx`.
 
 **Role views of the nav** (items shown): front desk — Today, Reservations, Calendar, Rooms, Guests, Inbox; manager — all but Administration unless permitted; housekeeper — Today, Housekeeping, Inbox; maintenance — Today, Tasks & Maintenance, Inbox; finance — Today, Reservations, Reports, Inbox; admin — everything.
 

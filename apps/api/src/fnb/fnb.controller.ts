@@ -1,4 +1,5 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import { RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
@@ -14,9 +15,9 @@ export class FnbController {
   constructor(@Inject(FnbService) private readonly svc: FnbService) {}
   @Get('menu') @RequirePermission('fnb.order', P)
   menu(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { return this.svc.menu(pid, parse(S.MenuQuery, q).all); }
-  @Post('menu') @RequirePermission('fnb.manage', P)
+  @Post('menu') @RequirePermission('menu.manage', P)
   addItem(@Param('propertyId', uuid()) pid: string, @Body() body: unknown) { return this.svc.createItem(pid, me(), parse(S.CreateItem, body)); }
-  @Patch('menu/:itemId') @RequirePermission('fnb.manage', P)
+  @Patch('menu/:itemId') @RequirePermission('menu.manage', P)
   editItem(@Param('propertyId', uuid()) pid: string, @Param('itemId', uuid()) id: string, @Body() body: unknown) { return this.svc.updateItem(pid, id, me(), parse(S.UpdateItem, body)); }
   @Get('in-house') @RequirePermission('fnb.order', P)
   inHouse(@Param('propertyId', uuid()) pid: string) { return this.svc.inHouse(pid); }
@@ -24,6 +25,14 @@ export class FnbController {
   queue(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { return this.svc.queue(pid, parse(S.QueueQuery, q)); }
   @Post('orders') @RequirePermission('fnb.order', P)
   create(@Param('propertyId', uuid()) pid: string, @Body() body: unknown) { return this.svc.create(pid, me(), parse(S.CreateOrder, body)); }
+  /** The kitchen's own charge for something that is not on the menu. Requires an Idempotency-Key header: it is on the bill at once, so a second press or a retry must not bill the guest twice. */
+  @Post('charges') @RequirePermission('fnb.manage', P)
+  async charge(@Param('propertyId', uuid()) pid: string, @Headers('idempotency-key') key: string | undefined, @Body() body: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
+    if (!key) throw new BadRequestException({ code: 'IDEMPOTENCY_KEY_REQUIRED', message: 'Send an Idempotency-Key header (8–200 characters) with every charge' });
+    const r = await this.svc.charge(pid, me(), key, parse(S.Charge, body));
+    reply.status(r.replayed ? 200 : 201);
+    return r.body;
+  }
   @Get('reservations/:id/orders') @RequirePermission('folio.view', P)
   forReservation(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string) { return this.svc.forReservation(pid, id); }
   @Post('orders/:orderId/prepare') @RequirePermission('fnb.order', P) @HttpCode(200)

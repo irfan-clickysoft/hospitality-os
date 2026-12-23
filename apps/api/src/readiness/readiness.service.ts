@@ -2,6 +2,8 @@ import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import { sql } from 'kysely';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { TenantDb } from '../db/tenant-db.js';
+import { InventoryService } from '../inventory/inventory.service.js';
+import { OperationsService } from '../jobs/operations.js';
 import { usableAt } from '../payment-accounts/payment-accounts.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 
@@ -14,9 +16,11 @@ export interface Check { code: string; status: Status; propertyId: string | null
  */
 @Injectable()
 export class ReadinessService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuthorizationService) private readonly authz: AuthorizationService) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuthorizationService) private readonly authz: AuthorizationService,
+    @Inject(InventoryService) private readonly inv: InventoryService, @Inject(OperationsService) private readonly ops: OperationsService) {}
 
   async report(userId: string) {
+    const troubles = await this.ops.troubles();                                         // before the transaction: it uses the other connection
     return this.tdb.tx(async (trx) => {
       const t = currentTenant().tenantId;
       const props = await trx.selectFrom('property').select(['id', 'code', 'name', 'tax_jurisdiction', 'weekend_days', 'status']).where('status', '<>', 'ARCHIVED').orderBy('name').execute();
@@ -33,6 +37,7 @@ export class ReadinessService {
           add({ code: 'ENTITY_STRN', status: le.strn ? 'OK' : 'ACTION', propertyId: null, propertyName: le.name });
         }
         const noMfa = (await sql<{ n: string }>`SELECT count(*)::text AS n FROM staff_user WHERE tenant_id = ${t} AND status = 'ACTIVE' AND NOT mfa_enabled`.execute(trx)).rows[0]!.n;
+        add({ code: troubles.length ? 'JOBS_TROUBLE' : 'JOBS', status: troubles.length ? 'ACTION' : 'OK', propertyId: null, propertyName: null, count: troubles.length, detail: troubles.join(', ') });
         add({ code: 'STAFF_MFA', status: Number(noMfa) === 0 ? 'OK' : 'NOTE', propertyId: null, propertyName: null, count: Number(noMfa) });
       }
 
@@ -42,8 +47,8 @@ export class ReadinessService {
           WHERE c.tenant_id = ${t} AND c.jurisdiction = ${p.tax_jurisdiction} AND v.status = 'ACTIVE'`.execute(trx)).rows[0]!.n : '0';
         add({ code: !p.tax_jurisdiction ? 'TAX_JURISDICTION' : 'TAX_RATES', status: Number(taxActive) > 0 ? 'OK' : 'ACTION', ...base });
 
-        const types = await sql<{ id: string; rooms: string; bar: string | null; amount: string | null; extra_adult: string | null; weekend: string | null }>`
-          SELECT rt.id, (SELECT count(*) FROM room r WHERE r.tenant_id = rt.tenant_id AND r.room_type_id = rt.id)::text AS rooms,
+        const types = await sql<{ id: string; name: string; rooms: string; bar: string | null; amount: string | null; extra_adult: string | null; weekend: string | null }>`
+          SELECT rt.id, rt.name, (SELECT count(*) FROM room r WHERE r.tenant_id = rt.tenant_id AND r.room_type_id = rt.id)::text AS rooms,
             (SELECT rp.id::text FROM rate_plan rp WHERE rp.tenant_id = rt.tenant_id AND rp.property_id = rt.property_id AND rp.code = 'BAR' AND rp.status = 'ACTIVE' LIMIT 1) AS bar,
             b.amount_minor::text AS amount, b.extra_adult_minor::text AS extra_adult, b.weekend_amount_minor::text AS weekend
           FROM room_type rt LEFT JOIN rate_plan rp ON rp.tenant_id = rt.tenant_id AND rp.property_id = rt.property_id AND rp.code = 'BAR' AND rp.status = 'ACTIVE'
@@ -63,6 +68,11 @@ export class ReadinessService {
         const twice = (await sql<{ ref: string; nos: string }>`SELECT min(btrim(external_ref)) AS ref, string_agg(confirmation_no, ' + ' ORDER BY created_at) AS nos FROM reservation
           WHERE tenant_id = ${t} AND property_id = ${p.id} AND source LIKE 'OTA\\_%' AND btrim(external_ref) <> '' AND status <> 'CANCELLED' GROUP BY source, lower(btrim(external_ref)) HAVING count(*) > 1 ORDER BY max(created_at) DESC`.execute(trx)).rows;
         if (twice.length) add({ code: 'OTA_TWICE', status: 'ACTION', count: twice.length, detail: twice.slice(0, 10).map((x) => `${x.nos} (${x.ref})`).join('; ') + (twice.length > 10 ? '; …' : ''), ...base });
+        if (p.status === 'LIVE') {
+          const { wrong, outside } = await this.inv.countProblems(trx, p.id);
+          const nights = [...new Set([...wrong, ...outside].map((x) => `${x.date ?? ''} ${types.rows.find((r) => r.id === x.roomTypeId)?.name ?? ''}`.trim()))].sort();
+          add({ code: nights.length ? 'ROOM_COUNTS_DIFFER' : 'ROOM_COUNTS', status: nights.length ? 'ACTION' : 'OK', count: nights.length, detail: nights.slice(0, 10).join('; ') + (nights.length > 10 ? '; …' : ''), ...base });
+        }
         const spaces = (await sql<{ n: string }>`SELECT count(*)::text AS n FROM space WHERE tenant_id = ${t} AND property_id = ${p.id} AND active`.execute(trx)).rows[0]!.n;
         if (p.code === 'BLVD' || Number(spaces) > 0) add({ code: 'SPACES', status: Number(spaces) > 0 ? 'OK' : 'NOTE', ...base });
       }

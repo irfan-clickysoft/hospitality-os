@@ -8,6 +8,7 @@ import { useAuth, useLive } from '../state.js';
 import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { Link } from '../shell/router.js';
 import { EmailSend } from './EmailSend.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Disc { kind: 'NONE' | 'PCT' | 'AMOUNT'; value?: string | null }
 interface PLine { lineId: string | null; roomTypeName: string; planName: string; rooms: number; arrival: string; departure: string; nights: number; bands: Array<{ from: string; to: string; nights: number; rate: string; label: string }>; gross: string; discount: string; net: string; tax: string; total: string; warning: string | null }
@@ -41,7 +42,7 @@ export function Quotations() {
         <div className="chips" role="group" aria-label={t('qt.title')}>{STATUSES.map((s) => <Chip key={s} active={status === s} onClick={() => setStatus(s)}>{t(`qt.f.${s}` as Key)}{s !== 'OPEN' && s !== 'ALL' && list.data?.counts[s] ? ` (${list.data.counts[s]})` : ''}</Chip>)}</div>
         <input type="search" className="filter" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('qt.search')} aria-label={t('qt.search')} />
       </div>
-      {!list.data ? <Spinner /> : list.data.items.length === 0 ? <Empty text={t('qt.none')} /> : (
+      {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('qt.none')} /> : (
         <ul className="plain queue">{list.data.items.map((x) => (
           <li key={x.id}><button className="qrow" onClick={() => setOpen(x.id)}>
             <span className="avatar" aria-hidden="true">{x.customerName.slice(0, 2).toUpperCase()}</span>
@@ -107,7 +108,7 @@ function QuotationEditor({ base, initial, onClose, onSaved }: { base: string; in
         <div className="qe-form stack">
           <fieldset className="guestcard"><legend>{t('qt.customer')}</legend>
             <div className="grid2">
-              <label>{t('qt.company')}<select value={f.companyId} onChange={(e) => setCo(e.target.value)}><option value="">{t('qt.individual')}</option>{(companies.data?.items ?? []).filter((c) => c.status === 'ACTIVE').map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+              {can('company.view') && <label>{t('qt.company')}<select value={f.companyId} onChange={(e) => setCo(e.target.value)}><option value="">{t('qt.individual')}</option>{(companies.data?.items ?? []).filter((c) => c.status === 'ACTIVE').map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
               <label>{t('qt.customerName')}<input value={f.customerName} onChange={(e) => setF({ ...f, customerName: e.target.value })} maxLength={120} /></label>
               <label>{t('qt.contact')}<input value={f.contactName} onChange={(e) => setF({ ...f, contactName: e.target.value })} maxLength={120} /></label>
               <label>{t('bk.phone')}<input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} dir="ltr" inputMode="tel" /></label>
@@ -218,7 +219,7 @@ function QuotationView({ id, base, onClose, onEdit }: { id: string; base: string
   useEffect(() => { if (q?.response && !q.response.seen) void api('POST', `${base}/${id}/seen`, {}).catch(() => undefined); }, [q?.response?.at]);   // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Sheet title={q ? `${q.number} · ${q.customerName}` : '…'} onClose={onClose} wide>
-      {!q ? <Spinner /> : (
+      {!q ? <Waiting on={d} /> : (
         <div className="qe">
           <div className="stack">
             <div className="row"><Badge tone={q.expired ? 'dirty' : TONE[q.status] ?? 'neutral'}>{q.expired ? t('qt.s.EXPIRED') : t(`qt.s.${q.status}` as Key)}</Badge><span className="muted small">{t('qt.validUntil', { date: q.validUntil })}{q.views ? ` · ${t('qt.viewed', { n: q.views })}` : ''}</span></div>

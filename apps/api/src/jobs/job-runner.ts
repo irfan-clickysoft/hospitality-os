@@ -9,6 +9,8 @@ import { DB_ADMIN } from '../db/db.module.js';
 export interface Job {
   name: string;
   everyMs: number;
+  /** How long after the server starts it runs for the first time; at once if not given. */
+  firstMs?: number;
   /** What it did, in numbers: kept as the job's last result. Throwing counts as a failure; it is tried again at the next turn. */
   run(): Promise<Record<string, unknown> | void>;
 }
@@ -47,7 +49,7 @@ export class JobRunner implements OnApplicationBootstrap, BeforeApplicationShutd
       this.log.warn('Background jobs are off: DATABASE_URL_ADMIN is not set');
       return;
     }
-    for (const [k, j] of this.jobs.entries()) this.next(j, 1_000 + k * 250);
+    for (const [k, j] of this.jobs.entries()) this.next(j, j.firstMs ?? 1_000 + k * 250);
     this.log.log(`Background jobs started: ${this.jobs.map((j) => j.name).join(', ')}`);
   }
   /** Lets running jobs finish before the server goes. What is cut off is safe: its transaction is undone and another server takes the job when the lease ends. */

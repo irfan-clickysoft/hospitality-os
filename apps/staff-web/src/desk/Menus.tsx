@@ -5,8 +5,9 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 export const ALLERGENS = ['NUTS', 'PEANUTS', 'DAIRY', 'EGGS', 'GLUTEN', 'SHELLFISH', 'FISH', 'SOY', 'SESAME', 'MUSTARD', 'CELERY', 'SULPHITES'] as const;
 export const DIETARY = ['HALAL', 'KOSHER', 'VEGETARIAN', 'VEGAN', 'GLUTEN_FREE', 'DAIRY_FREE'] as const;
@@ -69,10 +70,10 @@ export function ItemCard({ c, locale, action }: { c: Card; locale: string; actio
   );
 }
 
-/** Administration → Menu & outlets: where the restaurant, its menus and every dish are set up. */
+/** Administration → Menu & outlets: where the restaurant, its menus and every dish are set up (menu.manage). A cook reads it, and says what has run out or how many are left. */
 export function Menus() {
   const { t, locale } = useT();
-  const { property } = useAuth();
+  const { property, can } = useAuth(); const edits = can('menu.manage');
   const b = `/v1/properties/${property!.id}`;
   const outlets = useLive<{ items: Outlet[] }>(`${b}/outlets`, 120_000);
   const [sel, setSel] = useState<string | null>(null);
@@ -87,7 +88,7 @@ export function Menus() {
   const [guestsAsked, setGuestsAsked] = useState<boolean | null>(null);
   useEffect(() => { if (guestsAsked !== null && tree.data?.outlet.guestOrders === guestsAsked) setGuestsAsked(null); }, [tree.data, guestsAsked]);
   useEffect(() => setGuestsAsked(null), [cur]);
-  if (!outlets.data) return <Spinner />;
+  if (!outlets.data) return <Waiting on={outlets} />;
   const guestOrders = async (on: boolean) => { setGuestsAsked(on); if (await run(() => api('PATCH', `${b}/outlets/${cur}`, { guestOrders: on }))) reload(); else setGuestsAsked(null); };
   const toggleOutlet = async () => { if (tree.data && await run(() => api('PATCH', `${b}/outlets/${cur}`, { status: tree.data!.outlet.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' }))) reload(); };
   return (
@@ -95,22 +96,22 @@ export function Menus() {
       <h2>{t('mn.title')}</h2>
       <div className="chips">
         {outlets.data.items.map((o) => <Chip key={o.id} active={o.id === cur} onClick={() => setSel(o.id)}>{o.name}{o.status !== 'ACTIVE' ? ` · ${t('mn.closed')}` : ''}</Chip>)}
-        <Chip onClick={() => setAdding(true)}>+ {t('mn.addOutlet')}</Chip>
+        {edits && <Chip onClick={() => setAdding(true)}>+ {t('mn.addOutlet')}</Chip>}
       </div>
-      <div className="actions"><button onClick={() => setGroups(true)}>{t('mn.groups')}</button></div>
+      {edits ? <div className="actions"><button onClick={() => setGroups(true)}>{t('mn.groups')}</button></div> : <p className="muted">{t('mn.cookHint')}</p>}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
-      {!cur ? <Empty text={t('mn.noOutlets')} /> : !tree.data ? <Spinner /> : (<>
+      {!cur ? <Empty text={t(edits ? 'mn.noOutlets' : 'mn.noOutletsYet')} /> : !tree.data ? <Waiting on={tree} /> : (<>
         <div className="card stack small">
           <div className="row between"><strong>{tree.data.outlet.name} · {t(`mn.kind.${tree.data.outlet.kind}` as Key)}</strong>
-            <span className="row"><button disabled={busy} onClick={() => setEditingOutlet(true)}>{t('mn.editOutlet')}</button>
-              <button disabled={busy} onClick={toggleOutlet}>{tree.data.outlet.status === 'ACTIVE' ? t('mn.closeOutlet') : t('mn.openOutlet')}</button></span></div>
+            {edits && <span className="row"><button disabled={busy} onClick={() => setEditingOutlet(true)}>{t('mn.editOutlet')}</button>
+              <button disabled={busy} onClick={toggleOutlet}>{tree.data.outlet.status === 'ACTIVE' ? t('mn.closeOutlet') : t('mn.openOutlet')}</button></span>}</div>
           {tree.data.outlet.description && <span className="muted">{tree.data.outlet.description}</span>}
-          {tree.data.outlet.openingNote ? <span>{t('mn.hours')}: {tree.data.outlet.openingNote}</span> : <span className="muted">{t('mn.noHours')}</span>}
-          <label className="row"><input type="checkbox" checked={guestsAsked ?? !!tree.data.outlet.guestOrders} disabled={busy} onChange={(e) => guestOrders(e.target.checked)} /> {t('mn.guestOrders')}</label>
-          <span className="muted small">{t('mn.guestOrdersHint')}</span>
+          {tree.data.outlet.openingNote ? <span>{t('mn.hours')}: {tree.data.outlet.openingNote}</span> : edits && <span className="muted">{t('mn.noHours')}</span>}
+          {edits && <><label className="row"><input type="checkbox" checked={guestsAsked ?? !!tree.data.outlet.guestOrders} disabled={busy} onChange={(e) => guestOrders(e.target.checked)} /> {t('mn.guestOrders')}</label>
+          <span className="muted small">{t('mn.guestOrdersHint')}</span></>}
         </div>
-        {tree.data.menus.map((m) => <MenuBlock key={m.id} b={b} m={m} locale={locale} onChange={reload} onEdit={(id, categoryId) => setEditing({ id, categoryId })} />)}
-        <div className="actions"><button className="primary" onClick={() => setNewMenu(true)}>{t('mn.addMenu')}</button></div>
+        {tree.data.menus.map((m) => <MenuBlock key={m.id} b={b} m={m} edits={edits} locale={locale} onChange={reload} onEdit={(id, categoryId) => setEditing({ id, categoryId })} />)}
+        {edits && <div className="actions"><button className="primary" onClick={() => setNewMenu(true)}>{t('mn.addMenu')}</button></div>}
       </>)}
       {adding && <OutletSheet b={b} onDone={(id) => { setAdding(false); setSel(id); reload(); }} onClose={() => setAdding(false)} />}
       {editingOutlet && tree.data && <OutletSheet b={b} outlet={tree.data.outlet} onDone={() => { setEditingOutlet(false); reload(); }} onClose={() => setEditingOutlet(false)} />}
@@ -165,23 +166,42 @@ function MenuSheet({ b, outletId, onDone, onClose }: { b: string; outletId: stri
   );
 }
 
-function MenuBlock({ b, m, locale, onChange, onEdit }: { b: string; m: MenuT; locale: string; onChange: () => void; onEdit: (id: string | null, categoryId: string) => void }) {
+function MenuBlock({ b, m, edits, locale, onChange, onEdit }: { b: string; m: MenuT; edits: boolean; locale: string; onChange: () => void; onEdit: (id: string | null, categoryId: string) => void }) {
   const { t } = useT(); const { busy, problem, run } = useAction();
-  const [cat, setCat] = useState('');
+  const [cat, setCat] = useState(''); const [counting, setCounting] = useState<Card | null>(null);
   const addCat = async () => { if (await run(() => api('POST', `${b}/menus/${m.id}/categories`, { name: cat.trim() }))) { setCat(''); onChange(); } };
   const toggle = async () => { if (await run(() => api('PATCH', `${b}/menus/${m.id}`, { status: m.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' }))) onChange(); };
+  // a dish that has run out, or is back, in one press
+  const stock = async (i: Card) => { if (await run(() => api('PATCH', `${b}/menu-items/${i.id}`, { availability: i.availability === 'SOLD_OUT' ? 'AVAILABLE' : 'SOLD_OUT', limitedQuantity: null, version: i.version }))) onChange(); };
   const when = `${m.days.length === 7 ? t('mn.everyDay') : m.days.map((d) => t(`mn.day.${d}` as Key)).join(' ')}${m.availableFrom ? ` · ${m.availableFrom}–${m.availableTo}` : ''}`;
   return (
     <div className="stack">
-      <div className="row between"><h3>{m.name} <span className="muted small">· {when}{m.status !== 'ACTIVE' ? ` · ${t('mn.off')}` : ''}</span></h3><button className="link" disabled={busy} onClick={toggle}>{m.status === 'ACTIVE' ? t('mn.turnOff') : t('mn.turnOn')}</button></div>
+      <div className="row between"><h3>{m.name} <span className="muted small">· {when}{m.status !== 'ACTIVE' ? ` · ${t('mn.off')}` : ''}</span></h3>{edits && <button className="link" disabled={busy} onClick={toggle}>{m.status === 'ACTIVE' ? t('mn.turnOff') : t('mn.turnOn')}</button>}</div>
       {m.categories.map((c) => (
         <div key={c.id} className="stack">
-          <div className="row between"><strong>{locale === 'ur' && c.nameUr ? c.nameUr : c.name}</strong><button className="link" onClick={() => onEdit(null, c.id)}>+ {t('mn.addItem')}</button></div>
-          {c.items.length === 0 ? <span className="muted small">{t('common.none')}</span> : c.items.map((i) => <ItemCard key={i.id} c={i} locale={locale} action={<div className="row"><button onClick={() => onEdit(i.id, c.id)}>{t('mn.edit')}</button></div>} />)}
+          <div className="row between"><strong>{locale === 'ur' && c.nameUr ? c.nameUr : c.name}</strong>{edits && <button className="link" onClick={() => onEdit(null, c.id)}>+ {t('mn.addItem')}</button>}</div>
+          {c.items.length === 0 ? <span className="muted small">{t('common.none')}</span> : c.items.map((i) => <ItemCard key={i.id} c={i} locale={locale} action={<div className="row">{edits ? <button onClick={() => onEdit(i.id, c.id)}>{t('mn.edit')}</button> : i.active && <button disabled={busy} onClick={() => setCounting(i)}>{t('mn.limited')}</button>}{i.active && <button className="link" disabled={busy} onClick={() => stock(i)}>{i.availability === 'SOLD_OUT' ? t('mn.backOn') : t('mn.markSoldOut')}</button>}</div>} />)}
         </div>))}
-      <div className="row"><input aria-label={t('mn.newCategory')} placeholder={t('mn.newCategory')} value={cat} onChange={(e) => setCat(e.target.value)} /><button disabled={busy || cat.trim().length < 2} onClick={addCat}>{t('mn.addCategory')}</button></div>
+      {edits && <div className="row"><input aria-label={t('mn.newCategory')} placeholder={t('mn.newCategory')} value={cat} onChange={(e) => setCat(e.target.value)} /><button disabled={busy || cat.trim().length < 2} onClick={addCat}>{t('mn.addCategory')}</button></div>}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
+      {counting && <LeftSheet b={b} c={counting} locale={locale} onDone={() => { setCounting(null); onChange(); }} onClose={() => setCounting(null)} />}
     </div>
+  );
+}
+
+/** How many of a dish the kitchen can still make. Orders count it down, and at nought nobody can order it. */
+function LeftSheet({ b, c, locale, onDone, onClose }: { b: string; c: Card; locale: string; onDone: () => void; onClose: () => void }) {
+  const { t } = useT(); const { busy, problem, run } = useAction();
+  const [n, setN] = useState(c.limitedQuantity?.toString() ?? '');
+  const save = async (body: object) => { if (await run(() => api('PATCH', `${b}/menu-items/${c.id}`, { ...body, version: c.version }))) onDone(); };
+  return (
+    <Sheet title={locale === 'ur' && c.nameUr ? c.nameUr : c.name} onClose={onClose}>
+      <label>{t('mn.limited')}<input inputMode="numeric" value={n} maxLength={4} onChange={(e) => setN(e.target.value)} dir="ltr" /></label>
+      <span className="muted small">{t('mn.leftHint')}</span>
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+      <div className="actions"><button className="primary" disabled={busy || !/^\d{1,4}$/.test(n.trim())} onClick={() => save({ availability: 'LIMITED', limitedQuantity: Number(n) })}>{t('common.save')}</button>
+        {c.availability === 'LIMITED' && <button disabled={busy} onClick={() => save({ availability: 'AVAILABLE', limitedQuantity: null })}>{t('mn.noLimit')}</button>}<button onClick={onClose}>{t('common.cancel')}</button></div>
+    </Sheet>
   );
 }
 
@@ -305,7 +325,7 @@ function Attach({ b, item, onChange }: { b: string; item: Detail; onChange: () =
   const flip = async (g: Group) => { const next = on.has(g.id) ? [...on].filter((x) => x !== g.id) : [...on, g.id]; if (await run(() => api('PUT', `${b}/menu-items/${item.id}/modifier-groups`, { groupIds: next }))) onChange(); };
   return (
     <fieldset className="stack"><legend>{t('mn.groupsFor')}</legend>
-      {!all.data ? <Spinner /> : all.data.items.filter((g) => g.active).length === 0 ? <span className="muted small">{t('mn.noGroups')}</span> : all.data.items.filter((g) => g.active).map((g) => (
+      {!all.data ? <Waiting on={all} /> : all.data.items.filter((g) => g.active).length === 0 ? <span className="muted small">{t('mn.noGroups')}</span> : all.data.items.filter((g) => g.active).map((g) => (
         <label key={g.id} className="row"><input type="checkbox" checked={on.has(g.id)} disabled={busy} onChange={() => flip(g)} /> {g.name} <span className="muted small">({g.options.map((o) => o.name).join(', ')})</span></label>))}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
     </fieldset>
@@ -345,7 +365,7 @@ function GroupsSheet({ b, onClose }: { b: string; onClose: () => void }) {
   return (
     <Sheet title={t('mn.groups')} onClose={onClose}>
       <p className="muted small">{t('mn.groupsHint')}</p>
-      {!all.data ? <Spinner /> : all.data.items.map((g) => (
+      {!all.data ? <Waiting on={all} /> : all.data.items.map((g) => (
         <div key={g.id} className="card stack small">
           <strong>{g.name} <span className="muted">· {t('mn.pickRange', { a: g.minSelect, b: g.maxSelect })}</span></strong>
           <ul className="plain">{g.options.map((o) => <li key={o.id}>{o.name} · {money(o.priceDelta)}</li>)}</ul>
