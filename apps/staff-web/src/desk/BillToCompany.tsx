@@ -18,11 +18,12 @@ export function CompanyBillings({ reservationId, companyId, balance, folioOpen, 
   const { t } = useT();
   const { property, can } = useAuth();
   const base = `/v1/properties/${property!.id}`;
-  const list = useLive<{ items: Billing[] }>(`${base}/reservations/${reservationId}/company-billings`, 30_000);
+  const list = useLive<{ items: Billing[]; company: { id: string; name: string } | null }>(`${base}/reservations/${reservationId}/company-billings`, 30_000);
   const [dialog, setDialog] = useState<'bill' | Billing | null>(null);
-  const items = list.data?.items ?? [];
+  const items = list.data?.items ?? []; const booked = list.data?.company ?? null;
   const owing = !!balance && !balance.amount.startsWith('-') && balance.amount !== '0.00';
-  if (!can('ar.bill') && items.length === 0) return null;
+  // the desk bills the company a booking already has; without one there is nothing for it to do here
+  if (items.length === 0 && !(can('ar.bill') && (can('company.view') || booked))) return null;
   const done = () => { list.reload(); onChanged(); setDialog(null); };
   return (
     <div className="stack">
@@ -35,14 +36,14 @@ export function CompanyBillings({ reservationId, companyId, balance, folioOpen, 
           {i.overrideReason && <span className="muted">{t('ar.overrideNote')}: {i.overrideReason}</span>}
           {i.status === 'OPEN' && can('folio.adjust') && <button className="link" onClick={() => setDialog(i)}>{t('ar.cancelBilling')}</button>}
         </li>))}</ul>
-      {can('ar.bill') && folioOpen && owing && <div className="actions"><button onClick={() => setDialog('bill')}>{t('ar.bill')}</button></div>}
-      {dialog === 'bill' && <BillSheet endpoint={`${base}/reservations/${reservationId}/bill-to-company`} companyId={companyId} balance={balance!} onDone={done} onClose={() => setDialog(null)} />}
+      {can('ar.bill') && folioOpen && owing && (can('company.view') || booked) && <div className="actions"><button onClick={() => setDialog('bill')}>{t('ar.bill')}</button></div>}
+      {dialog === 'bill' && <BillSheet endpoint={`${base}/reservations/${reservationId}/bill-to-company`} companyId={companyId} companyName={booked?.name} balance={balance!} onDone={done} onClose={() => setDialog(null)} />}
       {dialog && dialog !== 'bill' && <VoidSheet item={dialog} onDone={done} onClose={() => setDialog(null)} />}
     </div>
   );
 }
 
-export function BillSheet({ endpoint, companyId, balance, onDone, onClose }: { endpoint: string; companyId: string | null; balance: Amount; onDone: () => void; onClose: () => void }) {
+export function BillSheet({ endpoint, companyId, companyName, balance, onDone, onClose }: { endpoint: string; companyId: string | null; /** said in place of the list to a person who may not see the companies */ companyName?: string; balance: Amount; onDone: () => void; onClose: () => void }) {
   const { t } = useT();
   const { can } = useAuth();
   const withStepUp = useStepUp();
@@ -61,7 +62,7 @@ export function BillSheet({ endpoint, companyId, balance, onDone, onClose }: { e
   return (
     <Sheet title={t('ar.bill')} onClose={onClose}>
       <p className="muted small">{t('ar.billHelp', { balance: money(balance) })}</p>
-      <label>{t('ar.company')}<select value={pick} onChange={(e) => { setPick(e.target.value); clear(); }}><option value="">{t('ar.choose')}</option>{choices.map((c) => <option key={c.id} value={c.id}>{c.name}{c.status === 'ON_HOLD' ? ` (${t('co.s.ON_HOLD')})` : ''}</option>)}</select></label>
+      {!can('company.view') ? <p>{t('ar.company')}: <strong>{companyName}</strong></p> : <label>{t('ar.company')}<select value={pick} onChange={(e) => { setPick(e.target.value); clear(); }}><option value="">{t('ar.choose')}</option>{choices.map((c) => <option key={c.id} value={c.id}>{c.name}{c.status === 'ON_HOLD' ? ` (${t('co.s.ON_HOLD')})` : ''}</option>)}</select></label>}
       {chosen?.available && <p className="muted small">{t('ar.available', { amount: money(chosen.available) })} · {t('ar.terms', { n: chosen.termsDays })}</p>}
       <label>{t('ar.amount')}<input inputMode="decimal" value={amount} placeholder={balance.amount} onChange={(e) => setAmount(e.target.value)} dir="ltr" /></label>
       <label>{t('common.note')}<input value={note} onChange={(e) => setNote(e.target.value)} /></label>

@@ -113,7 +113,9 @@ describe('complaints and incidents', () => {
     await code(call('PATCH', u(w, `cases/${c1.id}`), fd.h, { rootCause: 'edit' }), 409, 'CASE_CLOSED');
     await ok(call('POST', u(w, `cases/${c1.id}/reopen`), fd.h, { reason: 'Guest complained again' })); expect((await ok(call('GET', u(w, `cases/${c1.id}`), fd.h))).status).toBe('IN_PROGRESS');
     const g = await ok(call('GET', u(w, `cases/${c1.id}`), fd.h)); expect(g.events.map((e: any) => e.action)).toEqual(['REPORTED', 'ASSIGNED', 'RESOLVED', 'CLOSED', 'REOPENED']);
-    const rep = await ok(call('GET', u(w, 'insights/complaints-incidents?from=2026-10-01&to=2026-12-31'), fd.h)); expect(rep.rows.map((x: any) => x.ref)).toEqual([c1.ref]); expect(rep.warnings[0]).toContain('Restricted cases');   // a restricted case never reaches a report for someone who may not see it
+    await code(call('GET', u(w, 'insights/complaints-incidents?from=2026-10-01&to=2026-12-31'), fd.h), 403, 'PERMISSION_DENIED');   // the desk has the cases, not the reports
+    const night = await staff(w, 'night_auditor');
+    const rep = await ok(call('GET', u(w, 'insights/complaints-incidents?from=2026-10-01&to=2026-12-31'), night.h)); expect(rep.rows.map((x: any) => x.ref)).toEqual([c1.ref]); expect(rep.warnings[0]).toContain('Restricted cases');   // a restricted case never reaches a report for someone who may not see it
     const repAll = await ok(call('GET', u(w, 'insights/complaints-incidents?from=2026-10-01&to=2026-12-31'), O)); expect(repAll.rows).toHaveLength(3);
     await adminDb.updateTable('case_record').set({ sla_due_at: new Date('2020-01-01T00:00:00Z') }).where('id', '=', c1.id).execute();
     expect((await ok(call('GET', u(w, 'cases?status=IN_PROGRESS'), fd.h))).items[0]).toMatchObject({ overdue: true });

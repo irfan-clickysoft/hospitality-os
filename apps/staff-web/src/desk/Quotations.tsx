@@ -108,7 +108,7 @@ function QuotationEditor({ base, initial, onClose, onSaved }: { base: string; in
         <div className="qe-form stack">
           <fieldset className="guestcard"><legend>{t('qt.customer')}</legend>
             <div className="grid2">
-              <label>{t('qt.company')}<select value={f.companyId} onChange={(e) => setCo(e.target.value)}><option value="">{t('qt.individual')}</option>{(companies.data?.items ?? []).filter((c) => c.status === 'ACTIVE').map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+              {can('company.view') && <label>{t('qt.company')}<select value={f.companyId} onChange={(e) => setCo(e.target.value)}><option value="">{t('qt.individual')}</option>{(companies.data?.items ?? []).filter((c) => c.status === 'ACTIVE').map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
               <label>{t('qt.customerName')}<input value={f.customerName} onChange={(e) => setF({ ...f, customerName: e.target.value })} maxLength={120} /></label>
               <label>{t('qt.contact')}<input value={f.contactName} onChange={(e) => setF({ ...f, contactName: e.target.value })} maxLength={120} /></label>
               <label>{t('bk.phone')}<input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} dir="ltr" inputMode="tel" /></label>

@@ -12,7 +12,7 @@ import { ScheduleInput, ScheduleUpdate } from './schedule-schemas.js';
 const Q = z.object({ basis: z.string().max(30).optional(), from: businessDate.optional(), to: businessDate.optional(), view: z.string().max(30).optional(), group: z.string().max(30).optional(), compare: z.string().max(30).optional(), format: z.enum(['json', 'csv']).default('json') });
 const split = (x: z.infer<typeof Q>) => ({ basis: x.basis, from: x.from, to: x.to, params: { ...(x.view ? { view: x.view } : {}), ...(x.group ? { group: x.group } : {}), ...(x.compare ? { compare: x.compare } : {}) } });
 
-/** The Reporting Center. Each report checks its own permissions (any one of its list) at the property, so a cashier and a housekeeper see different catalogs. */
+/** The Reporting Center. It needs report.center, and each report also checks its own permissions (any one of its list) at the property, so an accountant and a housekeeper see different catalogs. */
 @Controller('v1/properties/:propertyId/insights')
 export class InsightsController {
   constructor(@Inject(InsightsService) private readonly svc: InsightsService, @Inject(ScheduledReportsService) private readonly sched: ScheduledReportsService) {}

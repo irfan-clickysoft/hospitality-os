@@ -68,6 +68,9 @@ export class ArService {
     const p = await this.folios.property(trx, propertyId);
     const res = { company_id: a.defaultCompanyId, confirmation_no: a.confirmationNo, full_name: a.guestName };
     const companyId = i.companyId ?? res.company_id;
+    // the desk bills the company that the booking already has; choosing one, and seeing how it stands with us, is for the people who may see companies
+    const sees = await this.authz.holdsAnywhere(userId, 'company.view');
+    if (!sees && companyId !== res.company_id) throw fail(403, 'PERMISSION_DENIED', 'Only the company on the booking can be billed here');
     if (!companyId) throw fail(422, 'COMPANY_REQUIRED', 'Choose the company to bill');
     const company = await this.companies.row(trx, companyId, true);                                // serialises credit checks for this company
     if (company.status === 'ARCHIVED') throw fail(409, 'COMPANY_ARCHIVED', 'That company is archived');
@@ -85,9 +88,9 @@ export class ArService {
     const onHold = company.status === 'ON_HOLD';
     const over = st.owed + amount > limit;
     if (onHold || over) {
-      const detail = { companyId, overridable: true, limit: fmt(limit, f.currency), owed: fmt(st.owed, f.currency), requested: fmt(amount, f.currency) };
+      const detail = { companyId, overridable: true, ...(sees ? { limit: fmt(limit, f.currency), owed: fmt(st.owed, f.currency), requested: fmt(amount, f.currency) } : {}) };
       if (!i.override) throw onHold
-        ? fail(403, 'COMPANY_ON_HOLD', `${company.name} is on hold${company.hold_reason ? `: ${company.hold_reason}` : ''}. A manager must approve billing it.`, detail)
+        ? fail(403, 'COMPANY_ON_HOLD', `${company.name} is on hold${sees && company.hold_reason ? `: ${company.hold_reason}` : ''}. A manager must approve billing it.`, detail)
         : fail(403, 'CREDIT_LIMIT_EXCEEDED', limit === 0n ? `${company.name} has no credit. A manager must approve billing it.` : `This would take ${company.name} over its credit limit. A manager must approve.`, detail);
       await this.requirePermission(userId, 'ar.override_credit', propertyId);
       this.companies.requireFreshMfa();
@@ -216,6 +219,13 @@ export class ArService {
         open: fmt(open, r.currency), billedOn: r.item_date, dueOn: r.due_date, overdue: open > 0n && r.due_date < r.bd, status: r.voided ? 'CANCELLED' : open === 0n ? 'PAID' : BigInt(r.applied) > 0n ? 'PART_PAID' : 'OPEN',
         note: r.note, overrideReason: r.override_reason, voidReason: r.void_reason, invoices: r.invoices ?? [] };
     }).filter((x) => !q.openOnly || x.status === 'OPEN' || x.status === 'PART_PAID');
+  }
+  /** What was billed to a company for a stay, and the company the booking is for. */
+  async forReservation(reservationId: string) {
+    return this.tdb.tx(async (trx) => ({
+      items: await this.itemsIn(trx, { reservationId }),
+      company: (await trx.selectFrom('reservation as r').innerJoin('company as c', 'c.id', 'r.company_id').select(['c.id', 'c.name']).where('r.id', '=', reservationId).executeTakeFirst()) ?? null,
+    }));
   }
   async items(q: { companyId?: string; reservationId?: string; openOnly?: boolean }) { return this.tdb.tx(async (trx) => ({ items: await this.itemsIn(trx, q) })); }
 

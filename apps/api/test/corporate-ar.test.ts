@@ -89,14 +89,27 @@ const owes = async (id: string) => (await ok(call('GET', `/v1/companies/${id}`, 
 const receipt = (cid: string, body: Record<string, unknown>, h: Record<string, string> = ACC) => call('POST', `/v1/companies/${cid}/receipts`, h, { method: 'BANK_TRANSFER', receivedOn: '2026-11-05', reference: `REF-${++n}-${Date.now()}`, counterparty: 'HBL', ...body });
 
 describe('corporate accounts', () => {
-  it('are created by people who manage them; the credit limit and terms need a second factor; names are unique; a front-desk agent can look but not change', async () => {
+  it('are billed at the desk for a booking that already has its company: the desk is told its name, nothing about its credit, and cannot name another', async () => {
+    const w = await sunset(); const c = await company({ creditLimit: '6000' }); const other = await company(); const b = await stayOwing(w, c.id, '5000');
+    const list = (h: Record<string, string>, x: { id: string } = b) => ok(call('GET', u(w, `reservations/${x.id}/company-billings`), h));
+    expect(await list(FD)).toEqual({ items: [], company: { id: c.id, name: c.name } });
+    await code(bill(w, b, { companyId: other.id }, FD), 403, 'PERMISSION_DENIED');
+    expect((await ok(bill(w, b, {}, FD), 201)).item).toMatchObject({ companyName: c.name, amount: { amount: '5000.00' } });
+    const b2 = await stayOwing(w, c.id, '5000');                                                                              // now it would go over the limit
+    const seen = await code(bill(w, b2, {}, FD), 403, 'CREDIT_LIMIT_EXCEEDED'); expect(JSON.stringify(seen)).not.toMatch(/limit"|owed|6000|5000/);
+    expect(await code(bill(w, b2, {}, O), 403, 'CREDIT_LIMIT_EXCEEDED')).toMatchObject({ limit: { amount: '6000.00' }, owed: { amount: '5000.00' } });
+    const none = await stayOwing(w, null, '700'); expect((await list(FD, none)).company).toBeNull(); await code(bill(w, none, {}, FD), 422, 'COMPANY_REQUIRED');
+  });
+
+  it('are created by people who manage them; the credit limit and terms need a second factor; names are unique; the front desk neither sees nor changes them', async () => {
     await code(call('POST', '/v1/companies', O, { name: 'Needs MFA Ltd', creditLimit: '50000' }), 403, 'MFA_REQUIRED');
     const noCredit = await ok(call('POST', '/v1/companies', O, { name: `Cash Co ${++n}` }), 201);
     expect(noCredit).toMatchObject({ creditLimit: { amount: '0.00' }, termsDays: 30, status: 'ACTIVE', owed: { amount: '0.00' } });
     const c = await company({ name: 'Unique Name Ltd' });
     expect(c).toMatchObject({ creditLimit: { amount: '100000.00' }, available: { amount: '100000.00' } });
     await code(call('POST', '/v1/companies', OM, { name: 'unique name ltd' }), 409, 'DUPLICATE');
-    expect((await ok(call('GET', '/v1/companies?q=unique', FD))).items.map((x: any) => x.id)).toEqual([c.id]);
+    expect((await ok(call('GET', '/v1/companies?q=unique', O))).items.map((x: any) => x.id)).toEqual([c.id]);
+    await code(call('GET', '/v1/companies?q=unique', FD), 403, 'PERMISSION_DENIED');
     await code(call('POST', '/v1/companies', FDM, { name: 'Sneaky Ltd' }), 403, 'PERMISSION_DENIED');
     await code(call('PATCH', `/v1/companies/${c.id}`, O, { creditLimit: '900000' }), 403, 'MFA_REQUIRED');
     expect(await ok(call('PATCH', `/v1/companies/${c.id}`, OM, { creditLimit: '120000', contactName: 'Ms Khan' }))).toMatchObject({ creditLimit: { amount: '120000.00' }, contactName: 'Ms Khan', version: 2 });
