@@ -52,7 +52,6 @@ describe('connecting an app by login (MCP authorization)', () => {
     const tok = await post('/v1/oauth/token', { ...base, code_verifier: p.verifier }); expect(tok.statusCode, tok.body).toBe(200);
     expect(tok.headers['cache-control']).toBe('no-store');
     const t1 = tok.json(); expect(t1).toMatchObject({ token_type: 'Bearer', expires_in: 3600, scope: 'guest_info.read' });
-    expect((await post('/v1/oauth/token', { ...base, code_verifier: p.verifier })).json().error).toBe('invalid_grant');                  // a code works once
     // the access token opens the MCP server, with only what was approved
     const tools = (await mcp(t1.access_token)).json().result.tools.map((x: any) => x.name); expect(tools).toContain('check_availability'); expect(tools).not.toContain('request_callback');
     // refresh rotates; presenting the old refresh token again cuts the whole family off
@@ -77,9 +76,19 @@ describe('connecting an app by login (MCP authorization)', () => {
     const ok2 = (await app.inject({ method: 'POST', url: `/v1/oauth/requests/${await start()}/approve`, headers: OM, payload: { propertyIds: [T.propertyIds[0]], scopes: ['guest_info.read'] } })).json();
     const t = (await post('/v1/oauth/token', { grant_type: 'authorization_code', code: new URL(ok2.redirect).searchParams.get('code')!, client_id: clientId, redirect_uri: 'http://localhost:6274/cb', code_verifier: p.verifier })).json();
     expect((await mcp(t.access_token)).statusCode).toBe(200);
-    const conn = (await app.inject({ method: 'GET', url: '/v1/integrations', headers: O })).json().items.find((c: any) => c.kind === 'OAUTH' && c.name === 'Tool' && !c.revokedAt);
-    await app.inject({ method: 'POST', url: `/v1/integrations/${conn.id}/disconnect`, headers: O });
+    // a code works once: presented again, whoever holds it should not, so the tokens it gave are cut off too, and that is recorded
+    const replay = await post('/v1/oauth/token', { grant_type: 'authorization_code', code: new URL(ok2.redirect).searchParams.get('code')!, client_id: clientId, redirect_uri: 'http://localhost:6274/cb', code_verifier: p.verifier });
+    expect(replay.json().error).toBe('invalid_grant');
     expect((await mcp(t.access_token)).statusCode).toBe(401);
     expect((await post('/v1/oauth/token', { grant_type: 'refresh_token', refresh_token: t.refresh_token, client_id: clientId })).json().error).toBe('invalid_grant');
+    expect((await adminDb.selectFrom('audit_log').select('reason_code').where('tenant_id', '=', T.tenantId).where('action', '=', 'integration.code_reuse').execute()).map((x) => x.reason_code)).toEqual(['TOKEN_REUSE']);
+    // a fresh login, for the disconnect below
+    const ok3 = (await app.inject({ method: 'POST', url: `/v1/oauth/requests/${await start()}/approve`, headers: OM, payload: { propertyIds: [T.propertyIds[0]], scopes: ['guest_info.read'] } })).json();
+    const t3 = (await post('/v1/oauth/token', { grant_type: 'authorization_code', code: new URL(ok3.redirect).searchParams.get('code')!, client_id: clientId, redirect_uri: 'http://localhost:6274/cb', code_verifier: p.verifier })).json();
+    expect((await mcp(t3.access_token)).statusCode).toBe(200);
+    const conn = (await app.inject({ method: 'GET', url: '/v1/integrations', headers: O })).json().items.find((c: any) => c.kind === 'OAUTH' && c.name === 'Tool' && !c.revokedAt);
+    await app.inject({ method: 'POST', url: `/v1/integrations/${conn.id}/disconnect`, headers: O });
+    expect((await mcp(t3.access_token)).statusCode).toBe(401);
+    expect((await post('/v1/oauth/token', { grant_type: 'refresh_token', refresh_token: t3.refresh_token, client_id: clientId })).json().error).toBe('invalid_grant');
   });
 });

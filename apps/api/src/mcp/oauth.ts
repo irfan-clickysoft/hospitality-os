@@ -14,7 +14,7 @@ import { TenantDb } from '../db/tenant-db.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
 import { newToken, parseToken, randomUrlToken } from '../identity/tokens.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
-import { currentTenant } from '../tenancy/tenant-context.js';
+import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { ConnectionsService, SCOPES } from './connections.service.js';
 import { mcpUrl } from './mcp.controller.js';
 import type { Scope } from './reach.js';
@@ -151,12 +151,13 @@ export class OAuthService implements OnModuleInit {
     const verifier = s('code_verifier');
     if (!parsed || !verifier || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) throw new OAuthError('invalid_grant', 'code and code_verifier are required');
     if (s('resource') && s('resource')!.replace(/\/$/, '') !== mcpUrl()) throw new OAuthError('invalid_target', 'Tokens are only for the MCP address');
-    return withTenant(this.db, parsed.tenantId, async (trx) => {
+    const out = await withTenant(this.db, parsed.tenantId, async (trx) => {
       const c = await trx.selectFrom('oauth_code').selectAll().where('code_hash', '=', parsed.hash).forUpdate().executeTakeFirst();
       if (!c) throw new OAuthError('invalid_grant', 'Unknown code');
       if (c.used_at) {       // a code used twice: whoever holds it should not have it; cut the connection's tokens
         await trx.updateTable('integration_token').set({ revoked_at: sql`now()` as never }).where('connection_id', '=', c.connection_id).where('revoked_at', 'is', null).execute();
-        throw new OAuthError('invalid_grant', 'The code was already used');
+        await runWithTenant({ tenantId: parsed.tenantId }, () => this.audit.record(trx, { action: 'integration.code_reuse', resourceType: 'integration_connection', resourceId: c.connection_id, reasonCode: 'TOKEN_REUSE' }));
+        return 'REUSED' as const;      // refused below, once the tokens are cut: refusing in here would roll the cut back
       }
       if (new Date(c.expires_at).getTime() <= Date.now()) throw new OAuthError('invalid_grant', 'The code has expired');
       if (c.client_id !== clientId || c.redirect_uri !== s('redirect_uri')) throw new OAuthError('invalid_grant', 'The code was issued to another app or return address');
@@ -166,6 +167,8 @@ export class OAuthService implements OnModuleInit {
       await this.db.updateTable('oauth_client').set({ last_used_at: sql`now()` as never }).where('client_id', '=', clientId).execute();
       return { ...(await this.connections.issueTokens(trx, parsed.tenantId, c.connection_id)), scope: scopes.join(' ') };
     });
+    if (out === 'REUSED') throw new OAuthError('invalid_grant', 'The code was already used');
+    return out;
   }
 }
 
