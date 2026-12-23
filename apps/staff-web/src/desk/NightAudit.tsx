@@ -31,7 +31,7 @@ function describe(t: (k: Key, v?: Record<string, string | number>) => string, ki
   switch (kind) {
     case 'OPEN_CASHIER_SESSION': return [str(it.cashier), str(it.register)].filter(Boolean).join(' · ');
     case 'DEPARTURE_OVERDUE': return [it.room ? `${t('d.room')} ${str(it.room)}` : '', str(it.confirmationNo), t('au.dueOn', { date: str(it.departure) })].filter(Boolean).join(' · ');
-    case 'ARRIVAL_PENDING': return [str(it.guest), str(it.confirmationNo), str(it.arrival)].filter(Boolean).join(' · ');
+    case 'ARRIVAL_PENDING': case 'HOLD_WITH_MONEY': return [str(it.guest), str(it.confirmationNo), str(it.arrival)].filter(Boolean).join(' · ');
     case 'PENDING_BANK_TRANSFER': return [str(it.amount), str(it.reference)].filter(Boolean).join(' · ');
     case 'VOID_WAITING': return [str(it.no), str(it.guest), money({ amount: str(it.amount), currency: str(it.currency) }), t(`pay.m.${str(it.method)}` as Key)].filter(Boolean).join(' · ');
     case 'EARLY_AUDIT': return str(it.localDate) && str(it.localDate) < str(it.businessDate)

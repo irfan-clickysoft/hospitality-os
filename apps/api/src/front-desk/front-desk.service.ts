@@ -407,17 +407,12 @@ export class FrontDeskService {
       let types: { from: string; to: string } | null = null;
       if (typeChange) {
         // the rest of the stay now takes a room of the new type, and gives the old type's room back to sale
-        const range = { propertyId, arrival: bd, departure: line.departure };
-        await this.inv.release(trx, { ...range, roomTypeId: line.room_type_id });
-        try { await this.inv.reserve(trx, { ...range, roomTypeId: full.room_type_id }); }
+        try { await this.inv.changeRoomType(trx, { propertyId, fromTypeId: line.room_type_id, toTypeId: full.room_type_id, arrival: line.arrival, today: bd, departure: line.departure, ref: { type: 'reservation', id } }); }
         catch (e) { if (e instanceof HttpException && !(e instanceof AvailabilityError)) throw e; throw fail(409, 'ROOM_TYPE_FULL', `No room of that type is free in the booking system for the rest of the stay. Another booking is counted against it.`); }
-        // the nights already stayed are counted under the new type too, so the stock figures agree with the booking (past nights are not checked for free rooms)
-        if (line.arrival < bd) for (const [rt, d] of [[line.room_type_id, -1], [full.room_type_id, 1]] as const) await sql`UPDATE inventory_day SET reserved = reserved + ${d}, version = version + 1 WHERE tenant_id = ${currentTenant().tenantId} AND property_id = ${propertyId} AND room_type_id = ${rt} AND business_date >= ${line.arrival}::date AND business_date < ${bd}::date`.execute(trx);
         await trx.updateTable('reservation_room').set({ room_type_id: full.room_type_id, version: sql`version + 1` as never } as never).where('id', '=', lineId).execute();
         await trx.updateTable('reservation').set({ version: sql`version + 1` as never } as never).where('id', '=', id).execute();
         const names = await trx.selectFrom('room_type').select(['id', 'name']).where('id', 'in', [line.room_type_id, full.room_type_id]).execute();
         types = { from: names.find((x) => x.id === line.room_type_id)?.name ?? '', to: names.find((x) => x.id === full.room_type_id)?.name ?? '' };
-        for (const rt of [line.room_type_id, full.room_type_id]) await this.outbox.publish(trx, { aggregateType: 'room_type', aggregateId: rt, eventType: 'InventoryChanged', propertyId, payload: { reason: 'room_type_change' } });
       }
       await this.hk.onRoomVacated(trx, propertyId, cur.room_id, lineId, 'ROOM_MOVE', userId);
       await this.res.history(trx, propertyId, id, { lineId, action: 'ROOM_MOVED', reason: i.reason, details: { from: cur.number, to: target.number, ...(types ? { fromType: types.from, toType: types.to, rateKept: true } : {}) } });
@@ -674,7 +669,7 @@ export class FrontDeskService {
       }
       // stock: the extra nights come from the room type
       await this.inv.ensureHorizon(trx, propertyId, from, i.departure, line.room_type_id);
-      try { await this.inv.reserve(trx, { propertyId, roomTypeId: line.room_type_id, arrival: from, departure: i.departure }); }
+      try { await this.inv.reserve(trx, { propertyId, roomTypeId: line.room_type_id, arrival: from, departure: i.departure, ref: { type: 'reservation', id } }); }
       catch (e) { if (e instanceof HttpException && !(e instanceof AvailabilityError)) throw e; throw fail(409, 'NOT_AVAILABLE', 'No room of this type is free in the booking system for all of the extra nights. Try fewer nights, or another room type.'); }
       if (cur && target) {
         await this.rehouse(trx, propertyId, lineId, cur.assignmentId, target, p.business_date, i.departure);
@@ -700,7 +695,6 @@ export class FrontDeskService {
         details: { before, after, price: how, ...(how === 'DISCOUNT' ? { kind: i.discount!.kind, value: i.discount!.value, code: i.discount!.reason.code } : {}), added: added.map((n, k) => ({ date: n.date, price: fmt(n.room + n.extras, res.currency).amount, discount: fmt(cuts[k]!, res.currency).amount })) } });
       await this.audit.record(trx, { action: 'frontdesk.extend_stay', resourceType: 'reservation', resourceId: id, propertyId, before, after, ...(how === 'DISCOUNT' ? { reasonCode: i.discount!.reason.code } : {}), note: `${added.length} night(s) ${priced}` });
       await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType: 'ReservationModified', propertyId, businessDate: p.business_date, payload: { reservationId: id, lineId, before, after } });
-      await this.outbox.publish(trx, { aggregateType: 'room_type', aggregateId: line.room_type_id, eventType: 'InventoryChanged', propertyId, payload: { reason: 'stay_extended' } });
       const difference = BigInt(sums.total) - BigInt(line.total_minor);
       return { reservation: await this.res.detail(trx, propertyId, id), change: { previousTotal: fmt(BigInt(line.total_minor), res.currency), newTotal: fmt(BigInt(sums.total), res.currency), difference: fmt(difference, res.currency), nights: added.length, firstNewNight: from, price: how, movedTo: target?.number ?? null } };
     }

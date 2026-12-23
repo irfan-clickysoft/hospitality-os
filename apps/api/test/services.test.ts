@@ -94,7 +94,7 @@ describe('outbox relay', () => {
       for (const [agg, n] of [['a', 1], ['a', 2], ['b', 1]] as const) await ob.publish(trx, { aggregateType: 'x', aggregateId: agg, eventType: `E${n}`, payload: {} });
     }));
     const d = new Collect(); d.failFor.add('a');
-    const relay = new OutboxRelay(adminDb, d, 3);
+    const relay = new OutboxRelay(adminDb, d, 3, () => 0);            // no waiting between tries here; the waiting has its own test
     expect(await relay.drainOnce()).toEqual({ dispatched: 1, failed: 1, deadLettered: 0 }); // b ok; a:E1 fails; a:E2 held back
     expect(d.seen.map((e) => e.aggregateId)).toEqual(['b']);
     d.failFor.clear();

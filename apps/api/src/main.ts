@@ -4,6 +4,12 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { AppModule } from './app.module.js';
 import { loadConfig } from './config.js';
 
+const config = loadConfig();
 const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter({ trustProxy: true }));
+if (config.role === 'worker') {
+  // a worker serves nobody: only the addresses that say whether it is well
+  const open = new Set(['/healthz', '/readyz', '/metrics']);
+  app.getHttpAdapter().getInstance().addHook('onRequest', async (req, reply) => { if (!open.has(req.url.split('?')[0]!)) return reply.code(404).send({ code: 'NOT_FOUND', detail: 'This server runs background jobs only' }); });
+}
 app.enableShutdownHooks();
-await app.listen(loadConfig().port, '0.0.0.0');
+await app.listen(config.port, '0.0.0.0');

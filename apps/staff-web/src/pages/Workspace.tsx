@@ -18,6 +18,7 @@ import { StayDiscountSheet } from '../desk/StayDiscount.js';
 import { ExtendStaySheet } from '../desk/ExtendStay.js';
 import { ChangeoverSheet, StayOnSheet } from '../desk/StayOn.js';
 import { EditBookingSheet } from '../desk/EditBooking.js';
+import { OtaReference } from '../desk/OtaReference.js';
 import type { Line, ReservationDetail } from '../desk/types.js';
 import { Banner, ConfirmCard, InlineConfirm, ResStatus, RoomState, SaveState, Skeleton, StatusBadge, Tabs, type SaveStatus } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
@@ -310,6 +311,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
                     <ul className="plain">{r.lines.map((l) => <LineCard key={l.id} stay={stay} l={l} openPanel={openPanel} openDialog={setDialog} />)}</ul></section>
                   {r.guarantee.atRisk && !stay.blockers.some((b) => b.code === 'AT_RISK') && <Banner level="ACTION" title={t('rs.atRisk')} action={deposit}>{t('rs.depositNeeded')}: {money(r.guarantee.depositRequired)}</Banner>}
                   {r.penalty.amount.amount !== '0.00' && <Banner level="INFO" title={`${t('rs.penalty')}: ${money(r.penalty.amount)}${r.penalty.waived ? ` (${t('rs.waived')})` : ''}`} />}
+                  <OtaReference r={r} onSaved={stay.refresh} />
                   <Notes r={r} onSaved={stay.refresh} />
                   <section className="block" aria-labelledby="h-msg"><h2 id="h-msg">{t('ws.messages')}</h2>
                     {r.guest.phone ? <p><a className="button" href={`tel:${r.guest.phone}`}><Icon name="user" size={16} /> {t('ws.call')}</a></p> : <Banner level="ACTION" title={t('ws.noPhone')}>{t('ws.noPhoneText')}</Banner>}

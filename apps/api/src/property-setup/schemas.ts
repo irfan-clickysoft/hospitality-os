@@ -64,3 +64,4 @@ export const CreateBlock = z.object({
 export const EndBlock = z.object({ endDate: businessDate });
 export const SetOverbook = z.object({ from: businessDate, to: businessDate, limit: z.number().int().min(0).max(50) });
 export const AvailabilityQuery = z.object({ from: businessDate, to: businessDate });
+export const MovementsQuery = z.object({ roomTypeId: uuid, date: businessDate });

@@ -3,8 +3,9 @@ import { adminPool, appPool } from './helpers.js';
 
 /** Tables intentionally without tenant_id. Adding a table here needs a security review.
  *  oauth_client and oauth_request (0089): a voice agent's registration and its sign-in attempts in progress exist before anyone logs in and so
- *  before any business is chosen; they hold no guest or hotel data. The one-time code issued after approval (oauth_code) is tenant data, with RLS. */
-const GLOBAL_ALLOWLIST = new Set(['permission', 'schema_migrations', 'oauth_client', 'oauth_request']);
+ *  before any business is chosen; they hold no guest or hotel data. The one-time code issued after approval (oauth_code) is tenant data, with RLS.
+ *  platform_job (0114): one row per background job (who runs it, how it last went); no guest or hotel data, and the runtime role has no rights on it. */
+const GLOBAL_ALLOWLIST = new Set(['permission', 'schema_migrations', 'oauth_client', 'oauth_request', 'platform_job']);
 /** Platform table: no tenant_id column but must still have RLS. */
 const SELF_SCOPED = new Set(['tenant']);
 

@@ -38,7 +38,7 @@ COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh && chown -R node:node /app && mkdir -p /data/files && chown node:node /data/files
 USER node
 EXPOSE 3000
-HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=5 \
+HEALTHCHECK --interval=15s --timeout=5s --start-period=300s --retries=5 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 # run it with `init: true` (the compose file does) so signals and zombie processes are handled by Docker's built-in init
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
