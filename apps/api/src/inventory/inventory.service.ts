@@ -243,38 +243,33 @@ export class InventoryService {
   async checkInvariants(trx: Trx, propertyId: string): Promise<InvariantIssue[]> {
     const t = this.ids();
     const issues: InvariantIssue[] = [];
+    // Counters and bookings go into one list that is added up once per night. No counting again for every night, and no join that the database could plan badly while it knows little about the tables.
     const phys = await sql<{ room_type_id: string; d: string; have: number; want: number }>`
-      SELECT i.room_type_id, i.business_date::text AS d, i.physical AS have,
-        (SELECT count(*)::int FROM room r WHERE r.tenant_id = i.tenant_id AND r.room_type_id = i.room_type_id AND r.status = 'ACTIVE') AS want
-      FROM inventory_day i WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId}
-      AND i.physical <> (SELECT count(*)::int FROM room r WHERE r.tenant_id = i.tenant_id AND r.room_type_id = i.room_type_id AND r.status = 'ACTIVE')
-      ORDER BY i.business_date LIMIT 100`.execute(trx);
+      WITH w AS MATERIALIZED (SELECT rt.id, (SELECT count(*)::int FROM room r WHERE r.tenant_id = rt.tenant_id AND r.property_id = rt.property_id AND r.room_type_id = rt.id AND r.status = 'ACTIVE') AS n
+        FROM room_type rt WHERE rt.tenant_id = ${t} AND rt.property_id = ${propertyId})
+      SELECT i.room_type_id, i.business_date::text AS d, i.physical AS have, w.n AS want FROM inventory_day i JOIN w ON w.id = i.room_type_id
+      WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId} AND i.physical <> w.n ORDER BY i.business_date LIMIT 100`.execute(trx);
     for (const r of phys.rows) issues.push({ kind: 'PHYSICAL_MISMATCH', roomTypeId: r.room_type_id, date: r.d, detail: `physical=${r.have}, active rooms=${r.want}` });
 
     const blocks = await sql<{ room_type_id: string; d: string; kind: string; have: number; want: number }>`
-      SELECT * FROM (
-        SELECT i.room_type_id, i.business_date::text AS d, 'OUT_OF_ORDER' AS kind, i.out_of_order AS have,
-          (SELECT count(*)::int FROM room_block b JOIN room r ON r.tenant_id = b.tenant_id AND r.id = b.room_id
-             WHERE b.tenant_id = i.tenant_id AND r.room_type_id = i.room_type_id AND b.block_type = 'OUT_OF_ORDER' AND b.cancelled_at IS NULL
-               AND i.business_date >= b.start_date AND i.business_date < b.end_date AND r.status = 'ACTIVE') AS want
-        FROM inventory_day i WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId}
-        UNION ALL
-        SELECT i.room_type_id, i.business_date::text, 'OUT_OF_SERVICE', i.out_of_service,
-          (SELECT count(*)::int FROM room_block b JOIN room r ON r.tenant_id = b.tenant_id AND r.id = b.room_id
-             WHERE b.tenant_id = i.tenant_id AND r.room_type_id = i.room_type_id AND b.block_type = 'OUT_OF_SERVICE' AND b.cancelled_at IS NULL
-               AND i.business_date >= b.start_date AND i.business_date < b.end_date AND r.status = 'ACTIVE')
-        FROM inventory_day i WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId}
-      ) x WHERE have <> want ORDER BY d LIMIT 100`.execute(trx);
+      WITH open AS MATERIALIZED (SELECT min(business_date) AS lo, max(business_date) + 1 AS hi FROM inventory_day WHERE tenant_id = ${t} AND property_id = ${propertyId}),
+      night AS (SELECT u.room_type_id, u.d, max(u.ooo) AS ooo, max(u.oos) AS oos, sum(u.want_ooo)::int AS want_ooo, sum(u.want_oos)::int AS want_oos FROM (
+          SELECT i.room_type_id, i.business_date AS d, i.out_of_order AS ooo, i.out_of_service AS oos, 0 AS want_ooo, 0 AS want_oos FROM inventory_day i WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId}
+          UNION ALL
+          SELECT r.room_type_id, greatest(b.start_date, o.lo) + g, NULL, NULL, (b.block_type = 'OUT_OF_ORDER')::int, (b.block_type = 'OUT_OF_SERVICE')::int
+          FROM room_block b JOIN room r ON r.tenant_id = b.tenant_id AND r.id = b.room_id CROSS JOIN open o CROSS JOIN LATERAL generate_series(0, least(b.end_date, o.hi) - greatest(b.start_date, o.lo) - 1) g
+          WHERE b.tenant_id = ${t} AND r.property_id = ${propertyId} AND r.status = 'ACTIVE' AND b.cancelled_at IS NULL) u GROUP BY 1, 2 HAVING max(u.ooo) IS NOT NULL)
+      SELECT n.room_type_id, n.d::text AS d, x.kind, x.have, x.want FROM night n CROSS JOIN LATERAL (VALUES ('OUT_OF_ORDER', n.ooo, n.want_ooo), ('OUT_OF_SERVICE', n.oos, n.want_oos)) x(kind, have, want)
+      WHERE x.have <> x.want ORDER BY n.d LIMIT 100`.execute(trx);
     for (const r of blocks.rows) issues.push({ kind: 'BLOCK_MISMATCH', roomTypeId: r.room_type_id, date: r.d, detail: `${r.kind}: counter=${r.have}, blocks=${r.want}` });
 
     const grp = await sql<{ room_type_id: string; d: string; have: number; want: number }>`
-      SELECT i.room_type_id, i.business_date::text AS d, i.blocked AS have,
-        (SELECT coalesce(sum(n.rooms - n.picked), 0)::int FROM group_block_night n JOIN group_block b ON b.tenant_id = n.tenant_id AND b.id = n.block_id
-           WHERE b.tenant_id = i.tenant_id AND b.property_id = i.property_id AND b.room_type_id = i.room_type_id AND b.released_at IS NULL AND n.business_date = i.business_date) AS want
-      FROM inventory_day i WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId}
-      AND i.blocked <> (SELECT coalesce(sum(n.rooms - n.picked), 0)::int FROM group_block_night n JOIN group_block b ON b.tenant_id = n.tenant_id AND b.id = n.block_id
-           WHERE b.tenant_id = i.tenant_id AND b.property_id = i.property_id AND b.room_type_id = i.room_type_id AND b.released_at IS NULL AND n.business_date = i.business_date)
-      ORDER BY i.business_date LIMIT 100`.execute(trx);
+      SELECT u.room_type_id, u.d::text AS d, max(u.have) AS have, sum(u.want)::int AS want FROM (
+        SELECT i.room_type_id, i.business_date AS d, i.blocked AS have, 0 AS want FROM inventory_day i WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId}
+        UNION ALL
+        SELECT b.room_type_id, n.business_date, NULL, n.rooms - n.picked FROM group_block b JOIN group_block_night n ON n.tenant_id = b.tenant_id AND n.block_id = b.id
+        WHERE b.tenant_id = ${t} AND b.property_id = ${propertyId} AND b.released_at IS NULL) u
+      GROUP BY u.room_type_id, u.d HAVING max(u.have) <> sum(u.want) ORDER BY u.d LIMIT 100`.execute(trx);
     for (const r of grp.rows) issues.push({ kind: 'BLOCK_MISMATCH', roomTypeId: r.room_type_id, date: r.d, detail: `group blocks: counter=${r.have}, unused block rooms=${r.want}` });
 
     const gaps = await sql<{ room_type_id: string; missing: number }>`
@@ -290,17 +285,13 @@ export class InventoryService {
 
     // reserved / held counters must equal what the reservation lines say (the source of truth), night by night
     const resv = await sql<{ room_type_id: string; d: string; col: string; have: number; want: number }>`
-      SELECT * FROM (
-        SELECT i.room_type_id, i.business_date::text AS d, 'reserved' AS col, i.reserved AS have,
-          (SELECT count(*)::int FROM reservation_room rr WHERE rr.tenant_id = i.tenant_id AND rr.room_type_id = i.room_type_id AND rr.status IN ('CONFIRMED','CHECKED_IN')
-             AND i.business_date >= rr.arrival AND i.business_date < rr.departure) AS want
-        FROM inventory_day i WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId}
-        UNION ALL
-        SELECT i.room_type_id, i.business_date::text, 'held', i.held,
-          (SELECT count(*)::int FROM reservation_room rr WHERE rr.tenant_id = i.tenant_id AND rr.room_type_id = i.room_type_id AND rr.status = 'OPTION'
-             AND i.business_date >= rr.arrival AND i.business_date < rr.departure)
-        FROM inventory_day i WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId}
-      ) x WHERE have <> want ORDER BY d LIMIT 100`.execute(trx);
+      WITH night AS (SELECT u.room_type_id, u.d, max(u.reserved) AS reserved, max(u.held) AS held, sum(u.want_reserved)::int AS want_reserved, sum(u.want_held)::int AS want_held FROM (
+          SELECT i.room_type_id, i.business_date AS d, i.reserved, i.held, 0 AS want_reserved, 0 AS want_held FROM inventory_day i WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId}
+          UNION ALL
+          SELECT rr.room_type_id, rr.arrival + g, NULL, NULL, (rr.status <> 'OPTION')::int, (rr.status = 'OPTION')::int FROM reservation_room rr CROSS JOIN LATERAL generate_series(0, rr.departure - rr.arrival - 1) g
+          WHERE rr.tenant_id = ${t} AND rr.property_id = ${propertyId} AND rr.status IN ('CONFIRMED','CHECKED_IN','OPTION')) u GROUP BY 1, 2 HAVING max(u.reserved) IS NOT NULL)
+      SELECT n.room_type_id, n.d::text AS d, x.col, x.have, x.want FROM night n CROSS JOIN LATERAL (VALUES ('reserved', n.reserved, n.want_reserved), ('held', n.held, n.want_held)) x(col, have, want)
+      WHERE x.have <> x.want ORDER BY n.d LIMIT 100`.execute(trx);
     for (const r of resv.rows) issues.push({ kind: r.col === 'reserved' ? 'RESERVED_MISMATCH' : 'HELD_MISMATCH', roomTypeId: r.room_type_id, date: r.d, detail: `${r.col} counter=${r.have}, reservation lines=${r.want}` });
 
     // every live assignment must belong to a live reservation line of the same room type, and cover its dates (an in-house guest who moved rooms holds the new room only for the rest of the stay)
