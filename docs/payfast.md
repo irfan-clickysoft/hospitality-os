@@ -11,6 +11,19 @@ PayFast **Pakistan** (gopayfast.com, run by APPS). Not PayFast South Africa: mos
 3. PayFast tells our server the result (`POST /v1/hooks/payfast`). The message is saved word for word, then its signature, order number, amount and currency are checked.
 4. The deposit goes on the bill as a payment into the PayFast gateway account, with a receipt number, and the booking stops being *at risk*.
 
+## Asking automatically
+
+A manager can have a branch ask for deposits without anyone at the desk doing it: Administration → Properties → the branch → **Ask for deposits automatically**. It is off until switched on, and the setting is not there at all while guests cannot pay online at that branch.
+
+- **When:** 10 to 15 minutes after a booking comes in without the deposit it needs. That leaves the desk time to take the money or finish the booking. The amount and the deadline are the booking's own, from its rate.
+- **Which bookings:** the sources ticked (phone, WhatsApp and website to begin with), and only bookings made after the source was ticked. **Never:** walk-ins, company and group bookings, guests who arrive the same day, bookings with a payment (also one still waiting for verification), bookings with less than half an hour left, and bookings that already had a request, even one a person withdrew.
+- **Booking sites (Booking.com, Airbnb, Agoda, others)** stay off until the manager confirms having read that site's terms. This is recorded in the audit log. Some sites forbid asking their guests for a payment directly (founder decision N-14).
+- **How the guest hears of it:** by email, if the booking has an address, the system can send email and the branch wants it. Otherwise the message waits in the inbox (*Send … the link to pay the deposit*) until someone sends it on WhatsApp: the server cannot send WhatsApp messages by itself. An email that fails or bounces also goes to the inbox and is not tried again.
+- **The reminder:** once, so many hours before the deadline (6 to begin with), the same way as the request. Not to a guest who was never told, has just opened the payment page, or has paid in another way.
+- **The request follows the booking.** Deposit taken at the desk, guest arrived: it is closed. Another amount needed: it is replaced by one with the same deadline, and the guest is told again. A guest who is on the payment page is left alone for an hour. What a person asked for is never changed. A cancelled booking closes every open request.
+
+## Rules that always hold
+
 - **A returning browser proves nothing.** Only PayFast's signed message counts, or asking PayFast ourselves.
 - **Lost messages:** every five minutes the server looks for payments that were begun and not heard of, and asks PayFast about them, for up to three days (`ONLINE_PAYMENT_SCHEDULER=0` switches this off). Staff can also ask at once.
 - **Money that does not fit** (wrong amount or currency, paid twice, booking cancelled, bill closed) is never dropped and never put on the bill by itself. It waits on the booking's Bill tab, the Cashier screen and the inbox until someone who verifies payments says what was done. The guest is told that money has arrived and not to pay again.
@@ -24,7 +37,7 @@ PayFast **Pakistan** (gopayfast.com, run by APPS). Not PayFast South Africa: mos
 - **Time limits** are on the hotel's clock everywhere, and the guest is told so.
 - **A mistake a manager can fix** (keys of the wrong kind, two gateway accounts for one branch, no public address) is shown to managers on the Bill tab, not to the desk.
 
-To see the screens before PayFast is connected, run the API with the stand-in gateway the tests use (`apps/api/test/serve-fake-gateway.ts` says how). `apps/staff-web/e2e/onlinedeposit.mjs` goes through all of it in a browser.
+To see the screens before PayFast is connected, run the API with the stand-in gateway the tests use (`apps/api/test/serve-fake-gateway.ts` says how). `apps/staff-web/e2e/onlinedeposit.mjs` goes through all of it in a browser, and `depositrule.mjs` through the automatic requests.
 
 ## What to ask PayFast
 
@@ -68,11 +81,12 @@ Third-party code for PayFast Pakistan mentions a token call at `/Ecommerce/api/T
 | `GET` / `PUT /v1/payment-accounts/:id/gateway` | The merchant keys (the secured key is never returned), which kind this system takes, and the address for PayFast's messages |
 | `GET` / `POST /v1/properties/:p/reservations/:r/online-payments` | Whether it is available (and why not), the requests so far; ask for a deposit (`amount`, `expiresInHours`, both optional) |
 | `POST /v1/properties/:p/online-payments/:id/cancel`, `.../check` | Withdraw a request; ask PayFast now |
+| `POST /v1/properties/:p/online-payments/:id/told` | The guest was sent the message, or the reminder: how (`EMAIL`, `WHATSAPP`, `OTHER`) |
+| `GET` / `PUT /v1/properties/:p/online-payments/rule` | The branch's rule for asking automatically |
 | `GET /v1/properties/:p/online-payments/review`, `POST .../:id/reviewed` | Money waiting for a person; say what was done |
 | `POST /v1/guest/booking/:token/online-payment` | The guest pays: where to send the browser. The booking page's own answer has `onlinePayment`: `DUE` with what to pay, `CHECKING` when money has arrived and is being looked at, or nothing |
-| `POST /v1/properties/:p/messages/compose` with `DEPOSIT_REQUEST` | The message for the guest, while a request is open |
+| `POST /v1/properties/:p/messages/compose` with `DEPOSIT_REQUEST` or `DEPOSIT_REMINDER` | The message for the guest, while a request is open |
 
 ## Not built yet
 
-- Asking by itself when an unpaid booking comes in, and reminders before the deadline.
 - Refunds through PayFast, and matching its settlement report.

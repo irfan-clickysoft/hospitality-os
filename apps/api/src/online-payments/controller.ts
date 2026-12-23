@@ -7,6 +7,7 @@ import { loadIdentityConfig } from '../identity/identity.config.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
 import { readCookie } from '../identity/session.principal-resolver.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { DepositRuleService } from './deposit-rule.service.js';
 import { GatewayMerchantsService } from './merchants.service.js';
 import { OnlinePaymentsService } from './online-payments.service.js';
 import * as S from './schemas.js';
@@ -27,15 +28,23 @@ export class GatewayMerchantController {
 
 @Controller('v1/properties/:propertyId')
 export class OnlinePaymentsController {
-  constructor(@Inject(OnlinePaymentsService) private readonly svc: OnlinePaymentsService) {}
+  constructor(@Inject(OnlinePaymentsService) private readonly svc: OnlinePaymentsService, @Inject(DepositRuleService) private readonly rule: DepositRuleService) {}
   @Get('reservations/:reservationId/online-payments') @RequirePermission('folio.view', P)
-  list(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string) { return this.svc.forReservation(p, r); }
+  async list(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string) { const d = await this.svc.forReservation(p, r); return { ...d, soon: d.canAsk && !d.items.length && await this.rule.soon(p, r) }; }
   @Post('reservations/:reservationId/online-payments') @RequirePermission('payment.take', P)
   create(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string, @Body() b: unknown) { return this.svc.create(p, r, me(), parse(S.CreateRequest, b ?? {})); }
   @Post('online-payments/:id/cancel') @RequirePermission('payment.take', P) @HttpCode(200)
   cancel(@Param('propertyId', uuid()) p: string, @Param('id', uuid()) id: string) { return this.svc.cancel(p, id, me()); }
   @Post('online-payments/:id/check') @RequirePermission('payment.take', P) @HttpCode(200)
   check(@Param('propertyId', uuid()) p: string, @Param('id', uuid()) id: string) { return this.svc.checkNow(p, id); }
+  /** The message with the guest's link was sent from the desk. */
+  @Post('online-payments/:id/told') @RequirePermission('payment.take', P) @HttpCode(200)
+  told(@Param('propertyId', uuid()) p: string, @Param('id', uuid()) id: string, @Body() b: unknown) { const i = parse(S.Told, b); return this.svc.told(p, id, me(), i.how, i.reminder); }
+  /** Asking for deposits by itself: the branch's rule. */
+  @Get('online-payments/rule') @RequirePermission('property.view', P)
+  getRule(@Param('propertyId', uuid()) p: string) { return this.rule.get(p); }
+  @Put('online-payments/rule') @RequirePermission('property.manage', P)
+  saveRule(@Param('propertyId', uuid()) p: string, @Body() b: unknown) { return this.rule.save(p, me(), parse(S.SaveRule, b)); }
   @Get('online-payments/review') @RequirePermission('payment.verify', P)
   toReview(@Param('propertyId', uuid()) p: string) { return this.svc.toReview(p); }
   @Post('online-payments/:id/reviewed') @RequirePermission('payment.verify', P) @HttpCode(200)

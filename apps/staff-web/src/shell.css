@@ -143,6 +143,8 @@ a:not([class]) { color: var(--info-fg); }
 .shortcuts { display: grid; gap: 8px; margin: 0; } .shortcuts div { display: flex; gap: 16px; align-items: center; min-height: 44px; border-bottom: 1px solid var(--line); } .shortcuts dt { min-width: 84px; } .shortcuts dd { margin: 0; }
 .b-danger button.primary, .b-warn button.primary, .b-info button.primary, .b-danger .button.primary, .b-warn .button.primary, .b-info .button.primary { color: var(--brand-ink); }
 
+/* several tick boxes in a row: far enough apart that each box plainly belongs to the words after it */
+.ticks { display: flex; flex-wrap: wrap; gap: 4px 24px; }
 .branchpics { margin-block: 16px 24px; } .branchpics .guestcard { padding: 16px 20px 20px; } .branchpics .guestcard > button { justify-self: start; }
 .branchrow { padding-block: 0 12px; } .branchrow .chip { display: inline-flex; align-items: center; text-decoration: none; }
 .feat-row { display: flex; align-items: center; gap: 8px; } .feat-row .qrow { flex: 1 1 auto; min-width: 0; } .feat-row .q-main > span { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }

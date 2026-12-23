@@ -175,7 +175,7 @@ export class WorkdayService {
 
   /** What is waiting on someone, drawn from the records themselves and limited to what this user may act on. Most urgent first. */
   async inbox(propertyId: string, userId: string) {
-    const [seeRes, seeFolio, verify, compliance, maint, rateApprove, takeBookings, hkLead, blocks, runAudit, manage, kitchen, seeCases, manageCases, seeRestricted] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block', 'nightaudit.run', 'management.view', 'fnb.order', 'case.view', 'case.manage', 'case.restricted'].map((x) => this.can(userId, x, propertyId)));
+    const [seeRes, seeFolio, verify, take, compliance, maint, rateApprove, takeBookings, hkLead, blocks, runAudit, manage, kitchen, seeCases, manageCases, seeRestricted] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'payment.take', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block', 'nightaudit.run', 'management.view', 'fnb.order', 'case.view', 'case.manage', 'case.restricted'].map((x) => this.can(userId, x, propertyId)));
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const items: InboxItem[] = [];
@@ -218,6 +218,16 @@ export class WorkdayService {
           JOIN reservation r ON r.tenant_id = q.tenant_id AND r.id = q.reservation_id LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
           WHERE q.tenant_id = ${t} AND q.property_id = ${propertyId} AND q.review_reason IS NOT NULL AND q.reviewed_at IS NULL ORDER BY q.created_at`.execute(trx);
         for (const r of held.rows) items.push({ id: `ONLINE_PAYMENT_REVIEW:${r.id}`, kind: 'ONLINE_PAYMENT_REVIEW', level: 'ACTION', at: r.at, reservationId: r.reservation_id, guest: r.guest ?? undefined, amount: fmt(r.amount, r.currency) });
+      }
+      // a guest asked for their deposit by the branch's rule whom the server could not write to (no email address, or the email failed): somebody sends them the message on WhatsApp
+      if (take) {
+        const send = await sql<{ id: string; reservation_id: string; guest: string | null; amount: string; currency: string; at: Date; what: 'SEND' | 'REMIND' }>`
+          SELECT q.id, q.reservation_id, g.full_name AS guest, q.amount_minor::text AS amount, q.currency, CASE q.waiting_for WHEN 'SEND' THEN q.created_at ELSE q.remind_at END AS at, q.waiting_for AS what FROM online_payment_request q
+          JOIN reservation r ON r.tenant_id = q.tenant_id AND r.id = q.reservation_id LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
+          WHERE q.tenant_id = ${t} AND q.property_id = ${propertyId} AND q.status = 'OPEN' AND q.waiting_for IS NOT NULL AND q.expires_at > ${new Date(this.clock.now())} AND r.status = 'CONFIRMED' AND r.deposit_required_minor > r.deposit_paid_minor
+            AND NOT EXISTS (SELECT 1 FROM payment y JOIN folio f ON f.tenant_id = y.tenant_id AND f.id = y.folio_id WHERE f.tenant_id = r.tenant_id AND f.reservation_id = r.id AND y.status = 'PENDING_VERIFICATION')
+          ORDER BY q.expires_at LIMIT 50`.execute(trx);
+        for (const r of send.rows) items.push({ id: `DEPOSIT_TO_${r.what}:${r.id}`, kind: `DEPOSIT_TO_${r.what}`, level: 'ACTION', at: new Date(r.at).toISOString(), reservationId: r.reservation_id, guest: r.guest ?? undefined, amount: fmt(r.amount, r.currency) });
       }
       // a payment finance refused (a wrong screenshot, money not seen): the person who recorded it, and those who verify payments, are told until nothing more is needed (or 14 days pass)
       const rej = await openRejections(trx, this.folios, propertyId, sql`p.verified_at >= (${bd}::date - 14)`);
