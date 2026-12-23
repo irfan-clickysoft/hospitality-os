@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Inject, Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown, Post, Query } from '@nestjs/common';
+import { Controller, Get, HttpCode, Inject, Injectable, Logger, Post, Query } from '@nestjs/common';
 import { sql } from 'kysely';
 import { RequirePermission } from '../authz/decorators.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
@@ -220,17 +220,11 @@ ${link ? `<p style="margin:26px 0 0"><a href="${esc(link)}" style="display:inlin
   }
 }
 
-/** Once every ten minutes, for every business: the morning round of `sendDue`. Off in tests and with DIGEST_SCHEDULER=0. */
+/** For every business: the morning round of `sendDue`. A background job runs it every ten minutes (jobs/platform-jobs.ts); off with DIGEST_SCHEDULER=0. */
 @Injectable()
-export class OwnerDigestScheduler implements OnApplicationBootstrap, OnApplicationShutdown {
-  private timer: NodeJS.Timeout | null = null;
+export class OwnerDigestScheduler {
   private readonly log = new Logger('OwnerDigestScheduler');
   constructor(@Inject(DB_ADMIN) private readonly admin: Kysely<DB> | null, @Inject(OwnerDigestService) private readonly svc: OwnerDigestService, @Inject(CLOCK) private readonly clk: ClockLike) {}
-  onApplicationBootstrap() {
-    if (!this.admin || process.env.NODE_ENV === 'test' || process.env.VITEST || process.env.DIGEST_SCHEDULER === '0') return;
-    this.timer = setInterval(() => void this.round(), 10 * 60_000); this.timer.unref();
-  }
-  onApplicationShutdown() { if (this.timer) clearInterval(this.timer); }
   async round() {
     try {
       const tenants = await this.admin!.selectFrom('tenant').select('id').where('status', 'in', ['ACTIVE', 'TRIALING']).execute();
@@ -240,7 +234,7 @@ export class OwnerDigestScheduler implements OnApplicationBootstrap, OnApplicati
         if (!owner) continue;
         await runWithTenant({ tenantId: t.id, actorId: owner.id, requestId: 'owner-digest' }, () => this.svc.sendDue(this.clk.now(), owner.id));
       }
-    } catch (e) { this.log.warn(`round failed: ${(e as Error).message}`); }
+    } catch (e) { this.log.warn(`round failed: ${(e as Error).message}`); throw e; }
   }
 }
 

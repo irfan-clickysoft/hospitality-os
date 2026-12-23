@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { CANCEL_REASONS, type CancelCode, type Initiator } from './cancel-reasons.js';
 import { consumeApproval } from '../discounts/approval-store.js';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
@@ -18,6 +19,7 @@ import { residencyOf } from '../guests/schemas.js';
 import { IdempotencyService, hashRequest } from '../idempotency/idempotency.service.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { OutboxService } from '../outbox/outbox.service.js';
+import { holdHasMoney } from './hold-money.js';
 import { QuoteSigner } from '../rates/quote-signer.js';
 import { RatesService } from '../rates/rates.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
@@ -106,15 +108,26 @@ export class ReservationsService {
   async endAssignment(trx: Trx, lineId: string, reason: string) {
     await trx.updateTable('room_assignment').set({ status: 'ENDED', ended_at: sql`now()` as never, end_reason: reason }).where('assignment_ref', '=', lineId).where('status', 'in', ['ASSIGNED', 'IN_HOUSE']).execute();
   }
-  private invArgs(propertyId: string, l: { room_type_id: string; arrival: string; departure: string }) { return { propertyId, roomTypeId: l.room_type_id, arrival: l.arrival, departure: l.departure }; }
-  private async takeInventory(trx: Trx, propertyId: string, l: { room_type_id: string; arrival: string; departure: string }, as: 'held' | 'reserved') {
-    await (as === 'held' ? this.inv.hold(trx, this.invArgs(propertyId, l)) : this.inv.reserve(trx, this.invArgs(propertyId, l)));
+  private invArgs(propertyId: string, id: string, l: { room_type_id: string; arrival: string; departure: string }) { return { propertyId, roomTypeId: l.room_type_id, arrival: l.arrival, departure: l.departure, ref: { type: 'reservation' as const, id } }; }
+  private async takeInventory(trx: Trx, propertyId: string, id: string, l: { room_type_id: string; arrival: string; departure: string }, as: 'held' | 'reserved') {
+    await (as === 'held' ? this.inv.hold(trx, this.invArgs(propertyId, id, l)) : this.inv.reserve(trx, this.invArgs(propertyId, id, l)));
   }
-  private async giveBackInventory(trx: Trx, propertyId: string, l: { room_type_id: string; arrival: string; departure: string }, as: 'held' | 'reserved') {
-    await (as === 'held' ? this.inv.releaseHold(trx, this.invArgs(propertyId, l)) : this.inv.release(trx, this.invArgs(propertyId, l)));
+  private async giveBackInventory(trx: Trx, propertyId: string, id: string, l: { room_type_id: string; arrival: string; departure: string }, as: 'held' | 'reserved') {
+    await (as === 'held' ? this.inv.releaseHold(trx, this.invArgs(propertyId, id, l)) : this.inv.release(trx, this.invArgs(propertyId, id, l)));
   }
-  private async inventoryEvents(trx: Trx, propertyId: string, roomTypeIds: string[], reason: string) {
-    for (const rt of new Set(roomTypeIds)) await this.outbox.publish(trx, { aggregateType: 'room_type', aggregateId: rt, eventType: 'InventoryChanged', propertyId, payload: { reason } });
+
+  /**
+   * One OTA booking is entered once: a second entry would take a second room out of sale for the same guest. Only for OTA bookings; elsewhere the field holds
+   * a purchase order or quotation number that several bookings may share. Two people entering it at the same moment are stopped by the unique index.
+   */
+  private async otaReferenceFree(trx: Trx, propertyId: string, source: string, ref: string | null, exceptId?: string) {
+    if (!ref || !source.startsWith('OTA_')) return;
+    let q = trx.selectFrom('reservation as r').innerJoin('guest as g', 'g.id', 'r.guest_id').select(['r.id', 'r.confirmation_no', 'g.full_name']).where('r.property_id', '=', propertyId).where('r.source', '=', source as never)
+      .where(sql<string>`lower(btrim(r.external_ref))`, '=', ref.trim().toLowerCase()).where('r.status', '<>', 'CANCELLED').orderBy('r.created_at');
+    if (exceptId) q = q.where('r.id', '<>', exceptId);
+    const other = await q.executeTakeFirst();
+    if (other) throw new HttpException({ code: 'OTA_REFERENCE_EXISTS', message: `Booking ${other.confirmation_no} (${other.full_name}) already has the reference ${ref}. Open that booking instead of entering it again. For one more room of the same booking, add -2 to the reference.`,
+      existing: { id: other.id, confirmationNo: other.confirmation_no, guest: other.full_name } }, 409);
   }
 
   // ───────────── create ─────────────
@@ -130,6 +143,7 @@ export class ReservationsService {
     const p = await this.prop(trx, propertyId);
     if (p.status !== 'LIVE') throw new UnprocessableEntityException({ code: 'PROPERTY_NOT_LIVE', message: 'This property is not live yet' });
     const now = this.clock.now();
+    await this.otaReferenceFree(trx, propertyId, i.source, i.externalRef ?? null);
 
     // 1. verify every signed quote and re-price it with today's rates — the client can never choose a price
     const verified: Array<{ claims: ReturnType<QuoteSigner['verify']>; quote: Awaited<ReturnType<RatesService['priceOne']>>['quote']; discountMinor: bigint; nightCuts: bigint[] | null }> = [];
@@ -169,8 +183,8 @@ export class ReservationsService {
     const enforced = await this.compliance.enforce(trx, cctx, userId, null, i.complianceApproval);
 
     // 3. take the inventory atomically (rolls back everything if any night is full)
-    const hold = !!i.hold;
-    for (const v of verified) await this.takeInventory(trx, propertyId, { room_type_id: v.claims.roomTypeId, arrival: v.claims.arrival, departure: v.claims.departure }, hold ? 'held' : 'reserved');
+    const hold = !!i.hold; const newId = randomUUID();
+    for (const v of verified) await this.takeInventory(trx, propertyId, newId, { room_type_id: v.claims.roomTypeId, arrival: v.claims.arrival, departure: v.claims.departure }, hold ? 'held' : 'reserved');
 
     // 4. guarantee / deposit rules from the policy snapshot
     const depositTotal = verified.reduce((a, v) => a + v.quote.depositDueMinor, 0n);
@@ -185,7 +199,7 @@ export class ReservationsService {
     const confirmationNo = `${p.code}-${p.business_date.slice(2, 4)}${seq.padStart(5, '0')}`;
     const status: ResStatus = hold ? 'OPTION' : 'CONFIRMED';
     const res = await trx.insertInto('reservation').values({
-      tenant_id: currentTenant().tenantId, property_id: propertyId, confirmation_no: confirmationNo, guest_id: guest!.id, status, source: i.source, channel: first.channel, market_segment: i.marketSegment ?? null,
+      tenant_id: currentTenant().tenantId, id: newId, property_id: propertyId, confirmation_no: confirmationNo, guest_id: guest!.id, status, source: i.source, channel: first.channel, market_segment: i.marketSegment ?? null,
       external_ref: i.externalRef ?? null, company_id: first.companyId ?? null, residency: first.residency as 'RESIDENT' | 'NON_RESIDENT', currency: p.currency, option_expires_at: optionExpiresAt,
       guarantee_type: guaranteeType, at_risk: needsGuarantee, guarantee_deadline: needsGuarantee && deadlineHours ? new Date(now + deadlineHours * 3_600_000) : null,
       deposit_required_minor: needsGuarantee || first.companyId ? depositTotal.toString() : '0', notes_internal: i.notesInternal ?? null, notes_guest: i.notesGuest ?? null,
@@ -218,7 +232,6 @@ export class ReservationsService {
     await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationCreated', propertyId, businessDate: p.business_date, payload: {
       reservationId: res.id, confirmationNo, status, channel: first.channel, source: i.source, guestId: guest!.id, atRisk: needsGuarantee, depositRequiredMinor: res.deposit_required_minor, guaranteeDeadline: res.guarantee_deadline, currency: p.currency } });
     if (status === 'CONFIRMED') await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationConfirmed', propertyId, payload: { reservationId: res.id, confirmationNo } });
-    await this.inventoryEvents(trx, propertyId, verified.map((v) => v.claims.roomTypeId), 'reservation_created');
     const compliance = await this.compliance.record(trx, cctx, userId, res.id, enforced);
     return { ...(await this.detail(trx, propertyId, res.id)), compliance };
   }
@@ -330,6 +343,11 @@ export class ReservationsService {
         if (used.rows[0]!.n > 0) throw new HttpException({ code: 'SOURCE_LOCKED', message: 'Commission has already been worked out for this stay, or an OTA fee has been claimed, so its source can no longer be changed' }, 409);
         m.source = i.source;
       }
+      const ref = i.externalRef === undefined ? res.external_ref : i.externalRef, source = i.source ?? res.source;
+      if (source !== res.source || (ref ?? '').trim().toLowerCase() !== (res.external_ref ?? '').trim().toLowerCase()) {
+        if (res.status !== 'CANCELLED') await this.otaReferenceFree(trx, propertyId, source, ref, id);
+        m.ext_ref_duplicate = false;                                       // it no longer shares its reference with an older booking
+      }
       const after = await trx.updateTable('reservation').set(m as never).where('id', '=', id).where('version', '=', i.version).returning('id').executeTakeFirst();
       if (!after) throw stale();
       await this.history(trx, propertyId, id, { action: 'UPDATE_DETAILS', details: { fields: Object.keys(i).filter((k) => k !== 'version') } });
@@ -347,6 +365,7 @@ export class ReservationsService {
     const targets = o.lineIds ? lines.filter((l) => o.lineIds!.includes(l.id)) : lines.filter((l) => (action === 'REINSTATE' ? l.status === 'CANCELLED' || l.status === 'NO_SHOW' : isActive(l.status)));
     if (o.lineIds && targets.length !== o.lineIds.length) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
     if (!targets.length) throw new ConflictException({ code: 'NOTHING_TO_DO', message: 'No room on this reservation can take that action' });
+    if (action === 'REINSTATE' && res.status === 'CANCELLED') await this.otaReferenceFree(trx, propertyId, res.source, res.external_ref, id);      // entered again in the meantime
     const now = o.at ?? this.clock.now();
     let penalty = 0n; const feeDetails: unknown[] = [];
     await this.inv.lockNights(trx, propertyId, targets.map((l) => l.room_type_id), targets.reduce((a, l) => (l.arrival < a ? l.arrival : a), targets[0]!.arrival), targets.reduce((a, l) => (l.departure > a ? l.departure : a), targets[0]!.departure));
@@ -361,8 +380,10 @@ export class ReservationsService {
         const fee = l.status === 'OPTION' ? 0n : action === 'CANCEL' ? cancellationFee(snap, hrs) : noShowFee(snap);        // an unconfirmed option never carries a fee
         penalty += fee; feeDetails.push({ lineId: l.id, hoursBeforeArrival: Math.round(hrs * 10) / 10, fee: fee.toString() });
       }
-      if (was) await this.giveBackInventory(trx, propertyId, l, was);
-      if (will) await this.takeInventory(trx, propertyId, l, will);               // REINSTATE / CONFIRM: may throw AvailabilityError
+      if (was !== will) {                                                          // checking in or undoing it keeps the room the booking already has
+        if (was) await this.giveBackInventory(trx, propertyId, id, l, was);
+        if (will) await this.takeInventory(trx, propertyId, id, l, will);          // REINSTATE / CONFIRM: may throw AvailabilityError
+      }
       if (!will) await this.endAssignment(trx, l.id, action);
       const gone = action === 'CANCEL' || action === 'NO_SHOW' || action === 'EXPIRE';
       await trx.updateTable('reservation_room').set({ status: to, ...(gone ? { cancel_code: cancelCode, cancel_initiator: cancelInitiator } : action === 'REINSTATE' ? { cancel_code: null, cancel_initiator: null } : {}), version: sql`version + 1` as never } as never).where('id', '=', l.id).execute();
@@ -387,7 +408,6 @@ export class ReservationsService {
     const eventType = { CONFIRM: 'ReservationConfirmed', EXPIRE: 'OptionExpired', CANCEL: 'ReservationCancelled', NO_SHOW: 'ReservationNoShow', REINSTATE: 'ReservationReinstated', CHECK_IN: 'GuestCheckedIn', CHECK_OUT: 'GuestCheckedOut', UNDO_CHECK_IN: 'CheckInUndone', REOPEN: 'StayReopened' }[action];
     await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType, propertyId, businessDate: p.business_date, payload: { reservationId: id, confirmationNo: res.confirmation_no, reason: o.reason,
       penaltyMinor: penalty.toString(), penaltyWaived: !!o.waive, depositPaidMinor: res.deposit_paid_minor, currency: res.currency, lines: targets.map((l) => l.id) } });
-    await this.inventoryEvents(trx, propertyId, targets.map((l) => l.room_type_id), `reservation_${action.toLowerCase()}`);
     await this.audit.record(trx, { action: `reservation.${action.toLowerCase()}`, resourceType: 'reservation', resourceId: id, propertyId, before: { status: res.status }, after: { status, penalty: penalty.toString(), waived: !!o.waive, fees: feeDetails },
       reasonCode: o.waive ? 'FEE_WAIVED' : undefined, note: o.reason });
     return { status, penalty: fmt(penalty, res.currency), waived: !!o.waive };
@@ -418,24 +438,40 @@ export class ReservationsService {
     });
   }
 
-  /** Releases options whose hold has run out. Run on a schedule per tenant (and by night audit). */
-  async expireOptions(propertyId?: string): Promise<{ expired: number }> {
+  /**
+   * Lets go of holds whose time has run out. The background job calls it every 30 seconds for each business, and the night audit once more.
+   * A hold the guest has paid something for (or is paying for right now) is left for a person: the clock never cancels a booking with money on it.
+   * One booking that cannot be released does not stop the others; the first error is thrown once they are done.
+   */
+  async expireOptions(propertyId?: string): Promise<{ expired: number; waiting: number }> {
     const now = new Date(this.clock.now());
-    const due = await this.tdb.tx((trx) => {
-      let q = trx.selectFrom('reservation').select(['id', 'property_id']).where('status', '=', 'OPTION').where('option_expires_at', '<=', now).orderBy('option_expires_at').limit(200);
-      if (propertyId) q = q.where('property_id', '=', propertyId);
-      return q.execute();
-    });
-    let n = 0;
+    const due = (await this.tdb.tx((trx) => sql<{ id: string; property_id: string; money: boolean }>`
+      SELECT r.id, r.property_id, ${holdHasMoney(now)} AS money FROM reservation r
+      WHERE r.tenant_id = ${currentTenant().tenantId} AND r.status = 'OPTION' AND r.option_expires_at <= ${now} ${propertyId ? sql`AND r.property_id = ${propertyId}::uuid` : sql``}
+      ORDER BY r.option_expires_at, r.id`.execute(trx))).rows;
+    let n = 0; let failure: unknown = null;
     for (const r of due) {
-      await this.tdb.tx(async (trx) => {
-        const cur = await trx.selectFrom('reservation').select('status').where('id', '=', r.id).forUpdate().executeTakeFirst();
-        if (cur?.status !== 'OPTION') return;                                       // confirmed in the meantime
-        await this.transition(trx, r.property_id, r.id, 'EXPIRE', { reason: 'Option expired', userId: currentTenant().actorId ?? '' });
-        n++;
-      });
+      if (r.money) continue;
+      try {
+        await this.tdb.tx(async (trx) => {
+          await trx.selectFrom('reservation').select('id').where('id', '=', r.id).forUpdate().execute();
+          const cur = (await sql<{ status: string; money: boolean }>`SELECT r.status, ${holdHasMoney(now)} AS money FROM reservation r WHERE r.tenant_id = ${currentTenant().tenantId} AND r.id = ${r.id}`.execute(trx)).rows[0];
+          if (cur?.status !== 'OPTION' || cur.money) return;                          // confirmed or paid in the meantime
+          await this.transition(trx, r.property_id, r.id, 'EXPIRE', { reason: 'Option expired', userId: currentTenant().actorId ?? null });
+          n++;
+        });
+      } catch (e) { failure ??= e; }
     }
-    return { expired: n };
+    if (failure) throw failure;
+    return { expired: n, waiting: due.filter((r) => r.money).length };
+  }
+  /** Holds that ran out but stay because the guest has paid something: somebody has to confirm or cancel them. */
+  async paidHoldsRunOut(trx: Trx, propertyId: string) {
+    const now = new Date(this.clock.now());
+    return (await sql<{ confirmation_no: string; guest: string; arrival: string; expired: Date }>`
+      SELECT r.confirmation_no, g.full_name AS guest, (SELECT min(l.arrival)::text FROM reservation_room l WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id AND l.status = 'OPTION') AS arrival, r.option_expires_at AS expired
+      FROM reservation r JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
+      WHERE r.tenant_id = ${currentTenant().tenantId} AND r.property_id = ${propertyId} AND r.status = 'OPTION' AND r.option_expires_at <= ${now} AND ${holdHasMoney(now)} ORDER BY r.option_expires_at`.execute(trx)).rows;
   }
 
   // ───────────── modify (extend / shorten / move dates / upgrade / occupancy) ─────────────
@@ -484,8 +520,8 @@ export class ReservationsService {
       const discount = (subtotal * BigInt(Math.round(Number(line.discount_pct) * 100))) / 10000n;
 
       const col = holdsInventory(line.status)!;
-      await this.giveBackInventory(trx, propertyId, line, col);
-      await this.takeInventory(trx, propertyId, { room_type_id: next.roomTypeId, arrival: next.arrival, departure: next.departure }, col);
+      await this.giveBackInventory(trx, propertyId, id, line, col);
+      await this.takeInventory(trx, propertyId, id, { room_type_id: next.roomTypeId, arrival: next.arrival, departure: next.departure }, col);
 
       // physical room: keep it if it is still valid for the new dates and type, otherwise free it for re-assignment
       const live = await trx.selectFrom('room_assignment').selectAll().where('assignment_ref', '=', lineId).where('status', 'in', ['ASSIGNED', 'IN_HOUSE']).executeTakeFirst();
@@ -516,7 +552,6 @@ export class ReservationsService {
       await this.history(trx, propertyId, id, { lineId, action: 'MODIFY', from: line.status, to: line.status, reason: i.reason, details: { before, after, keepRate: i.keepRate } });
       await this.audit.record(trx, { action: 'reservation.modify', resourceType: 'reservation', resourceId: id, propertyId, before, after, reasonCode: i.keepRate ? 'RATE_KEPT' : undefined, note: i.reason });
       await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType: 'ReservationModified', propertyId, payload: { reservationId: id, lineId, before, after } });
-      await this.inventoryEvents(trx, propertyId, [line.room_type_id, next.roomTypeId], 'reservation_modified');
       const difference = BigInt(subtotal - discount) - BigInt(line.total_minor);
       return { reservation: await this.detail(trx, propertyId, id), change: { previousTotal: fmt(line.total_minor, res.currency), newTotal: fmt(subtotal - discount, res.currency), difference: fmt(difference, res.currency), note: assignmentNote } };
     }
@@ -545,7 +580,7 @@ export class ReservationsService {
       why = quote.reasons;
     }
     if (!found) throw new HttpException({ code: 'NOT_SELLABLE', message: 'This room cannot be sold on the booking’s rate for these dates', reasons: why }, 409);
-    await this.takeInventory(trx, propertyId, { room_type_id: i.roomTypeId, arrival, departure }, holdsInventory(status)!);
+    await this.takeInventory(trx, propertyId, id, { room_type_id: i.roomTypeId, arrival, departure }, holdsInventory(status)!);
     const q = found.quote;
     const lineId = (await trx.insertInto('reservation_room').values({
       tenant_id: currentTenant().tenantId, property_id: propertyId, reservation_id: id, line_no: Math.max(...lines.map((l) => l.line_no)) + 1, room_type_id: i.roomTypeId, rate_plan_id: found.planId, arrival, departure,
@@ -558,7 +593,6 @@ export class ReservationsService {
     await this.history(trx, propertyId, id, { lineId, action: 'ROOM_ADDED', from: null, to: status, reason: i.reason, details: after });
     await this.audit.record(trx, { action: 'reservation.add_room', resourceType: 'reservation', resourceId: id, propertyId, before: { rooms: live.length }, after: { rooms: live.length + 1, ...after }, note: i.reason });
     await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType: 'ReservationModified', propertyId, businessDate: p.business_date, payload: { reservationId: id, lineId, before: null, after } });
-    await this.inventoryEvents(trx, propertyId, [i.roomTypeId], 'reservation_modified');
     return { lineId };
   }
 

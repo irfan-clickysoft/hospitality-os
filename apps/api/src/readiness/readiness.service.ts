@@ -60,6 +60,9 @@ export class ReadinessService {
         add({ code: 'PAYMENT_ACCOUNTS', status: Number(accts) > 0 ? 'OK' : 'ACTION', ...base });
         const menu = (await sql<{ n: string }>`SELECT count(*)::text AS n FROM menu_item WHERE tenant_id = ${t} AND property_id = ${p.id} AND active`.execute(trx)).rows[0]!.n;
         add({ code: 'MENU', status: Number(menu) > 0 ? 'OK' : 'NOTE', ...base });
+        const twice = (await sql<{ ref: string; nos: string }>`SELECT min(btrim(external_ref)) AS ref, string_agg(confirmation_no, ' + ' ORDER BY created_at) AS nos FROM reservation
+          WHERE tenant_id = ${t} AND property_id = ${p.id} AND source LIKE 'OTA\\_%' AND btrim(external_ref) <> '' AND status <> 'CANCELLED' GROUP BY source, lower(btrim(external_ref)) HAVING count(*) > 1 ORDER BY max(created_at) DESC`.execute(trx)).rows;
+        if (twice.length) add({ code: 'OTA_TWICE', status: 'ACTION', count: twice.length, detail: twice.slice(0, 10).map((x) => `${x.nos} (${x.ref})`).join('; ') + (twice.length > 10 ? '; …' : ''), ...base });
         const spaces = (await sql<{ n: string }>`SELECT count(*)::text AS n FROM space WHERE tenant_id = ${t} AND property_id = ${p.id} AND active`.execute(trx)).rows[0]!.n;
         if (p.code === 'BLVD' || Number(spaces) > 0) add({ code: 'SPACES', status: Number(spaces) > 0 ? 'OK' : 'NOTE', ...base });
       }

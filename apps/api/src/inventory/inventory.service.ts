@@ -1,7 +1,8 @@
-import { HttpException, Injectable } from '@nestjs/common';
-import { sql, type Transaction } from 'kysely';
+import { HttpException, Inject, Injectable } from '@nestjs/common';
+import { sql, type RawBuilder, type Transaction } from 'kysely';
 import type { DB } from '@hos/db';
 import { addDays, assertBusinessDate, nightsOf } from '@hos/domain-types';
+import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 
 export const HORIZON_DAYS = 730;
@@ -32,20 +33,70 @@ export interface InvariantIssue { kind: 'PHYSICAL_MISMATCH' | 'BLOCK_MISMATCH' |
 const AVAIL_EXPR = sql`(physical - out_of_order - out_of_service - blocked - reserved - held + overbook_limit)`;
 type Trx = Transaction<DB>;
 
+/** What a change to the counters was for: kept with every movement. */
+export interface InventoryRef { type: 'reservation' | 'group' | 'room_block'; id: string }
+type Cause = 'RESERVE' | 'RELEASE' | 'HOLD' | 'RELEASE_HOLD' | 'BLOCK' | 'UNBLOCK' | 'OOO' | 'OOS' | 'PHYSICAL' | 'OVERBOOK';
+type Counter = 'physical' | 'out_of_order' | 'out_of_service' | 'blocked' | 'reserved' | 'held' | 'overbook_limit';
+const DELTA: Record<Counter, string> = { physical: 'delta_physical', out_of_order: 'delta_ooo', out_of_service: 'delta_oos', blocked: 'delta_blocked', reserved: 'delta_reserved', held: 'delta_held', overbook_limit: 'delta_overbook' };
+interface Range { propertyId: string; roomTypeId: string; from: string; /** not included; null: to the end of the horizon */ to: string | null }
+interface Units { propertyId: string; roomTypeId: string; arrival: string; departure: string; rooms?: number; ref?: InventoryRef }
+
 /**
  * The ONLY writer of inventory_day. Every method must run inside the caller's transaction; throwing aborts the whole booking.
  * Availability = physical − out-of-order − out-of-service − blocked − reserved − held + overbook limit.
  * Writes are conditional atomic UPDATEs, and rows are locked in date order, so concurrent bookings can neither oversell nor deadlock.
+ * Every change leaves a movement (inventory_movement) and an InventoryChanged event, in the same transaction.
  */
 @Injectable()
 export class InventoryService {
+  constructor(@Inject(OutboxService) private readonly outbox: OutboxService) {}
   private ids() { return currentTenant().tenantId; }
+
+  /** Locks the nights of one room type in date order (no deadlocks between overlapping stays) and says which exist. */
+  private async lock(trx: Trx, r: Range): Promise<string[]> {
+    return (await sql<{ d: string }>`
+      SELECT business_date::text AS d FROM inventory_day
+      WHERE tenant_id = ${this.ids()} AND property_id = ${r.propertyId} AND room_type_id = ${r.roomTypeId}
+        AND business_date >= ${r.from}::date ${r.to ? sql`AND business_date < ${r.to}::date` : sql``}
+      ORDER BY business_date FOR UPDATE`.execute(trx)).rows.map((x) => x.d);
+  }
+  private async lockAll(trx: Trx, r: Range, nights: string[]): Promise<void> {
+    const have = new Set(await this.lock(trx, r));
+    if (have.size !== nights.length) throw new HorizonError(nights.filter((n) => !have.has(n)));
+  }
+
+  /**
+   * Sets one counter on nights the caller has locked, where `when` holds and the value differs. In the same statement it writes a movement per night, then
+   * tells the rest of the system. Returns the nights that changed.
+   */
+  private async write(trx: Trx, r: Range, col: Counter, value: RawBuilder<unknown>, cause: Cause, o: { when?: RawBuilder<unknown>; ref?: InventoryRef } = {}): Promise<string[]> {
+    const t = this.ids(); const c = sql.ref(col);
+    const nights = (q: string) => sql`${sql.ref(`${q}.tenant_id`)} = ${t} AND ${sql.ref(`${q}.property_id`)} = ${r.propertyId} AND ${sql.ref(`${q}.room_type_id`)} = ${r.roomTypeId}
+      AND ${sql.ref(`${q}.business_date`)} >= ${r.from}::date ${r.to ? sql`AND ${sql.ref(`${q}.business_date`)} < ${r.to}::date` : sql``}`;
+    const changed = (await sql<{ d: string }>`
+      WITH was AS (SELECT b.business_date AS night, b.${c} AS before FROM inventory_day b WHERE ${nights('b')}),
+      upd AS (
+        UPDATE inventory_day i SET ${c} = ${value}, version = version + 1 FROM was
+        WHERE ${nights('i')} AND i.business_date = was.night AND ${value} <> ${c} ${o.when ? sql`AND ${o.when}` : sql``}
+        RETURNING i.business_date, i.version, i.${c} - was.before AS delta, ${AVAIL_EXPR} AS available),
+      mov AS (
+        INSERT INTO inventory_movement (tenant_id, property_id, room_type_id, business_date, day_version, ${sql.ref(DELTA[col])}, after_available, cause, ref_type, ref_id, actor_id)
+        SELECT ${t}::uuid, ${r.propertyId}::uuid, ${r.roomTypeId}::uuid, business_date, version, delta, available, ${cause}, ${o.ref?.type ?? null}, ${o.ref?.id ?? null}::uuid, ${currentTenant().actorId ?? null}::uuid FROM upd)
+      SELECT business_date::text AS d FROM upd ORDER BY business_date`.execute(trx)).rows.map((x) => x.d);
+    if (changed.length) await this.announce(trx, r.propertyId, r.roomTypeId, changed[0]!, addDays(changed[changed.length - 1]!, 1), cause);
+    return changed;
+  }
+  /** `to` is not included. Readers look the numbers up themselves: the event says where to look, not what is there. */
+  private async announce(trx: Trx, propertyId: string, roomTypeId: string, from: string, to: string, reason: Cause | 'HORIZON'): Promise<void> {
+    await this.outbox.publish(trx, { aggregateType: 'room_type', aggregateId: roomTypeId, eventType: 'InventoryChanged', eventVersion: 2, propertyId, payload: { roomTypeId, from, to, reason } });
+  }
 
   /** Creates any missing inventory rows for [from, to). Idempotent. Counters start from the current rooms and blocks. */
   async ensureHorizon(trx: Trx, propertyId: string, from: string, to: string, roomTypeId?: string): Promise<number> {
     assertBusinessDate(from); assertBusinessDate(to);
     const t = this.ids();
-    const r = await sql`
+    const r = await sql<{ room_type_id: string; first: string; last: string; n: number }>`
+      WITH ins AS (
       INSERT INTO inventory_day (tenant_id, property_id, room_type_id, business_date, physical, out_of_order, out_of_service, overbook_limit)
       SELECT rt.tenant_id, rt.property_id, rt.id, d::date,
         (SELECT count(*) FROM room r WHERE r.tenant_id = rt.tenant_id AND r.room_type_id = rt.id AND r.status = 'ACTIVE'),
@@ -60,8 +111,10 @@ export class InventoryService {
       CROSS JOIN generate_series(${from}::date, ${to}::date - 1, interval '1 day') AS d
       WHERE rt.tenant_id = ${t} AND rt.property_id = ${propertyId} AND rt.status = 'ACTIVE'
         ${roomTypeId ? sql`AND rt.id = ${roomTypeId}` : sql``}
-      ON CONFLICT DO NOTHING`.execute(trx);
-    return Number(r.numAffectedRows ?? 0);
+      ON CONFLICT DO NOTHING RETURNING room_type_id, business_date)
+      SELECT room_type_id, min(business_date)::text AS first, max(business_date)::text AS last, count(*)::int AS n FROM ins GROUP BY room_type_id ORDER BY room_type_id`.execute(trx);
+    for (const x of r.rows) await this.announce(trx, propertyId, x.room_type_id, x.first, addDays(x.last, 1), 'HORIZON');
+    return r.rows.reduce((n, x) => n + x.n, 0);
   }
 
   /**
@@ -70,11 +123,10 @@ export class InventoryService {
    */
   async recomputePhysical(trx: Trx, propertyId: string, roomTypeId: string, fromDate: string): Promise<void> {
     const t = this.ids();
-    await sql`
-      UPDATE inventory_day i SET
-        physical = (SELECT count(*) FROM room r WHERE r.tenant_id = i.tenant_id AND r.room_type_id = i.room_type_id AND r.status = 'ACTIVE'),
-        version = version + 1
-      WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId} AND i.room_type_id = ${roomTypeId} AND i.business_date >= ${fromDate}::date`.execute(trx);
+    const all: Range = { propertyId, roomTypeId, from: fromDate, to: null };
+    await this.lock(trx, all);                                                       // before counting: a room added by someone else in the meantime is then counted too
+    const rooms = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM room WHERE tenant_id = ${t} AND room_type_id = ${roomTypeId} AND status = 'ACTIVE'`.execute(trx)).rows[0]!.n;
+    await this.write(trx, all, 'physical', sql`${rooms}::int`, 'PHYSICAL');
     const bad = await sql<{ d: string }>`
       SELECT business_date::text AS d FROM inventory_day
       WHERE tenant_id = ${t} AND property_id = ${propertyId} AND room_type_id = ${roomTypeId} AND business_date >= ${fromDate}::date
@@ -83,58 +135,48 @@ export class InventoryService {
   }
 
   /** Atomically takes `rooms` units of a room type for every night in [arrival, departure). Throws AvailabilityError if any night is full. */
-  async reserve(trx: Trx, a: { propertyId: string; roomTypeId: string; arrival: string; departure: string; rooms?: number }): Promise<void> {
-    await this.adjust(trx, a, 'reserved', +1);
-  }
-  async release(trx: Trx, a: { propertyId: string; roomTypeId: string; arrival: string; departure: string; rooms?: number }): Promise<void> {
-    await this.adjust(trx, a, 'reserved', -1);
-  }
+  async reserve(trx: Trx, a: Units): Promise<void> { await this.take(trx, a, 'reserved', 'RESERVE'); }
+  async release(trx: Trx, a: Units): Promise<void> { await this.giveBack(trx, a, 'reserved', 'RELEASE'); }
   /** Short-lived holds (booking-engine checkout, options). Same guarantees as reserve. */
-  async hold(trx: Trx, a: { propertyId: string; roomTypeId: string; arrival: string; departure: string; rooms?: number }): Promise<void> {
-    await this.adjust(trx, a, 'held', +1);
-  }
-  async releaseHold(trx: Trx, a: { propertyId: string; roomTypeId: string; arrival: string; departure: string; rooms?: number }): Promise<void> {
-    await this.adjust(trx, a, 'held', -1);
-  }
-
+  async hold(trx: Trx, a: Units): Promise<void> { await this.take(trx, a, 'held', 'HOLD'); }
+  async releaseHold(trx: Trx, a: Units): Promise<void> { await this.giveBack(trx, a, 'held', 'RELEASE_HOLD'); }
   /** Group blocks: take `rooms` units out of sale for every night (fails if any night cannot spare them), and give them back. */
-  async block(trx: Trx, a: { propertyId: string; roomTypeId: string; arrival: string; departure: string; rooms?: number }): Promise<void> { await this.adjust(trx, a, 'blocked', +1); }
-  async unblock(trx: Trx, a: { propertyId: string; roomTypeId: string; arrival: string; departure: string; rooms?: number }): Promise<void> { await this.adjust(trx, a, 'blocked', -1); }
+  async block(trx: Trx, a: Units): Promise<void> { await this.take(trx, a, 'blocked', 'BLOCK'); }
+  async unblock(trx: Trx, a: Units): Promise<void> { await this.giveBack(trx, a, 'blocked', 'UNBLOCK'); }
 
-  private async adjust(trx: Trx, a: { propertyId: string; roomTypeId: string; arrival: string; departure: string; rooms?: number }, col: 'reserved' | 'held' | 'blocked', dir: 1 | -1): Promise<void> {
+  /** The units and the nights of a stay, with those nights locked. */
+  private async units(trx: Trx, a: Units) {
     const rooms = a.rooms ?? 1;
     if (!Number.isInteger(rooms) || rooms < 1 || rooms > 100) throw new RangeError('rooms must be an integer between 1 and 100');
     const nights = nightsOf(a.arrival, a.departure);
-    const t = this.ids();
-    const colSql = sql.ref(col);
-    // 1) lock the rows in date order (no deadlocks between overlapping stays)
-    const locked = await sql<{ d: string }>`
-      SELECT business_date::text AS d FROM inventory_day
-      WHERE tenant_id = ${t} AND property_id = ${a.propertyId} AND room_type_id = ${a.roomTypeId}
-        AND business_date >= ${a.arrival}::date AND business_date < ${a.departure}::date
-      ORDER BY business_date FOR UPDATE`.execute(trx);
-    if (locked.rows.length !== nights.length) {
-      const have = new Set(locked.rows.map((r) => r.d));
-      throw new HorizonError(nights.filter((n) => !have.has(n)));
-    }
-    // 2) conditional atomic update
-    const upd = dir === 1
-      ? await sql<{ d: string }>`
-          UPDATE inventory_day SET ${colSql} = ${colSql} + ${rooms}, version = version + 1
-          WHERE tenant_id = ${t} AND property_id = ${a.propertyId} AND room_type_id = ${a.roomTypeId}
-            AND business_date >= ${a.arrival}::date AND business_date < ${a.departure}::date AND ${AVAIL_EXPR} >= ${rooms}
-          RETURNING business_date::text AS d`.execute(trx)
-      : await sql<{ d: string }>`
-          UPDATE inventory_day SET ${colSql} = ${colSql} - ${rooms}, version = version + 1
-          WHERE tenant_id = ${t} AND property_id = ${a.propertyId} AND room_type_id = ${a.roomTypeId}
-            AND business_date >= ${a.arrival}::date AND business_date < ${a.departure}::date AND ${colSql} >= ${rooms}
-          RETURNING business_date::text AS d`.execute(trx);
-    if (upd.rows.length !== nights.length) {
-      const ok = new Set(upd.rows.map((r) => r.d));
-      const failed = nights.filter((n) => !ok.has(n));
-      if (dir === 1) throw new AvailabilityError(failed);
-      throw new HttpException({ code: 'INVENTORY_INCONSISTENT', message: `Cannot release ${col}; counters are lower than expected on ${failed.join(', ')}` }, 500);
-    }
+    const range: Range = { propertyId: a.propertyId, roomTypeId: a.roomTypeId, from: a.arrival, to: a.departure };
+    await this.lockAll(trx, range, nights);
+    return { rooms, nights, range };
+  }
+  private async take(trx: Trx, a: Units, col: 'reserved' | 'held' | 'blocked', cause: Cause): Promise<void> {
+    const { rooms, nights, range } = await this.units(trx, a);
+    const done = new Set(await this.write(trx, range, col, sql`${sql.ref(col)} + ${rooms}`, cause, { when: sql`${AVAIL_EXPR} >= ${rooms}`, ref: a.ref }));
+    if (done.size !== nights.length) throw new AvailabilityError(nights.filter((n) => !done.has(n)));
+  }
+  private async giveBack(trx: Trx, a: Units, col: 'reserved' | 'held' | 'blocked', cause: Cause): Promise<void> {
+    const { rooms, nights, range } = await this.units(trx, a);
+    const done = new Set(await this.write(trx, range, col, sql`${sql.ref(col)} - ${rooms}`, cause, { when: sql`${sql.ref(col)} >= ${rooms}`, ref: a.ref }));
+    if (done.size !== nights.length) throw new HttpException({ code: 'INVENTORY_INCONSISTENT', message: `Cannot release ${col}; counters are lower than expected on ${nights.filter((n) => !done.has(n)).join(', ')}` }, 500);
+  }
+
+  /**
+   * A guest in the house moves to another room type: the rest of the stay takes a room of the new type (AvailabilityError if a night is full) and gives the
+   * old one back. The nights already stayed are counted under the new type too, so the counters agree with the booking; they are over, so not checked for free rooms.
+   */
+  async changeRoomType(trx: Trx, a: { propertyId: string; fromTypeId: string; toTypeId: string; arrival: string; today: string; departure: string; ref: InventoryRef }): Promise<void> {
+    await this.lockNights(trx, a.propertyId, [a.fromTypeId, a.toTypeId], a.arrival, a.departure);
+    const rest = { propertyId: a.propertyId, arrival: a.today, departure: a.departure, ref: a.ref };
+    await this.release(trx, { ...rest, roomTypeId: a.fromTypeId });
+    await this.reserve(trx, { ...rest, roomTypeId: a.toTypeId });
+    if (a.arrival >= a.today) return;
+    const past = { propertyId: a.propertyId, from: a.arrival, to: a.today };
+    await this.write(trx, { ...past, roomTypeId: a.fromTypeId }, 'reserved', sql`reserved - 1`, 'RELEASE', { ref: a.ref });
+    await this.write(trx, { ...past, roomTypeId: a.toTypeId }, 'reserved', sql`reserved + 1`, 'RESERVE', { ref: a.ref });
   }
 
   /**
@@ -154,22 +196,11 @@ export class InventoryService {
    * Applies +1 / −1 to the out-of-order or out-of-service counters for a room-type over [from, to).
    * Adding a block that would leave rooms sold beyond capacity is refused unless `allowOversell` (needs inventory.overbook, checked by the caller).
    */
-  async applyBlock(trx: Trx, a: { propertyId: string; roomTypeId: string; type: 'OUT_OF_ORDER' | 'OUT_OF_SERVICE'; from: string; to: string; delta: 1 | -1; allowOversell?: boolean }): Promise<{ oversoldDates: string[] }> {
+  async applyBlock(trx: Trx, a: { propertyId: string; roomTypeId: string; type: 'OUT_OF_ORDER' | 'OUT_OF_SERVICE'; from: string; to: string; delta: 1 | -1; allowOversell?: boolean; ref?: InventoryRef }): Promise<{ oversoldDates: string[] }> {
     const t = this.ids();
-    const col = sql.ref(a.type === 'OUT_OF_ORDER' ? 'out_of_order' : 'out_of_service');
-    const nights = nightsOf(a.from, a.to, 3660);
-    const locked = await sql<{ d: string }>`
-      SELECT business_date::text AS d FROM inventory_day
-      WHERE tenant_id = ${t} AND property_id = ${a.propertyId} AND room_type_id = ${a.roomTypeId}
-        AND business_date >= ${a.from}::date AND business_date < ${a.to}::date ORDER BY business_date FOR UPDATE`.execute(trx);
-    if (locked.rows.length !== nights.length) {
-      const have = new Set(locked.rows.map((r) => r.d));
-      throw new HorizonError(nights.filter((n) => !have.has(n)));
-    }
-    await sql`
-      UPDATE inventory_day SET ${col} = ${col} + ${a.delta}, version = version + 1
-      WHERE tenant_id = ${t} AND property_id = ${a.propertyId} AND room_type_id = ${a.roomTypeId}
-        AND business_date >= ${a.from}::date AND business_date < ${a.to}::date`.execute(trx);
+    const col = a.type === 'OUT_OF_ORDER' ? 'out_of_order' : 'out_of_service';
+    await this.lockAll(trx, a, nightsOf(a.from, a.to, 3660));
+    await this.write(trx, a, col, sql`${sql.ref(col)} + ${a.delta}`, a.type === 'OUT_OF_ORDER' ? 'OOO' : 'OOS', { ref: a.ref });
     const over = await sql<{ d: string }>`
       SELECT business_date::text AS d FROM inventory_day
       WHERE tenant_id = ${t} AND property_id = ${a.propertyId} AND room_type_id = ${a.roomTypeId}
@@ -182,13 +213,10 @@ export class InventoryService {
   async setOverbookLimit(trx: Trx, a: { propertyId: string; roomTypeId: string; from: string; to: string; limit: number }): Promise<number> {
     nightsOf(a.from, a.to, 3660);
     if (!Number.isInteger(a.limit) || a.limit < 0 || a.limit > 50) throw new RangeError('overbooking limit must be an integer between 0 and 50');
-    const t = this.ids();
     // Lowering the limit below what is already sold is allowed (existing bookings stay), but never takes effect retroactively on them.
-    const r = await sql`
-      UPDATE inventory_day SET overbook_limit = ${a.limit}, version = version + 1
-      WHERE tenant_id = ${t} AND property_id = ${a.propertyId} AND room_type_id = ${a.roomTypeId}
-        AND business_date >= ${a.from}::date AND business_date < ${a.to}::date`.execute(trx);
-    return Number(r.numAffectedRows ?? 0);
+    const nights = await this.lock(trx, a);
+    await this.write(trx, a, 'overbook_limit', sql`${a.limit}::int`, 'OVERBOOK');
+    return nights.length;
   }
 
   async getAvailability(trx: Trx, propertyId: string, from: string, to: string): Promise<Array<{ roomTypeId: string; code: string; name: string; nights: NightAvailability[] }>> {
@@ -285,6 +313,31 @@ export class InventoryService {
                           OR (a.status = 'IN_HOUSE' AND upper(a.stay_range) = rr.departure AND a.stay_range <@ daterange(rr.arrival, rr.departure)))) LIMIT 100`.execute(trx);
     for (const o of orphans.rows) issues.push({ kind: 'ORPHAN_ASSIGNMENT', roomTypeId: o.room_type_id, detail: `assignment ${o.id} has no matching live reservation line` });
     return issues;
+  }
+
+  /**
+   * Nights whose counters were changed by something other than this service: the newest movement does not carry the night's version and rooms left.
+   * Nights with no movement yet (untouched since the ledger began) say nothing. Reported apart from checkInvariants, because the counters themselves
+   * may well be right: it must not stop the night audit.
+   */
+  async checkLedger(trx: Trx, propertyId: string): Promise<Array<{ roomTypeId: string; date: string; detail: string }>> {
+    const r = await sql<{ room_type_id: string; d: string; version: number; seen: number; avail: number; after: number }>`
+      SELECT i.room_type_id, i.business_date::text AS d, i.version, m.day_version AS seen, ${AVAIL_EXPR} AS avail, m.after_available AS after
+      FROM inventory_day i CROSS JOIN LATERAL (
+        SELECT day_version, after_available FROM inventory_movement x
+        WHERE x.tenant_id = i.tenant_id AND x.property_id = i.property_id AND x.room_type_id = i.room_type_id AND x.business_date = i.business_date ORDER BY day_version DESC LIMIT 1) m
+      WHERE i.tenant_id = ${this.ids()} AND i.property_id = ${propertyId} AND (m.day_version <> i.version OR m.after_available <> ${AVAIL_EXPR})
+      ORDER BY i.business_date LIMIT 100`.execute(trx);
+    return r.rows.map((x) => ({ roomTypeId: x.room_type_id, date: x.d, detail: `available=${x.avail} at version ${x.version}; last movement: ${x.after} at version ${x.seen}` }));
+  }
+
+  /** How one night of a room type got to where it is, oldest change first. */
+  async movements(trx: Trx, propertyId: string, roomTypeId: string, date: string) {
+    const r = await trx.selectFrom('inventory_movement as m').leftJoin('staff_user as u', (j) => j.onRef('u.tenant_id', '=', 'm.tenant_id').onRef('u.id', '=', 'm.actor_id'))
+      .leftJoin('reservation as r', (j) => j.onRef('r.tenant_id', '=', 'm.tenant_id').onRef('r.id', '=', 'm.ref_id').on('m.ref_type', '=', 'reservation')).selectAll('m').select(['u.full_name as actor', 'r.confirmation_no'])
+      .where('m.property_id', '=', propertyId).where('m.room_type_id', '=', roomTypeId).where('m.business_date', '=', date).orderBy('m.day_version').execute();
+    return r.map((m) => ({ at: m.at, cause: m.cause, change: { physical: m.delta_physical, outOfOrder: m.delta_ooo, outOfService: m.delta_oos, blocked: m.delta_blocked, reserved: m.delta_reserved, held: m.delta_held, overbookLimit: m.delta_overbook },
+      available: m.after_available, ref: m.ref_type ? { type: m.ref_type, id: m.ref_id, confirmationNo: m.confirmation_no } : null, by: m.actor }));
   }
 
   horizonEnd(fromDate: string): string { return addDays(fromDate, HORIZON_DAYS); }

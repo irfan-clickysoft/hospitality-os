@@ -87,6 +87,9 @@ export class NightAuditService {
         WHERE l.tenant_id = ${currentTenant().tenantId} AND l.property_id = ${propertyId} AND l.status = 'CONFIRMED' AND l.arrival <= ${bd}::date ORDER BY l.arrival, r.confirmation_no`.execute(trx);
       push('ARRIVAL_PENDING', 'WARNING', false, 'These guests have not arrived. The audit will mark them as no-shows (and charge the no-show fee under their rate). Check in anyone who is here now.', pending.rows.map((r) => ({ confirmationNo: r.confirmation_no, guest: r.guest, arrival: r.arrival })));
 
+      const holds = await this.res.paidHoldsRunOut(trx, propertyId);
+      push('HOLD_WITH_MONEY', 'WARNING', false, 'These holds have run out, but the guest has paid something, so the rooms are still kept. Confirm the booking, or cancel it and return the money.', holds.map((h) => ({ confirmationNo: h.confirmation_no, guest: h.guest, arrival: h.arrival })));
+
       const bank = await trx.selectFrom('payment').select(['id', 'amount_minor', 'currency', 'reference']).where('property_id', '=', propertyId).where('status', '=', 'PENDING_VERIFICATION').execute();
       push('PENDING_BANK_TRANSFER', 'WARNING', false, 'These bank transfers or refunds are still waiting for a second person to verify them. They will carry over to the next day.', bank.map((b) => ({ paymentId: b.id, amount: fmt(b.amount_minor, b.currency).amount, reference: b.reference })));
 

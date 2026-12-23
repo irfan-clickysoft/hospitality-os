@@ -241,7 +241,7 @@ export class PropertySetupService {
   /** Keeps availability in step with the room list. No-op before go-live (the horizon is built at go-live). */
   private async syncCapacity(trx: Trx, p: { id: string; status: string; business_date: string }, roomTypeIds: string[]) {
     if (p.status !== 'LIVE') return;
-    for (const rt of new Set(roomTypeIds)) {
+    for (const rt of [...new Set(roomTypeIds)].sort()) {
       await this.inv.ensureHorizon(trx, p.id, p.business_date, addDays(p.business_date, HORIZON_DAYS), rt);
       await this.inv.recomputePhysical(trx, p.id, rt, p.business_date);
     }
@@ -265,7 +265,6 @@ export class PropertySetupService {
       }
       await this.syncCapacity(trx, p, [i.roomTypeId]);
       await this.audit.record(trx, { action: 'room.create', resourceType: 'room', resourceId: r.id, propertyId, after: this.roomDto(r) });
-      if (p.status === 'LIVE') await this.outbox.publish(trx, { aggregateType: 'room_type', aggregateId: i.roomTypeId, eventType: 'InventoryChanged', propertyId, payload: { reason: 'room_added' } });
       return this.roomDto({ ...r, connecting_room_id: i.connectingRoomId ?? null });
     });
   }
@@ -280,7 +279,6 @@ export class PropertySetupService {
         capacity_override: null, bed_config: null, smoking: i.smoking, accessible: i.accessible, connecting_room_id: null, notes: null }))).returning(['id', 'number']).execute();
       await this.syncCapacity(trx, p, [i.roomTypeId]);
       await this.audit.record(trx, { action: 'room.bulk_create', resourceType: 'room', propertyId, after: { count: rows.length, first: numbers[0], last: numbers[numbers.length - 1], roomTypeId: i.roomTypeId } });
-      if (p.status === 'LIVE') await this.outbox.publish(trx, { aggregateType: 'room_type', aggregateId: i.roomTypeId, eventType: 'InventoryChanged', propertyId, payload: { reason: 'rooms_added', count: rows.length } });
       return { created: rows.length, rooms: rows };
     });
   }
@@ -320,9 +318,6 @@ export class PropertySetupService {
       }
       await this.syncCapacity(trx, p, [before.room_type_id, after.room_type_id]);
       await this.audit.record(trx, { action: 'room.update', resourceType: 'room', resourceId: id, propertyId, before: this.roomDto(before), after: this.roomDto(after) });
-      if (p.status === 'LIVE' && (before.status !== after.status || before.room_type_id !== after.room_type_id)) {
-        await this.outbox.publish(trx, { aggregateType: 'room_type', aggregateId: after.room_type_id, eventType: 'InventoryChanged', propertyId, payload: { reason: 'room_changed' } });
-      }
       return this.roomDto({ ...after, connecting_room_id: i.connectingRoomId !== undefined ? i.connectingRoomId ?? null : after.connecting_room_id });
     });
   }
@@ -351,9 +346,8 @@ export class PropertySetupService {
       await this.inv.ensureHorizon(trx, propertyId, p.business_date, i.endDate > addDays(p.business_date, HORIZON_DAYS) ? i.endDate : addDays(p.business_date, HORIZON_DAYS), room.room_type_id);
       const b = await trx.insertInto('room_block').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, room_id: i.roomId, block_type: i.type, start_date: i.startDate, end_date: i.endDate,
         reason: i.reason, ticket_ref: i.ticketRef ?? null, created_by: userId, cancelled_at: null }).returningAll().executeTakeFirstOrThrow();
-      const r = await this.inv.applyBlock(trx, { propertyId, roomTypeId: room.room_type_id, type: i.type, from: i.startDate, to: i.endDate, delta: 1, allowOversell: i.acknowledgeOversell });
+      const r = await this.inv.applyBlock(trx, { propertyId, roomTypeId: room.room_type_id, type: i.type, from: i.startDate, to: i.endDate, delta: 1, allowOversell: i.acknowledgeOversell, ref: { type: 'room_block', id: b.id } });
       await this.audit.record(trx, { action: 'room_block.create', resourceType: 'room_block', resourceId: b.id, propertyId, after: { ...this.blockDto(b), oversoldDates: r.oversoldDates }, reasonCode: i.acknowledgeOversell ? 'OVERSELL_ACKNOWLEDGED' : undefined, note: i.reason });
-      await this.outbox.publish(trx, { aggregateType: 'room_type', aggregateId: room.room_type_id, eventType: 'InventoryChanged', propertyId, payload: { reason: 'block_created', from: i.startDate, to: i.endDate } });
       return { ...this.blockDto(b), oversoldDates: r.oversoldDates };
     }
   }
@@ -379,12 +373,11 @@ export class PropertySetupService {
       if (newEnd !== null && newEnd >= b.end_date) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'New end date must be earlier than the current end date' });
       const releaseFrom = newEnd ?? b.start_date;
       const from = releaseFrom < p.business_date ? p.business_date : releaseFrom;     // past nights are history; counters only matter from the business date on
-      if (from < b.end_date) await this.inv.applyBlock(trx, { propertyId, roomTypeId: room.room_type_id, type: b.block_type, from, to: b.end_date, delta: -1 });
+      if (from < b.end_date) await this.inv.applyBlock(trx, { propertyId, roomTypeId: room.room_type_id, type: b.block_type, from, to: b.end_date, delta: -1, ref: { type: 'room_block', id } });
       const after = newEnd === null
         ? await trx.updateTable('room_block').set({ cancelled_at: sql`now()` as never }).where('id', '=', id).returningAll().executeTakeFirstOrThrow()
         : await trx.updateTable('room_block').set({ end_date: newEnd }).where('id', '=', id).returningAll().executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: newEnd === null ? 'room_block.cancel' : 'room_block.shorten', resourceType: 'room_block', resourceId: id, propertyId, before: this.blockDto(b), after: this.blockDto(after) });
-      await this.outbox.publish(trx, { aggregateType: 'room_type', aggregateId: room.room_type_id, eventType: 'InventoryChanged', propertyId, payload: { reason: 'block_released', from } });
       return this.blockDto(after);
     }
   }
@@ -400,11 +393,14 @@ export class PropertySetupService {
       if (!rt) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room type not found' });
       const n = await this.inv.setOverbookLimit(trx, { propertyId, roomTypeId, from: i.from, to: i.to, limit: i.limit });
       await this.audit.record(trx, { action: 'inventory.set_overbook', resourceType: 'room_type', resourceId: roomTypeId, propertyId, after: { ...i, nights: n }, reasonCode: 'OVERBOOK_POLICY' });
-      await this.outbox.publish(trx, { aggregateType: 'room_type', aggregateId: roomTypeId, eventType: 'InventoryChanged', propertyId, payload: { reason: 'overbook_limit', from: i.from, to: i.to } });
       return { nightsUpdated: n };
     });
   }
   async invariants(propertyId: string) {
-    return this.tdb.tx(async (trx) => { await this.prop(trx, propertyId); return { issues: await this.inv.checkInvariants(trx, propertyId) }; });
+    return this.tdb.tx(async (trx) => { await this.prop(trx, propertyId); return { issues: await this.inv.checkInvariants(trx, propertyId), ledger: await this.inv.checkLedger(trx, propertyId) }; });
+  }
+  /** Every change to one night of a room type, oldest first: who or what took the rooms. */
+  async movements(propertyId: string, roomTypeId: string, date: string) {
+    return this.tdb.tx(async (trx) => { await this.prop(trx, propertyId); return { items: await this.inv.movements(trx, propertyId, roomTypeId, date) }; });
   }
 }
