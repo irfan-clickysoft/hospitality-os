@@ -55,7 +55,7 @@ describe('Bank Book, Cash Book and Petty Cash in the ledger', () => {
     const bill = await ok(call('POST', '/v1/books/entries', A, { book: 'BANK', accountId: meezan, branchId: blvd, kind: 'EXPENSE', date: '2026-11-04', amount: '18000', party: 'K-Electric', purpose: 'October electricity', reference: 'CHQ-1', ledgerAccountId: acct('5020') }), 201);
     const ex = (await ok(call('GET', '/v1/finance/pms/exceptions', O))).items;
     expect(ex).toHaveLength(1); expect(ex[0]).toMatchObject({ module: 'BOOK_ENTRY', eventId: bill.id }); expect(ex[0].reason).toContain('Meezan');
-    await code(call('POST', '/v1/books/entries', A, { book: 'CASH', branchId: blvd, kind: 'EXPENSE', date: '2026-11-04', amount: '1', party: 'Shop', purpose: 'Test', ledgerAccountId: acct('5020').replace(/.$/, '0') }), 400, 'ACCOUNT_UNKNOWN');
+    await code(call('POST', '/v1/books/entries', A, { book: 'CASH', branchId: blvd, kind: 'EXPENSE', date: '2026-11-04', amount: '1', party: 'Shop', purpose: 'Test', ledgerAccountId: acct('5020').replace(/.$/, (c: string) => (c === '0' ? '1' : '0')) }), 400, 'ACCOUNT_UNKNOWN');
     const cashAcct = (await adminDb.selectFrom('gl_account').select('id').where('tenant_id', '=', T.tenantId).where('code', '=', '1010').executeTakeFirstOrThrow()).id;
     await code(call('POST', '/v1/books/entries', A, { book: 'CASH', branchId: blvd, kind: 'EXPENSE', date: '2026-11-04', amount: '1', party: 'Shop', purpose: 'Test', ledgerAccountId: cashAcct }), 400, 'ACCOUNT_NOT_ALLOWED');
 

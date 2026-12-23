@@ -4,6 +4,7 @@ import { sql } from 'kysely';
 import type { z } from 'zod';
 import { Money } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
+import { AuthorizationService } from '../authz/authorization.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { DocumentsService } from '../documents/documents.service.js';
 import { GuestsService } from '../guests/guests.service.js';
@@ -24,7 +25,7 @@ const SELLER = ['DRAFT', 'SENT', 'ACCEPTED', 'DECLINED'] as const;
 
 type Row = { id: string; property_id: string; number: string; status: string; company_id: string | null; guest_id: string | null; customer_name: string; contact_name: string | null; phone: string | null; email: string | null;
   residency: 'RESIDENT' | 'NON_RESIDENT'; title: string | null; address: string | null; customer_ref: string | null; balance_due_days: number | null; valid_until: string; discount_kind: 'NONE' | 'PCT' | 'AMOUNT'; discount_value: string; discount_reason: string | null; deposit_kind: 'NONE' | 'PCT' | 'AMOUNT'; deposit_value: string;
-  special_requests: string | null; amenities: string[]; terms: string | null; notes_internal: string | null; pricing: Pricing | null; version: number; created_at: Date; sent_at: Date | null; viewed_at: Date | null; views: number; responded_at: Date | null;
+  special_requests: string | null; amenities: string[]; terms: string | null; notes_internal: string | null; pricing: Pricing | null; version: number; created_at: Date; sent_at: Date | null; sent_by: string | null; viewed_at: Date | null; views: number; responded_at: Date | null;
   responded_name: string | null; responded_note: string | null; desk_seen_at: Date | null; converted_at: Date | null; reservation_ids: string[] };
 type LineRow = { id: string; line_no: number; room_type_id: string; rate_plan_id: string | null; rooms: number; arrival: string; departure: string; adults: number; children: number; extra_beds: number; discount_kind: 'NONE' | 'PCT' | 'AMOUNT'; discount_value: string; note: string | null; room_numbers: string | null };
 
@@ -42,7 +43,7 @@ export class QuotationsService {
   constructor(
     @Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(RatesService) private readonly rates: RatesService,
     @Inject(ReservationsService) private readonly reservations: ReservationsService, @Inject(GuestsService) private readonly guests: GuestsService, @Inject(DocumentsService) private readonly docs: DocumentsService,
-    @Inject(OutboxService) private readonly outbox: OutboxService,
+    @Inject(OutboxService) private readonly outbox: OutboxService, @Inject(AuthorizationService) private readonly authz: AuthorizationService,
   ) {}
 
   // ───────────── pricing ─────────────
@@ -126,7 +127,10 @@ export class QuotationsService {
         answered: !!r.responded_at && !r.desk_seen_at && r.status !== 'CONVERTED', views: r.views })), counts: Object.fromEntries(counts.rows.map((c) => [c.status, c.n])) };
     });
   }
-  async get(propertyId: string, id: string) { return this.tdb.tx(async (trx) => { const { q, lines } = await this.load(trx, propertyId, id); return this.view(q, lines, await this.bd(trx, propertyId)); }); }
+  async get(propertyId: string, userId: string, id: string) {
+    const r = await this.tdb.tx(async (trx) => { const { q, lines } = await this.load(trx, propertyId, id); return { q, view: this.view(q, lines, await this.bd(trx, propertyId)) }; });
+    return { ...r.view, needsManager: await this.needsManager(propertyId, userId, r.q) };
+  }
 
   private async save(trx: Parameters<Parameters<TenantDb['tx']>[0]>[0], propertyId: string, id: string, i: z.infer<typeof S.QuotationBody>, pricing: Pricing, cur: string) {
     const dv = (d: typeof i.discount) => (d.kind === 'NONE' ? 0n : d.kind === 'PCT' ? hundredths(d.value) : Money.parse(d.value, cur).minor);
@@ -172,7 +176,19 @@ export class QuotationsService {
       const { q, lines } = await this.load(trx, propertyId, id); return this.view(q, lines, bd);
     });
   }
-  async priceOnly(propertyId: string, userId: string, i: z.infer<typeof S.QuotationBody>) { return this.price(propertyId, userId, i); }
+  async priceOnly(propertyId: string, userId: string, i: z.infer<typeof S.QuotationBody>) { const p = await this.price(propertyId, userId, i); return { ...p, needsManager: !(await this.mayGive(propertyId, userId, p)) }; }
+
+  // ───────────── the limit on discounts ─────────────
+  /** May this person give the discount in these figures? The room with the deepest cut decides, as when a booking is made. */
+  private async mayGive(propertyId: string, userId: string | null | undefined, p: Pricing): Promise<boolean> {
+    const pct = Math.max(0, ...p.lines.flatMap((l) => (BigInt(l.grossPerRoom) > 0n ? l.roomDiscounts.map((d) => Number((BigInt(d) * 10000n) / BigInt(l.grossPerRoom)) / 100) : [])));
+    return pct === 0 || (!!userId && (await this.authz.check(userId, { permission: 'reservation.create', scope: { propertyId }, discountPct: pct })).effect === 'ALLOW');
+  }
+  /** Anyone may write a quotation down; the price goes out to the customer only from someone who may give it. Whoever sent it stands for the price when it is booked. */
+  private async needsManager(propertyId: string, userId: string, q: Row): Promise<boolean> {
+    if (!q.pricing || !['DRAFT', 'SENT', 'ACCEPTED'].includes(q.status) || (await this.mayGive(propertyId, userId, q.pricing))) return false;
+    return q.status === 'DRAFT' || !(await this.mayGive(propertyId, q.sent_by, q.pricing));
+  }
 
   // ───────────── life of a quotation ─────────────
   private async move(propertyId: string, id: string, from: readonly string[], to: string, extra: Record<string, unknown>, action: string, note?: object) {
@@ -199,6 +215,7 @@ export class QuotationsService {
     if (cur.q.valid_until < bd) throw fail(422, 'EXPIRED', 'The validity date has passed. Revise the quotation and give a later date.');
     const body = this.toBody(cur.q, cur.lines);
     const pricing = cur.q.status === 'DRAFT' ? await this.price(propertyId, userId, body, cur.lines.map((l) => l.id)) : cur.q.pricing!;
+    if (cur.q.status === 'DRAFT' && !(await this.mayGive(propertyId, userId, pricing))) throw fail(403, 'QUOTE_NEEDS_MANAGER', 'The discount in this quotation is above what you may give. It is saved: ask a manager to open it and send it.');
     const tenantId = currentTenant().tenantId;
     return this.tdb.tx(async (trx) => {
       // two requests at once (the message and the email being written together) must end up with the same link
@@ -287,6 +304,9 @@ export class QuotationsService {
     if (cur.q.pricing && fresh.total !== cur.q.pricing.total && !i.acceptNewPrice) {
       throw fail(409, 'PRICE_CHANGED', 'Rates changed since this quotation was sent.', { was: cur.q.pricing.total, now: fresh.total, currency: fresh.currency });
     }
+    // the price was agreed by whoever sent the quotation, if the person booking it may not give it themselves
+    const own = await this.mayGive(propertyId, userId, fresh); const by = own ? userId : cur.q.sent_by;
+    if (!own && !(await this.mayGive(propertyId, by, fresh))) throw fail(403, 'QUOTE_NEEDS_MANAGER', 'The discount in this quotation is above what you may give. Ask a manager to turn it into a booking.');
     // the guest who will be on the booking
     let guestId = i.guestId ?? cur.q.guest_id;
     if (!guestId) {
@@ -301,7 +321,7 @@ export class QuotationsService {
     const tokens: string[] = [];
     for (const [k, l] of cur.lines.entries()) {
       for (const d of fresh.lines[k]!.roomDiscounts) {
-        const r = await this.rates.quote(propertyId, userId, { arrival: l.arrival, departure: l.departure, adults: l.adults, children: l.children, extraBeds: l.extra_beds, channel, residency: cur.q.residency, companyId: cur.q.company_id, roomTypeId: l.room_type_id,
+        const r = await this.rates.quote(propertyId, by!, { arrival: l.arrival, departure: l.departure, adults: l.adults, children: l.children, extraBeds: l.extra_beds, channel, residency: cur.q.residency, companyId: cur.q.company_id, roomTypeId: l.room_type_id,
           discountPct: 0, nightDiscounts: [], includeUnavailable: false, ...(BigInt(d) > 0n ? { discountAmount: Money.ofMinor(BigInt(d), fresh.currency).toDecimalString() } : {}) } as never);
         const o = (r.options as unknown as Array<{ plan: { id: string }; quoteToken: string | null }>).find((x) => x.plan.id === fresh.lines[k]!.planId && x.quoteToken);
         if (!o?.quoteToken) throw fail(409, 'NOT_AVAILABLE', `${fresh.lines[k]!.roomTypeName} is not available for ${l.arrival} → ${l.departure}${l.rooms > 1 ? ` (${l.rooms} rooms)` : ''}. Change the quotation or free the rooms.`);
@@ -321,7 +341,10 @@ export class QuotationsService {
         throw e;
       }
       done.push(res.id);
-      await this.tdb.tx((trx) => trx.updateTable('quotation').set({ reservation_ids: done } as never).where('id', '=', id).execute());
+      await this.tdb.tx(async (trx) => {
+        await trx.updateTable('quotation').set({ reservation_ids: done } as never).where('id', '=', id).execute();
+        if (!own) await trx.updateTable('reservation_room').set({ discount_approved_by: by, discount_approved_at: cur.q.sent_at } as never).where('reservation_id', '=', res.id).where('discount_minor', '>', '0').execute();
+      });
     }
     return this.tdb.tx(async (trx) => {
       await trx.updateTable('quotation').set({ status: 'CONVERTED', converted_at: sql`now()`, desk_seen_at: sql`now()`, pricing: JSON.stringify(fresh), updated_at: sql`now()`, version: sql`version + 1` } as never).where('id', '=', id).execute();

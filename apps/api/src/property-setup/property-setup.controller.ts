@@ -91,4 +91,6 @@ export class PropertySetupController {
   availability(@Param('propertyId', uuid()) id: string, @Query() q: unknown) { const { from, to } = parse(S.AvailabilityQuery, q); return this.svc.availability(id, from, to); }
   @Get('properties/:propertyId/inventory-check') @RequirePermission('property.manage', P)
   check(@Param('propertyId', uuid()) id: string) { return this.svc.invariants(id); }
+  @Get('properties/:propertyId/inventory-movements') @RequirePermission('property.manage', P)
+  movements(@Param('propertyId', uuid()) id: string, @Query() q: unknown) { const { roomTypeId, date } = parse(S.MovementsQuery, q); return this.svc.movements(id, roomTypeId, date); }
 }

@@ -46,6 +46,7 @@ node apps/staff-web/e2e/install.mjs ./shots    # as an app: installable (manifes
 node apps/staff-web/e2e/propertysetup.mjs ./shots  # every branch's setup page opens, contact details save, a broken screen keeps the app usable, an out-of-date page offers Reload (against `pnpm build && pnpm preview`)
 node apps/staff-web/e2e/books.mjs ./shots          # Bank Book and Cash Book: opening balance, an expense with its bill, a void, cash moved to the bank, Reports, Urdu, phone; the guest names the hotel account they paid into (against `pnpm build && pnpm preview`)
 node apps/staff-web/e2e/petty.mjs ./shots          # Petty Cash: set up a branch, first issue by bank, expenses with bills, the summary at 80%, the CEO approves from the Inbox, next issue; the report in Reports, Urdu, phone (PETTY_BRANCH=Creek for another branch; can be run again and again)
+node apps/staff-web/e2e/onlinedeposit.mjs ./shots  # a deposit paid online: PayFast's keys, asking the guest, the message, paying from a phone (a failed try, then a good one), money that does not fit, withdrawing, Urdu, dark, accessibility (needs the stand-in server in apps/api/test/serve-fake-gateway.ts, `pnpm preview`, and DATABASE_URL_ADMIN)
 ```
 Translations live in `src/i18n/en.ts` and `ur.ts`; Urdu must define exactly the English keys (compiler + test enforce it). **The Urdu wording is a first draft and needs a native-speaker review before go-live.**
 

@@ -9,7 +9,7 @@ export function useAction() {
   const run = useCallback(async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
     setBusy(true); setProblem(null);
     try { return await fn(); }
-    catch (e) { setProblem(e instanceof ApiError ? { code: e.code, detail: e.message } : e instanceof NetworkError ? { code: 'network' } : { code: 'generic' }); return undefined; }
+    catch (e) { setProblem(e instanceof ApiError ? { code: e.code, detail: e.message, body: e.body } : e instanceof NetworkError ? { code: 'network' } : { code: 'generic' }); return undefined; }
     finally { setBusy(false); }
   }, []);
   return { busy, problem, run, clear: () => setProblem(null), setProblem };

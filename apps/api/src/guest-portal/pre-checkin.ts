@@ -7,7 +7,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { SecretBox } from '../common/secret-box.js';
 import { parse } from '../common/validate.js';
-import { readGuestInfo } from '../property-setup/guest-info.js';
+import { rulesForGuests } from '../property-setup/guest-info.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { last4, maskId, normaliseIdNumber, type IdType } from '../front-desk/id-documents.js';
 import { MediaService } from '../media/media.service.js';
@@ -113,8 +113,8 @@ export class PreCheckinService {
       if (!guests[0]!.idSealed) throw fail(422, 'ID_REQUIRED', 'Please give the ID number of the person the booking is for.', { field: 'guests.0.idNumber' });
       if (s.r.residency === 'NON_RESIDENT' && guests[0]!.idType !== 'PASSPORT') throw fail(422, 'PASSPORT_REQUIRED', 'Guests from abroad are registered with their passport.', { field: 'guests.0.idType' });
       const now = new Date();
-      const shown = await trx.selectFrom('property').select(['guest_info', 'registration_rules', 'terms_text', 'house_rules_file']).where('id', '=', s.r.property_id).executeTakeFirstOrThrow();
-      const agreed = { houseRules: readGuestInfo(shown.guest_info).houseRules ?? shown.registration_rules, terms: shown.terms_text, document: !!shown.house_rules_file };          // what they accepted, in the words of that day
+      const shown = await trx.selectFrom('property').select(['guest_info', 'registration_rules', 'terms_text', 'house_rules', 'house_rules_file']).where('id', '=', s.r.property_id).executeTakeFirstOrThrow();
+      const agreed = { houseRules: rulesForGuests(shown).text, terms: shown.terms_text, document: !!shown.house_rules_file };          // what they accepted, in the words of that day
       const values = { agreed_text: JSON.stringify(agreed), guests: JSON.stringify(guests), arrival_time: i.arrivalTime ?? null, purpose_of_visit: i.purposeOfVisit || null, note: i.note || null, agreed_at: now, updated_at: now };
       if (before) await trx.updateTable('pre_checkin').set({ ...values, edits: before.edits + 1 } as never).where('id', '=', before.id).execute();
       else await trx.insertInto('pre_checkin').values({ tenant_id: currentTenant().tenantId, property_id: s.r.property_id, reservation_id: reservationId, ...values } as never).execute();

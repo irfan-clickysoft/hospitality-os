@@ -1,6 +1,6 @@
 /** The wording guests receive, and how a template is filled in. Pure functions: no database, easy to test. */
 
-export const EVENTS = ['RESERVATION_CONFIRMED', 'CHECK_IN', 'PAYMENT_RECEIVED', 'SERVICE_ORDER', 'CHECK_OUT', 'REFUND', 'DOCUMENT', 'MAINTENANCE_ASSIGNED', 'COMPANY_STATEMENT', 'QUOTATION', 'RATE_PROPOSAL'] as const;
+export const EVENTS = ['RESERVATION_CONFIRMED', 'DEPOSIT_REQUEST', 'CHECK_IN', 'PAYMENT_RECEIVED', 'SERVICE_ORDER', 'CHECK_OUT', 'REFUND', 'DOCUMENT', 'MAINTENANCE_ASSIGNED', 'COMPANY_STATEMENT', 'QUOTATION', 'RATE_PROPOSAL'] as const;
 export type MessageEvent = (typeof EVENTS)[number];
 export const CHANNELS = ['WHATSAPP', 'EMAIL'] as const;
 export type Channel = (typeof CHANNELS)[number];
@@ -11,6 +11,7 @@ const MONEY = ['currency', 'amount', 'balance'] as const;
 /** The placeholders each kind of message may use. A template naming anything else is refused when saved. */
 export const VARIABLES: Record<MessageEvent, readonly string[]> = {
   RESERVATION_CONFIRMED: [...COMMON, ...STAY],
+  DEPOSIT_REQUEST: [...COMMON, ...STAY, 'currency', 'amount', 'pay_by'],
   CHECK_IN: [...COMMON, ...STAY, 'wifi'],
   PAYMENT_RECEIVED: [...COMMON, ...MONEY, 'payment_method', 'payment_date', 'receipt_number', 'document_link', 'room_number', 'payment_description', 'paid_by'],
   SERVICE_ORDER: [...COMMON, ...MONEY, 'service_name', 'order_number', 'service_details', 'service_time'],
@@ -24,7 +25,7 @@ export const VARIABLES: Record<MessageEvent, readonly string[]> = {
 };
 
 export const TITLES: Record<MessageEvent, string> = {
-  RESERVATION_CONFIRMED: 'Reservation confirmed', CHECK_IN: 'Check-in completed', PAYMENT_RECEIVED: 'Payment received', SERVICE_ORDER: 'Additional service ordered',
+  RESERVATION_CONFIRMED: 'Reservation confirmed', DEPOSIT_REQUEST: 'Deposit to pay online', CHECK_IN: 'Check-in completed', PAYMENT_RECEIVED: 'Payment received', SERVICE_ORDER: 'Additional service ordered',
   CHECK_OUT: 'Check-out completed', REFUND: 'Refund or adjustment', DOCUMENT: 'Any other document', MAINTENANCE_ASSIGNED: 'Job sent to a technician or contractor', COMPANY_STATEMENT: 'Statement sent to a company (Bill to company)', QUOTATION: 'Quotation sent to a customer', RATE_PROPOSAL: 'Corporate rates proposal sent to a company',
 };
 
@@ -94,6 +95,18 @@ Location: {{maps_link}}
 Check in faster: send your details and ID before you arrive, see directions and terms, or ask us for a service: {{secure_link}}
 
 We look forward to welcoming you. If you need any assistance before your arrival, please reply to this message.
+${SIGN}`,
+  DEPOSIT_REQUEST: `Dear {{guest_name}},
+
+Thank you for choosing {{property_name}}. To guarantee your booking, please pay an advance of {{currency}} {{amount}}.
+
+Booking reference: {{booking_reference}}
+Check-in: {{check_in_date_time}}
+Please pay by: {{pay_by}} (the hotel's time)
+
+Pay securely online from your booking page: {{secure_link}}
+
+Your payment shows on the same page once it is confirmed. If you have any question, please reply to this message.
 ${SIGN}`,
   CHECK_IN: `Dear {{guest_name}},
 
@@ -189,7 +202,7 @@ const SUBJECTS: Record<MessageEvent, string> = {
   RATE_PROPOSAL: '{{proposal_title}} — {{property_name}}',
   QUOTATION: 'Quotation {{quotation_number}} — {{property_name}}',
   COMPANY_STATEMENT: 'Statement of account — {{company_name}} — {{property_name}}',
-  RESERVATION_CONFIRMED: 'Your reservation at {{property_name}} is confirmed ({{booking_reference}})', CHECK_IN: 'Welcome to {{property_name}}', PAYMENT_RECEIVED: 'Payment receipt {{receipt_number}} — {{property_name}}',
+  RESERVATION_CONFIRMED: 'Your reservation at {{property_name}} is confirmed ({{booking_reference}})', DEPOSIT_REQUEST: 'Please pay your advance to guarantee booking {{booking_reference}} — {{property_name}}', CHECK_IN: 'Welcome to {{property_name}}', PAYMENT_RECEIVED: 'Payment receipt {{receipt_number}} — {{property_name}}',
   SERVICE_ORDER: 'Your order {{order_number}} — {{property_name}}', CHECK_OUT: 'Thank you for staying at {{property_name}}', REFUND: 'Your refund {{receipt_number}} — {{property_name}}', DOCUMENT: '{{document_title}} {{reference_number}} — {{property_name}}', MAINTENANCE_ASSIGNED: '{{work_priority}} job {{work_order_number}} — {{property_name}}',
 };
 

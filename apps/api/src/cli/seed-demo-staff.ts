@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
+import { DESK_DISCOUNT_PCT } from '@hos/auth';
 import { createDb } from '@hos/db';
 import { AppModule } from '../app.module.js';
 import { HousekeepingService } from '../housekeeping/housekeeping.service.js';
@@ -43,7 +44,7 @@ try {
     if (!u) u = await admin.insertInto('staff_user').values({ tenant_id: tenant.id, email: m.email, full_name: m.name, password_hash: hash, status: 'ACTIVE', preferred_locale: m.locale } as never).returning('id').executeTakeFirstOrThrow();
     const role = await admin.selectFrom('role').select('id').where('tenant_id', '=', tenant.id).where('key', '=', m.role).executeTakeFirstOrThrow();
     const has = await admin.selectFrom('role_assignment').select('id').where('tenant_id', '=', tenant.id).where('user_id', '=', u.id).where('role_id', '=', role.id).executeTakeFirst();
-    if (!has) await admin.insertInto('role_assignment').values({ tenant_id: tenant.id, user_id: u.id, role_id: role.id, ...(m.role === 'accountant' ? { scope_type: 'TENANT', scope_id: null } : { scope_type: 'PROPERTY', scope_id: prop.id }), limits: '{}' } as never).execute();
+    if (!has) await admin.insertInto('role_assignment').values({ tenant_id: tenant.id, user_id: u.id, role_id: role.id, ...(m.role === 'accountant' ? { scope_type: 'TENANT', scope_id: null } : { scope_type: 'PROPERTY', scope_id: prop.id }), limits: JSON.stringify(m.role === 'front_desk_agent' ? { maxDiscountPct: DESK_DISCOUNT_PCT } : {}) } as never).execute();
     ids[m.email] = u.id;
   }
   // rooms in type order (cheapest type first): the first four stay clean, so the front-desk demo always has a clean Standard room to sell

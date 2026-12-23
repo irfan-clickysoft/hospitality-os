@@ -5,6 +5,7 @@ import { en, type Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useStepUp } from '../lib/stepup.js';
+import { Link } from '../shell/router.js';
 import { businessDayChanged, useAuth, useLive } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import type { Amount } from './types.js';
@@ -30,8 +31,9 @@ function describe(t: (k: Key, v?: Record<string, string | number>) => string, ki
   switch (kind) {
     case 'OPEN_CASHIER_SESSION': return [str(it.cashier), str(it.register)].filter(Boolean).join(' · ');
     case 'DEPARTURE_OVERDUE': return [it.room ? `${t('d.room')} ${str(it.room)}` : '', str(it.confirmationNo), t('au.dueOn', { date: str(it.departure) })].filter(Boolean).join(' · ');
-    case 'ARRIVAL_PENDING': return [str(it.guest), str(it.confirmationNo), str(it.arrival)].filter(Boolean).join(' · ');
+    case 'ARRIVAL_PENDING': case 'HOLD_WITH_MONEY': return [str(it.guest), str(it.confirmationNo), str(it.arrival)].filter(Boolean).join(' · ');
     case 'PENDING_BANK_TRANSFER': return [str(it.amount), str(it.reference)].filter(Boolean).join(' · ');
+    case 'VOID_WAITING': return [str(it.no), str(it.guest), money({ amount: str(it.amount), currency: str(it.currency) }), t(`pay.m.${str(it.method)}` as Key)].filter(Boolean).join(' · ');
     case 'EARLY_AUDIT': return str(it.localDate) && str(it.localDate) < str(it.businessDate)
       ? t('au.earlyNotStarted', { date: str(it.businessDate), today: str(it.localDate) })
       : t('au.early', { date: str(it.businessDate), hour: str(it.localHour) });
@@ -77,6 +79,7 @@ export function NightAudit() {
         <div key={e.kind} className={`card inner stack${e.severity === 'BLOCKING' ? ' blocking' : ''}`}>
           <div className="row between"><strong>{t(`au.k.${e.kind}` as Key)}</strong><Badge tone={e.severity === 'BLOCKING' ? 'dirty' : 'warn'}>{e.severity === 'BLOCKING' ? t('au.blocking') : t('au.warning')} · {e.count}</Badge></div>
           <ul className="small plain">{e.items.slice(0, 6).map((it, i) => <li key={i}>{describe(t, e.kind, it)}</li>)}</ul>
+          {e.kind === 'VOID_WAITING' && <p className="small">{t('au.voidWaiting')}{can('refund.approve') && <> <Link to="/finance?tab=refunds">{t('au.voidWaitingOpen')}</Link></>}</p>}
           {e.severity === 'BLOCKING' && !e.overridable && <p className="error small">{t('au.cannotOverride')}</p>}
           {e.severity === 'BLOCKING' && e.overridable && (e.kind === 'EARLY_AUDIT' && !can('nightaudit.close_early')
             ? <p className="muted small">{t('au.earlyOwnerOnly')}</p>

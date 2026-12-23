@@ -19,7 +19,7 @@ export const UpdateProperty = z.object({
   shortStayRule: ShortStayRule.nullable().optional(), timingFeeRule: TimingFeeRule.nullable().optional(), name: z.string().min(2).max(120).optional(), timezone: tz.optional(), brandId: uuid.nullish(), weekendDays: z.array(z.number().int().min(1).max(7)).max(7).optional(),
   registrationStrict: z.boolean().optional(), nicopAloneOk: z.boolean().optional(),
   city: z.string().trim().min(2).max(80).nullable().optional(), mapsUrl: z.string().trim().max(500).regex(/^https:\/\//, 'Use the full https:// link from Google Maps').nullable().optional(),
-  terms: z.string().trim().max(8000).nullable().optional(), registrationRules: z.string().trim().max(8000).nullable().optional(),
+  terms: z.string().trim().max(20000).nullable().optional(), registrationRules: z.string().trim().max(8000).nullable().optional(),
   address: z.string().trim().max(300).nullable().optional(), phone: z.string().trim().max(40).nullable().optional(), landline: z.string().trim().max(40).nullable().optional(), receiptFooter: z.string().trim().max(300).nullable().optional(), brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'A colour like #1d4e5f').nullable().optional(),
   checkInTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(), checkOutTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(), version: z.number().int() });
 export const GoLive = z.object({ openingBusinessDate: businessDate.optional() });
@@ -41,6 +41,7 @@ const roomNumber = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 -]{0,11}$/, 'room nu
 export const CreateRoom = z.object({
   roomTypeId: uuid, number: roomNumber, floorId: uuid.nullish(), capacityOverride: z.number().int().min(1).max(30).nullish(), bedConfig: z.string().max(120).nullish(),
   smoking: z.boolean().default(false), accessible: z.boolean().default(false), connectingRoomId: uuid.nullish(), notes: z.string().max(1000).nullish(),
+  sizeSqm: z.number().positive().max(10000).nullish(), description: z.string().trim().max(2000).nullish(),
 });
 export const BulkRooms = z.object({
   roomTypeId: uuid, floorId: uuid.nullish(), from: z.number().int().min(0).max(99999), to: z.number().int().min(0).max(99999),
@@ -49,6 +50,7 @@ export const BulkRooms = z.object({
 export const UpdateRoom = z.object({
   number: roomNumber.optional(), roomTypeId: uuid.optional(), floorId: uuid.nullish(), capacityOverride: z.number().int().min(1).max(30).nullish(), bedConfig: z.string().max(120).nullish(),
   smoking: z.boolean().optional(), accessible: z.boolean().optional(), connectingRoomId: uuid.nullish(), notes: z.string().max(1000).nullish(),
+  sizeSqm: z.number().positive().max(10000).nullish(), description: z.string().trim().max(2000).nullish(),
   status: z.enum(['ACTIVE', 'INACTIVE']).optional(), version: z.number().int(),
 });
 
@@ -62,3 +64,4 @@ export const CreateBlock = z.object({
 export const EndBlock = z.object({ endDate: businessDate });
 export const SetOverbook = z.object({ from: businessDate, to: businessDate, limit: z.number().int().min(0).max(50) });
 export const AvailabilityQuery = z.object({ from: businessDate, to: businessDate });
+export const MovementsQuery = z.object({ roomTypeId: uuid, date: businessDate });

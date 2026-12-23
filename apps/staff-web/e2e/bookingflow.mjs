@@ -26,6 +26,6 @@ await sheet.getByRole('button', { name: /Continue with this guest/ }).first().cl
 await sheet.getByRole('button', { name: /Confirm booking/ }).click();
 await sheet.getByText(/BLVD-/).first().waitFor(); check('the group becomes one booking', true);
 const s = await session('hira@sunset.local'); const pid = (await s.get('/v1/me/properties')).items.find((p) => p.name.endsWith('Boulevard')).id;
-const list = (await s.get(`/v1/properties/${pid}/reservations?limit=5`)).items; const res = await s.get(`/v1/properties/${pid}/reservations/${list[0].reservationId}`);
+const list = (await s.get(`/v1/properties/${pid}/reservations?limit=50`)).items; const mine = list.find((x) => JSON.stringify(x).includes('Group Leader')); const res = await s.get(`/v1/properties/${pid}/reservations/${mine.reservationId}`);          // by name: the list is not in the order of booking
 check('with three rooms in it', res.lines.length === 3);
 await browser.close(); if (fail.length) { console.log('FAILED', fail); process.exit(1); } console.log('all passed');

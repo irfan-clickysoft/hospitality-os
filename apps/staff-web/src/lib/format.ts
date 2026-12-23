@@ -4,6 +4,12 @@ export const nightsBetween = (a: string, b: string): number => Math.round((Date.
 export const dayRange = (from: string, n: number): string[] => Array.from({ length: n }, (_, i) => addDays(from, i));
 export const weekday = (d: string, locale: 'en' | 'ur'): string => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
 export const shortDate = (d: string, locale: 'en' | 'ur'): string => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
+/** Keeps a date or time together, in its own order, inside a sentence written the other way. */
+const together = (s: string): string => `\u2068${s}\u2069`;
+/** A moment on the hotel's own clock, wherever the person looking is: "22 Dec, 14:05". */
+export const dateTime = (iso: string, locale: 'en' | 'ur', timeZone: string): string => together(new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(new Date(iso)));
+/** The same for a guest, in words nobody can take for the other half of the day: "24 December, 4:54 am". */
+export const deadlineText = (iso: string, locale: 'en' | 'ur', timeZone: string): string => { const f = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { ...o, timeZone }).format(new Date(iso)); return `${together(f({ day: 'numeric', month: 'long' }))}، ${together(f({ hour: 'numeric', minute: '2-digit', hour12: true }))}`.replace('،', locale === 'ur' ? '،' : ','); };
 export const isWeekend = (d: string): boolean => { const w = new Date(`${d}T00:00:00Z`).getUTCDay(); return w === 5 || w === 6; };
 
 /** "12000.00" → "12,000" (whole rupees when there are no paisa). */

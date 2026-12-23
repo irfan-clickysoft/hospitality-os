@@ -6,7 +6,7 @@ import { whatsappNumber } from '../lib/format.js';
 import { useAuth } from '../state.js';
 import { EmailSend } from './EmailSend.js';
 
-export const EVENTS = ['RESERVATION_CONFIRMED', 'CHECK_IN', 'PAYMENT_RECEIVED', 'SERVICE_ORDER', 'CHECK_OUT', 'REFUND', 'DOCUMENT'] as const;
+export const EVENTS = ['RESERVATION_CONFIRMED', 'DEPOSIT_REQUEST', 'CHECK_IN', 'PAYMENT_RECEIVED', 'SERVICE_ORDER', 'CHECK_OUT', 'REFUND', 'DOCUMENT'] as const;
 export type MessageEvent = (typeof EVENTS)[number];
 
 /** A message for the guest, written by the server from the booking (and payment) in the hotel's own wording. Staff can change any word before sending on WhatsApp. */
@@ -49,7 +49,7 @@ export function GuestMessagePicker({ reservationId, paymentId }: { reservationId
   const [event, setEvent] = useState<MessageEvent>(paymentId ? 'PAYMENT_RECEIVED' : 'RESERVATION_CONFIRMED');
   return (
     <div className="stack">
-      <label>{t('gm.which')}<select value={event} onChange={(e) => setEvent(e.target.value as MessageEvent)}>{EVENTS.filter((x) => x !== 'SERVICE_ORDER' && x !== 'DOCUMENT').map((x) => <option key={x} value={x}>{t(`gmt.e.${x}` as Key)}</option>)}</select></label>
+      <label>{t('gm.which')}<select value={event} onChange={(e) => setEvent(e.target.value as MessageEvent)}>{EVENTS.filter((x) => !['SERVICE_ORDER', 'DOCUMENT', 'DEPOSIT_REQUEST'].includes(x)).map((x) => <option key={x} value={x}>{t(`gmt.e.${x}` as Key)}</option>)}</select></label>
       <GuestMessage key={event} reservationId={reservationId} event={event} paymentId={event === 'PAYMENT_RECEIVED' || event === 'REFUND' ? paymentId : undefined} />
     </div>
   );

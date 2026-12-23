@@ -9,14 +9,17 @@ import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { CashSafe } from './CashSafe.js';
+import { OnlinePaymentsHeld } from './OnlineDeposit.js';
 import type { Amount } from './types.js';
 import { TransferList } from '../finance/Transfers.js';
 
+interface WaitingVoid { no: string; guest: string | null; confirmationNo: string | null; amount: Amount }
 interface Desk { name: string; left: Amount; closedAt: string }
 
 interface Session {
   id: string; registerName: string; userId: string; status: 'OPEN' | 'CLOSED' | 'REVIEWED'; closeNote?: string | null; openNote?: string | null; floatLeftBefore?: Amount | null; floatDiffers?: boolean; openedAt: string; openingFloat: Amount; closedAt: string | null; counted?: Amount | null; expected?: Amount | null; variance?: Amount | null;
   tenders?: Array<{ method: string; kind: string; count: number; total?: Amount }>; cash?: { receipts: Amount; refunds: Amount; drops: Amount }; dropCount?: number; reviewNote: string | null;
+  corrections?: Array<{ receiptNo: string | null; guest: string | null; amount: Amount; reason: string | null; at: string; by: string | null }>;
 }
 
 /** The drawer. Cash is counted blind: you see what moved, never the total you are supposed to be counting against. */
@@ -25,7 +28,7 @@ export function Cashier() {
   const { property, can } = useAuth();
   const base = `/v1/properties/${property!.id}`;
   const operate = can('cashier.operate');        // a person who only verifies transfers (finance) has no drawer of their own
-  const cur = useLive<{ session: Session | null; registers?: Desk[] }>(operate ? `${base}/cashier/sessions/current` : null, 15_000);
+  const cur = useLive<{ session: Session | null; registers?: Desk[]; waitingVoids?: WaitingVoid[] }>(operate ? `${base}/cashier/sessions/current` : null, 15_000);
   const list = useLive<{ items: Session[] }>(operate ? `${base}/cashier/sessions?limit=20` : null, 30_000);
   const [dlg, setDlg] = useState<null | 'open' | 'drop' | 'close'>(null); const [review, setReview] = useState<Session | null>(null); const [shown, setShown] = useState<Session | null>(null);
   const s = cur.data?.session;
@@ -47,13 +50,14 @@ export function Cashier() {
         </div>
       )}
       {can('payment.verify') && <TransferList propertyId={property!.id} title={t('cash.pending')} allBranches={can('finance.view')} />}
+      {can('payment.verify') && <OnlinePaymentsHeld />}
       {operate && <h3>{t('cash.sessions')}</h3>}
       <ul className="plain rows">{(list.data?.items ?? []).map((x) => (
         <li key={x.id}><button className="row-card" onClick={() => setShown(x)}><span className="rc-main"><strong>{x.registerName}</strong><span className="muted small">{new Date(x.openedAt).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })}</span></span>
           <span className="rc-side"><Badge tone={x.status === 'OPEN' ? 'clean' : x.status === 'CLOSED' ? 'warn' : 'neutral'}>{t(`cash.s.${x.status}` as Key)}</Badge>{x.variance && x.variance.amount !== '0.00' && <span className="error small">{money(x.variance)}</span>}{x.floatDiffers && <span className="error small">{t('cash.floatDiffers')}</span>}</span></button></li>))}</ul>
       {dlg === 'open' && <OpenSheet desks={cur.data?.registers ?? []} onDone={reload} onClose={() => setDlg(null)} />}
       {dlg === 'drop' && s && <DropSheet id={s.id} onDone={reload} onClose={() => setDlg(null)} />}
-      {dlg === 'close' && s && <CloseSheet id={s.id} onDone={(closed) => { reload(); setShown(closed); }} onClose={() => setDlg(null)} />}
+      {dlg === 'close' && s && <CloseSheet id={s.id} waiting={cur.data?.waitingVoids ?? []} onDone={(closed) => { reload(); setShown(closed); }} onClose={() => setDlg(null)} />}
       {shown && <SessionSheet id={shown.id} onReview={can('cashier.review') ? () => { setReview(shown); setShown(null); } : undefined} onClose={() => setShown(null)} />}
       {review && <ReviewSheet s={review} onDone={reload} onClose={() => setReview(null)} />}
     </section>
@@ -86,7 +90,7 @@ function DropSheet({ id, onDone, onClose }: { id: string; onDone: () => void; on
     <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
     <div className="actions"><button className="primary" disabled={a.busy || !amount.trim()} onClick={go}>{t('act.confirm')}</button><button onClick={onClose}>{t('common.cancel')}</button></div></Sheet>);
 }
-function CloseSheet({ id, onDone, onClose }: { id: string; onDone: (s: Session) => void; onClose: () => void }) {
+function CloseSheet({ id, waiting, onDone, onClose }: { id: string; waiting: WaitingVoid[]; onDone: (s: Session) => void; onClose: () => void }) {
   const { t } = useT(); const { property } = useAuth();
   const [counted, setCounted] = useState(''); const [note, setNote] = useState(''); const a = useAction(); const [res, setRes] = useState<Session | null>(null);
   const go = async () => { const r = await a.run(() => api<Session>('POST', `/v1/properties/${property!.id}/cashier/sessions/${id}/close`, { counted: counted.trim(), ...(note.trim() ? { note: note.trim() } : {}) })); if (r) { setRes(r); onDone(r); } };
@@ -96,6 +100,9 @@ function CloseSheet({ id, onDone, onClose }: { id: string; onDone: (s: Session) 
       {res.variance && res.variance.amount !== '0.00' && <p className="warnbox">{t('cash.varianceNote')}</p>}
       <div className="actions"><button className="primary" onClick={onClose}>{t('common.close')}</button></div></>) : (<>
       <p className="muted">{t('cash.countHint')}</p>
+      {waiting.length > 0 && <div className="warnbox stack small" role="note"><strong>{t('cash.voidWaiting')}</strong>
+        <ul className="plain">{waiting.map((w) => <li key={w.no} className="row between"><span><span dir="ltr">{w.no}</span>{w.guest ? ` · ${w.guest}` : ''}</span><span dir="ltr">{money(w.amount)}</span></li>)}</ul>
+        <span>{t('cash.voidWaitingHelp')}</span></div>}
       <label>{t('cash.cashCounted')}<input inputMode="decimal" value={counted} onChange={(e) => setCounted(e.target.value)} dir="ltr" autoFocus /></label>
       <label>{t('common.note')} ({t('common.optional')})<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
       <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
@@ -117,6 +124,8 @@ function SessionSheet({ id, onReview, onClose }: { id: string; onReview?: () => 
         {d.variance && <div className="row between"><span>{t('cash.variance')}</span><strong className={d.variance.amount !== '0.00' ? 'error' : 'ok'}>{money(d.variance)}</strong></div>}
       </div>
       <ul className="plain small">{(d.tenders ?? []).map((x) => <li key={`${x.method}${x.kind}`} className="row between"><span>{t(`pay.m.${x.method}` as Key)} · {t(`pay.k.${x.kind}` as Key)}</span><span>{x.count}{x.total ? ` · ${money(x.total)}` : ''}</span></li>)}</ul>
+      {(d.corrections ?? []).length > 0 && <div className="card inner stack small"><strong>{t('cash.corrected')}</strong>
+        {d.corrections!.map((x) => <span key={x.receiptNo ?? x.at}>{t('cash.correctedLine', { amount: money(x.amount), guest: x.guest ?? '—', by: x.by ?? '—', reason: x.reason ?? '' })}</span>)}</div>}
       {d.floatDiffers && d.floatLeftBefore && <p className="warnbox">{t('cash.floatDiffersDetail', { opened: money(d.openingFloat), left: money(d.floatLeftBefore) })}</p>}
       {d.openNote && <p className="small"><span className="muted">{t('cash.openNoteLabel')}:</span> {d.openNote}</p>}
       {d.closeNote && <p className="small"><span className="muted">{t('cash.closeNoteLabel')}:</span> {d.closeNote}</p>}

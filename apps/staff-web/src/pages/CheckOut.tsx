@@ -4,10 +4,11 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { isZero, money } from '../lib/format.js';
+import { isZero, money, shortDate, weekday } from '../lib/format.js';
 import { StepUpSlot, useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive, useWork } from '../state.js';
 import { CompanyBillings } from '../desk/BillToCompany.js';
+import { ExtendStaySheet } from '../desk/ExtendStay.js';
 import { PaymentSheet } from '../desk/PaymentSheet.js';
 import { SecurityDeposits } from '../desk/SecurityDeposits.js';
 import { PaymentFixSheet } from '../desk/ReservationParts.js';
@@ -26,13 +27,20 @@ const asAmount = (m: number, cur: string): Amount => ({ amount: (m / 100).toFixe
 
 /** Settle the bill, then check out — one page, the guest's room, stay and balance always in view on the right. */
 export function CheckOut({ stay }: { stay: Stay }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const { property, can } = useAuth();
   const work = useWork(); const withStepUp = useStepUp();
   const { r, line, folio, businessDate } = stay;
   const res = r!, ln = line!;
   const f = folio.data;
-  const early = businessDate < ln.departure;
+  // the day the guest leaves. The server works it out: until last night's audit is run the business date is still yesterday's, but the guest slept here and last night is on the bill.
+  // Somebody who may change prices can say the guest had gone before last night, and then that night comes off
+  const mineNow = f?.projection.rooms?.find((x) => x.lineId === ln.id);
+  const leavesOn = mineNow?.leavesOn ?? businessDate; const choices = mineNow?.leaveChoices ?? [];
+  const [leftOn, setLeftOn] = useState(''); const picked = choices.slice(1).find((c) => c.date === leftOn);
+  const goes = picked?.date ?? leavesOn; const early = goes < ln.departure;
+  const auditLate = businessDate < leavesOn;
+  const overstayed = auditLate && businessDate <= ln.departure && leavesOn > ln.departure;
   // a guest who checks in and leaves the same day has had a short stay: how it is charged is chosen here, and the bill below follows the choice
   const pre = useLive<Preview>(can('frontdesk.check_out') && ln.status === 'CHECKED_IN' ? `/v1/properties/${property!.id}/reservations/${res.id}/rooms/${ln.id}/check-out-preview` : null, 30_000);
   const sp = pre.data?.eligible ? pre.data : null;
@@ -46,14 +54,15 @@ export function CheckOut({ stay }: { stay: Stay }) {
   // a guest leaving before the booked date is charged only for the nights before today: tonight is not stayed, so it is not on the bill (an older server without that figure falls back to tonight included)
   // other rooms of the booking stay in the house: this one may leave, only its own nights are added, and the bill is settled when the last room checks out
   const staying = res.lines.filter((l) => l.id !== ln.id && l.status === 'CHECKED_IN').length;
-  const mineOnly = staying > 0 ? f?.projection.rooms?.find((x) => x.lineId === ln.id) : undefined;
+  const mineOnly = staying > 0 ? mineNow : undefined;
   const partial = !!mineOnly;
-  const roomAdd = mineOnly ? (early ? mineOnly.leavingTodayDue : mineOnly.unpostedRemainingStay) : undefined;
+  const roomAdd = picked && f ? picked.due : mineOnly ? (early ? mineOnly.leavingTodayDue : mineOnly.unpostedRemainingStay) : undefined;
   const finalBase: Amount | undefined = f && roomAdd ? asAmount((current ? minor(current) : 0) + minor(roomAdd), roomAdd.currency) : f ? (early ? (f.projection.balanceLeavingToday ?? f.projection.balanceAfterDue) : f.projection.balanceAtEndOfStay) : undefined;
-  const toAdd = roomAdd ?? (f ? (early ? (f.projection.leavingTodayDue ?? f.projection.unpostedDue) : f.projection.unpostedDue) : undefined);
-  const notStayed = mineOnly ? (early ? minor(mineOnly.unpostedRemainingStay) - minor(mineOnly.leavingTodayDue) : 0) : f && early && f.projection.leavingTodayDue ? minor(f.projection.unpostedRemainingStay) - minor(f.projection.leavingTodayDue) : 0;
+  const toAdd = roomAdd ?? (f ? (early ? (f.projection.leavingTodayDue ?? f.projection.unpostedDue) : f.projection.unpostedRemainingStay) : undefined);
+  const notStayed = picked && mineNow ? minor(mineNow.unpostedRemainingStay) - minor(picked.due) : mineOnly ? (early ? minor(mineOnly.unpostedRemainingStay) - minor(mineOnly.leavingTodayDue) : 0) : f && early && f.projection.leavingTodayDue ? minor(f.projection.unpostedRemainingStay) - minor(f.projection.leavingTodayDue) : 0;
   const final: Amount | undefined = finalBase && shortAdj ? { amount: ((minor(finalBase) - shortAdj) / 100).toFixed(2), currency: finalBase.currency } : finalBase;
   const cur = current?.currency ?? 'PKR';
+  const day = (d: string) => `${weekday(d, locale)} ${shortDate(d, locale)}`;
   const [paying, setPaying] = useState(false); const [refunding, setRefunding] = useState(false); const [reason, setReason] = useState('');
   const [changed, setChanged] = useState<{ delta: number } | null>(null); const [lock, setLock] = useState(false);
   const last = useRef<number | null>(null); const mine = useRef(false);
@@ -85,7 +94,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
   const toAsk = credit ? creditMinor - askedMinor : 0;
   const askFrom = toAsk > 0 ? (() => { const free = captured.filter((p) => !(f?.requests ?? []).some((q) => q.payment.id === p.id && isOpenRequest(q)));
     return [...free].sort((a, b) => minor(a.amount) - minor(b.amount)).find((p) => minor(p.amount) >= toAsk) ?? [...free].sort((a, b) => minor(b.amount) - minor(a.amount))[0]; })() : undefined;
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState(false); const [extending, setExtending] = useState(false);
   const lines = (f?.postings ?? []).filter((p) => !p.reversed && p.type !== 'PAYMENT' && (!partial || p.lineId === ln.id));
   const roomTotal = mineOnly && roomAdd ? asAmount(minor(mineOnly.charged) + minor(roomAdd) - shortAdj, roomAdd.currency) : undefined;
   const needReason = early && reason.trim().length < 3;
@@ -97,6 +106,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
     const body: Record<string, string> = {};
     if (reason.trim()) body.reason = reason.trim();
     if (balanceReason) body.balanceReason = balanceReason;
+    if (picked) body.leftOn = picked.date;
     if (sp && chosen) (body as Record<string, unknown>).shortStay = chosen === 'CUSTOM' ? { mode: 'CUSTOM', amount: custom.amount.trim(), reason: custom.why.trim() } : { mode: chosen };
     const out = await run(() => withStepUp(() => api<ReservationDetail>('POST', `/v1/properties/${property!.id}/reservations/${res.id}/rooms/${ln.id}/check-out`, body)));
     if (out) { stay.settle(out); navigate(`/reservations/${res.id}?done=checkout${res.lines.length > 1 ? `&line=${ln.id}` : ''}`, { replace: true }); }
@@ -128,7 +138,11 @@ export function CheckOut({ stay }: { stay: Stay }) {
                   ? <tr className="final"><th scope="row">{t('co.roomTotal')}</th><td className="num" dir="ltr">{roomTotal ? money(roomTotal) : '—'}</td></tr>
                   : <tr className="final"><th scope="row">{t('co.balanceAfter')}</th><td className="num" dir="ltr">{final ? money(final) : '—'}</td></tr>}</tfoot>
             </table>)}
-          {early && <p className="muted small">{t('co.early', { date: ln.departure })}{notStayed > 0 && <> {t('co.notStayed', { amount: money(asAmount(notStayed, cur)) })}</>}</p>}
+          {auditLate && !overstayed && !picked && <p className="muted small"><Icon name="info" size={14} /> {t('co.auditLate', { date: day(businessDate) })}{choices.length > 1 && !can('reservation.override_rate') && ` ${t('co.leftOnAsk')}`}</p>}
+          {overstayed && <Banner level="ACTION" title={t('co.overstayTitle', { date: day(ln.departure) })} action={!res.group && can('frontdesk.check_in') ? <button disabled={offline} onClick={() => setExtending(true)}>{t('ex.title')}</button> : undefined}>{t('co.overstay')}</Banner>}
+          {choices.length > 1 && can('reservation.override_rate') && <Field label={t('co.leftOn')} hint={t('co.leftOnHint')}>{(p) => <select {...p} value={picked?.date ?? ''} onChange={(e) => { mine.current = true; setLeftOn(e.target.value); }}>
+                {choices.map((c, k) => <option key={c.date} value={k ? c.date : ''}>{t(c.nights === 1 ? 'co.leftOpt1' : 'co.leftOpt', { date: day(c.date), n: c.nights })}</option>)}</select>}</Field>}
+          {early && <p className="muted small">{t('co.early', { date: day(ln.departure) })}{notStayed > 0 && <> {t('co.notStayed', { amount: money(asAmount(notStayed, cur)) })}</>}</p>}
         </section>
 
         <section className="step" aria-labelledby="s-settle"><h3 id="s-settle"><span className="stepno">2</span> {t('co.settle')}</h3>
@@ -199,6 +213,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
       </div>
       {paying && <PaymentSheet asPanel reservationId={res.id} balance={final ?? null} onDone={() => { mine.current = true; stay.refresh(); }} onClose={() => setPaying(false)} />}
       {asking && askFrom && <RefundRequestSheet kind="REFUND" payment={askFrom} suggested={asAmount(Math.min(toAsk, minor(askFrom.amount)), cur).amount} onDone={() => { mine.current = true; stay.refresh(); }} onClose={() => setAsking(false)} />}
+      {extending && <ExtendStaySheet reservationId={res.id} line={ln} onDone={() => { mine.current = true; stay.settle(); folio.reload?.(); }} onClose={() => setExtending(false)} />}
       {refunding && refundFrom && <PaymentFixSheet kind="refund" payment={refundFrom} suggested={creditMinor > 0 ? asAmount(Math.min(creditMinor, minor(refundFrom.amount)), cur).amount : undefined} onDone={() => { mine.current = true; stay.refresh(); }} onClose={() => setRefunding(false)} />}
     </div>
   );

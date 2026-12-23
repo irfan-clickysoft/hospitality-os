@@ -1,3 +1,4 @@
+import { ReferenceProblem } from './OtaReference.js';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
@@ -176,7 +177,7 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
         <label>{t('eta.label')} ({t('common.optional')})<input type="time" value={eta} onChange={(e) => setEta(e.target.value)} dir="ltr" /></label>
         <label>{t('bk.extRef')} ({t('common.optional')})<input value={ext} onChange={(e) => setExt(e.target.value)} dir="ltr" /></label>
         <label>{t('common.note')} ({t('common.optional')})<input value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
-        <ErrorLine code={problem?.code === 'DUPLICATE_GUEST' ? undefined : problem?.code} detail={problem?.detail} />
+        <ReferenceProblem problem={problem?.code === 'DUPLICATE_GUEST' ? null : problem} onOpen={onOpenReservation} />
         <ApprovalBox problem={problem} busy={busy} onApprove={(reason) => lastBook[0] && void book(lastBook[0].g, reason)} />
         {problem?.code === 'DUPLICATE_GUEST' && <DuplicateChoice onUse={(g) => { setGuest(g); clear(); void book({ guestId: g.id }); }} onForce={() => void book({ guest: { fullName: nf.fullName.trim(), phone: nf.phone.trim() || undefined, nationality: nf.nationality.toUpperCase() || 'PK', allowDuplicate: true } })} base={base} phone={nf.phone} name={nf.fullName} />}
         <div className="actions"><button className="primary" disabled={busy} onClick={() => (guest ? book({ guestId: guest.id }) : book({ guest: { fullName: nf.fullName.trim(), ...(nf.phone.trim() ? { phone: nf.phone.trim() } : {}), nationality: nf.nationality.toUpperCase() || 'PK' } }))}>{hold ? t('bk.holdBtn') : t('bk.confirmBtn')}</button><button onClick={() => setStep('guest')}>{t('common.back')}</button></div>

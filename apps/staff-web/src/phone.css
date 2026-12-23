@@ -19,6 +19,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: man
 
 /* the weekend days on Rates: seven days do not fit in one row on a phone, so they wrap instead of hiding Saturday and Sunday off the edge */
 .chips.wrap { flex-wrap: wrap; overflow: visible; }
+.chips.wrap .chip { max-width: 100%; white-space: normal; }   /* a long name takes a second line rather than run past the edge */
 
 @media (max-width: 899px), (pointer: coarse) {
   input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]), select, textarea { font-size: max(16px, 1em) !important; }

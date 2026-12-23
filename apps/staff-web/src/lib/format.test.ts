@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, branchNames, dayRange, isNegative, isZero, money, nightsBetween, whatsappNumber } from './format.js';
+import { addDays, branchNames, dayRange, isNegative, isZero, money, nightsBetween, whatsappNumber, dateTime, deadlineText } from './format.js';
 import { policyLines } from '../desk/policy.js';
 import { translate } from '../i18n/index.js';
 
@@ -43,5 +43,19 @@ describe('branchNames (the branch picker on a phone)', () => {
   it('never leaves a branch without a name', () => {
     expect(branchNames(['Sunset BnB', 'Sunset BnB Creek'])).toEqual(['BnB', 'BnB Creek']);
     expect(branchNames(['Sunset', 'Sunset'])).toEqual(['Sunset', 'Sunset']);
+  });
+});
+
+describe('moments on the hotel’s clock', () => {
+  const plain = (x: string) => x.replace(/[\u2068\u2069\u202f]/g, (c) => (c === '\u202f' ? ' ' : ''));
+  it('says the hotel’s time wherever the person is, also when that is already the next day', () => {
+    expect(plain(dateTime('2026-12-22T23:54:00Z', 'en', 'Asia/Karachi'))).toBe('23 Dec, 04:54');
+    expect(plain(dateTime('2026-12-22T19:05:00Z', 'en', 'Asia/Karachi'))).toBe('23 Dec, 00:05');            // midnight is 00, not 24
+    expect(plain(dateTime('2026-12-22T23:54:00Z', 'ur', 'Asia/Karachi'))).toMatch(/^23 .+04:54$/);           // no AM or PM: it jumps to the wrong side in Urdu text
+  });
+  it('gives a guest a deadline nobody can take for the other half of the day', () => {
+    expect(plain(deadlineText('2026-12-22T23:54:00Z', 'en', 'Asia/Karachi')).toLowerCase()).toBe('23 december, 4:54 am');
+    expect(plain(deadlineText('2026-12-23T11:54:00Z', 'en', 'Asia/Karachi')).toLowerCase()).toBe('23 december, 4:54 pm');
+    expect(plain(deadlineText('2026-12-22T23:54:00Z', 'ur', 'Asia/Karachi'))).toMatch(/^23 .+، .*4:54/);
   });
 });

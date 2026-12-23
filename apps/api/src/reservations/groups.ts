@@ -71,14 +71,14 @@ export class GroupsService {
     return new Map((t?.nights ?? []).map((n) => [n.date, Math.max(0, n.available)]));
   }
   /** Takes the rooms out of general sale night by night; if a night is short, says which nights and how many rooms are free on each. */
-  private async hold(trx: Trx, propertyId: string, roomTypeId: string, more: Map<string, number>) {
+  private async hold(trx: Trx, propertyId: string, groupId: string, roomTypeId: string, more: Map<string, number>) {
     const ds = [...more.keys()].sort(); if (!ds.length) return;
     await this.inv.ensureHorizon(trx, propertyId, ds[0]!, addDays(ds[ds.length - 1]!, 1), roomTypeId);
     const free = await this.free(trx, propertyId, roomTypeId, ds[0]!, addDays(ds[ds.length - 1]!, 1));
     const short = ds.filter((d) => (free.get(d) ?? 0) < more.get(d)!).map((d) => ({ date: d, asked: more.get(d)!, free: free.get(d) ?? 0 }));
     if (short.length) throw new HttpException({ code: 'GROUP_NOT_ENOUGH_ROOMS', message: `Not enough free rooms of this type: ${short.map((x) => `${fmtDay(x.date)} (${x.free} free, ${x.asked} asked)`).join(', ')}`, nights: short }, 409);
     for (const d of ds) {
-      try { await this.inv.block(trx, { propertyId, roomTypeId, arrival: d, departure: addDays(d, 1), rooms: more.get(d)! }); }
+      try { await this.inv.block(trx, { propertyId, roomTypeId, arrival: d, departure: addDays(d, 1), rooms: more.get(d)!, ref: { type: 'group', id: groupId } }); }
       catch (e) { if (e instanceof HttpException && !(e instanceof AvailabilityError)) throw e; throw err(409, 'GROUP_NOT_ENOUGH_ROOMS', `Not enough free rooms of this type on ${fmtDay(d)}`); }
     }
   }
@@ -86,7 +86,7 @@ export class GroupsService {
     const plan = planOf(b);
     if (plan.arrival < today) throw err(422, 'GROUP_DATES_PAST', 'A block cannot start in the past');
     if (!(await trx.selectFrom('room_type').select('id').where('id', '=', b.roomTypeId).where('property_id', '=', propertyId).executeTakeFirst())) throw err(404, 'NOT_FOUND', 'No such room type at this property');
-    await this.hold(trx, propertyId, b.roomTypeId, new Map([...plan.nights].filter(([, r]) => r > 0)));
+    await this.hold(trx, propertyId, groupId, b.roomTypeId, new Map([...plan.nights].filter(([, r]) => r > 0)));
     const peak = Math.max(...plan.nights.values());
     const id = (await trx.insertInto('group_block').values({ tenant_id: currentTenant().tenantId, group_id: groupId, property_id: propertyId, room_type_id: b.roomTypeId, arrival: plan.arrival, departure: plan.departure, rooms: peak } as never).returning('id').executeTakeFirstOrThrow()).id;
     for (const [d, rooms] of plan.nights) await trx.insertInto('group_block_night').values({ tenant_id: currentTenant().tenantId, block_id: id, business_date: d, rooms } as never).execute();
@@ -140,8 +140,8 @@ export class GroupsService {
       if (arrival && arrival < String(g.cutoff_date).slice(0, 10)) throw err(422, 'GROUP_CUTOFF_AFTER_ARRIVAL', 'The cutoff date must be on or before the first arrival');
       const more = new Map<string, number>(), less = new Map<string, number>();
       for (const d of dates) { const delta = next.get(d)! - (was.get(d)?.rooms ?? 0); if (delta > 0) more.set(d, delta); else if (delta < 0) less.set(d, -delta); }
-      await this.hold(trx, propertyId, b.room_type_id, more);
-      for (const [d, n] of less) await this.inv.unblock(trx, { propertyId, roomTypeId: b.room_type_id, arrival: d, departure: addDays(d, 1), rooms: n });
+      await this.hold(trx, propertyId, id, b.room_type_id, more);
+      for (const [d, n] of less) await this.inv.unblock(trx, { propertyId, roomTypeId: b.room_type_id, arrival: d, departure: addDays(d, 1), rooms: n, ref: { type: 'group', id } });
       const fill = arrival ? nightsOf(arrival, departure!, 400) : [];
       for (const d of fill) {
         if (was.has(d)) { if (was.get(d)!.rooms !== next.get(d)) await trx.updateTable('group_block_night').set({ rooms: next.get(d)! }).where('block_id', '=', blockId).where('business_date', '=', d).execute(); }
@@ -217,7 +217,7 @@ export class GroupsService {
       }
       if (missing.length) throw new HttpException({ code: 'GROUP_BLOCK_EMPTY', message: `The group holds no room of this type left on ${missing.map(fmtDay).join(', ')}. Add rooms to the group for these nights, or book them separately.`, nights: missing }, 409);
       for (const t of took) await sql`UPDATE group_block_night SET picked = picked + 1 WHERE tenant_id = ${currentTenant().tenantId} AND block_id = ${t.block} AND business_date = ${t.date}::date`.execute(trx);
-      await this.inv.unblock(trx, { propertyId, roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, rooms: 1 });
+      await this.inv.unblock(trx, { propertyId, roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, rooms: 1, ref: { type: 'group', id } });
     }
     const out = await this.res.createIn(trx, propertyId, userId, i);
     await trx.updateTable('reservation').set({ group_id: id } as never).where('id', '=', out.id as string).execute();
@@ -230,7 +230,7 @@ export class GroupsService {
     const blocks = await trx.selectFrom('group_block').selectAll().where('group_id', 'in', groupIds).where('released_at', 'is', null).execute();
     for (const b of blocks) {
       const nights = await trx.selectFrom('group_block_night').select(['business_date', 'rooms', 'picked']).where('block_id', '=', b.id).execute();
-      for (const n of nights) { const left = n.rooms - n.picked; if (left > 0) { const d = String(n.business_date).slice(0, 10); await this.inv.unblock(trx, { propertyId, roomTypeId: b.room_type_id, arrival: d, departure: addDays(d, 1), rooms: left }); released += left; } }
+      for (const n of nights) { const left = n.rooms - n.picked; if (left > 0) { const d = String(n.business_date).slice(0, 10); await this.inv.unblock(trx, { propertyId, roomTypeId: b.room_type_id, arrival: d, departure: addDays(d, 1), rooms: left, ref: { type: 'group', id: b.group_id } }); released += left; } }
       await trx.updateTable('group_block').set({ released_at: new Date().toISOString() } as never).where('id', '=', b.id).execute();
     }
     return released;

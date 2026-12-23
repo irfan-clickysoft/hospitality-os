@@ -16,6 +16,7 @@ import { FolioService, fmt, type Trx } from './folio.service.js';
 import { PaymentsService } from './payments.service.js';
 import { loadRefundRequests, requestNo } from './refund-request-view.js';
 import { money } from './schemas.js';
+import { loadVoidFacts } from './void-facts.js';
 
 const err = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
 const ANY = { anyScope: true } as const;
@@ -71,13 +72,13 @@ export class RefundRequestsService {
       const p = await this.folios.property(trx, propertyId);
       const pay = await this.payments.row(trx, propertyId, paymentId, true);
       const folio = await this.folios.folioRow(trx, propertyId, pay.folio_id, true);
-      if (folio.status !== 'OPEN') throw err(409, 'FOLIO_NOT_OPEN', 'This bill is closed');
+      if (folio.status !== 'OPEN' && !(i.kind === 'VOID' && folio.status === 'CLOSED')) throw err(409, 'FOLIO_NOT_OPEN', 'This bill is closed');      // cancelling a payment opens a closed bill again; a refund needs it open first
       if (pay.status !== 'CAPTURED' || pay.kind === 'REFUND') throw err(409, 'NOT_REFUNDABLE', 'Only a payment or deposit that was received can be refunded or voided');
       const open = await trx.selectFrom('refund_request').select('seq').where('payment_id', '=', paymentId).where('status', 'in', ['REQUESTED', 'APPROVED']).executeTakeFirst();
       if (open) throw err(409, 'REQUEST_OPEN', `${requestNo(open.seq)} is already open for this payment`, { no: requestNo(open.seq) });
       let amount: bigint; let method: PaymentMethod | null = null; let counterparty: string | null = null;
       if (i.kind === 'VOID') {
-        await this.payments.assertVoidable(trx, propertyId, pay);                     // a cash payment can be voided only while its drawer is open: say so now, not after approval
+        await this.payments.assertVoidable(trx, pay, null);                              // cash can be cancelled only until the night run: say so now, not after approval
         amount = BigInt(pay.amount_minor);
       } else {
         if (!i.amount) throw err(422, 'AMOUNT_REQUIRED', 'Enter the amount to refund', { field: 'amount' });
@@ -106,7 +107,9 @@ export class RefundRequestsService {
     return this.tdb.tx(async (trx) => {
       const status = q.status === 'open' ? sql`AND q.status IN ('REQUESTED','APPROVED')` : sql`AND q.status IN ('DONE','REJECTED','CANCELLED')`;
       const items = await loadRefundRequests(trx, sql`${status} ${this.scope.filter(sc, 'q.property_id')}`, userId, q.status === 'open' ? 500 : 100);
-      return { items };
+      // for a payment to cancel, what it would do: a closed drawer whose count says whether the cash was ever there, a closed bill that opens, or a day that closed before anyone answered
+      const facts = await loadVoidFacts(trx, items.filter((q) => q.kind === 'VOID' && q.status === 'REQUESTED').map((q) => q.payment.id), userId);
+      return { items: items.map((q) => (facts.has(q.payment.id) && q.kind === 'VOID' ? { ...q, cancel: facts.get(q.payment.id)! } : q)) };
     });
   }
 

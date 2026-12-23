@@ -35,7 +35,7 @@ export class QuotationsController {
   @Post() @RequirePermission('reservation.create', P)
   create(@Param('propertyId', uuid()) p: string, @Body() b: unknown) { return this.svc.create(p, me(), parse(S.QuotationBody, b)); }
   @Get(':id') @RequirePermission('reservation.view', P)
-  get(@Param('propertyId', uuid()) p: string, @Param('id', uuid()) id: string) { return this.svc.get(p, id); }
+  get(@Param('propertyId', uuid()) p: string, @Param('id', uuid()) id: string) { return this.svc.get(p, me(), id); }
   @Put(':id') @RequirePermission('reservation.create', P)
   update(@Param('propertyId', uuid()) p: string, @Param('id', uuid()) id: string, @Body() b: unknown) { return this.svc.update(p, me(), id, parse(S.UpdateQuotation, b)); }
   @Get(':id/page') @RequirePermission('reservation.view', P)

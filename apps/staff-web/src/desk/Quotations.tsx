@@ -11,9 +11,9 @@ import { EmailSend } from './EmailSend.js';
 
 interface Disc { kind: 'NONE' | 'PCT' | 'AMOUNT'; value?: string | null }
 interface PLine { lineId: string | null; roomTypeName: string; planName: string; rooms: number; arrival: string; departure: string; nights: number; bands: Array<{ from: string; to: string; nights: number; rate: string; label: string }>; gross: string; discount: string; net: string; tax: string; total: string; warning: string | null }
-interface Pricing { currency: string; lines: PLine[]; gross: string; discount: string; net: string; tax: string; total: string; deposit: { kind: string; amount: string } }
+interface Pricing { needsManager?: boolean; currency: string; lines: PLine[]; gross: string; discount: string; net: string; tax: string; total: string; deposit: { kind: string; amount: string } }
 interface Item { id: string; number: string; status: string; expired: boolean; customerName: string; validUntil: string; total: string | null; currency: string | null; rooms: number; arrival: string | null; departure: string | null; answered: boolean; views: number }
-interface Detail { id: string; number: string; status: string; expired: boolean; customerName: string; address: string | null; customerRef: string | null; balanceDueDays: number | null; companyId: string | null; guestId: string | null; contactName: string | null; phone: string | null; email: string | null; residency: 'RESIDENT' | 'NON_RESIDENT'; title: string | null; validUntil: string;
+interface Detail { needsManager?: boolean; id: string; number: string; status: string; expired: boolean; customerName: string; address: string | null; customerRef: string | null; balanceDueDays: number | null; companyId: string | null; guestId: string | null; contactName: string | null; phone: string | null; email: string | null; residency: 'RESIDENT' | 'NON_RESIDENT'; title: string | null; validUntil: string;
   discount: { kind: string; value?: string | null; minor?: string | null }; discountReason: string | null; deposit: { kind: string; value?: string | null; minor?: string | null }; specialRequests: string | null; amenities: string[]; terms: string | null; notesInternal: string | null; pricing: Pricing | null; version: number;
   sentAt: string | null; views: number; response: { at: string; name: string | null; note: string | null; seen: boolean } | null; convertedAt: string | null; reservationIds: string[];
   lines: Array<{ id: string; roomTypeId: string; ratePlanId: string | null; rooms: number; arrival: string; departure: string; adults: number; children: number; extraBeds: number; roomNumbers: string | null; discount: Disc; note: string | null }> }
@@ -169,6 +169,7 @@ function QuotationEditor({ base, initial, onClose, onSaved }: { base: string; in
             {pricing && <p className="muted small">{t('common.loading')}</p>}
             {priceErr && <p className="warnbox small">{priceErr}</p>}
             {priced && <PricingView p={priced} />}
+            {priced?.needsManager && <p className="warnbox small">{t('qt.managerSaves')}</p>}
             {!priced && !priceErr && !pricing && <p className="muted small">{t('qt.fillIn')}</p>}
           </div>
           <ErrorLine code={problem?.code} detail={problem?.detail} />
@@ -229,17 +230,18 @@ function QuotationView({ id, base, onClose, onEdit }: { id: string; base: string
             {q.amenities.length > 0 && <div className="chips">{q.amenities.map((a) => <span key={a} className="chip on">{a}</span>)}</div>}
             {made && <div className="confirmcard"><span><strong>{t('qt.nowBooked')}</strong> {made.map((b) => <Link key={b.id} to={`/reservations/${b.id}`}>{b.confirmationNo}</Link>).reduce<React.ReactNode[]>((a, x, i) => (i ? [...a, ', ', x] : [x]), [])}</span></div>}
             {q.status === 'CONVERTED' && !made && <p className="muted small">{t('qt.convertedNote')}</p>}
+            {canWrite && q.needsManager && <p className="warnbox">{q.status === 'DRAFT' ? t('qt.managerSends') : t('qt.managerBooks')}</p>}
             {newPrice && <div className="warnbox stack"><span>{t('qt.priceChanged')}</span><div className="actions"><button className="primary" disabled={busy} onClick={() => void convert(true)}>{t('qt.bookNewPrice')}</button><button onClick={() => setNewPrice(null)}>{t('common.cancel')}</button></div></div>}
             <ErrorLine code={problem?.code === 'PRICE_CHANGED' ? undefined : problem?.code} detail={problem?.code === 'PRICE_CHANGED' ? undefined : problem?.detail} />
             {canWrite && (
               <div className="actions">
                 <a className="button" href={`/v1/properties/${property!.id}/quotations/${q.id}/page`} target="_blank" rel="noreferrer">{t('qt.preview')}</a>
-                {!['CANCELLED', 'CONVERTED'].includes(q.status) && !q.expired && <button className="primary" onClick={() => setSending(true)}>{q.status === 'DRAFT' ? t('qt.send') : t('qt.sendAgain')}</button>}
+                {!['CANCELLED', 'CONVERTED'].includes(q.status) && !q.expired && <button className="primary" disabled={q.needsManager && q.status === 'DRAFT'} onClick={() => setSending(true)}>{q.status === 'DRAFT' ? t('qt.send') : t('qt.sendAgain')}</button>}
                 {q.status === 'DRAFT' && <button onClick={() => onEdit(q)}>{t('qt.edit')}</button>}
                 {['SENT', 'ACCEPTED', 'DECLINED'].includes(q.status) && <button disabled={busy} onClick={() => post('revise')}>{t('qt.revise')}</button>}
                 {['SENT', 'DECLINED'].includes(q.status) && <button disabled={busy} onClick={() => { const n = window.prompt(t('qt.markNote')); if (n !== null) void post('mark', { status: 'ACCEPTED', note: n.trim() || null }); }}>{t('qt.markAccepted')}</button>}
                 {q.status === 'SENT' && <button disabled={busy} onClick={() => { const n = window.prompt(t('qt.markNote')); if (n !== null) void post('mark', { status: 'DECLINED', note: n.trim() || null }); }}>{t('qt.markDeclined')}</button>}
-                {['ACCEPTED', 'SENT'].includes(q.status) && <button className="primary" disabled={busy} onClick={() => void convert(false)}>{t('qt.convert')}</button>}
+                {['ACCEPTED', 'SENT'].includes(q.status) && <button className="primary" disabled={busy || q.needsManager} onClick={() => void convert(false)}>{t('qt.convert')}</button>}
                 {!['CANCELLED', 'CONVERTED'].includes(q.status) && <button className="link" disabled={busy} onClick={() => { if (window.confirm(t('qt.cancelConfirm'))) void post('cancel'); }}>{t('qt.cancel')}</button>}
               </div>)}
           </div>

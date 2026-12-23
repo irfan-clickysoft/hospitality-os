@@ -11,6 +11,7 @@ import { AuthorizationService } from '../authz/authorization.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { FolioService } from '../folio/folio.service.js';
+import { loadRefundRequests } from '../folio/refund-request-view.js';
 import { HousekeepingService } from '../housekeeping/housekeeping.service.js';
 import { HORIZON_DAYS, InventoryService } from '../inventory/inventory.service.js';
 import { MaintenanceExtrasService } from '../maintenance/maintenance-extras.service.js';
@@ -86,8 +87,14 @@ export class NightAuditService {
         WHERE l.tenant_id = ${currentTenant().tenantId} AND l.property_id = ${propertyId} AND l.status = 'CONFIRMED' AND l.arrival <= ${bd}::date ORDER BY l.arrival, r.confirmation_no`.execute(trx);
       push('ARRIVAL_PENDING', 'WARNING', false, 'These guests have not arrived. The audit will mark them as no-shows (and charge the no-show fee under their rate). Check in anyone who is here now.', pending.rows.map((r) => ({ confirmationNo: r.confirmation_no, guest: r.guest, arrival: r.arrival })));
 
+      const holds = await this.res.paidHoldsRunOut(trx, propertyId);
+      push('HOLD_WITH_MONEY', 'WARNING', false, 'These holds have run out, but the guest has paid something, so the rooms are still kept. Confirm the booking, or cancel it and return the money.', holds.map((h) => ({ confirmationNo: h.confirmation_no, guest: h.guest, arrival: h.arrival })));
+
       const bank = await trx.selectFrom('payment').select(['id', 'amount_minor', 'currency', 'reference']).where('property_id', '=', propertyId).where('status', '=', 'PENDING_VERIFICATION').execute();
       push('PENDING_BANK_TRANSFER', 'WARNING', false, 'These bank transfers or refunds are still waiting for a second person to verify them. They will carry over to the next day.', bank.map((b) => ({ paymentId: b.id, amount: fmt(b.amount_minor, b.currency).amount, reference: b.reference })));
+
+      const voids = await loadRefundRequests(trx, sql`AND q.property_id = ${propertyId} AND q.kind = 'VOID' AND q.status = 'REQUESTED'`, null, 50);
+      push('VOID_WAITING', 'WARNING', false, 'Finance has not answered these requests to cancel a payment. Ask them before you close the day: after it, cash can only be refunded.', voids.map((q) => ({ no: q.no, guest: q.guest, confirmationNo: q.confirmationNo, amount: q.amount.amount, currency: q.amount.currency, method: q.payment.method })));
 
       const inv = await this.inv.checkInvariants(trx, propertyId);
       push('INVENTORY_INVARIANT', 'BLOCKING', true, 'The availability counters disagree with the bookings. Find out why before closing the day.', inv.map((i) => ({ kind: i.kind, date: i.date ?? null, detail: i.detail })));
