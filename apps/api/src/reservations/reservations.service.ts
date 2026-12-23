@@ -386,13 +386,15 @@ export class ReservationsService {
       }
       if (!will) await this.endAssignment(trx, l.id, action);
       const gone = action === 'CANCEL' || action === 'NO_SHOW' || action === 'EXPIRE';
-      await trx.updateTable('reservation_room').set({ status: to, ...(gone ? { cancel_code: cancelCode, cancel_initiator: cancelInitiator } : action === 'REINSTATE' ? { cancel_code: null, cancel_initiator: null } : {}), version: sql`version + 1` as never } as never).where('id', '=', l.id).execute();
+      const cancelledOn = to === 'CANCELLED' ? { cancelled_business_date: p.business_date } : action === 'REINSTATE' ? { cancelled_business_date: null } : {};     // the business day, for Day Review
+      await trx.updateTable('reservation_room').set({ status: to, ...(gone ? { cancel_code: cancelCode, cancel_initiator: cancelInitiator } : action === 'REINSTATE' ? { cancel_code: null, cancel_initiator: null } : {}), ...cancelledOn, version: sql`version + 1` as never } as never).where('id', '=', l.id).execute();
       await this.history(trx, propertyId, id, { lineId: l.id, action, from: l.status, to, reason: o.reason, ...(gone && cancelCode ? { details: { code: cancelCode, initiator: cancelInitiator } } : {}) });
     }
     const status = await this.syncHeader(trx, id);
     const set: Record<string, unknown> = {};
     if (action === 'CANCEL' || action === 'EXPIRE' || action === 'NO_SHOW') {
-      set.cancelled_at = sql`now()`; set.cancel_reason = o.reason;
+      // the booking is cancelled only once no room is left: one room of a party going is in that room's history, and the booking stays as it is
+      if (status === 'CANCELLED' || status === 'NO_SHOW') { set.cancelled_at = sql`now()`; set.cancel_reason = o.reason; }
       if (penalty > 0n) { set.penalty_minor = (BigInt(res.penalty_minor) + penalty).toString(); set.penalty_reason = action === 'NO_SHOW' ? 'NO_SHOW' : 'LATE_CANCELLATION'; set.penalty_waived = !!o.waive; }
     }
     if (action === 'REINSTATE') {
