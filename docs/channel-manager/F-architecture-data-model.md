@@ -51,12 +51,12 @@ flowchart TB
   DIR --- OTA
 ```
 
-**Processes.** The same container image runs in two roles, selected by `ROLE=api|worker`:
+**Processes.** The same container image runs in two roles, selected by `ROLE=api|worker`. When `ROLE` is not set, one server does both, so an installation with one server needs no change (built in P1-05; how to run it: [`docs/hosting.md`](../hosting.md), "Background work"):
 
 | Role | Runs | Scaling |
 |---|---|---|
 | `api` | HTTP: staff, booking engine, webhook ingress (persist raw event, return 2xx, nothing else) | Horizontal |
-| `worker` | Outbox relay · hold/option expiry (every 30 s) · ARI collector and sender (per connection lease) · inbound processor · pollers (per connection, provider interval) · reconciliation · full sync · health roll-up · retention | Horizontal; every job claims its rows with `FOR UPDATE SKIP LOCKED` or a connection lease, so running two workers is always safe |
+| `worker` | Outbox relay · hold/option expiry (every 30 s) · ARI collector and sender (per connection lease) · inbound processor · pollers (per connection, provider interval) · reconciliation · full sync · health roll-up · retention | Horizontal; every job claims its rows with `FOR UPDATE SKIP LOCKED`, a job lease (`platform_job`) or a connection lease, so running two workers is always safe |
 
 This also fixes AUD-D08 (in-process timers in the API).
 
@@ -110,15 +110,16 @@ erDiagram
 | `stay_night` | `source` additionally allows `'CHANNEL'` (the price the channel delivered). |
 | `rate_plan` | `channels text[]` stays for the coarse eligibility; per-channel eligibility moves to `channel_rate_mapping`. Add `price_floor_minor`, `price_ceiling_minor` (NULL = none), checked by the rate engine and by every publish. |
 | `inventory_day` | No new counters on the hot row. `version` is already there and is used as the ARI version. |
-| `outbox_event` | Add `next_attempt_at timestamptz` (`attempts` and `dead_lettered_at` exist since 0003); index `(next_attempt_at) WHERE published_at IS NULL AND dead_lettered_at IS NULL`. |
-| `reservation` uniqueness | **`CREATE UNIQUE INDEX reservation_ext_uq ON reservation (tenant_id, property_id, source, lower(external_ref)) WHERE external_ref IS NOT NULL AND status NOT IN ('CANCELLED')`** after a clean-up report. The `CANCELLED` exclusion lets a booking be re-entered under the same reference after it was cancelled in error. |
+| `outbox_event` | **Built (migration 0114):** `next_attempt_at timestamptz`; indexes for "is an earlier event of the same thing waiting?", for the clean-up and for parked events. |
+| `reservation` uniqueness | **Built (migration 0112):** unique index `reservation_ota_ref_uq` on `(tenant_id, property_id, source, lower(btrim(external_ref)))`, only `WHERE source LIKE 'OTA\_%'`, the reference is not empty, the booking is not `CANCELLED` and it is not marked `ext_ref_duplicate`. Two differences from the first draft of this document: **only OTA bookings**, because elsewhere the field holds a quotation or purchase order number that several bookings share on purpose; and **duplicates that already exist are marked, not blocked**, because a migration that fails would keep the system from starting. Setup check lists them for a person to settle. A cancelled booking can be entered again under its reference. Known limit: "Other OTA" is one source for several sites; if two of them ever give the same number, staff add the site's name to it. |
 
 ### F.3.3 New: inventory movement (the auditable ledger)
 
-`inventory_movement` (append-only; tenant): `id`, `property_id`, `room_type_id`, `business_date`, `delta_reserved`, `delta_held`, `delta_blocked`, `delta_ooo`, `delta_oos`, `delta_physical`, `delta_overbook`, `after_available` (the formula's value after the change), `cause` (`RESERVE | RELEASE | HOLD | RELEASE_HOLD | BLOCK | UNBLOCK | OOO | OOS | PHYSICAL | OVERBOOK | IMPORT_FORCE | REPAIR`), `ref_type` / `ref_id` (reservation line, hold, block …), `actor_id`, `txid`, `at`.
+**Built (migration 0113).** `inventory_movement` (append-only; tenant): key `(tenant_id, property_id, room_type_id, business_date, day_version)`, where `day_version` is the version of the counter row after the change; `delta_reserved`, `delta_held`, `delta_blocked`, `delta_ooo`, `delta_oos`, `delta_physical`, `delta_overbook`, `after_available` (the formula's value after the change), `cause` (`RESERVE | RELEASE | HOLD | RELEASE_HOLD | BLOCK | UNBLOCK | OOO | OOS | PHYSICAL | OVERBOOK`; `IMPORT_FORCE` and `REPAIR` come with Phase 2), `ref_type` / `ref_id` (reservation, group, room block), `actor_id`, `txid`, `at`.
 
-- Written by `InventoryService` in the same transaction as the counter update; the service stays the only writer of `inventory_day`.
-- Partitioned by month. Kept 25 months, then rolled up.
+- Written by `InventoryService` in the same statement as the counter update; the service is the only writer of `inventory_day`, and a test fails if other code writes to it.
+- Because the key carries the counter row's version, a change made around the service is found: the newest movement no longer matches the counter. The hourly check reports it.
+- Not partitioned yet and nothing is deleted yet: at one row per night changed, three small hotels add little. Partitioning by month and the 25-month roll-up (§F.12) are needed before the first large hotel.
 - Answers "why did availability on 28 December drop?" and is the audit trail the brief asks for. Counters remain authoritative; the invariant checker compares both.
 
 ### F.3.4 New: platform catalogue
@@ -407,8 +408,8 @@ flowchart LR
   X -->|yes| J[channel_sync_job] --> P[adapter → provider] --> K[ack → update channel_ari_state]
 ```
 
-- **Event fix 1, range:** most `InventoryChanged` events carry only `{reason}` (for example `reservations.service.ts:117`). Version 2 must carry `{from, to}` as well. `RateChanged` and `RestrictionChanged` already exist in `rates.service.ts`; a missing range on them means "the whole horizon".
-- **Event fix 2, coverage:** group blocks publish nothing today (AUD-D10). `InventoryChanged` is therefore published **by `InventoryService` itself**, in the same call that changes a counter, and the callers' own publishes are removed. A future caller cannot forget it.
+- **Event fix 1, range (built in P1-04):** `InventoryChanged` version 2 carries `{roomTypeId, from, to, reason}`; `to` is not included in the range. Before, most events said only the reason. `RateChanged` and `RestrictionChanged` already exist in `rates.service.ts`; a missing range on them means "the whole horizon".
+- **Event fix 2, coverage (built in P1-04):** `InventoryChanged` is published **by `InventoryService` itself**, in the same call that changes a counter, and the callers' own publishes are gone. Group blocks (AUD-D10) are therefore covered, and a future caller cannot forget it.
 - **Coalescing:** a connection's dirty ranges wait 5 s after the last change, at most 30 s after the first. A bulk update of 365 days × 5 rooms becomes a few requests instead of 1,825.
 - **Rate limiting:** token bucket per provider and per connection from the capability record; a 429 with `Retry-After` is honoured.
 - **Retry:** exponential backoff with full jitter: 30 s, 1, 2, 5, 10, 20, 30, 60 min … for 24 h; then the job goes DEAD with a critical alert. 4xx errors other than 429 are not retried; they go to the Sync Error Center with the provider's message.
@@ -548,7 +549,7 @@ interface ChannelAdapter {
 | Topic | Rule |
 |---|---|
 | Isolation | READ COMMITTED with explicit row locks (as today). SERIALIZABLE is not needed, because every inventory decision is a conditional `UPDATE` on locked rows. |
-| Lock order | 1. `inventory_day` rows by `(business_date, room_type_id)` 2. reservation rows by id 3. `external_reservation`. Any code that needs more than one takes them in this order. |
+| Lock order | 1. The reservation row 2. `inventory_day` rows by `(business_date, room_type_id)` 3. `external_reservation`. Any code that needs more than one takes them in this order. (The first draft had 1 and 2 the other way round; the code has always locked the booking first.) |
 | Sender lease | `channel_connection` row claimed with `FOR UPDATE SKIP LOCKED` for one send cycle; two workers never send to the same connection at once. |
 | Dates | Nights are property business dates (`date`, no time zone). Provider dates are parsed as calendar dates; a UTC timestamp is converted using `property.timezone` (default `Asia/Karachi`, which has no daylight saving; other countries do). Date arithmetic uses `@hos/domain-types` dates, never `Date`. |
 | Time stamps | `timestamptz`, UTC in transit. Hold and option expiry are instants; check-in cut-offs use the property's local time (`zoned.ts`). |
@@ -563,15 +564,15 @@ interface ChannelAdapter {
 | `channel_inbound_raw` payload (encrypted, guest data) | 90 days, then payload deleted; metadata 25 months |
 | `channel_sync_attempt` detail | 30 days; daily aggregates 25 months |
 | `channel_ari_state` | Dates before the business date are deleted nightly |
-| `inventory_movement` | 25 months detail, then monthly roll-up |
+| `inventory_movement` | 25 months detail, then monthly roll-up (the roll-up is not built yet) |
 | `external_reservation`, `reservation*`, `folio*` | With the reservation (property retention policy; tax records per local law) |
-| `outbox_event` published rows | 14 days (fixes unbounded growth, AUD-D01) |
+| `outbox_event` published rows | 14 days (built in P1-03; fixes unbounded growth, AUD-D01). Waiting and parked events are never deleted |
 
 ---
 
 ## F.13 What this changes for the existing system
 
-Additive only: 20 new tenant tables, 7 platform tables (including `fx_rate`), 9 new columns, one index, a worker process and an import path beside `create()`. **No existing endpoint changes behaviour for staff**, apart from two intended ones: options now expire on time (AUD-D03), and entering an OTA reference that already exists is refused with a link to the existing booking (AUD-D02).
+Additive only: 20 new tenant tables, 7 platform tables (including `fx_rate`), 9 new columns, one index, a worker process and an import path beside `create()`. **No existing endpoint changes behaviour for staff**, apart from two intended ones: options now expire on time (AUD-D03), and entering an OTA reference that already exists is refused with a link to the existing booking (AUD-D02). While building, one rule was added to the first: **a hold the guest has paid something for never expires by itself**; the night audit lists it for a person.
 
 ---
 

@@ -112,15 +112,25 @@ flowchart LR
 | **P1-14** Release management, staff training, guide in both languages | – | – | – | 8 | – | 72 | 80 |
 | **Total** | **468** | **252** | **224** | **64** | **88** | **84** | **1,180** |
 
+**Status of the core fixes (23 December 2026).** P1-01 to P1-05 were approved by the founder, built and tested on the working branch. They are **not merged and not deployed**, so the hard gate in §K.2 (two stable weeks in production) has not started.
+
+| Task | What now happens | Left open |
+|---|---|---|
+| **P1-01** | A second live booking with the same OTA reference at the same hotel is refused, with a button that opens the first. The reference can be corrected on the booking page. References already entered twice are listed in Setup check | A person settles each old duplicate |
+| **P1-02** | A hold gives its rooms back within about 30 seconds of its end. A hold with money on it, or being paid right now, stays; the night audit lists it | – |
+| **P1-03** | Events are handed over every 5 seconds, in order for each booking, tried again after 10 s, 20 s, 40 s …, parked after eight failures, deleted 14 days after delivery | Nothing reads events yet: the first readers are P1-13 and the channel sender |
+| **P1-04** | Every change to a night's room count is written down with its cause, booking and person, and announced with its dates, from inside `InventoryService` | Partitioning and roll-up, before the first large hotel |
+| **P1-05** | Background jobs run in a `worker` process; job state, alarms in the log, `/metrics` | The AWS deployment needs a second service with `ROLE=worker` (another repository). Until then the one server runs the jobs itself. Somebody must connect the alarms to a phone or mailbox |
+
 | | |
 |---|---|
 | **Requirements** | CHM-INV-001…003, 005…008, 011…015 · CHM-RATE-001, 002, 008, 011 · CHM-SYNC-001 · CHM-RES-001, 002, 013 · CHM-BE-001…007, 009…011 · CHM-PAY-008 · CHM-RPT-004 · CHM-NOT-002 |
 | **Depends on** | Phase 0 decisions. **P1-10 waits for PayFast's documentation**; the page launches with *pay at hotel* and *bank transfer* and does not wait for it. |
 | **Vendor cost** | PayFast fees (not known yet); one extra small server process |
-| **Risks** | Changing the counting code of a live hotel → old and new counts run side by side for 14 days, compared every hour, before the switch. Duplicate references in real data → a person decides each case. |
+| **Risks** | Changing the counting code of a live hotel → the arithmetic itself was not changed, only what is written beside it, so there is no second set of counts to run side by side (as an earlier version of this plan said). Instead the counts are compared with the bookings every hour, and a difference raises an alarm. Duplicate references in real data → a person decides each case. |
 | **Testing** | L scenarios 1, 5, 7, 16, 18; load test of search and hold; accessibility and Urdu check |
 | **Accepted when** | 12 guests on 3 rooms give 3 bookings · an expired hold frees its room within 60 s · events reach their reader within 10 s (95%) · no difference in the nightly count check for 14 days |
-| **Go-live** | Creek first, two weeks, then all. Way back: turn the page off; the old count code stays available behind a switch for 30 days. |
+| **Go-live** | Creek first, two weeks, then all. Way back: turn the page off; for the core fixes, put the previous version back. It runs on the upgraded database (tried on 23 December 2026: booking and cancelling work). |
 
 ---
 
@@ -278,7 +288,7 @@ flowchart LR
 | # | Risk | Likelihood | Effect | Response | Owner |
 |---|---|---|---|---|---|
 | 1 | Provider will not serve Pakistan or white-label use | Medium | Stops Phase 2 | Ask first; two alternatives | Product |
-| 2 | Core changes disturb a live hotel | Low | High | Side-by-side counting, switches, one hotel first | Backend lead |
+| 2 | Core changes disturb a live hotel | Low | High | Hourly comparison of counts and bookings, previous version stays usable, staging first | Backend lead |
 | 3 | Booking written to the wrong tenant | Very low | Very high | J §J.2, isolation suite, penetration test | Security |
 | 4 | Wrong price sent to every channel | Low | High | Floors, preview, second person, emergency stop | Revenue |
 | 5 | Provider outage in high season | Medium | Medium | Buffer on busy nights, alerts, extranet steps | Operations |
