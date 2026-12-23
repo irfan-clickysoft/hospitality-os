@@ -10,6 +10,7 @@ import { useAuth, useLive } from '../state.js';
 import { Field } from '../ui/ds.js';
 import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { BankSetupFields, type BankSetupValue } from './BankSetupFields.js';
+import { GatewayKeys } from './GatewayKeys.js';
 import type { Amount } from './types.js';
 
 interface Account { accountType?: string | null; purpose?: string | null; branchIds?: string[]; branch: string | null; branchCode: string | null; branchAddress: string | null; iban: string | null; accountNumber: string | null; swiftCode: string | null; hasQr: boolean; id: string; propertyId: string | null; kind: string; name: string; bankName: string | null; accountTitle: string | null; last4: string | null; ownerType: string; ownerName: string | null; flagged: boolean; status: string; note: string | null; version: number; count: number; in: Amount; out: Amount; net: Amount }
@@ -59,7 +60,7 @@ function AccountSheet({ account, onDone, onClose }: { account: Account | null; o
   // a bank account is set up for the books in the same step: which branches use it and what for (all branches ticked to start with)
   const [setup, setSetup] = useState<BankSetupValue>({ accountType: account?.accountType ?? 'CURRENT', purpose: account?.purpose ?? 'COLLECTIONS', branchIds: account?.branchIds?.length ? account.branchIds : properties.map((p) => p.id) });
   const [f, setF] = useState({ name: account?.name ?? '', kind: account?.kind ?? 'BANK', bankName: account?.bankName ?? '', accountTitle: account?.accountTitle ?? '', branch: account?.branch ?? '', branchCode: account?.branchCode ?? '', branchAddress: account?.branchAddress ?? '', iban: account?.iban ? groupIban(account.iban) : '', accountNumber: account?.accountNumber ?? '', swiftCode: account?.swiftCode ?? '', ownerType: account?.ownerType ?? 'COMPANY', ownerName: account?.ownerName ?? '', note: account?.note ?? '', reason: '' });
-  const { busy, problem, run } = useAction();
+  const { busy, problem, run } = useAction(); const [keysOpen, setKeysOpen] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const body = () => ({ name: f.name.trim(), kind: f.kind, bankName: f.bankName.trim() || null, accountTitle: f.accountTitle.trim() || null, branch: f.branch.trim() || null, branchCode: f.branchCode.trim() || null, branchAddress: f.branchAddress.trim() || null, iban: f.iban.trim() ? tidyIban(f.iban) : null, accountNumber: f.accountNumber.trim() || null, swiftCode: f.swiftCode.trim() ? f.swiftCode.replace(/\s+/g, '').toUpperCase() : null, ownerType: f.ownerType, ownerName: f.ownerType === 'COMPANY' ? null : f.ownerName.trim(), note: f.note.trim() || null });
   const full = () => ({ ...body(), ...(f.kind === 'BANK' && canSetup ? { setup } : {}) });
@@ -88,8 +89,11 @@ function AccountSheet({ account, onDone, onClose }: { account: Account | null; o
       </fieldset>
       {account && f.kind === 'BANK' && <QrCode account={account} manage={manage} onChanged={onDone} />}
       {!account && f.kind === 'BANK' && <p className="muted small">{t('pa.qrAfterSave')}</p>}
+      {account?.kind === 'GATEWAY' && account.status === 'ACTIVE' && <GatewayKeys accountId={account.id} manage={manage} onDirty={setKeysOpen} />}
+      {!account && f.kind === 'GATEWAY' && <p className="muted small">{t('gw.afterSave')}</p>}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
-      {manage && <div className="actions"><button className="primary" disabled={busy || !valid} onClick={save}>{t('common.save')}</button></div>}
+      {keysOpen && <p className="warnbox small">{t('gw.unsaved')}</p>}
+      {manage && <div className="actions"><button className={keysOpen ? '' : 'primary'} disabled={busy || !valid || keysOpen} onClick={save}>{t('common.save')}</button></div>}
       {manage && account && account.status === 'ACTIVE' && <div className="row"><input value={f.reason} placeholder={t('common.reason')} onChange={set('reason')} /><button disabled={busy || f.reason.trim().length < 3} onClick={close}>{t('pa.close')}</button></div>}
     </Sheet>
   );

@@ -12,7 +12,7 @@ import { PaymentsService } from '../folio/payments.service.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
-import { GatewayMerchantsService, publicBase } from './merchants.service.js';
+import { callbackUrl, GatewayMerchantsService, publicBase } from './merchants.service.js';
 import { findRef, newRef, type Checkout, type PaymentResult } from './provider.js';
 import type * as S from './schemas.js';
 
@@ -66,12 +66,33 @@ export class OnlinePaymentsService {
   // ───────────── staff ─────────────
   async forReservation(propertyId: string, reservationId: string) {
     return this.tdb.tx(async (trx) => {
-      const res = await trx.selectFrom('reservation').select('currency').where('id', '=', reservationId).where('property_id', '=', propertyId).executeTakeFirst();
+      const res = await trx.selectFrom('reservation').select(['currency', 'status', 'residency', 'guarantee_deadline', 'deposit_required_minor', 'deposit_paid_minor']).where('id', '=', reservationId).where('property_id', '=', propertyId).executeTakeFirst();
       if (!res) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' });
       const gw = await this.merchants.forProperty(trx, propertyId, res.currency);
       const rows = await trx.selectFrom('online_payment_request').selectAll().where('reservation_id', '=', reservationId).orderBy('created_at', 'desc').execute();
-      return { available: !gw.why, why: gw.why, items: rows.map((r) => this.view(r)) };
+      const ids = [...new Set(rows.flatMap((r) => [r.created_by, r.reviewed_by]).filter((x): x is string => !!x))];
+      const staff = ids.length ? await trx.selectFrom('staff_user').select(['id', 'full_name']).where('id', 'in', ids).execute() : [];
+      const name = (id: string | null) => staff.find((x) => x.id === id)?.full_name ?? null;
+      const usual = await this.usual(trx, propertyId, reservationId, res);
+      return {
+        available: !gw.why, why: gw.why, via: gw.via, canAsk: !gw.why && OPEN.includes(res.status) && !rows.some((r) => this.statusOf(r) === 'OPEN' || (r.review_reason && !r.reviewed_at)),
+        /** What is asked for unless staff say otherwise. */
+        usual: { amount: usual.amount > 0n ? fmt(usual.amount, res.currency) : null, owed: fmt(usual.owed, res.currency), deadline: usual.deadline },
+        items: rows.map((r) => ({ ...this.view(r), askedBy: name(r.created_by), reviewedBy: name(r.reviewed_by) })),
+      };
     });
+  }
+  /** The advance the booking still needs (never more than is owed), and the booking's own deadline for it while that has not passed. */
+  private async usual(trx: Trx, propertyId: string, reservationId: string, res: Pick<Awaited<ReturnType<OnlinePaymentsService['booking']>>, 'residency' | 'deposit_required_minor' | 'deposit_paid_minor' | 'guarantee_deadline'>) {
+    const owed = await this.folios.bookingOwedIn(trx, propertyId, reservationId, res.residency);
+    const missing = BigInt(res.deposit_required_minor) - BigInt(res.deposit_paid_minor);
+    const deadline = res.guarantee_deadline ? new Date(res.guarantee_deadline) : null;
+    return { owed, amount: missing < owed ? missing : owed, deadline: deadline && deadline > this.now() ? deadline : null };
+  }
+  /** The request the guest could pay now, if there is one. */
+  async openFor(trx: Trx, reservationId: string) {
+    const r = await trx.selectFrom('online_payment_request').selectAll().where('reservation_id', '=', reservationId).where('status', '=', 'OPEN').executeTakeFirst();
+    return r && this.statusOf(r) === 'OPEN' && !(r.review_reason && !r.reviewed_at) ? r : null;
   }
   async create(propertyId: string, reservationId: string, userId: string, i: z.infer<typeof S.CreateRequest>) {
     return this.tdb.tx(async (trx) => {
@@ -85,13 +106,11 @@ export class OnlinePaymentsService {
         if (this.statusOf(r) === 'OPEN') throw fail(409, 'ALREADY_OPEN', 'The guest has already been asked for a deposit. Cancel that request to change it.');
         await trx.updateTable('online_payment_request').set({ status: 'EXPIRED', closed_at: this.now() }).where('id', '=', r.id).execute();
       }
-      const owed = await this.folios.bookingOwedIn(trx, propertyId, reservationId, res.residency);
-      const missing = BigInt(res.deposit_required_minor) - BigInt(res.deposit_paid_minor);
-      const amount = i.amount !== undefined ? Money.parse(i.amount, res.currency).minor : missing < owed ? missing : owed;
+      const { owed, amount: usual, deadline } = await this.usual(trx, propertyId, reservationId, res);
+      const amount = i.amount !== undefined ? Money.parse(i.amount, res.currency).minor : usual;
       if (amount <= 0n) throw fail(422, 'NOTHING_DUE', i.amount !== undefined ? 'The amount must be more than zero' : 'This booking needs no deposit. Enter an amount to ask for one anyway.');
       if (amount > owed) throw fail(422, 'AMOUNT_TOO_LARGE', `The guest only owes ${fmt(owed, res.currency).amount} on this booking`);
-      const deadline = res.guarantee_deadline ? new Date(res.guarantee_deadline) : null;
-      const expires = i.expiresInHours ? new Date(this.clock.now() + i.expiresInHours * HOUR) : deadline && deadline > this.now() ? deadline : new Date(this.clock.now() + 24 * HOUR);
+      const expires = i.expiresInHours ? new Date(this.clock.now() + i.expiresInHours * HOUR) : deadline ?? new Date(this.clock.now() + 24 * HOUR);
       const r = await trx.insertInto('online_payment_request').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, reservation_id: reservationId, gateway_merchant_id: gw.id, ref: newRef(), amount_minor: amount.toString(), currency: res.currency, expires_at: expires, created_by: userId } as never).returningAll().executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'online_payment.request', resourceType: 'reservation', resourceId: reservationId, propertyId, after: { requestId: r.id, ref: r.ref, amount: r.amount_minor, expiresAt: expires } });
       await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: reservationId, eventType: 'OnlinePaymentRequested', propertyId, payload: { requestId: r.id, confirmationNo: res.confirmation_no, amountMinor: r.amount_minor, currency: r.currency, expiresAt: expires } });
@@ -145,11 +164,16 @@ export class OnlinePaymentsService {
   }
 
   // ───────────── guest ─────────────
-  /** What the booking page says about paying online: nothing at all unless the guest could pay now. */
+  /**
+   * What the booking page says about paying online: what there is to pay, that money of theirs has arrived and is being looked at (so that nobody pays a second time), or nothing at all.
+   */
   async forGuest(trx: Trx, reservationId: string) {
-    const r = await trx.selectFrom('online_payment_request').selectAll().where('reservation_id', '=', reservationId).where('status', '=', 'OPEN').executeTakeFirst();
-    if (!r || this.statusOf(r) !== 'OPEN' || (r.review_reason && !r.reviewed_at) || (await this.merchants.forProperty(trx, r.property_id, r.currency)).why) return null;
-    return { amount: fmt(r.amount_minor, r.currency), payBy: r.expires_at, started: !!r.started_at, lastTryFailed: r.last_result === 'FAILED' };
+    const held = await trx.selectFrom('online_payment_request').select('id').where('reservation_id', '=', reservationId).where('review_reason', 'is not', null).where('reviewed_at', 'is', null).executeTakeFirst();
+    if (held) return { state: 'CHECKING' as const };
+    const r = await this.openFor(trx, reservationId); if (!r) return null;
+    const gw = await this.merchants.forProperty(trx, r.property_id, r.currency); if (gw.why) return null;
+    const { timezone } = await trx.selectFrom('property').select('timezone').where('id', '=', r.property_id).executeTakeFirstOrThrow();
+    return { state: 'DUE' as const, amount: fmt(r.amount_minor, r.currency), payBy: r.expires_at, zone: timezone, via: gw.via, started: !!r.started_at, lastTryFailed: r.last_result === 'FAILED' };
   }
   /** The guest pressed Pay: opens the payment at the gateway and says where to send their browser. */
   async start(reservationId: string): Promise<Checkout> {
@@ -168,7 +192,7 @@ export class OnlinePaymentsService {
       return { r, gw, guest: { name: g.full_name, phone: g.phone, email: g.email }, description: `Deposit for booking ${res.confirmation_no}, ${p.name}` };
     });
     try {
-      const c = await s.gw.provider.startCheckout(s.gw.credentials, { ref: s.r.ref, amountMinor: BigInt(s.r.amount_minor), currency: s.r.currency, description: s.description, guest: s.guest, notifyUrl: `${base}/v1/hooks/payfast`, returnUrl: `${base}/v1/guest/pay-return` });
+      const c = await s.gw.provider.startCheckout(s.gw.credentials, { ref: s.r.ref, amountMinor: BigInt(s.r.amount_minor), currency: s.r.currency, description: s.description, guest: s.guest, notifyUrl: callbackUrl()!, returnUrl: `${base}/v1/guest/pay-return` });
       if (!c.url.startsWith('https://')) throw new Error('the gateway gave an address that is not https');
       return c;
     } catch (e) {

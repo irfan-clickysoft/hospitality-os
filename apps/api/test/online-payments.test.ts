@@ -1,24 +1,10 @@
-import { createHmac } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { expectedEnvironment, findRef, newRef, PAYMENT_PROVIDERS, type CheckoutRequest, type GatewayCredentials, type PaymentProvider, type PaymentProviders, type PaymentResult } from '../src/online-payments/provider.js';
+import { expectedEnvironment, findRef, newRef, PAYMENT_PROVIDERS, type PaymentProviders } from '../src/online-payments/provider.js';
 import { PayFastProvider } from '../src/online-payments/payfast.js';
 import { OnlinePaymentScheduler } from '../src/online-payments/scheduler.js';
+import { FakeGateway, KEY, message } from './fake-gateway.js';
 import { addUser, adminDb, appDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
-
-/** A gateway for tests: signs its messages with the merchant's key, and remembers what it was asked. Its field names are its own on purpose. */
-const KEY = 'the-secured-key';
-const sign = (b: Record<string, string>, key = KEY) => createHmac('sha256', key).update(['order', 'txn', 'result', 'amount', 'cur'].map((k) => b[k] ?? '').join('|')).digest('hex');
-class FakeGateway implements PaymentProvider {
-  name = 'PayFast'; ready = true; opened: Array<{ c: GatewayCredentials; r: CheckoutRequest }> = []; status = new Map<string, PaymentResult>(); asked: string[] = []; down = false;
-  async startCheckout(c: GatewayCredentials, r: CheckoutRequest) { if (this.down) throw new Error('down'); this.opened.push({ c, r }); return { url: 'https://gateway.test/pay', method: 'POST' as const, fields: { order: r.ref } }; }
-  async verifyCallback(c: GatewayCredentials, body: unknown): Promise<PaymentResult | null> {
-    if (this.down) throw new Error('down');
-    const b = body as Record<string, string>; if (b.sig !== sign(b, c.securedKey)) return null;
-    return b.result === 'ok' ? { ref: b.order!, state: 'PAID', providerRef: b.txn!, amountMinor: BigInt(b.amount!), currency: b.cur!, instrument: b.how === 'card' ? 'CARD' : 'WALLET' } : { ref: b.order!, state: 'FAILED', providerRef: b.txn };
-  }
-  async fetchStatus(_c: GatewayCredentials, ref: string) { this.asked.push(ref); if (this.down) throw new Error('down'); return this.status.get(ref) ?? null; }
-}
 
 let app: NestFastifyApplication, gw: FakeGateway;
 let T: Awaited<ReturnType<typeof provision>>, O: Record<string, string>, OM: Record<string, string>, pid: string, plan: string, rt: string, acct: string, guestId: string, n = 0;
@@ -39,7 +25,6 @@ const list = async (id: string) => ok(call('GET', `/v1/properties/${pid}/reserva
 const guarantee = async (id: string) => (await ok(call('GET', `/v1/properties/${pid}/reservations/${id}`, O))).guarantee;
 const bill = async (id: string) => ok(call('GET', `/v1/properties/${pid}/reservations/${id}/folio`, O));
 const pay = (token: string) => call('POST', `/v1/guest/booking/${token}/online-payment`);
-const message = (order: string, o: Partial<Record<'txn' | 'result' | 'amount' | 'cur' | 'how', string>> = {}, key = KEY) => { const b = { order, txn: `PF-${order.slice(-6)}`, result: 'ok', amount: '1000000', cur: 'PKR', how: 'wallet', ...o }; return { ...b, sig: sign(b, key) }; };
 /** As a gateway sends it: a form, with no session, from its own address. */
 const tell = (b: Record<string, string>) => app.inject({ method: 'POST', url: '/v1/hooks/payfast', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://gateway.test' }, payload: new URLSearchParams(b).toString() });
 const events = (ref: string) => adminDb.selectFrom('online_payment_event as e').innerJoin('online_payment_request as q', 'q.id', 'e.request_id').select(['e.source', 'e.verified', 'e.state', 'e.payload']).where('q.ref', '=', ref).orderBy('e.received_at').execute();
@@ -66,7 +51,7 @@ afterAll(async () => { testClock.reset(); process.env.PUBLIC_BASE_URL = env.PUBL
 describe('the merchant keys', () => {
   it('go in and never come out: not in the answer, not readable in the database, not in the audit trail', async () => {
     const m = await ok(call('GET', `/v1/payment-accounts/${acct}/gateway`, O));
-    expect(m).toEqual({ expectedEnvironment: 'SANDBOX', merchant: { provider: 'PAYFAST', environment: 'SANDBOX', merchantId: 'M-1', hasKey: true, active: true, ready: true } });
+    expect(m).toEqual({ expectedEnvironment: 'SANDBOX', callbackUrl: 'https://stay.test/v1/hooks/payfast', merchant: { provider: 'PAYFAST', environment: 'SANDBOX', merchantId: 'M-1', hasKey: true, active: true, ready: true } });
     const row = await adminDb.selectFrom('gateway_merchant').selectAll().where('payment_account_id', '=', acct).executeTakeFirstOrThrow();
     expect(JSON.stringify(row)).not.toContain(KEY);
     const trail = await adminDb.selectFrom('audit_log').selectAll().where('tenant_id', '=', T.tenantId).where('action', '=', 'gateway_merchant.save').execute();
@@ -122,6 +107,23 @@ describe('asking for the deposit', () => {
     expect(await ok(ask(b.id, { amount: '5000', expiresInHours: 2 }), 201)).toMatchObject({ amount: { amount: '5000.00' } });
     expect((await list(b.id)).items).toHaveLength(2);
   });
+  it('tells the desk what would be asked for before it asks, and who asked', async () => {
+    const b = await booking(); const before = await list(b.id);
+    expect(before).toMatchObject({ available: true, via: 'PayFast', canAsk: true, usual: { amount: { amount: '10000.00' }, owed: { amount: '20000.00' } }, items: [] }); expect(before.usual.deadline).not.toBeNull();
+    const r = await ok(ask(b.id), 201); const after = await list(b.id);
+    expect(after.canAsk).toBe(false); expect(r.amount).toEqual(before.usual.amount); expect(r.expiresAt).toBe(before.usual.deadline); expect(after.items[0].askedBy).toBeTruthy();
+    await adminDb.updateTable('reservation').set({ deposit_required_minor: '0', guarantee_deadline: null } as never).where('id', '=', b.id).execute();
+    expect((await list(b.id)).usual).toMatchObject({ amount: null, deadline: null });
+  });
+  it('writes the message for the guest: the amount, the time limit where the hotel is, and their link; only while there is something to pay', async () => {
+    const b = await booking(); const compose = () => call('POST', `/v1/properties/${pid}/messages/compose`, O, { event: 'DEPOSIT_REQUEST', reservationId: b.id, origin: 'https://stay.test' });
+    expect((await compose()).json().code).toBe('NOT_OPEN');
+    const r = await ok(ask(b.id), 201); const { text } = await ok(compose());
+    expect(text).toContain('please pay an advance of PKR 10,000.'); expect(text).toContain(`https://stay.test/#/b/${b.token}`); expect(text).not.toContain('{{');
+    const at = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Karachi' }).format(new Date(r.expiresAt));
+    expect(text).toContain(`Please pay by: ${at} at `);
+    await ok(call('POST', `/v1/properties/${pid}/online-payments/${r.id}/cancel`, O)); expect((await compose()).statusCode).toBe(409);
+  });
   it('two people asking at the same moment make one request', async () => {
     const b = await booking(); const r = await Promise.all([ask(b.id), ask(b.id), ask(b.id)]);
     expect(r.map((x) => x.statusCode).sort()).toEqual([201, 409, 409]);
@@ -136,7 +138,7 @@ describe('asking for the deposit', () => {
 describe('the guest pays', () => {
   it('from the booking page to a guaranteed booking', async () => {
     const b = await booking(); const r = await ok(ask(b.id), 201);
-    expect((await ok(call('GET', `/v1/guest/booking/${b.token}`))).onlinePayment).toMatchObject({ amount: { amount: '10000.00' }, started: false, lastTryFailed: false });
+    expect((await ok(call('GET', `/v1/guest/booking/${b.token}`))).onlinePayment).toMatchObject({ state: 'DUE', via: 'PayFast', zone: 'Asia/Karachi', amount: { amount: '10000.00' }, started: false, lastTryFailed: false });
     const s = await pay(b.token); expect(s.statusCode, s.body).toBe(200);
     expect(s.json()).toEqual({ url: 'https://gateway.test/pay', method: 'POST', fields: { order: r.ref } });
     expect(gw.opened[0]).toMatchObject({ c: { environment: 'SANDBOX', merchantId: 'M-1', securedKey: KEY }, r: { ref: r.ref, amountMinor: 1000000n, currency: 'PKR', notifyUrl: 'https://stay.test/v1/hooks/payfast', returnUrl: 'https://stay.test/v1/guest/pay-return' } });
@@ -221,11 +223,17 @@ describe('money that arrives but does not fit', () => {
     expect((await bill(b.id)).payments).toHaveLength(0);
     expect(await waiting(b.id)).toMatchObject({ guestName: 'Ali Raza', review: { reason, done: false, items: [{ reason, providerRef: `PF-${r.ref.slice(-6)}` }] } });
     expect((await pay(b.token)).json().code).toBe('BEING_CHECKED');
+    expect((await ok(call('GET', `/v1/guest/booking/${b.token}`))).onlinePayment).toEqual({ state: 'CHECKING' });        // someone who has paid must not be left wondering, or asked again
+    const bell = (await ok(call('GET', `/v1/properties/${pid}/inbox`, O))).items.filter((x: any) => x.kind === 'ONLINE_PAYMENT_REVIEW' && x.reservationId === b.id);
+    expect(bell).toMatchObject([{ level: 'ACTION', guest: 'Ali Raza', amount: reason === 'WRONG_CURRENCY' ? { amount: '10000.00', currency: 'USD' } : { amount: '9999.00', currency: 'PKR' } }]);
+    expect((await list(b.id)).canAsk).toBe(false);
     await ok(call('POST', `/v1/properties/${pid}/online-payments/${r.id}/cancel`, O));
     expect((await ask(b.id)).json().code).toBe('REVIEW_FIRST');
     const desk = await addUser(T.tenantId, `d-${reason}@online.test`); await assignRole(T.tenantId, desk, 'front_desk_agent', 'PROPERTY', pid);
     expect((await call('POST', `/v1/properties/${pid}/online-payments/${r.id}/reviewed`, as(T.tenantId, desk), { note: 'done' })).statusCode).toBe(403);
     await ok(call('POST', `/v1/properties/${pid}/online-payments/${r.id}/reviewed`, O, { note: 'Sent back through PayFast' }));
+    expect((await ok(call('GET', `/v1/properties/${pid}/inbox`, O))).items.some((x: any) => x.kind === 'ONLINE_PAYMENT_REVIEW' && x.reservationId === b.id)).toBe(false);
+    expect((await list(b.id)).items[0].review).toMatchObject({ done: true, note: 'Sent back through PayFast' }); expect((await ok(call('GET', `/v1/guest/booking/${b.token}`))).onlinePayment).toBeNull();
     expect(await waiting(b.id)).toBeUndefined(); expect((await tell(message(r.ref, o))).statusCode).toBe(200); expect(await waiting(b.id)).toBeUndefined();
     await ok(ask(b.id), 201);
   });

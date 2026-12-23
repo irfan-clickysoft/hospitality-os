@@ -9,6 +9,7 @@ import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { CashSafe } from './CashSafe.js';
+import { OnlinePaymentsHeld } from './OnlineDeposit.js';
 import type { Amount } from './types.js';
 import { TransferList } from '../finance/Transfers.js';
 
@@ -47,6 +48,7 @@ export function Cashier() {
         </div>
       )}
       {can('payment.verify') && <TransferList propertyId={property!.id} title={t('cash.pending')} allBranches={can('finance.view')} />}
+      {can('payment.verify') && <OnlinePaymentsHeld />}
       {operate && <h3>{t('cash.sessions')}</h3>}
       <ul className="plain rows">{(list.data?.items ?? []).map((x) => (
         <li key={x.id}><button className="row-card" onClick={() => setShown(x)}><span className="rc-main"><strong>{x.registerName}</strong><span className="muted small">{new Date(x.openedAt).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })}</span></span>

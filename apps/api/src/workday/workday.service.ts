@@ -211,6 +211,14 @@ export class WorkdayService {
           WHERE p.tenant_id = ${t} AND p.property_id = ${propertyId} AND p.status = 'PENDING_VERIFICATION' ORDER BY p.created_at`.execute(trx);
         for (const r of rows.rows) items.push({ id: `PAYMENT_TO_VERIFY:${r.id}`, kind: 'PAYMENT_TO_VERIFY', level: 'ACTION', at: r.created_at.toISOString(), reservationId: r.reservation_id ?? undefined, guest: r.guest ?? undefined, amount: fmt(r.amount, cur) });
       }
+      // money a guest paid online that could not go on the bill by itself (a wrong amount, paid twice, a cancelled booking): it waits for a person, and must not be missed
+      if (verify) {
+        const held = await sql<{ id: string; reservation_id: string; guest: string | null; amount: string; currency: string; at: string }>`
+          SELECT q.id, q.reservation_id, g.full_name AS guest, q.review_detail->-1->>'amountMinor' AS amount, q.review_detail->-1->>'currency' AS currency, q.review_detail->-1->>'at' AS at FROM online_payment_request q
+          JOIN reservation r ON r.tenant_id = q.tenant_id AND r.id = q.reservation_id LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
+          WHERE q.tenant_id = ${t} AND q.property_id = ${propertyId} AND q.review_reason IS NOT NULL AND q.reviewed_at IS NULL ORDER BY q.created_at`.execute(trx);
+        for (const r of held.rows) items.push({ id: `ONLINE_PAYMENT_REVIEW:${r.id}`, kind: 'ONLINE_PAYMENT_REVIEW', level: 'ACTION', at: r.at, reservationId: r.reservation_id, guest: r.guest ?? undefined, amount: fmt(r.amount, r.currency) });
+      }
       // a payment finance refused (a wrong screenshot, money not seen): the person who recorded it, and those who verify payments, are told until nothing more is needed (or 14 days pass)
       const rej = await openRejections(trx, this.folios, propertyId, sql`p.verified_at >= (${bd}::date - 14)`);
       for (const r of rej) if (verify || r.created_by === userId) items.push({ id: `PAYMENT_REJECTED:${r.id}`, kind: 'PAYMENT_REJECTED', level: 'ACTION', at: r.verified_at.toISOString(), reservationId: r.reservation_id ?? undefined, guest: r.guest ?? undefined, amount: fmt(r.amount, r.currency), title: `${fmt(r.amount, r.currency).amount} ${r.currency}${r.note ? ` · ${r.note}` : ''}` });

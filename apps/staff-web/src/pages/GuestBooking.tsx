@@ -15,6 +15,7 @@ import { datePart, scrollToId } from './guest/kit.js';
 import { srcSet } from './guest/Media.js';
 import { M, MoneySummary, PaymentSection, useMoney } from './guest/Payments.js';
 import { contacts, FindUs, placeOf, RulesSection } from './guest/Place.js';
+import { arrivedSince, awaitingGateway, useReturned } from './guest/PayOnline.js';
 import { RoomsSection } from './guest/Rooms.js';
 import { AskSection, FeedbackSection, hasStayInfo, StaySection } from './guest/Stay.js';
 import type { Page } from './guest/types.js';
@@ -35,20 +36,23 @@ export function GuestBooking({ token }: { token: string }) {
   }, [token]);
   useEffect(load, [load]);
   // the hotel answers while the guest is elsewhere: look again when they come back, and every half minute while they wait for an answer
-  const waiting = !!page && (!!openChange(page) || !!page.payments?.checking);
+  const had = useReturned(token);                                                                              // back from paying online: how many payments there were before
+  const soon = !!page && awaitingGateway(page) && !arrivedSince(page, had); const waiting = !!page && (soon || page.onlinePayment?.state === 'CHECKING' || !!openChange(page) || !!page.payments?.checking);
   useEffect(() => { const f = () => { if (document.visibilityState === 'visible') load(); }; document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f); }, [load]);
-  useEffect(() => { if (!waiting) return undefined; const id = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 30_000); return () => clearInterval(id); }, [waiting, load]);
+  useEffect(() => { if (!waiting) return undefined; const id = setInterval(() => { if (document.visibilityState === 'visible') load(); }, soon ? 10_000 : 30_000); return () => clearInterval(id); }, [waiting, soon, load]);
   const business = page?.account?.business ?? page?.property.name ?? null;                                    // "Add to Home Screen" on an iPhone suggests the hotel's name for the icon
   useEffect(() => { if (business) setHomeScreenName(business); }, [business]);
   if (!page) return (
     <main className="bk bk-empty">{failed === 'gone' ? <p className="warnbox">{t('gp.notFound')}</p> : failed ? <><p className="warnbox">{t('gk.offline')}</p><button className="primary" onClick={() => { setFailed(null); load(); }}>{t('gk.tryAgain')}</button></> : <p className="muted" role="status">{t('common.loading')}</p>}</main>);
-  return <Booking page={page} token={token} setPage={setPage} load={load} />;
+  return <Booking page={page} token={token} had={had} setPage={setPage} load={load} />;
 }
 
-function Booking({ page, token, setPage, load }: { page: Page; token: string; setPage: (f: (p: Page | null) => Page | null) => void; load: () => void }) {
+function Booking({ page, token, had, setPage, load }: { page: Page; token: string; had: number | null; setPage: (f: (p: Page | null) => Page | null) => void; load: () => void }) {
   const { t, locale, setLocale } = useT(); const { property: p, booking: b } = page; const stage = stageOf(b.status); const c = brandShades(p.color);
   const where = p.city && !p.name.toLowerCase().includes(p.city.toLowerCase()) ? `${p.name}, ${p.city}` : p.name; const patch = (x: Partial<Page>) => setPage((q) => (q ? { ...q, ...x } : q));
   const photo = page.rooms.flatMap((r) => r.media).find((m) => m.kind === 'IMAGE'); const live = stage !== 'cancelled'; const pre = page.preCheckin;
+
+  useEffect(() => { if (had !== null) requestAnimationFrame(() => scrollToId('bk-pay')); }, [had]);             // they come back to know whether it worked
 
   /** Every part of the page once, with the name it has in the section bar. A part with nothing to show is left out of both. */
   const parts: Record<string, { id: string; icon: GuestIcon; label: Key; node: ReactNode } | null> = {
@@ -57,7 +61,7 @@ function Booking({ page, token, setPage, load }: { page: Page; token: string; se
     food: live && page.roomService && (page.roomService.offered || page.roomService.orders.length) ? { id: 'bk-food', icon: 'meal', label: 'gk.n.food', node: <RoomServiceBlock token={token} rs={page.roomService} upcoming={stage === 'before'} onChange={(x) => patch({ roomService: x })} /> } : null,
     help: live && page.problems ? { id: 'bk-help', icon: 'tools', label: 'gk.n.help', node: <ProblemsBlock token={token} data={page.problems} onChange={(x) => patch({ problems: x })} /> } : null,
     rooms: page.rooms.length ? { id: 'bk-rooms', icon: 'bed', label: page.rooms.length > 1 ? 'gk.n.rooms' : 'gk.n.room', node: <RoomsSection page={page} /> } : null,
-    pay: page.pricing || page.payments?.items.length || page.closed ? { id: 'bk-pay', icon: 'wallet', label: 'gk.n.pay', node: <PaymentSection page={page} token={token} onSent={load} /> } : null,
+    pay: page.pricing || page.payments?.items.length || page.closed || page.onlinePayment ? { id: 'bk-pay', icon: 'wallet', label: 'gk.n.pay', node: <PaymentSection page={page} token={token} had={had} onSent={load} /> } : null,
     change: live && (page.change.blocked !== 'CLOSED' || page.requests.some((q) => q.change)) ? { id: 'bk-change', icon: 'calendar', label: 'gk.n.change', node: <ChangeSection page={page} token={token} reload={load} /> } : page.requests.some((q) => q.change) ? { id: 'bk-change', icon: 'calendar', label: 'gk.n.change', node: <ChangeSection page={page} token={token} reload={load} /> } : null,
     ask: b.canRequest || page.requests.some((q) => !q.change) ? { id: 'bk-ask', icon: 'bell', label: 'gk.n.ask', node: <AskSection page={page} token={token} reload={load} /> } : null,
     find: { id: 'bk-find', icon: 'pin', label: 'gk.n.find', node: <FindUs page={page} /> },

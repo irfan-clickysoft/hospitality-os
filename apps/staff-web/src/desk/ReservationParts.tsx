@@ -16,6 +16,7 @@ import type { FolioView, Line, Posting, ReservationDetail } from './types.js';
 import { DiscountReasonField, noWhy, type DiscountWhy } from './DiscountApproval.js';
 import { DocButtons } from './Documents.js';
 import { AccountName } from '../ui/AccountName.js';
+import { OnlineDeposits, type Online, type OnlineRequest } from './OnlineDeposit.js';
 import { RefundRequestList, RefundRequestSheet, isOpenRequest } from './RefundRequests.js';
 
 /** Pieces of the reservation workspace that are dialogs or panels in their own right: cancel / no-show, the bill, and fixing a payment. */
@@ -48,7 +49,7 @@ export function CancelSheet({ r, line, noShow, onDone, onClose }: { r: Reservati
   );
 }
 
-export function FolioPanel({ f, r, open, onChanged }: { f: FolioView | null; r: ReservationDetail; open: (k: 'pay' | 'deposit' | 'charge' | 'void' | 'refund' | 'pdiscount' | 'reverse', paymentId?: string, postingId?: string) => void; onChanged: () => void }) {
+export function FolioPanel({ f, r, online, open, onAskAgain, onChanged }: { f: FolioView | null; r: ReservationDetail; online: Online | null; onAskAgain: (q: OnlineRequest) => void; open: (k: 'pay' | 'deposit' | 'askonline' | 'charge' | 'void' | 'refund' | 'pdiscount' | 'reverse', paymentId?: string, postingId?: string) => void; onChanged: () => void }) {
   const { t } = useT();
   const { can } = useAuth();
   // the desk without a manager's refund or void asks finance for one instead
@@ -68,8 +69,10 @@ export function FolioPanel({ f, r, open, onChanged }: { f: FolioView | null; r: 
       <div className="actions">
         {can('payment.take') && <button className="primary" onClick={() => open('pay')}>{t('pay.take')}</button>}
         {can('payment.take') && r.status !== 'CHECKED_OUT' && <button onClick={() => open('deposit')}>{t('pay.k.DEPOSIT')}</button>}
+        {can('payment.take') && online?.canAsk && <button onClick={() => open('askonline')}>{t('op.ask')}</button>}
         {can('folio.post') && f.folio?.status === 'OPEN' && <button onClick={() => open('charge')}>{t('chg.title')}</button>}
       </div>
+      <OnlineDeposits online={online} onMessage={onAskAgain} onChanged={onChanged} />
       {f.folio && <DocButtons kind="statement" refId={r.id} labels={{ open: 'doc.statement', link: 'doc.statementLink' }} />}
       {f.payments.length > 0 && <>
         <h3>{t('fo.payments')}</h3>

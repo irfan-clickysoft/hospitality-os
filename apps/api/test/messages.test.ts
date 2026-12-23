@@ -68,12 +68,17 @@ describe('guest messages', () => {
 describe('editing the wording', () => {
   it('the owner can change a message, it is used straight away, and can go back to the built-in one', async () => {
     const list = (await call('GET', '/v1/message-templates', OM)).json().items;
-    expect(list).toHaveLength(22); expect(list.find((x: any) => x.event === 'CHECK_IN' && x.channel === 'WHATSAPP')).toMatchObject({ custom: false });
+    expect(list).toHaveLength(24); expect(list.find((x: any) => x.event === 'CHECK_IN' && x.channel === 'WHATSAPP')).toMatchObject({ custom: false });
     const put = await call('PUT', '/v1/message-templates/CHECK_IN/WHATSAPP', OM, { body: 'Welcome {{guest_name}} to {{property_name}}! Stay: {{secure_link}}' });
     expect(put.statusCode, put.body).toBe(200); expect(put.json().custom).toBe(true);
     expect((await compose({ event: 'CHECK_IN' })).json().text).toMatch(/^Welcome Ali Raza to msgs P1, Karachi! Stay: https:\/\/pms\.example\/#\/b\//);
     expect((await call('DELETE', '/v1/message-templates/CHECK_IN/WHATSAPP', OM)).statusCode).toBe(204);
     expect((await compose({ event: 'CHECK_IN' })).json().text).toContain('Welcome to msgs P1, Karachi. Your check-in has been completed');
+  });
+  it('every kind of message in the list can be given the hotel’s own wording', async () => {
+    const list = (await call('GET', '/v1/message-templates', OM)).json().items;
+    for (const x of list) { const r = await call('PUT', `/v1/message-templates/${x.event}/${x.channel}`, OM, { body: x.defaultBody, ...(x.defaultSubject ? { subject: x.defaultSubject } : {}) }); expect(r.statusCode, `${x.event}/${x.channel} ${r.body}`).toBe(200); }
+    for (const x of list) expect((await call('DELETE', `/v1/message-templates/${x.event}/${x.channel}`, OM)).statusCode).toBe(204);
   });
   it('refuses a placeholder the message does not offer, and says which are available', async () => {
     const r = await call('PUT', '/v1/message-templates/CHECK_IN/WHATSAPP', OM, { body: 'Hello {{guest_name}}, your room is {{room_number}}' });

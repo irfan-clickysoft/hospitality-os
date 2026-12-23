@@ -54,7 +54,7 @@ export class GuestOnlinePaymentController {
    */
   @Public() @Post('booking/:token/online-payment') @HttpCode(200)
   async start(@Param('token') token: string, @Res({ passthrough: true }) reply: FastifyReply) {
-    if (!this.limiter.allow(`guestpay:${token}`, 10, 600_000)) throw new HttpException({ code: 'RATE_LIMITED', message: 'Too many tries. Wait a few minutes and try again.' }, 429);
+    if (!this.limiter.allow(`guestpay:${token}`, 10, 600_000)) throw new HttpException({ code: 'TOO_MANY_TRIES', message: 'Too many tries. Wait a few minutes and try again.' }, 429);
     const c = await this.portal.withToken(token, (id) => this.svc.start(id));
     reply.header('Cache-Control', 'no-store').header('set-cookie', `${this.cookie}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${this.secure ? '; Secure' : ''}; Max-Age=7200`);
     return c;
