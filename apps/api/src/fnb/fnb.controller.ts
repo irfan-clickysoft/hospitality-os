@@ -15,9 +15,9 @@ export class FnbController {
   constructor(@Inject(FnbService) private readonly svc: FnbService) {}
   @Get('menu') @RequirePermission('fnb.order', P)
   menu(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { return this.svc.menu(pid, parse(S.MenuQuery, q).all); }
-  @Post('menu') @RequirePermission('fnb.manage', P)
+  @Post('menu') @RequirePermission('menu.manage', P)
   addItem(@Param('propertyId', uuid()) pid: string, @Body() body: unknown) { return this.svc.createItem(pid, me(), parse(S.CreateItem, body)); }
-  @Patch('menu/:itemId') @RequirePermission('fnb.manage', P)
+  @Patch('menu/:itemId') @RequirePermission('menu.manage', P)
   editItem(@Param('propertyId', uuid()) pid: string, @Param('itemId', uuid()) id: string, @Body() body: unknown) { return this.svc.updateItem(pid, id, me(), parse(S.UpdateItem, body)); }
   @Get('in-house') @RequirePermission('fnb.order', P)
   inHouse(@Param('propertyId', uuid()) pid: string) { return this.svc.inHouse(pid); }

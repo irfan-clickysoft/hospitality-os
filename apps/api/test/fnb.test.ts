@@ -61,12 +61,14 @@ const bal = async (w: W, b: { id: string }) => (await ok(call('GET', u(w, `reser
 
 describe('kitchen and room service', () => {
   it('a menu per property: items have a price and an Urdu name, can be switched off, and are unique; only managers of the kitchen change it', async () => {
-    const w = await sunset(); const cook = await staff(w, 'kitchen_support'); const chef = await staff(w, 'kitchen_cook');
+    const w = await sunset(); const cook = await staff(w, 'kitchen_cook'); const chef = await staff(w, 'head_chef');
     const karahi = await item(w, { name: 'Chicken karahi', nameUr: 'چکن کڑاہی', price: '1800' });
     expect(karahi).toMatchObject({ price: { amount: '1800.00' }, nameUr: 'چکن کڑاہی', active: true });
     await code(call('POST', F(w, 'menu'), cook.h, { category: 'Mains', name: 'Sneaky', price: '1' }), 403, 'PERMISSION_DENIED');
     await code(call('POST', F(w, 'menu'), chef.h, { category: 'Mains', name: 'chicken KARAHI', price: '1' }), 409, 'DUPLICATE');
     const tea = await item(w, { category: 'Drinks', name: 'Doodh patti', price: '150' });
+    await code(call('PATCH', F(w, `menu/${tea.id}`), cook.h, { price: '1', version: tea.version }), 403, 'PERMISSION_DENIED');
+    await code(call('PATCH', F(w, `menu/${tea.id}`), cook.h, { active: false, version: tea.version }), 403, 'PERMISSION_DENIED');
     expect(await ok(call('PATCH', F(w, `menu/${tea.id}`), chef.h, { price: '180', version: tea.version }))).toMatchObject({ price: { amount: '180.00' }, version: tea.version + 1 });
     await code(call('PATCH', F(w, `menu/${tea.id}`), chef.h, { price: '1', version: tea.version }), 412, 'VERSION_CONFLICT');
     await ok(call('PATCH', F(w, `menu/${tea.id}`), chef.h, { active: false, version: tea.version + 1 }));
