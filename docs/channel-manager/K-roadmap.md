@@ -18,6 +18,8 @@ Six phases, as the brief defines them. **Nothing in Phases 1–5 starts before t
 
 **To four live OTAs (Phases 0–3): 4,620 hours, or 5,544 with reserve.**
 
+**Hotels with 50–200 rooms (N-19) come on top, in a separate track (§K.11):** 614 hours with reserve before the first such hotel, and up to 739 more on request. They are not in the table above.
+
 ### Assumptions behind every number
 
 1. Working hours of **experienced engineers who already know this codebase**. Someone new needs 3–4 weeks first.
@@ -262,6 +264,7 @@ flowchart LR
 |---|---|---|
 | Channel profitability, Phase 4 | Phase 3 (P3-10) | Needed to judge the first channels |
 | Managing several hotels, Phase 4 | Phases 1–3 | Sunset has three |
+| Not in the brief | Track for hotels with 50–200 rooms (§K.11) | Founder's choice of customers, N-19 |
 | Advanced restrictions, Phase 4 | Phase 2 (P2-04) | Most exist already |
 | Bulk rates, Phase 4 | Basic in Phase 2, full in Phase 4 | Daily work needs the basic form |
 | Revenue-management systems, Phase 4 | Phase 5, **not estimated** | They use the same approval route as P5-03; no hotel has asked yet |
@@ -285,6 +288,8 @@ flowchart LR
 | 9 | Team smaller than assumed | High | Later dates | Cut screens, not safety work | Founder |
 | 10 | Only three hotels: too little volume for a business | Medium | High | Two outside pilot hotels by the end of Phase 3 (M) | Founder |
 | 11 | Hosting must move out of Mumbai (AUD-D12, N-15) | Medium | Medium | Decide in Phase 0; estimate separately; move before Phase 3 | Founder |
+| 12 | Larger hotels ask for more and more special functions | High | Channel work slips | Gates in §K.11; build on request only when two ask or one pays | Founder |
+| 13 | The first larger installation fails in public | Medium | High: the market is small and talks | Start with 50–100 rooms, two rehearsals, 7 days side by side, a way back | Product |
 
 ---
 
@@ -293,3 +298,50 @@ flowchart LR
 The five core fixes · the isolation suite · the import path that never refuses a sold booking · the activation check · watch-only week · emergency stop · restore rehearsal.
 
 **What can wait:** profitability charts, bulk editing beyond the basics, platform console (work from runbooks), guest messaging, iCal, Expedia.
+
+---
+
+## K.11 Track for hotels with 50–200 rooms
+
+Decision N-19. **Separate from the phases, with its own gates**, so that it cannot delay the OTAs unnoticed. Accuracy ±50%: no lock maker's interface and no hotel's old data has been seen yet.
+
+### Must have, before the first hotel with 50–100 rooms
+
+| Task | Backend | Frontend | QA | Design | DevOps, security | Product, finance | Total |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **LH-01** Meetings with Avari and 5 to 7 independent hotels; findings; letters of interest | – | – | – | – | – | 48 | 48 |
+| **LH-02** Load test with 250 rooms and 60 staff, night audit included; fix what is slow | 32 | 40 | 32 | – | 8 | – | 112 |
+| **LH-03** Take-over of future bookings, groups, company balances and open bills; trial run and comparison | 48 | 12 | 24 | – | – | 32 | 116 |
+| **LH-04** Door locks of one maker, through a small program at the front desk (F §F.14) | 72 | 24 | 32 | 4 | 16 | – | 148 |
+| **LH-05** Support day and night: rota, escalation, status page, service agreement | 8 | – | – | – | 32 | 48 | 88 |
+| **Total** | **160** | **76** | **88** | **4** | **56** | **128** | **512** |
+
+### On request: when two hotels ask, or one pays
+
+| Task | Backend | Frontend | QA | Design | DevOps, security | Product, finance | Total |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **LH-06** Staff sign in with the company account (OpenID Connect, then SAML) | 40 | 8 | 16 | – | 8 | – | 72 |
+| **LH-07** Telephone system: calls on the bill, line opened at check-in and closed at check-out | 48 | 8 | 20 | – | 4 | – | 80 |
+| **LH-08** Event sales: enquiry, menus, several halls, deposits, event sheet, one bill. Extends today's hall hire. | 120 | 120 | 48 | 24 | – | 16 | 328 |
+| **LH-09** Travel-agent systems (GDS) through a specialist company | 40 | 8 | 16 | – | – | 24 | 88 |
+| **LH-10** Answers and evidence for a buyer's security review | – | – | – | – | 24 | 24 | 48 |
+| **Total** | **248** | **144** | **100** | **24** | **36** | **64** | **616** |
+
+| | |
+|---|---|
+| **Hours with 20% reserve** | Must have **614** · on request **739** · together **1,354** |
+| **Requirements** | CHM-LRG-001…008 |
+| **Moved forward on request** | P4-02 allotments for companies and wholesalers (132 hours, already in Phase 4) |
+| **Vendor cost** | Lock maker's licence and test equipment, GDS company's fees: **get quotes**; none found |
+| **Depends on** | LH-02 to LH-05 start only with a signed pilot. LH-04 needs the lock maker's documents and a test encoder. |
+| **Accepted when** | The first hotel has run 60 days: night audit within 30 minutes · opening balances agreed by its accountant · no check-in stopped by a lock or network fault · every serious fault answered within 30 minutes |
+| **Way back** | The old system stays readable for 90 days. Within the 7 days side by side, the hotel can return to it. |
+
+### When
+
+| Order (N-20) | First hotel with 50–100 rooms | First OTA at Sunset |
+|---|---|---|
+| **After the four OTAs (recommended)** | about week 51–54 | about week 36 |
+| Straight after the booking page | about week 24, without OTAs | about week 41 |
+
+The must-have work takes the same team about five weeks. **LH-01 starts now**; it needs no code. Until the pilot is signed, nothing else in this track is built.

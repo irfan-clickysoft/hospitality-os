@@ -175,4 +175,19 @@
 
 ## E.13 Out of scope for this programme
 
-GDS connectivity, a bed-level (dormitory) inventory model, owner accounting for vacation-rental managers, a metasearch bidding tool, and building a payment gateway. Each can be added later without changing the inventory core.
+GDS connectivity as part of the phases (on request only, §E.14), a bed-level (dormitory) inventory model, owner accounting for vacation-rental managers, a metasearch bidding tool, and building a payment gateway. Each can be added later without changing the inventory core.
+
+## E.14 Hotels with 50–200 rooms (CHM-LRG)
+
+Decision N-19. Built in the separate track of K §K.11, not in Phases 1–5. **S** and **C** here mean "on request".
+
+| ID | Requirement | Pri | Phase | State |
+|---|---|---|---|---|
+| CHM-LRG-001 | With 250 rooms and 60 staff signed in, the rack, arrivals and new bookings meet the targets in L §L.6, and the night audit ends within 30 minutes. | M | Track | Unproven |
+| CHM-LRG-002 | A hotel's future bookings, group blocks, company balances and open bills are taken over from a file. A trial run shows what will be created and what is refused; totals are compared with the old system and signed by the hotel's accountant. Running it twice creates nothing twice. | M | Track | Extend (guests and companies only today) |
+| CHM-LRG-003 | Check-in writes the room card. A room move, an extension and check-out change or end it. If the lock system does not answer, check-in continues and a task remains to make the card by hand. | M | Track | New |
+| CHM-LRG-004 | A serious fault reported at any hour is answered by a person within 30 minutes. Serious means: nobody can check in, check out or book, or bookings do not arrive. | M | Track | New |
+| CHM-LRG-005 | Staff sign in with the hotel's company account. Someone removed there loses access to Stay360 within 15 minutes. One emergency account per hotel works without it. | S | Track | New |
+| CHM-LRG-006 | Telephone charges reach the guest's bill once each; the room line opens at check-in and closes at check-out. | S | Track | New |
+| CHM-LRG-007 | An event has one record from enquiry to bill: halls, times, menu, guests expected and guaranteed, deposit, event sheet. Two events never share a hall at the same time. | S | Track | Extend (hall hire) |
+| CHM-LRG-008 | Bookings from travel-agent systems arrive through a specialist company as one more channel, under the same inventory and import rules as an OTA. | C | Track | New |

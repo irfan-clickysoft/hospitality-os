@@ -1,6 +1,6 @@
 # Deliverable N — Founder Decision Register
 
-Each decision has a recommended default. **If you simply agree, answer "defaults accepted" and name the exceptions.** **N-02 was answered on 23 December 2026: a product for sale.** All others are open.
+Each decision has a recommended default. **If you simply agree, answer "defaults accepted" and name the exceptions.** **Answered on 23 December 2026: N-02 (a product for sale) and N-19 (first larger customers).** All others are open.
 
 ---
 
@@ -26,6 +26,8 @@ Each decision has a recommended default. **If you simply agree, answer "defaults
 | **N-16** | Tax and accounting of OTA-collected stays | Guest's price as revenue; adviser confirms | Phase 3 |
 | **N-17** | Price and packaging | Add-on from PKR 7,500 a month; booking page included | End of Phase 3 |
 | **N-18** | What to do until the first OTA is live | Continue by hand, with better protection | Now |
+| **N-19** ✔ | First larger customers | **Decided 23 December 2026: Avari and independent hotels with 50–200 rooms** | – |
+| **N-20** | When to build for larger hotels | After the four OTAs, and only with a signed pilot | Phase 3 |
 
 ---
 
@@ -71,6 +73,12 @@ Each decision has a recommended default. **If you simply agree, answer "defaults
 **Default in detail:** the early fixes refuse a booking typed twice and free expired holds. Staff close the last room on OTAs on busy nights.
 **Consequences:** about 36 weeks more of manual work. The subscription would save typing between OTAs, yet availability would still be typed from Stay360, and the switch in Phase 3 becomes a migration (WF-25). **Reconsider if the baseline (P0-06) shows more than one real double booking a month.**
 
+### N-19 First larger customers ✔ DECIDED
+**Decision of the founder, 23 December 2026: Avari and independent or locally owned hotels with 50–200 rooms.** Pearl-Continental and Marriott are not pursued for now; the first has bought a system that includes distribution, the second must be expected to prescribe its own (M §M.9).
+**What follows from it:** a separate track of 614 hours before the first such hotel (K §K.11) · support day and night, about USD 833 a month in standby pay by assumption · a full package instead of the channel manager alone · small hotels stay in the plan.
+**First step, without code:** meetings with Avari and 5 to 7 independent hotels (LH-01).
+**You also decide:** who from your side opens the door at Avari?
+
 ---
 
 ## N.2 Decisions before Phase 2 or 3
@@ -84,7 +92,7 @@ Each decision has a recommended default. **If you simply agree, answer "defaults
 **Consequences:** with 3–5 rooms of a type, always holding one back loses many OTA bookings. Without any buffer the chance of an oversell on full nights is higher.
 
 ### N-10 Planned overbooking
-**Default:** limit 0, never published to channels. **Consequence:** some rooms stay empty after late cancellations. In a house with 8–10 rooms one mistake is 10% of the guests. Review after a year of data.
+**Default:** limit 0, never published to channels. **Consequence:** some rooms stay empty after late cancellations. In a house with 8–10 rooms one mistake is 10% of the guests. Review after a year of data. **This default is for Sunset.** A hotel with 100 rooms or more often plans a few overbookings; it sets its own limit per room type, and channels still never see it.
 
 ### N-11 Moving a guest to another hotel
 **Default:** the GM decides; the supervisor may when the GM cannot be reached for 30 minutes. The hotel pays the price difference, transport and a call.
@@ -112,7 +120,14 @@ Each decision has a recommended default. **If you simply agree, answer "defaults
 **Default:** revenue at the guest's price and commission as an expense; tax as configured and approved. **Not valid until the adviser has answered the six questions in I §I.9.** No OTA-collected booking is booked automatically before that.
 
 ### N-17 Price and packaging
-**Default:** M §M.5. **Consequence of a lower price:** at PKR 5,000 for small hotels support costs take most of it. **Decide after** talks with five hotels.
+**Default:** M §M.5; for 50–200 rooms the full package at PKR 75,000 or 110,000 a month (M §M.9). **Consequence of a lower price:** at PKR 5,000 for small hotels support costs take most of it. **Decide after** talks with five hotels.
+
+---
+
+### N-20 When to build for larger hotels
+**Options:** **after the four OTAs (recommended)** · straight after the booking page.
+**Consequences of the default:** first hotel with 50–100 rooms about week 51–54, with OTAs already proven at Sunset. **The other order** brings it about week 24, but without OTAs, and moves the first OTA from about week 36 to about week 41.
+**Change the order if** a hotel signs a paid contract and accepts starting without OTAs.
 
 ---
 
@@ -125,7 +140,7 @@ They follow from the brief: one inventory · no scraping, no shared passwords ·
 ## N.4 Answer form
 
 > Defaults accepted except: ________
-> N-02: **product** (answered 23 December 2026) · N-04: team ________, average hourly cost ________ · N-11: limit ________ · N-12: lowest/highest prices by ________
+> N-02: **product** (answered) · N-19: **Avari and independent hotels, 50–200 rooms** (answered) · N-20: after the OTAs / before · N-04: team ________, average hourly cost ________ · N-11: limit ________ · N-12: lowest/highest prices by ________
 > May we contact Channex, Su, NextPax, Agoda and Expedia? yes / no
 > Architecture (F) approved: yes / with changes ________
 > Name, date: ________

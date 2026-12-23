@@ -1,6 +1,6 @@
 # Deliverable A — Executive Strategy
 
-**For the founder. Reading time: about 6 minutes. Status: draft for approval, 22 December 2026; decision N-02 added 23 December.**
+**For the founder. Reading time: about 6 minutes. Status: draft for approval, 22 December 2026; decisions N-02 and N-19 added 23 December.**
 
 ---
 
@@ -11,6 +11,7 @@
 3. **Fix the core first.** Stay360's booking core is strong, but five defects would send wrong availability to every channel. The work on them also helps the front desk at once.
 4. **Launch your own booking page before the first OTA.** It brings bookings without commission and is required for Google.
 5. **It will be a product to sell** (decided 23 December 2026, N-02). For three hotels alone, an existing channel manager would be cheaper; about 12 paying hotels cover the running costs.
+6. **First larger customers: Avari and independent hotels with 50–200 rooms** (decided 23 December 2026, N-19). Pearl-Continental has bought a system with its own channel manager, and Marriott must be expected to prescribe its own. They need 614 more hours of work, and support day and night. About 5 of them on the full package cover the running costs, night support included (M §M.9, K §K.11). **Meet them now; build after the four OTAs.**
 
 ```mermaid
 flowchart LR
@@ -79,6 +80,7 @@ Hybrid scored 4.40 of 5, against 3.60 for "each hotel buys its own" and 2.40 for
 | Phase 2, channel foundation | 2,642 | overlaps with Phase 1 |
 | Phase 3, four OTAs | 1,289 | **first OTA about week 36**, all four 8–11 weeks later |
 | **To four live OTAs** | **5,544** | |
+| For the first hotel with 50–100 rooms (N-19) | 614 | about week 51–54 |
 
 *Team of about six; without waiting for third parties; ±30% (Phase 3 ±50%). Every USD 10 of average hourly cost is about USD 55,000.
 
@@ -104,6 +106,7 @@ Hybrid scored 4.40 of 5, against 3.60 for "each hotel buys its own" and 2.40 for
 |---|---|---|
 | 1 | Confirm where the data is hosted (N-15). Answer the decision form (N §N.4). Write to Channex, Su, NextPax. Apply to Agoda and Expedia. | One hour; permission to contact them |
 | 1–2 | Open the OTA pages marked ◆ and update C | – |
+| 1–4 | Meet Avari and 5 to 7 independent hotels with 50–200 rooms (M §M.9) | Introductions; your presence at Avari |
 | 2–3 | Technical trial on Channex's free test system | – |
 | 2–4 | Read each hotel's extranet: payments, existing channel manager, contracts | Extranet access for a named person, **not** shared passwords |
 | 4 | Decide: continue, change provider, or stop | One meeting |

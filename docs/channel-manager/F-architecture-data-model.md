@@ -572,3 +572,23 @@ interface ChannelAdapter {
 ## F.13 What this changes for the existing system
 
 Additive only: 20 new tenant tables, 7 platform tables (including `fx_rate`), 9 new columns, one index, a worker process and an import path beside `create()`. **No existing endpoint changes behaviour for staff**, apart from two intended ones: options now expire on time (AUD-D03), and entering an OTA reference that already exists is refused with a link to the existing booking (AUD-D02).
+
+---
+
+## F.14 Door locks and telephones: a small program in the hotel
+
+For hotels with 50–200 rooms only (N-19, tasks LH-04 and LH-07). Lock encoders and telephone systems sit in the hotel's own network, and Stay360 runs in the cloud. A small Windows program at the front desk joins them.
+
+| Rule | Reason |
+|---|---|
+| **The program calls out over HTTPS; nothing calls in.** No port is opened in the hotel's network. | Safety; no change by the hotel's IT |
+| Paired once with a code valid for 10 minutes, shown to a manager after a second factor. Afterwards it holds its own key, for **one property**, which can be withdrawn at once. | A stolen program reaches one hotel only |
+| It fetches jobs from `device_job`: `CARD_ISSUE`, `CARD_EXTEND`, `CARD_CANCEL`, `LINE_OPEN`, `LINE_CLOSE`. A job expires after 60 seconds, and only one card job runs per encoder. | A late job must never write a card for the wrong guest |
+| Job creation is part of the check-in, move, extension or check-out transaction; **the result never decides it**. A failed or expired job becomes a task: "make the card by hand". | A lock fault must not stop a check-in |
+| Stay360 stores that a card was made, by whom, for which room and until when. It never stores the card's contents. | Nothing worth stealing |
+| Calls from the telephone system arrive with the system's own call number, unique per property. | No call is charged twice |
+| Updates are signed, and installed only after the program has checked the signature. | Supply-chain safety |
+| Each maker is one adapter behind the same five jobs. | A second maker needs no change in Stay360 |
+
+Two new tenant tables, `device_agent` and `device_job`, under the same row-level security as all others. They come **in addition** to the count in §F.13 and only with this track. Which lock maker comes first follows from the meetings in LH-01.
+

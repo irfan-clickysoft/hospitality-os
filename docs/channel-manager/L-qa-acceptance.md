@@ -131,6 +131,9 @@ The suite in §L.5. *CHM-INV-015, OTA-004, SEC-001…005*
 | **Consent** | No marketing message without consent, none to a masked address, opt-out works at once |
 | **iCal** (Phase 3) | Only `UNIT` rooms; "delayed" label shown; wrong files refused |
 | **Migration** (WF-25) | 34 existing bookings recognised, none doubled; way back works |
+| **Take-over of a larger hotel** (LH-03) | Run twice, nothing doubled · a refused row names its reason · sums of company balances and open bills equal the old system's · a room type sold out in the file becomes a visible case, never a lost booking |
+| **Door locks** (LH-04) | Program off, encoder missing, job older than 60 s: check-in completes, a task appears · a room move ends the old card · a program of hotel A cannot fetch a job of hotel B |
+| **On-request items** (LH-06 to LH-09) | Removed staff lose access within 15 min · the same call sent twice is charged once · two events in one hall at one time are refused · a travel-agent booking passes TC-02, 08 and 11 |
 | **Regression** | All existing API test files stay green. Staff booking, night audit and folio behave as before. |
 
 ---
@@ -199,6 +202,7 @@ The target values are proposals. Confirm them against the measurements of the tr
 | Phase 5 | 1,000 hotels, 4 channels | All targets with more workers, no redesign |
 | New Year price change | 200 hotels change 365 nights within 10 min | Done within 30 min; stop-sells still go first |
 | Booking page peak | 50 searches and 5 holds a second | 95% of searches under 500 ms |
+| **One hotel with 250 rooms** (track of K §K.11) | 60 staff signed in; 80 check-outs and 80 check-ins within two hours; 4 channels | All targets of §L.6; night audit within 30 minutes |
 
 ---
 
@@ -244,3 +248,4 @@ The GM signs after staff have done these without help: find an OTA booking and s
 | CHM-UX-001…006 | End-to-end tests per role, phone and Urdu; staff trial |
 | CHM-NOT-001…005 | Alert and consent tests |
 | CHM-SEC-001…005 | TC-18, 19; each cell of the table in J §J.1 as a test |
+| CHM-LRG-001…008 | Load test with 250 rooms (§L.7); take-over, lock, sign-in, telephone and event tests (§L.4); a night call-out drill |

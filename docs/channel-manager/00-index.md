@@ -1,6 +1,6 @@
 # Stay360 Channel Manager — Blueprint
 
-**Status: DRAFT FOR APPROVAL · 22 December 2026 · no production code written.** Decided so far: N-02, product for sale (23 December 2026).
+**Status: DRAFT FOR APPROVAL · 22 December 2026 · no production code written.** Decided so far, both on 23 December 2026: N-02, product for sale; N-19, first larger customers are Avari and independent hotels with 50–200 rooms (M §M.9, K §K.11).
 Answers the master brief, Parts 1–25. Start with **A** (6 minutes), then the decisions in **N**.
 
 ---
@@ -64,6 +64,7 @@ The core fixes P1-01 to P1-05 are useful whatever is decided about channels, and
 | 22 Tests | L |
 | 23 Commercial model | M |
 | 24 Deliverables A–N | This folder |
+| *Not in the brief:* hotels with 50–200 rooms | M §M.9, K §K.11, E §E.14, F §F.14 |
 | 25 Non-negotiable requirements | Section 4 below |
 
 ---
@@ -114,4 +115,4 @@ If these are approved, the Phase 0 decision register should be updated. This pac
 - **Legal, tax and card rules:** items marked ⚖ need a local professional.
 - **Hours, prices, targets:** estimates and proposals, with assumptions stated beside them.
 
-**Identifiers:** `AUD-` finding (B) · `CHM-` requirement (E) · `WF-` workflow (H) · `P1-` task (K) · `TC-` test (L) · `N-` decision (N).
+**Identifiers:** `AUD-` finding (B) · `CHM-` requirement (E) · `WF-` workflow (H) · `P1-` task, `LH-` task for larger hotels (K) · `TC-` test (L) · `N-` decision (N).
