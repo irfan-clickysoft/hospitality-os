@@ -6,7 +6,7 @@
 
 **Re-checked on 23 December 2026 at `67ced7d` (#221):** findings AUD-D01 to D04 and D10 to D12 still stand; #221 fixes none of them. Two line references moved: `night-audit.service.ts` 221 → 225 (D03) and `front-desk.service.ts` 403 → 415 (D11). New and reusable for the booking page: pictures of each branch, its common areas and rooms (`property_media`), and a list of facilities per branch (`property_feature`). The hours in K are left as they are.
 
-**Repaired on the working branch, not in production yet (23 December 2026):** AUD-D01, D02, D03, D08, D10 and D11, by tasks P1-01 to P1-05 (status in K §K.4). The descriptions below are kept as they were found. **AUD-D04 is still open:** it is the import path of Phase 2.
+**Repaired and live since 23 December 2026:** AUD-D01, D02, D03, D08, D10 and D11, by tasks P1-01 to P1-05 (status in K §K.4). The descriptions below are kept as they were found. **AUD-D04 is still open:** it is the import path of Phase 2.
 
 Status key: **I** Implemented · **P** Partially implemented · **M** Missing · **D** Defective (works, but has a defect relevant to distribution) · **R** Needs refactoring before the channel manager can rely on it.
 

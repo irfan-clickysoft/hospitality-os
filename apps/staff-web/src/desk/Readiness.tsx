@@ -9,6 +9,9 @@ interface Check { code: string; status: 'OK' | 'ACTION' | 'NOTE'; propertyId: st
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const days = (d?: string) => (d ? d.split(',').map((x) => DAYS[Number(x) - 1] ?? x).join(', ') : '—');
 
+/** Booking numbers, dates and room names stay in their own order inside an Urdu sentence. */
+const asOne = (d?: string) => (d ? `\u2068${d}\u2069` : '');
+
 /** What is set up and what is still missing, in plain words, so nothing runs on a guess. */
 export function Readiness() {
   const { t } = useT();
@@ -24,7 +27,7 @@ export function Readiness() {
       {groups.map((g) => (
         <div key={g} className="stack"><h3>{g || t('rd.business')}</h3>
           <ul className="plain">{r.data!.items.filter((x) => (x.propertyName ?? '') === g).map((x, i) => (
-            <li key={`${x.code}-${i}`} className="card inner row between small"><span>{t(`rd.${x.code}` as Key, { n: x.count ?? 0, d: x.code === 'WEEKEND' ? days(x.detail) : (x.detail ?? '') })}</span><Badge tone={tone(x.status)}>{t(`rd.s.${x.status}` as Key)}</Badge></li>))}</ul></div>))}
+            <li key={`${x.code}-${i}`} className="card inner row between small"><span>{t(`rd.${x.code}` as Key, { n: x.count ?? 0, d: x.code === 'WEEKEND' ? days(x.detail) : asOne(x.detail) })}</span><Badge tone={tone(x.status)}>{t(`rd.s.${x.status}` as Key)}</Badge></li>))}</ul></div>))}
     </section>
   );
 }
