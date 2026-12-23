@@ -2,6 +2,7 @@ import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from '
 import { errorText, useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { branchNames, shortDate, weekday } from '../lib/format.js';
+import { useSwitchBranch } from './branch.js';
 import { BUSINESS_DAY_CHANGED, useAuth, useLive, useWork } from '../state.js';
 import { DisplaySettings, ThemeToggle } from './DisplaySettings.js';
 import { LogoMark } from '../ui/Logo.js';
@@ -50,7 +51,7 @@ function Popover({ label, icon, badge, children, align = 'end' }: { label: strin
 
 function Frame() {
   const { t, locale, setLocale } = useT();
-  const { me, property, properties, setPropertyId, can, logout, offlineBoot, refreshProperties } = useAuth();
+  const { me, property, properties, can, logout, offlineBoot, refreshProperties } = useAuth(); const switchBranch = useSwitchBranch();
   const work = useWork();
   const route = useRoute();
   const [account, setAccount] = useState(false); const [report, setReport] = useState(false); const [display, setDisplayOpen] = useState(false); const [palette, setPalette] = useState(false); const [help, setHelp] = useState(false); const [more, setMore] = useState(false); const [install, setInstall] = useState(false);
@@ -115,7 +116,7 @@ function Frame() {
         <Link to="/today" className="brandlink" aria-label="Stay360"><LogoMark size={26} /></Link>
         <div className="prop">
           {properties.length > 1
-            ? <select aria-label={t('property.choose')} value={property.id} onChange={(e) => { setPropertyId(e.target.value); navigate('/today'); }}>{properties.map((p, i) => <option key={p.id} value={p.id}>{phone ? shortNames[i] : p.name}</option>)}</select>
+            ? <select aria-label={t('property.choose')} value={property.id} onChange={(e) => switchBranch(e.target.value)}>{properties.map((p, i) => <option key={p.id} value={p.id}>{phone ? shortNames[i] : p.name}</option>)}</select>
             : <strong className="prop-name">{property.name}</strong>}
           <span className="bizday" title={t('property.businessDate')}><Icon name="calendar" size={16} /><span><span className="muted-inv bizday-label">{t('shell.businessDay')}</span> <strong>{weekday(businessDate, locale)} {shortDate(businessDate, locale)}</strong></span></span>
           {dayChanged && <span className="st st-warn"><Icon name="alert" size={14} />{t('shell.dayChanged')}</span>}
@@ -129,7 +130,7 @@ function Frame() {
                 <h2 className="pop-title">{t('shell.alerts')}</h2>
                 {!inbox.data ? <Skeleton rows={2} /> : inbox.data.items.length === 0 ? <p className="muted">{t('inbox.clear')}</p> : (
                   <ul className="plain">{inbox.data.items.filter((i) => i.level !== 'INFO').slice(0, 5).map((i) => (
-                    <li key={i.id}><Link to={i.kind.startsWith('PETTY_') ? pettyTarget(i) : i.kind === 'PAYMENT_TO_VERIFY' ? '/reservations?tab=cashier' : i.kind === 'REFUND_TO_APPROVE' || i.kind === 'REFUND_TO_SEND' ? '/finance?tab=refunds' : i.kind.startsWith('RATE_') ? '/admin?tab=seasons' : i.kind === 'CALLBACK_REQUEST' ? '/reservations?tab=callbacks' : i.kind === 'ROOM_SERVICE_ORDER' ? '/tasks?tab=kitchen' : i.kind.startsWith('GUEST_PROBLEM') || i.kind === 'CASE_WORK_DONE' ? `/tasks?tab=cases&id=${i.id.split(':')[1]}` : i.kind === 'ROOM_CLOSING' || i.kind === 'ROOM_REOPENING' ? '/housekeeping' : i.kind.startsWith('AUDIT_') ? '/reports?tab=nightaudit' : i.reservationId ? bookingLink(i.reservationId, i.lineId) : i.kind.startsWith('FEEDBACK_') ? `/feedback?id=${i.id.split(':')[1]}${i.kind === 'FEEDBACK_NEW' ? '&tab=queue' : ''}` : '/inbox'} onClick={close} className="alert-row"><Icon name={i.level === 'BLOCKER' ? 'stop' : 'alert'} size={16} /><span>{t(`ib.${i.kind}` as Key, { guest: i.guest ?? '', room: i.roomNumber ?? '', n: i.count ?? 0, title: i.title ?? '' })}</span></Link></li>))}</ul>)}
+                    <li key={i.id}><Link to={i.kind.startsWith('PETTY_') ? pettyTarget(i) : i.kind === 'PAYMENT_TO_VERIFY' ? '/reservations?tab=cashier' : i.kind === 'REFUND_TO_APPROVE' || i.kind === 'REFUND_TO_SEND' ? '/finance?tab=refunds' : i.kind.startsWith('RATE_') ? '/admin?tab=seasons' : i.kind === 'CALLBACK_REQUEST' ? '/reservations?tab=callbacks' : i.kind === 'ROOM_SERVICE_ORDER' ? '/tasks?tab=kitchen' : i.kind.startsWith('GUEST_PROBLEM') || i.kind === 'CASE_WORK_DONE' ? `/tasks?tab=cases&id=${i.id.split(':')[1]}` : i.kind === 'ROOM_CLOSING' || i.kind === 'ROOM_REOPENING' ? '/housekeeping' : i.kind.startsWith('AUDIT_') ? '/reports?tab=nightaudit' : i.kind === 'ONLINE_PAYMENT_REVIEW' ? `/reservations/${i.reservationId}?tab=bill` : i.reservationId ? bookingLink(i.reservationId, i.lineId) : i.kind.startsWith('FEEDBACK_') ? `/feedback?id=${i.id.split(':')[1]}${i.kind === 'FEEDBACK_NEW' ? '&tab=queue' : ''}` : '/inbox'} onClick={close} className="alert-row"><Icon name={i.level === 'BLOCKER' ? 'stop' : 'alert'} size={16} /><span>{t(`ib.${i.kind}` as Key, { guest: i.guest ?? '', room: i.roomNumber ?? '', n: i.count ?? 0, title: i.title ?? '' })}</span></Link></li>))}</ul>)}
                 <Link to="/inbox" className="button" onClick={close}>{t('shell.openInbox')}</Link>
               </div>)}
           </Popover>

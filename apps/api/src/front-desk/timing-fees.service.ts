@@ -7,6 +7,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { FolioService, fmt } from '../folio/folio.service.js';
+import { leavingDates } from '../folio/leaving-date.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
@@ -16,7 +17,7 @@ type Trx = Transaction<DB>;
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
 const share = (total: bigint, percent: number): bigint => (total * BigInt(Math.round(percent * 100)) + 5000n) / 10000n;
 const LABEL: Record<Kind, string> = { EARLY_CHECKIN: 'Early check-in', LATE_CHECKOUT: 'Late checkout' };
-interface Line { id: string; reservation_id: string; arrival: string; departure: string; status: string }
+interface Line { id: string; property_id: string; reservation_id: string; arrival: string; departure: string; status: string }
 interface Prop { business_date: string; timezone: string; check_in_time: string; check_out_time: string; timing_fee_rule: unknown; currency: string }
 
 @Injectable()
@@ -25,8 +26,10 @@ export class TimingFeesService {
     @Inject(ReservationsService) private readonly res: ReservationsService, @Inject(CLOCK) private readonly clock: ClockLike) {}
 
   /** Whether this guest is early (before the standard check-in time on the arrival day) or late (after the standard checkout time on the departure day), by how much, and what the property's tiers suggest. */
-  async info(trx: Trx, p: Prop, line: Line, kind: Kind) {
-    const eligible = kind === 'EARLY_CHECKIN' ? line.status === 'CONFIRMED' && p.business_date === line.arrival : line.status === 'CHECKED_IN' && p.business_date === line.departure;
+  async info(trx: Trx, p: Prop, line: Line, kind: Kind, leftOn?: string) {
+    // a late checkout is measured on the day the guest leaves, which is a day ahead of the business date until the night audit is run
+    const eligible = kind === 'EARLY_CHECKIN' ? line.status === 'CONFIRMED' && p.business_date === line.arrival
+      : line.status === 'CHECKED_IN' && (leftOn ?? (await leavingDates(trx, line.property_id, [line.id], this.clock.now())).get(line.id)) === line.departure;
     const standard = (kind === 'EARLY_CHECKIN' ? p.check_in_time : p.check_out_time).slice(0, 5); const now = localHM(this.clock.now(), p.timezone);
     const minutes = kind === 'EARLY_CHECKIN' ? toMinutes(standard) - toMinutes(now) : toMinutes(now) - toMinutes(standard);
     const base = { kind, standardTime: standard, localTime: now, minutes: Math.max(0, minutes), applies: eligible && minutes > 0 };
@@ -46,7 +49,7 @@ export class TimingFeesService {
   private async loadLine(trx: Trx, propertyId: string, id: string, lineId: string) {
     const p = await trx.selectFrom('property').select(['business_date', 'timezone', 'check_in_time', 'check_out_time', 'timing_fee_rule', 'currency']).where('id', '=', propertyId).executeTakeFirst();
     if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Property not found' });
-    const line = await trx.selectFrom('reservation_room').select(['id', 'reservation_id', 'arrival', 'departure', 'status']).where('id', '=', lineId).where('reservation_id', '=', id).where('property_id', '=', propertyId).executeTakeFirst();
+    const line = await trx.selectFrom('reservation_room').select(['id', 'property_id', 'reservation_id', 'arrival', 'departure', 'status']).where('id', '=', lineId).where('reservation_id', '=', id).where('property_id', '=', propertyId).executeTakeFirst();
     if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
     return { p: p as Prop, line: line as Line };
   }
@@ -56,9 +59,9 @@ export class TimingFeesService {
   }
 
   /** Called by check-in and check-out: a fee the property's tiers suggest must be charged or waived (and recorded) first. */
-  async require(trx: Trx, propertyId: string, line: Line, kind: Kind) {
+  async require(trx: Trx, propertyId: string, line: Line, kind: Kind, leftOn?: string) {
     const p = (await trx.selectFrom('property').select(['business_date', 'timezone', 'check_in_time', 'check_out_time', 'timing_fee_rule', 'currency']).where('id', '=', propertyId).executeTakeFirstOrThrow()) as Prop;
-    const i = await this.info(trx, p, line, kind);
+    const i = await this.info(trx, p, { ...line, property_id: propertyId }, kind, leftOn);
     if (i.applies && i.suggestedMinor > 0n && !i.decided) throw fail(422, 'TIMING_FEE_DECISION_REQUIRED', `${LABEL[kind]}: ${i.minutes} minutes from the standard time (${i.standardTime}). Charge the fee or waive it with a reason first.`, { kind, minutes: i.minutes, suggested: fmt(i.suggestedMinor, i.currency) });
   }
 

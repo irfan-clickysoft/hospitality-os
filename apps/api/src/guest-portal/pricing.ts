@@ -42,7 +42,7 @@ export class GuestPricing {
     if (r.company_id) return null;
     const f = await this.folio(trx, r.id);
     const pays = f ? await trx.selectFrom('payment as p').leftJoin('payment_account as a', 'a.id', 'p.payment_account_id')
-      .select(['p.id', 'p.kind', 'p.status', 'p.method', 'p.amount_minor', 'p.reference', 'p.receipt_no', 'p.business_date', 'a.name as account', 'a.bank_name', sql<string | null>`coalesce(a.last4, right(a.account_number, 4), right(a.iban, 4))`.as('last4')])
+      .select(['p.id', 'p.kind', 'p.status', 'p.method', 'p.amount_minor', 'p.reference', 'p.receipt_no', 'p.business_date', 'a.name as account', 'a.kind as account_kind', 'a.bank_name', sql<string | null>`coalesce(a.last4, right(a.account_number, 4), right(a.iban, 4))`.as('last4')])
       .where('p.folio_id', '=', f.id).where('p.status', 'in', ['CAPTURED', 'PENDING_VERIFICATION', 'REJECTED']).orderBy('p.created_at').execute() : [];
     const slips = await trx.selectFrom('payment_slip as s').leftJoin('payment_account as a', 'a.id', 's.payment_account_id')
       .select(['s.id', 's.payment_id', 's.status', 's.claimed_amount_minor', 's.reference', 's.bank', 's.content_type', 's.reject_reason', 's.submitted_at', 'a.name as account', 'a.bank_name', sql<string | null>`coalesce(a.last4, right(a.account_number, 4), right(a.iban, 4))`.as('last4')])
@@ -52,7 +52,7 @@ export class GuestPricing {
     const files = (id: string) => slips.filter((s) => s.payment_id === id).map((s) => ({ id: s.id, pdf: s.content_type === 'application/pdf' }));
     const items = [
       ...pays.filter((p) => p.status !== 'REJECTED' || rejected.has(p.id)).map((p) => ({ id: p.id, type: 'PAYMENT' as const, state: p.status === 'REJECTED' ? ('NOT_RECEIVED' as const) : p.kind === 'REFUND' ? (p.status === 'CAPTURED' ? ('PAID_BACK' as const) : ('PAYING_BACK' as const)) : p.status === 'CAPTURED' ? ('RECEIVED' as const) : ('CHECKING' as const),
-        amount: fmt(BigInt(p.amount_minor), r.currency), on: String(p.business_date).slice(0, 10), method: p.method as string, reference: p.reference, receiptNo: p.status === 'CAPTURED' ? p.receipt_no : null, bank: bank(p, p.method), fromBank: slips.find((s) => s.payment_id === p.id)?.bank ?? null, reason: null as string | null, slips: files(p.id) })),
+        amount: fmt(BigInt(p.amount_minor), r.currency), on: String(p.business_date).slice(0, 10), method: p.method === 'WALLET' && p.account_kind === 'GATEWAY' ? 'ONLINE' : p.method as string, reference: p.reference, receiptNo: p.status === 'CAPTURED' ? p.receipt_no : null, bank: bank(p, p.method), fromBank: slips.find((s) => s.payment_id === p.id)?.bank ?? null, reason: null as string | null, slips: files(p.id) })),
       ...slips.filter((s) => !s.payment_id && s.status !== 'LINKED').map((s) => ({ id: s.id, type: 'SLIP' as const, state: s.status === 'REJECTED' ? ('NOT_ACCEPTED' as const) : ('CHECKING' as const), amount: s.claimed_amount_minor === null ? null : fmt(BigInt(s.claimed_amount_minor), r.currency),
         on: new Date(s.submitted_at).toISOString().slice(0, 10), method: 'BANK_TRANSFER', reference: s.reference, receiptNo: null, bank: bank(s, 'BANK_TRANSFER'), fromBank: s.bank, reason: s.reject_reason, slips: [{ id: s.id, pdf: s.content_type === 'application/pdf' }] })),
     ].sort((a, b) => a.on.localeCompare(b.on));

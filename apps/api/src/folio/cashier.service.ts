@@ -9,6 +9,7 @@ import { TenantDb } from '../db/tenant-db.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { FolioService, fmt, type Trx } from './folio.service.js';
+import { loadRefundRequests } from './refund-request-view.js';
 import type * as S from './schemas.js';
 
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
@@ -71,6 +72,19 @@ export class CashierService {
     const expected = BigInt(openingFloat) + cashIn - cashOut - drops;
     return { tenders: rows.rows, cashIn, cashOut, drops, expected, dropCount: (await trx.selectFrom('cash_drop').select('id').where('cashier_session_id', '=', sessionId).execute()).length };
   }
+  /** Cash cancelled after the drawer was closed: why its expected amount is no longer the one it was closed with. */
+  private async corrections(trx: Trx, s: { id: string; closed_at: Date | string | null }, cur: string) {
+    if (!s.closed_at) return [];
+    const r = await sql<{ receipt_no: string | null; amount: string; reason: string | null; at: Date; by: string | null; guest: string | null }>`SELECT p.receipt_no, p.amount_minor::text AS amount, p.void_reason AS reason, p.voided_at AS at, u.full_name AS by, coalesce(g.full_name, fg.full_name) AS guest
+      FROM payment p JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id LEFT JOIN reservation r ON r.tenant_id = f.tenant_id AND r.id = f.reservation_id LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id LEFT JOIN guest fg ON fg.tenant_id = f.tenant_id AND fg.id = f.guest_id
+        LEFT JOIN staff_user u ON u.tenant_id = p.tenant_id AND u.id = p.voided_by
+      WHERE p.tenant_id = ${currentTenant().tenantId} AND p.cashier_session_id = ${s.id} AND p.method = 'CASH' AND p.status = 'VOIDED' AND p.voided_at > ${s.closed_at} ORDER BY p.voided_at`.execute(trx);
+    return r.rows.map((x) => ({ receiptNo: x.receipt_no, guest: x.guest, amount: fmt(x.amount, cur), reason: x.reason, at: x.at, by: x.by }));
+  }
+  /** Cash in this drawer the cashier asked finance to cancel, and nobody has answered yet. */
+  private async waitingVoids(trx: Trx, sessionId: string) {
+    return (await loadRefundRequests(trx, sql`AND q.kind = 'VOID' AND q.status = 'REQUESTED' AND p.method = 'CASH' AND p.cashier_session_id = ${sessionId}`, null, 50)).map((q) => ({ no: q.no, guest: q.guest, confirmationNo: q.confirmationNo, amount: q.amount }));
+  }
   private view(s: Awaited<ReturnType<CashierService['load']>>, cur: string, reveal: boolean, f: Awaited<ReturnType<CashierService['figures']>> | undefined, left: string | null) {
     const base = { id: s.id, registerName: s.register_name, userId: s.user_id, status: s.status, openedAt: s.opened_at, openedBusinessDate: s.opened_business_date, openingFloat: fmt(s.opening_float_minor, cur), closedAt: s.closed_at,
       reviewedBy: s.reviewed_by, reviewedAt: s.reviewed_at, reviewNote: s.review_note, closeNote: s.close_note, openNote: s.open_note,
@@ -108,7 +122,7 @@ export class CashierService {
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId);
       const s = await trx.selectFrom('cashier_session').selectAll().where('property_id', '=', propertyId).where('user_id', '=', userId).where('status', '=', 'OPEN').executeTakeFirst();
-      if (s) return { session: this.view(s, p.currency, false, await this.figures(trx, s.id, s.opening_float_minor), (await this.leftBefore(trx, [s])).get(s.id) ?? null) };
+      if (s) return { waitingVoids: await this.waitingVoids(trx, s.id), session: this.view(s, p.currency, false, await this.figures(trx, s.id, s.opening_float_minor), (await this.leftBefore(trx, [s])).get(s.id) ?? null) };
       return { session: null, registers: await this.desks(trx, propertyId, p.currency) };
     });
   }
@@ -163,7 +177,7 @@ export class CashierService {
       const s = await this.load(trx, propertyId, id);
       const reviewer = await this.canReview(userId, propertyId);
       if (s.user_id !== userId && !reviewer) throw fail(403, 'PERMISSION_DENIED', 'You can only see your own cashier sessions');
-      return this.view(s, p.currency, reviewer && s.user_id !== userId, await this.figures(trx, id, s.opening_float_minor), (await this.leftBefore(trx, [s])).get(id) ?? null);
+      return { ...this.view(s, p.currency, reviewer && s.user_id !== userId, await this.figures(trx, id, s.opening_float_minor), (await this.leftBefore(trx, [s])).get(id) ?? null), corrections: await this.corrections(trx, s, p.currency) };
     });
   }
   async list(propertyId: string, userId: string, q: z.infer<typeof S.SessionsQuery>) {

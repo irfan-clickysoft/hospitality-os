@@ -258,7 +258,7 @@ describe('what the branch tells its guests', () => {
   it('both phone numbers, its footer line, its look, and its house rules as a document', async () => {
     const w = await hotel(); const b = await book(w); const v = (await ok(call('GET', `/v1/properties/${w.pid}`, O))).version;
     await ok(call('PATCH', `/v1/properties/${w.pid}`, O, { phone: '0321 1234567', landline: '021 35840000', receiptFooter: 'Thank you for staying', brandColor: '#0f5e6b', registrationRules: 'No smoking', version: v }));
-    let p = await page(b); expect(p.stay).toMatchObject({ callNumber: '0321 1234567', landline: '021 35840000' }); expect(p.property).toMatchObject({ footer: 'Thank you for staying', color: '#0f5e6b', logoUrl: null }); expect(p.rules).toEqual({ text: 'No smoking', file: null });
+    let p = await page(b); expect(p.stay).toMatchObject({ callNumber: '0321 1234567', landline: '021 35840000' }); expect(p.property).toMatchObject({ footer: 'Thank you for staying', color: '#0f5e6b', logoUrl: null }); expect(p.rules).toEqual({ list: [], text: 'No smoking', file: null });
     expect((await call('GET', `${b.g}/house-rules`)).statusCode).toBe(404);
     const hk = await staff(w, 'housekeeper'); expect((await upload(u(w, 'guest-info/house-rules'), hk, PDF)).statusCode).toBe(403);
     expect((await ok(upload(u(w, 'guest-info/house-rules'), O, PDF), 201)).houseRulesFile).toEqual({ pdf: true }); expect((await upload(u(w, 'guest-info/house-rules'), O, Buffer.from('not a document at all'))).statusCode).toBe(400);

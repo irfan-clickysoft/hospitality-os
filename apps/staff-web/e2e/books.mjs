@@ -41,6 +41,7 @@ const gctx = await browser.newContext({ viewport: { width: 390, height: 844 } })
 const guest = await gctx.newPage(); guest.on('pageerror', (e) => errors.push(`guest: ${e.message}`));
 await guest.goto(`${BASE}/#/b/${token}`);
 await guest.getByRole('heading', { name: 'Paid by bank transfer?' }).waitFor();
+await guest.getByRole('button', { name: 'Send a payment slip' }).click();
 const choice = guest.getByLabel('Which of our accounts did you pay into?');
 const options = await choice.locator('option').allTextContents();
 ok(options.length >= 2 && options[0] === 'Not sure', `the guest is offered the hotel accounts (${options.slice(1).join(' | ')})`);
@@ -48,7 +49,7 @@ ok(options.every((o) => !/\d{6,}/.test(o)), 'no full account number is shown to 
 await choice.selectOption({ index: 1 });
 const pickedId = await choice.inputValue(); const bank = setup.banks.find((x) => x.id === pickedId);
 await guest.getByLabel('Amount sent').fill('7000'); await guest.getByLabel('Your bank').fill('HBL'); await guest.getByLabel('Transfer reference').fill(`E2E-${stamp}`);
-await guest.locator('section[aria-labelledby="gb-slip"] input[type=file]').setInputFiles(pdf('slip.pdf'));
+await guest.getByRole('dialog').locator('input[type=file]').setInputFiles(pdf('slip.pdf'));
 await guest.getByText(/Slip sent|We have your slip|received/i).first().waitFor({ timeout: 10000 }).catch(() => undefined);
 await shot(guest, 'guest-pay-into');
 const slip = (await hira.get(`/v1/properties/${blvd.id}/payment-slips`)).items.find((s) => s.claimed?.reference === `E2E-${stamp}` || s.reference === `E2E-${stamp}`);

@@ -128,7 +128,7 @@ describe('refund requests', () => {
     expect(refund).toEqual({ status: 'CAPTURED', method: 'BANK_TRANSFER', reference: 'IBFT-77881', counterparty: 'Meezan •••• 4411, Z. Elahi', verified_by: b.finance.id });
   });
 
-  it('a payment entered twice is voided once finance approves; a cash payment in a closed drawer must be refunded instead', async () => {
+  it('a payment entered twice is voided once finance approves; cash from a day that is closed must be refunded instead', async () => {
     const b = await branch();
     const s = await ok(call('POST', u(b, 'cashier/sessions'), b.desk.h, { openingFloat: '0' }), 201);
     const g = await guestPaidInFull(b);
@@ -140,8 +140,9 @@ describe('refund requests', () => {
     const f = await folio(b, g.id);
     expect(f.folio.balance.amount).toBe('-36000.00');
     expect(f.payments.find((p: any) => p.id === twice.payment.id).status).toBe('VOIDED');
-    // once the drawer is closed, a cash payment can only be refunded
+    // once the day is closed, a cash payment can only be refunded
     await ok(call('POST', u(b, `cashier/sessions/${s.id}/close`), b.desk.h, { counted: '36000' }));
+    await setBd(b, '2026-11-06');
     await code(ask(b, g.paymentId, { kind: 'VOID', reason: 'Late' }), 409, 'USE_REFUND');
   });
 

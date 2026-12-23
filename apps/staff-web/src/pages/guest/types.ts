@@ -1,4 +1,5 @@
 import type { policyLines } from '../../desk/policy.js';
+import type { HouseRule } from '../../lib/house-rules.js';
 import type { PreState } from '../PreCheckin.js';
 import type { ProblemsState } from '../Problems.js';
 import type { RoomServiceState } from '../RoomService.js';
@@ -7,7 +8,7 @@ export interface Amt { amount: string; currency: string }
 export interface Media { kind: 'IMAGE' | 'VIDEO'; url: string; caption: string | null }
 export interface Room {
   id: string; roomType: { name: string; description: string | null; bedConfig: string | null; sizeSqm: string | null; maxOccupancy: number }; adults: number; children: number; arrival: string; departure: string; status: string;
-  policy?: Parameters<typeof policyLines>[1]; roomNumber: string | null; floor: string | null; amenities: Array<{ en: string; ur: string | null; category: string }>; media: Media[];
+  policy?: Parameters<typeof policyLines>[1]; roomNumber: string | null; floor: string | null; about: string | null; amenities: Array<{ en: string; ur: string | null; category: string }>; media: Media[];
 }
 export type Pricing = { billedTo: 'COMPANY'; company: string | null } | {
   billedTo: 'GUEST'; currency: string;
@@ -20,6 +21,8 @@ export interface PayItem {
   id: string; type: 'PAYMENT' | 'SLIP'; state: PayState; amount: Amt | null; on: string; method: string; reference: string | null; receiptNo: string | null;
   bank: { name: string; last4: string | null } | null; fromBank: string | null; reason: string | null; slips: Array<{ id: string; pdf: boolean }>;
 }
+/** The advance the hotel asked for online; or money of the guest's that has arrived and is being looked at. */
+export type OnlinePay = { state: 'CHECKING' } | { state: 'DUE'; amount: Amt; payBy: string; zone: string; via: string; started: boolean; lastTryFailed: boolean };
 export interface Payments { items: PayItem[]; checking: Amt | null; left: Amt }
 export interface Closed { fee: Amt | null; paid: Amt; owed: Amt | null; refund: Amt | null }
 
@@ -38,12 +41,14 @@ export interface StayInfo {
   callNumber: string | null; landline: string | null; whatsapp: string | null; address: string | null; mealTimes: string | null; parking: string | null; goodToKnow: string | null;
   wifi: Array<{ label: string | null; network: string; password: string | null }> | null; wifiAtCheckIn: boolean;
 }
+/** A common area or feature of the branch: a library, a meeting room for ten, parking. */
+export interface Feature { id: string; name: string; nameUr: string | null; description: string | null; capacity: number | null; hours: string | null; media: Media[] }
 export interface Slip { id: string; status: string; claimed: Amt | null; reference: string | null; rejectReason: string | null; submittedAt: string }
 export interface Page {
   account: { code: string; business: string } | null; stay: StayInfo; preCheckin: PreState | null; roomService: RoomServiceState | null; problems: ProblemsState | null;
-  property: { name: string; city: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; terms: string | null; color: string | null; logoUrl: string | null; footer: string | null };
-  rules: { text: string | null; file: { pdf: boolean } | null }; change: CanChange;
+  property: { name: string; city: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; terms: string | null; color: string | null; logoUrl: string | null; footer: string | null; photos: Media[] }; features: Feature[];
+  rules: { list: HouseRule[]; text: string | null; file: { pdf: boolean } | null }; change: CanChange;
   booking: { confirmationNo: string; status: string; guestName: string; arrival: string | null; departure: string | null; canRequest: boolean; specialRequests: string | null };
-  feedback: { canGive: boolean; given: boolean }; pricing: Pricing | null; payments: Payments | null; closed: Closed | null; rooms: Room[]; requests: Req[];
+  feedback: { canGive: boolean; given: boolean }; pricing: Pricing | null; payments: Payments | null; onlinePayment: OnlinePay | null; closed: Closed | null; rooms: Room[]; requests: Req[];
   payInto: Array<{ id: string; bankName: string; title: string | null; last4: string | null }>; slips: Slip[];
 }

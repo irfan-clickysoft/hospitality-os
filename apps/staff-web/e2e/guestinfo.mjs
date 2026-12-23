@@ -26,8 +26,9 @@ await page.getByLabel('Network name').last().fill(NET);
 await page.getByLabel('Password (empty if open)').last().fill(PW);
 await page.getByLabel('Front desk WhatsApp number').fill('0300 1112223');
 await page.getByLabel(/^Meal times/).fill('Breakfast 7:30–10:30 am in the dining hall');
-await page.getByRole('textbox', { name: 'House rules' }).fill('No smoking in rooms.\nVisitors until 10 pm.');
-await page.getByRole('button', { name: 'Save' }).click();
+for (const old = page.locator('.rule-name'); await old.count();) { await old.first().click(); await page.locator('.rule-edit').getByRole('button', { name: 'Remove' }).click(); }
+for (const rule of ['No smoking in rooms', 'Visitors until 10 pm']) { await page.getByRole('button', { name: 'Add a rule' }).click(); await page.getByLabel('Rule', { exact: true }).fill(rule); }
+await page.getByRole('button', { name: 'Save guest information' }).click();
 check('the manager saves it', await page.getByText('Saved. Guests see it straight away.').waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
 check('the password is hidden on screen until asked for', (await page.getByLabel('Password (empty if open)').last().getAttribute('type')) === 'password');
 await page.screenshot({ path: process.env.SHOT_ADMIN ?? '/tmp/guestinfo-admin.png', fullPage: true }).catch(() => {});

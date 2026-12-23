@@ -236,7 +236,7 @@ export class PropertySetupService {
   // ───────────────────────── rooms ─────────────────────────
   private roomDto(r: any) {
     return { id: r.id, number: r.number, roomTypeId: r.room_type_id, floorId: r.floor_id, capacityOverride: r.capacity_override, bedConfig: r.bed_config, smoking: r.smoking,
-      accessible: r.accessible, connectingRoomId: r.connecting_room_id, status: r.status, notes: r.notes, version: r.version };
+      accessible: r.accessible, connectingRoomId: r.connecting_room_id, status: r.status, notes: r.notes, sizeSqm: r.size_sqm === null || r.size_sqm === undefined ? null : Number(r.size_sqm), description: r.description ?? null, version: r.version };
   }
   /** Keeps availability in step with the room list. No-op before go-live (the horizon is built at go-live). */
   private async syncCapacity(trx: Trx, p: { id: string; status: string; business_date: string }, roomTypeIds: string[]) {
@@ -258,7 +258,7 @@ export class PropertySetupService {
     return this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId);
       const r = await trx.insertInto('room').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, room_type_id: i.roomTypeId, floor_id: i.floorId ?? null, number: i.number,
-        capacity_override: i.capacityOverride ?? null, bed_config: i.bedConfig ?? null, smoking: i.smoking, accessible: i.accessible, connecting_room_id: null, notes: i.notes ?? null }).returningAll().executeTakeFirstOrThrow();
+        capacity_override: i.capacityOverride ?? null, bed_config: i.bedConfig ?? null, smoking: i.smoking, accessible: i.accessible, connecting_room_id: null, notes: i.notes ?? null, size_sqm: i.sizeSqm ?? null, description: i.description || null }).returningAll().executeTakeFirstOrThrow();
       if (i.connectingRoomId) {
         await this.linkConnecting(trx, propertyId, r.id, i.connectingRoomId);
         await trx.updateTable('room').set({ connecting_room_id: i.connectingRoomId }).where('id', '=', r.id).execute();
@@ -291,7 +291,9 @@ export class PropertySetupService {
       if (f.roomTypeId) q = q.where('room_type_id', '=', f.roomTypeId);
       if (f.floorId) q = q.where('floor_id', '=', f.floorId);
       if (f.status) q = q.where('status', '=', f.status as 'ACTIVE' | 'INACTIVE');
-      return (await q.orderBy(sql`lpad(regexp_replace(number, '\\D', '', 'g'), 8, '0')`).orderBy('number').execute()).map((r) => this.roomDto(r));
+      const rows = await q.orderBy(sql`lpad(regexp_replace(number, '\\D', '', 'g'), 8, '0')`).orderBy('number').execute();
+      const media = await trx.selectFrom('property_media').select(({ fn }) => ['room_id', fn.countAll<string>().as('n')]).where('property_id', '=', propertyId).where('room_id', 'is not', null).groupBy('room_id').execute();
+      return rows.map((r) => ({ ...this.roomDto(r), pictures: Number(media.find((m) => m.room_id === r.id)?.n ?? 0) }));
     });
   }
   async updateRoom(propertyId: string, id: string, i: z.infer<typeof S.UpdateRoom>) {
@@ -300,7 +302,7 @@ export class PropertySetupService {
       const before = await trx.selectFrom('room').selectAll().where('id', '=', id).where('property_id', '=', propertyId).executeTakeFirst();
       if (!before) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room not found' });
       const m: Record<string, unknown> = { version: sql`version + 1` };
-      const map: Record<string, string> = { number: 'number', roomTypeId: 'room_type_id', floorId: 'floor_id', capacityOverride: 'capacity_override', bedConfig: 'bed_config', smoking: 'smoking', accessible: 'accessible', notes: 'notes', status: 'status' };
+      const map: Record<string, string> = { number: 'number', roomTypeId: 'room_type_id', floorId: 'floor_id', capacityOverride: 'capacity_override', bedConfig: 'bed_config', smoking: 'smoking', accessible: 'accessible', notes: 'notes', status: 'status', sizeSqm: 'size_sqm', description: 'description' };
       for (const [k, col] of Object.entries(map)) if ((i as Record<string, unknown>)[k] !== undefined) m[col] = (i as Record<string, unknown>)[k];
       if (i.status === 'INACTIVE' && before.status === 'ACTIVE') {
         const open = await trx.selectFrom('room_block').select('id').where('room_id', '=', id).where('cancelled_at', 'is', null).where('end_date', '>', p.business_date).executeTakeFirst();

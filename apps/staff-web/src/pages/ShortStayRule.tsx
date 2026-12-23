@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
+import { SaveRow } from '../ui/SaveRow.js';
 import { useAction } from '../lib/action.js';
 import { ErrorLine } from '../ui/kit.js';
 
@@ -13,7 +14,8 @@ export function ShortStayRule({ prop, onSaved }: { prop: Prop; onSaved: () => vo
   const { t } = useT(); const { busy, problem, run } = useAction();
   const [on, setOn] = useState(!!prop.shortStayRule); const [tiers, setTiers] = useState<Tier[]>(prop.shortStayRule?.tiers ?? DEFAULT); const [saved, setSaved] = useState(false);
   const set = (i: number, p: Partial<Tier>) => { setSaved(false); setTiers(tiers.map((x, k) => (k === i ? { ...x, ...p } : x))); };
-  const save = async () => { if (await run(() => api('PATCH', `/v1/properties/${prop.id}`, { shortStayRule: on ? { tiers } : null, version: prop.version }))) { setSaved(true); onSaved(); } };
+  const now = JSON.stringify([on, tiers]); const [kept, setKept] = useState(now);
+  const save = async () => { if (await run(() => api('PATCH', `/v1/properties/${prop.id}`, { shortStayRule: on ? { tiers } : null, version: prop.version }))) { setKept(now); setSaved(true); onSaved(); } };
   const last = tiers[tiers.length - 1];
   return (
     <fieldset className="guestcard stack"><legend>{t('ss.title')}</legend>
@@ -29,7 +31,7 @@ export function ShortStayRule({ prop, onSaved }: { prop: Prop; onSaved: () => vo
         <p className="muted small">{t('ss.beyond', { h: last?.upToHours ?? 0 })}</p>
       </>)}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
-      <div className="actions"><button disabled={busy} onClick={save}>{t('common.save')}</button>{saved && <span className="ok small" role="status">✓ {t('ps.saved')}</span>}</div>
+      <SaveRow label={t('ss.save')} unsaved={now !== kept} saved={saved ? t('ps.saved') : null} busy={busy} onSave={() => void save()} />
     </fieldset>
   );
 }
