@@ -113,7 +113,7 @@ flowchart LR
 | **P1-14** Release management, staff training, guide in both languages | – | – | – | 8 | – | 72 | 80 |
 | **Total** | **468** | **252** | **224** | **64** | **88** | **84** | **1,180** |
 
-**Status of the core fixes (23 December 2026).** P1-01 to P1-05 were approved by the founder, built and tested on the working branch. They are **not merged and not deployed**, so the hard gate in §K.2 (two stable weeks in production) has not started.
+**Status of the core fixes (23 December 2026).** P1-01 to P1-05 were approved by the founder, built, tested and merged (pull request 224). They have been **live since 23 December 2026, 12:35 UTC**. The hard gate in §K.2 (two stable weeks in production) therefore ends **on 6 January 2027 at the earliest**. "Stable" means that Setup check shows no difference in the room counts and no stopped background work in that time. A difference starts the two weeks again once its cause is repaired.
 
 | Task | What now happens | Left open |
 |---|---|---|
@@ -121,7 +121,16 @@ flowchart LR
 | **P1-02** | A hold gives its rooms back within about 30 seconds of its end. A hold with money on it, or being paid right now, stays; the night audit lists it | – |
 | **P1-03** | Events are handed over every 5 seconds, in order for each booking, tried again after 10 s, 20 s, 40 s …, parked after eight failures, deleted 14 days after delivery | Nothing reads events yet: the first readers are P1-13 and the channel sender |
 | **P1-04** | Every change to a night's room count is written down with its cause, booking and person, and announced with its dates, from inside `InventoryService` | Partitioning and roll-up, before the first large hotel |
-| **P1-05** | Background jobs run in a `worker` process; job state, alarms in the log, `/metrics` | The AWS deployment needs a second service with `ROLE=worker` (another repository). Until then the one server runs the jobs itself. Somebody must connect the alarms to a phone or mailbox |
+| **P1-05** | Background jobs run in a `worker` process; job state, alarms in the log, `/metrics` | The AWS deployment needs a second service with `ROLE=worker` (another repository). Until then the one server runs the jobs itself. For alarms by email, `ALARM_EMAIL` must be set on the server. Setup check and the owners' daily email show them without any setting |
+
+**What other work has already covered.** The hours in the table above were estimated before this and have **not** been reduced. Estimate P1-08, P1-10 and P1-12 again before Phase 1 is approved.
+
+| Task | Already there (seen in the code on 23 December 2026) | Still missing |
+|---|---|---|
+| **P1-08** | A guest page for a booking that **already exists**: payments, map, house rules, changes the guest can ask for (#220) | The page where a **new** guest searches, chooses and books |
+| **P1-10** | Asking for an online deposit, by hand or automatically, with a reminder; the message from the gateway is checked; the money goes on the bill (#222, #223, #226) | The connection to PayFast itself (`payfast.ts` is a stub until PayFast sends its guide and test keys); refunds through PayFast's API |
+| **P1-12** | Limits on how often the public guest pages can be called | Load test and security review of search and booking |
+| **P1-06, P1-07, P1-09, P1-11, P1-13** | Not checked in detail again. There is still **no** public search or booking address, which P1-07 needs | As planned |
 
 | | |
 |---|---|

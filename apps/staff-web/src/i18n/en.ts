@@ -528,6 +528,9 @@ export const en = {
   'rd.TAX_JURISDICTION': 'Tax area chosen for this property (until then charges are not taxed)', 'rd.TAX_RATES': 'Approved tax rate in force for this property’s tax area (until then charges are not taxed)',
   'rd.RATES': 'Nightly price for every room type (room types without one: {n})', 'rd.ROOMTYPE_EMPTY': 'Room types that have no rooms yet: {n}', 'rd.EXTRAS': 'Extra-person prices (room types where an extra person is free: {n})',
  'rd.PAYMENT_ACCOUNTS': 'A payment account to receive money into', 'rd.MENU': 'Kitchen menu has items', 'rd.SPACES': 'Conference room set up with prices',
+  'rd.ROOM_COUNTS': 'Room counts agree with the bookings', 'rd.JOBS': 'Background work is running (ending holds, online payments, the hourly room check)',
+  'rd.ROOM_COUNTS_DIFFER': 'Nights where the room count does not agree with the bookings: {n}. A room could be sold twice. Check these nights by hand, and tell Stay360 support before changing anything: {d}',
+  'rd.JOBS_TROUBLE': 'Background work is not running as it should, so holds may not end on time. Tell whoever looks after the server: {d}',
   'rd.OTA_TWICE': 'OTA references that are on more than one booking: {n}. If a booking was entered twice, cancel the extra one. If they are different rooms of one OTA booking, open the second and add -2 to its reference. {d}',
   // staff, account, audit
   'nav.staff': 'Staff', 'nav.audit2': 'Audit trail', 'acct.title': 'My account',

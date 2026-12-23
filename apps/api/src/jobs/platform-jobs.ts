@@ -4,6 +4,7 @@ import type { DB } from '@hos/db';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { DB_ADMIN } from '../db/db.module.js';
 import { TenantDb } from '../db/tenant-db.js';
+import { MailService } from '../mail/mail.service.js';
 import { OwnerDigestScheduler } from '../insights/owner-digest.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { OnlinePaymentScheduler } from '../online-payments/scheduler.js';
@@ -12,11 +13,14 @@ import { READER_PREFIX } from '../outbox/readers.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
 import { runWithTenant } from '../tenancy/tenant-context.js';
 import { JobRunner, message } from './job-runner.js';
-import { OperationsService } from './operations.js';
+import { alarmKind, OperationsService } from './operations.js';
 
-const SECOND = 1_000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE;
+const SECOND = 1_000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 /** Delivered events are kept this long, to look into a problem; the bookings, payments and the audit log themselves are kept as before. */
 export const KEEP_EVENTS_DAYS = 14;
+
+/** The last alarm email: which alarms it named, and when it went (or was tried). */
+interface Mailed { what: string; at: number }
 
 /** The background jobs of the platform. Each works for every business, one after another; one business in trouble does not stop the others. */
 @Injectable()
@@ -27,6 +31,7 @@ export class PlatformJobs {
     @Inject(JobRunner) runner: JobRunner, @Inject(DB_ADMIN) private readonly admin: Kysely<DB> | null, @Inject(TenantDb) private readonly tdb: TenantDb, @Inject(CLOCK) private readonly clock: ClockLike,
     @Inject(OutboxRelay) private readonly relay: OutboxRelay, @Inject(ReservationsService) private readonly res: ReservationsService, @Inject(InventoryService) private readonly inv: InventoryService,
     @Inject(OperationsService) private readonly ops: OperationsService, @Inject(OwnerDigestScheduler) digest: OwnerDigestScheduler, @Inject(OnlinePaymentScheduler) online: OnlinePaymentScheduler,
+    @Inject(MailService) private readonly mail: MailService,
   ) {
     runner.add({ name: 'event-relay', everyMs: 5 * SECOND, run: async () => ({ ...(await this.relay.drain()) }) });
     runner.add({ name: 'expire-holds', everyMs: 30 * SECOND, run: () => this.expireHolds() });
@@ -62,9 +67,8 @@ export class PlatformJobs {
     await this.each('inventory-check', tenants, async () => {
       const live = await this.tdb.tx((trx) => trx.selectFrom('property').select('id').where('status', '=', 'LIVE').orderBy('id').execute());
       for (const p of live) {
-        const [issues, ledger] = await this.tdb.tx(async (trx) => [await this.inv.checkInvariants(trx, p.id), await this.inv.checkLedger(trx, p.id)] as const);
-        const wrong = issues.filter((i) => i.kind !== 'OVERSOLD');                    // more sold than there is can be on purpose; the counts agree
-        properties++; differences += wrong.length; oversold += issues.length - wrong.length; bypassed += ledger.length;
+        const { wrong, oversold: over, outside: ledger } = await this.tdb.tx((trx) => this.inv.countProblems(trx, p.id));
+        properties++; differences += wrong.length; oversold += over; bypassed += ledger.length;
         if (wrong.length) this.log.error(`inventory-check: property ${p.id}: ${wrong.slice(0, 5).map((i) => `${i.kind} ${i.date ?? ''} ${i.detail}`).join(' | ')}`);
         if (ledger.length) this.log.error(`inventory-check: property ${p.id}: changed outside the inventory service: ${ledger.slice(0, 5).map((l) => `${l.date} ${l.detail}`).join(' | ')}`);
       }
@@ -83,9 +87,23 @@ export class PlatformJobs {
 
   /** Says loudly in the log what needs a person: when it changes, and once an hour while it lasts. */
   async watch() {
-    const alarms = this.ops.alarms(await this.ops.numbers()); const kinds = alarms.map((a) => a.split(' ').slice(0, 2).join(' ')).sort().join(','); const now = Date.now();
+    const n = await this.ops.numbers(), alarms = this.ops.alarms(n), kinds = alarms.map(alarmKind).sort().join(','), now = Date.now();
     if (alarms.length && (kinds !== this.said.what || now - this.said.at > HOUR)) { for (const a of alarms) this.log.error(`ALARM ${a}`); this.said = { what: kinds, at: now }; }
     if (!alarms.length && this.said.what) { this.log.log('ALARM cleared: background work is back to normal'); this.said = { what: '', at: now }; }
-    return { alarms: alarms.length };
+    return { alarms: alarms.length, mailed: await this.mailAlarms(alarms, kinds, n.jobs.find((j) => j.name === 'watch')?.result.mailed as Mailed | undefined, now) };
+  }
+
+  /**
+   * The same by email, to whoever looks after the system (ALARM_EMAIL): when it changes, once a day while it lasts, and when it is over. Never more than one email in 15 minutes.
+   * What was sent last is kept with the job, so a restart or another server does not send it again.
+   */
+  private async mailAlarms(alarms: string[], kinds: string, last: Mailed = { what: '', at: 0 }, now: number): Promise<Mailed> {
+    const to = (process.env.ALARM_EMAIL ?? '').trim(), { configured, from } = this.mail.status();
+    if (!to || !configured || !from || now - last.at < 15 * MINUTE || (kinds === last.what && (!kinds || now - last.at < DAY))) return last;
+    try {
+      await this.mail.transport.send({ from, fromName: 'Stay360', replyTo: null, to, subject: alarms.length ? `Stay360 needs attention: ${kinds.replaceAll(',', ', ')}` : 'Stay360: all clear again',
+        text: alarms.length ? `${alarms.map((a) => `- ${a}`).join('\n')}\n\nWhat each one means and what to do: docs/hosting.md, "Alarms". This is sent when something changes, and once a day while it lasts.` : 'The background work is back to normal. Nothing needs attention now.' });
+      return { what: kinds, at: now };
+    } catch (e) { this.log.warn(`The alarm email could not be sent: ${message(e)}`); return { what: last.what, at: now }; }
   }
 }

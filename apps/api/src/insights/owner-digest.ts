@@ -7,6 +7,7 @@ import { DB_ADMIN } from '../db/db.module.js';
 import { FolioService } from '../folio/folio.service.js';
 import { openRejections } from '../folio/open-rejections.js';
 import { requestNeeded } from '../guest-portal/request-needed.js';
+import { InventoryService } from '../inventory/inventory.service.js';
 import { MailService } from '../mail/mail.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { addDays } from './util.js';
@@ -39,7 +40,7 @@ export interface Digest { date: string; tomorrow: string; branches: BranchDigest
 @Injectable()
 export class OwnerDigestService {
   private readonly log = new Logger('OwnerDigest');
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(MailService) private readonly mail: MailService, @Inject(CLOCK) private readonly clk: ClockLike, @Inject(FolioService) private readonly folios: FolioService) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(MailService) private readonly mail: MailService, @Inject(CLOCK) private readonly clk: ClockLike, @Inject(FolioService) private readonly folios: FolioService, @Inject(InventoryService) private readonly inv: InventoryService) {}
 
   private async owners() {
     return this.tdb.tx(async (trx) => (await sql<{ id: string; email: string; name: string }>`
@@ -98,6 +99,8 @@ export class OwnerDigestService {
         if (q.late_arrivals > 0) open.push(`${q.late_arrivals} booking(s) past their arrival date, neither arrived nor marked no-show`);
         if (q.requests > 0) open.push(`${q.requests} guest request(s) not answered`);
         if (q.urgent > 0) open.push(`${q.urgent} urgent repair(s) open`);
+        const counts = await this.inv.countProblems(trx, P), off = new Set([...counts.wrong, ...counts.outside].map((x) => `${x.date} ${x.roomTypeId}`)).size;
+        if (off > 0) open.push(`${off} night(s) where the room count does not agree with the bookings. A room could be sold twice: see Setup check`);
         if (BigInt(q.owing) > 0n) open.push(`${money(q.owing, p.currency)} owed by guests still staying`);
         branches.push({ id: P, name: p.name, code: p.code, currency: p.currency, tz: p.timezone, closed: run ? { at: new Date(run.completed_at).toISOString(), by: run.by } : null,
           day: { sold: day.sold, sell: day.sell, rev: day.rev, fnb: BigInt(q.fnb), collected: pay.reduce((s, r) => s + BigInt(r.net), 0n), byMethod: pay.map((r) => ({ method: r.method, net: BigInt(r.net) })), arrived: q.arrived, departed: q.departed, noShows: q.noshow, cancelled: q.cancelled, booked: q.booked },

@@ -84,6 +84,14 @@ describe('one daily email for the owners, covering every branch', () => {
     const rows = await adminDb.selectFrom('owner_digest').select(['for_date', 'complete']).where('tenant_id', '=', T.tenantId).execute(); expect(rows.some((r) => r.complete === false)).toBe(true);
   });
 
+  it('names the branch whose room counts do not agree with its bookings', async () => {
+    const good = await hotel(), bad = await hotel();
+    const set = (reserved: number) => adminDb.updateTable('inventory_day').set({ reserved }).where('property_id', '=', bad.pid).where('business_date', 'in', ['2026-11-05', '2026-11-06']).execute();
+    const about = async (w: W) => (await runWithTenant({ tenantId: T.tenantId }, () => app.get(OwnerDigestService).gather(OPEN))).branches.find((b) => b.id === w.pid)!.open.filter((x) => x.includes('room count'));
+    expect(await about(bad)).toEqual([]); await set(1);
+    try { expect(await about(bad)).toEqual([expect.stringMatching(/^2 night\(s\) where the room count does not agree with the bookings/)]); expect(await about(good)).toEqual([]); } finally { await set(0); }
+  });
+
   it('stays quiet when email is off, and can be switched off', async () => {
     const a = await hotel(); await adminDb.updateTable('property').set({ business_date: '2026-11-05' }).where('id', '=', a.pid).execute(); at('2026-11-05', '23:30'); sent.length = 0;
     process.env.DAILY_SUMMARY_EMAIL = '0'; try { await ok(call('POST', u(a, 'night-audit/runs'), O, {})); } finally { delete process.env.DAILY_SUMMARY_EMAIL; }

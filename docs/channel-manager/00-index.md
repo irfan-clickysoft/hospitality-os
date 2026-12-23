@@ -32,7 +32,7 @@ Answers the master brief, Parts 1–25. Start with **A** (6 minutes), then the d
 2. Founder approves the architecture (F).
 3. The provider confirms the five conditions in D §D.6.
 
-The core fixes P1-01 to P1-05 are useful whatever is decided about channels. **They were approved on 23 December 2026 and are built on the working branch, not deployed** (status: K §K.4). Nothing else has been approved.
+The core fixes P1-01 to P1-05 are useful whatever is decided about channels. **They were approved on 23 December 2026 and have been live since that day** (status: K §K.4). Nothing else has been approved.
 
 ---
 

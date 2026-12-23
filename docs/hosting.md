@@ -153,7 +153,14 @@ Some work is done by the clock, not by a person: rooms on hold go back on sale w
 
 ### Alarms
 
-When something needs a person, the worker writes a line with the word `ALARM` to its log, at once and then every hour while it lasts. Set your log monitoring to notify you on ` ALARM `; nothing sends these to you by itself.
+When something needs a person, it is told in four places:
+
+- **Email to whoever looks after the system**, if `ALARM_EMAIL` is set in `deploy/.env` and email is on: when something changes (at most one email in 15 minutes), once a day while it lasts, and when it is over.
+- **Administration → Setup check**: each hotel sees whether its own room counts agree with the bookings, and the owner sees whether the background work runs.
+- **The owners' daily email** names the hotel if its room counts do not agree.
+- **The log**: a line with the word `ALARM`, at once and then every hour while it lasts, for a log monitoring that notifies on ` ALARM `.
+
+The emails are sent by the background work itself. If the whole server or worker stops, none goes out: Setup check shows a stopped worker, and only a check from outside on `/healthz` notices a stopped server.
 
 | Alarm | What it means | What to do |
 |---|---|---|

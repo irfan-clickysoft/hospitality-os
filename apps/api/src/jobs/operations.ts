@@ -16,6 +16,8 @@ export interface OperationsNumbers {
   jobs: JobState[];
 }
 const EVENTS_LATE_S = 300, HOLDS_LATE_S = 120;
+/** An alarm without its numbers, which change every minute: "HOLDS_LATE", "JOB_SILENT inventory-check". */
+export const alarmKind = (a: string) => a.split(' ').slice(0, a.startsWith('JOB_') ? 2 : 1).join(' ');
 
 /** How the background work of the whole platform is doing, in numbers only: no guest, booking or hotel appears here. */
 @Injectable()
@@ -53,6 +55,13 @@ export class OperationsService {
       if (Number(j.result.bypassed ?? 0) > 0) out.push(`COUNTS_BYPASSED ${String(j.result.bypassed)} night(s) whose room counts were changed outside the inventory service`);
     }
     return out;
+  }
+
+  /** For Setup check: which background work is not running as it should, by kind only. Room counts are left out, each hotel sees its own. Empty: all is well. */
+  async troubles(): Promise<string[]> {
+    if (!this.admin) return ['JOBS_OFF'];
+    const n = await this.numbers(); if (n.jobs.every((j) => j.sinceSuccessS === null)) return ['JOBS_OFF'];
+    return this.alarms(n).map(alarmKind).filter((k) => !k.startsWith('COUNTS_'));
   }
 
   /** Prometheus text format. */

@@ -322,6 +322,12 @@ export class InventoryService {
     return r.rows.map((x) => ({ roomTypeId: x.room_type_id, date: x.d, detail: `available=${x.avail} at version ${x.version}; last movement: ${x.after} at version ${x.seen}` }));
   }
 
+  /** What is wrong with the counters of a property: nights that disagree with the bookings, and nights changed behind this service's back. More sold than there is can be on purpose; the counts agree, so it is not in here. */
+  async countProblems(trx: Trx, propertyId: string) {
+    const issues = await this.checkInvariants(trx, propertyId), wrong = issues.filter((i) => i.kind !== 'OVERSOLD');
+    return { wrong, oversold: issues.length - wrong.length, outside: await this.checkLedger(trx, propertyId) };
+  }
+
   /** How one night of a room type got to where it is, oldest change first. */
   async movements(trx: Trx, propertyId: string, roomTypeId: string, date: string) {
     const r = await trx.selectFrom('inventory_movement as m').leftJoin('staff_user as u', (j) => j.onRef('u.tenant_id', '=', 'm.tenant_id').onRef('u.id', '=', 'm.actor_id'))
