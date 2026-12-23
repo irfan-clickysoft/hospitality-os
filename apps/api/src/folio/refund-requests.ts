@@ -85,6 +85,7 @@ export class RefundRequestsService {
         if (amount <= 0n) throw err(422, 'AMOUNT_INVALID', 'The amount must be more than zero', { field: 'amount' });
         const left = await this.payments.refundableLeft(trx, pay.id);
         if (amount > left) throw err(422, 'REFUND_TOO_LARGE', `Only ${fmt(left, folio.currency).amount} of this payment can still be refunded`, { refundable: fmt(left, folio.currency) });
+        await this.payments.assertWithinCredit(trx, folio, amount, 'ALL');               // two requests, or a request and a direct refund, never give the same credit back twice
         method = (i.method ?? pay.method) as PaymentMethod;
         counterparty = i.counterparty?.trim() || null;
         if (method !== 'CASH' && !counterparty) throw err(422, 'COUNTERPARTY_REQUIRED', 'Enter the guest’s account or wallet the refund is sent to', { field: 'counterparty' });
@@ -121,6 +122,8 @@ export class RefundRequestsService {
         await this.payments.voidIn(trx, r.property_id, r.payment_id, userId, `${r.reason} (${requestNo(r.seq)})`);
         await trx.updateTable('refund_request').set({ status: 'DONE', decided_by: userId, decided_at: now, decision_note: i.note || null, done_by: userId, done_at: now }).where('id', '=', r.id).execute();
       } else {
+        const folio = await this.folios.folioRow(trx, r.property_id, r.folio_id, true);
+        await this.payments.assertWithinCredit(trx, folio, BigInt(r.amount_minor), 'APPROVED', r.id);   // the credit may have been refunded or charged since it was asked for
         await trx.updateTable('refund_request').set({ status: 'APPROVED', decided_by: userId, decided_at: now, decision_note: i.note || null }).where('id', '=', r.id).execute();
       }
       await this.audit.record(trx, { action: r.kind === 'VOID' ? 'payment.void_approved' : 'payment.refund_approved', resourceType: 'payment', resourceId: r.payment_id, propertyId: r.property_id, after: { request: requestNo(r.seq), amount: r.amount_minor }, note: i.note });
