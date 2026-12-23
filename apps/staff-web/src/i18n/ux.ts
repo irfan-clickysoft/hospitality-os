@@ -4100,6 +4100,7 @@ export const uxEn = {
   'err.USE_REFUND': "The day this cash was taken on is closed, so it can no longer be cancelled. It can only be refunded.",
   'err.HAS_REFUNDS': "Part of this payment was already refunded, so it cannot be cancelled.",
   'err.NOT_VOIDABLE': "This payment cannot be cancelled.",
+  'err.PAID_ONLINE': "The guest paid this online, so the money is with the payment company. It cannot be cancelled, only refunded.",
   'err.OWN_REQUEST': "Someone other than the person who asked must decide this.",
   // cancelling a payment, and a bill that is closed
   'err.OWN_DRAWER': "This cash was counted in your own drawer, so someone else must cancel it: another manager or finance.",
@@ -4436,6 +4437,7 @@ export const uxEn = {
   'op.s.started': "Payment page opened",
   'op.s.failed': "Last try did not go through",
   'op.s.PAID': "Paid online",
+  'op.onlyRefund': "Paid online by the guest. It can be refunded, not cancelled.",
   'op.s.CANCELLED': "Withdrawn",
   'op.s.EXPIRED': "Time ran out",
   'op.askedBy': "Asked by {who}, {when}",
@@ -8602,6 +8604,7 @@ export const uxUr: Record<keyof typeof uxEn, string> = {
   'err.USE_REFUND': "جس دن یہ نقد لی گئی وہ بند ہو چکا ہے، اس لیے اب یہ منسوخ نہیں ہو سکتی۔ صرف رقم واپس ہو سکتی ہے۔",
   'err.HAS_REFUNDS': "اس ادائیگی کا کچھ حصہ پہلے ہی واپس ہو چکا ہے، اس لیے یہ منسوخ نہیں ہو سکتی۔",
   'err.NOT_VOIDABLE': "یہ ادائیگی منسوخ نہیں ہو سکتی۔",
+  'err.PAID_ONLINE': "مہمان نے یہ رقم آن لائن ادا کی ہے، اس لیے رقم ادائیگی کی کمپنی کے پاس ہے۔ یہ منسوخ نہیں ہو سکتی، صرف واپس ہو سکتی ہے۔",
   'err.OWN_REQUEST': "اس کا فیصلہ درخواست کرنے والے کے علاوہ کوئی اور کرے۔",
   // cancelling a payment, and a bill that is closed
   'err.OWN_DRAWER': "یہ نقد آپ کے اپنے دراز میں گنی گئی تھی، اس لیے اسے کوئی اور منسوخ کرے: دوسرا مینیجر یا فنانس۔",
@@ -8937,6 +8940,7 @@ export const uxUr: Record<keyof typeof uxEn, string> = {
   'op.s.started': "ادائیگی کا صفحہ کھولا گیا",
   'op.s.failed': "پچھلی کوشش کامیاب نہیں ہوئی",
   'op.s.PAID': "آن لائن ادا ہو گیا",
+  'op.onlyRefund': "مہمان نے آن لائن ادا کی۔ یہ واپس ہو سکتی ہے، منسوخ نہیں۔",
   'op.s.CANCELLED': "واپس لے لی گئی",
   'op.s.EXPIRED': "مہلت ختم",
   'op.askedBy': "{who} نے مانگا، {when}",

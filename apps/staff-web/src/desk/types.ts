@@ -21,7 +21,7 @@ export interface ReservationDetail {
   history: Array<{ at: string; action: string; from: string | null; to: string | null; reason: string | null }>;
 }
 export interface Posting { id: string; /** the room of the booking it is for; none for a charge on the booking as a whole */ lineId?: string | null; type: string; txnCode: string; description: string | null; amount: Amount; businessDate: string; reversed: boolean; paymentId: string | null; sourceType: string; parentId?: string | null; reversesId?: string | null; reason?: string | null }
-export interface PaymentRow { id: string; kind: string; method: string; status: string; amount: Amount; /** finance rejected it and somebody still has to act: the same rule as the bell */ needsAction?: boolean; reference: string | null; businessDate: string; refundOf: string | null; note?: string | null; voidReason?: string | null; voidedByName?: string | null; createdBy?: string; verifiedBy?: string | null; createdAt?: string; account?: { name: string; bankName: string | null; last4: string | null } | null }
+export interface PaymentRow { id: string; kind: string; method: string; status: string; amount: Amount; /** finance rejected it and somebody still has to act: the same rule as the bell */ needsAction?: boolean; /** the guest paid it through a payment gateway: it can be refunded, not cancelled */ online?: boolean; reference: string | null; businessDate: string; refundOf: string | null; note?: string | null; voidReason?: string | null; voidedByName?: string | null; createdBy?: string; verifiedBy?: string | null; createdAt?: string; account?: { name: string; bankName: string | null; last4: string | null } | null }
 export interface FolioView {
   reservationId: string; folio: { id: string; folioNo: string; status: string; closedAt?: string | null; balance: Amount } | null;
   projection: { unpostedDue: Amount; unpostedRemainingStay: Amount; balanceAfterDue: Amount; balanceAtEndOfStay: Amount; unpostedNights: number;
@@ -49,7 +49,7 @@ export interface RefundRequest {
 }
 /** What cancelling a payment would do now: whether it can be, whether the bill opens again, and the closed drawer its cash was counted in. */
 export interface CancelFacts {
-  can: boolean; why: 'NOT_VOIDABLE' | 'HAS_REFUNDS' | 'USE_REFUND' | 'OWN_DRAWER' | null; reopensBill: boolean; balanceAfter: Amount;
+  can: boolean; why: 'NOT_VOIDABLE' | 'PAID_ONLINE' | 'HAS_REFUNDS' | 'USE_REFUND' | 'OWN_DRAWER' | null; reopensBill: boolean; balanceAfter: Amount;
   drawer: { register: string; cashier: string; closedAt: string; reviewed: boolean; counted: Amount; difference: Amount; differenceAfter: Amount } | null;
 }
 export interface RackRoom {

@@ -178,6 +178,7 @@ export class FolioService {
       const rejOpen = new Set(folio && payments.some((x) => x.status === 'REJECTED') ? (await openRejections(trx, this, propertyId, sql`p.folio_id = ${folio.id}`)).map((x) => x.id) : []);
       // who cancelled a payment entered by mistake, by name: the bill keeps showing it
       const voiders = [...new Set(payments.map((x) => x.voided_by).filter((x): x is string => !!x))];
+      const online = new Set((payments.length ? await trx.selectFrom('online_payment_request').select('payment_id').where('payment_id', 'in', payments.map((x) => x.id)).execute() : []).map((x) => x.payment_id));      // paid by the guest through a gateway: refunded, never cancelled
       const voiderName = new Map((voiders.length ? await trx.selectFrom('staff_user').select(['id', 'full_name']).where('id', 'in', voiders).execute() : []).map((x) => [x.id, x.full_name]));
       const posted = new Set(postings.filter((x) => x.source_type === 'ROOM_NIGHT').map((x) => x.source_ref));
       const nights = live.length ? await trx.selectFrom('stay_night').select(['reservation_room_id', 'business_date', 'total_minor']).where('reservation_room_id', 'in', live.map((l) => l.id)).orderBy('business_date').execute() : [];
@@ -207,7 +208,7 @@ export class FolioService {
         requests: folio ? await loadRefundRequests(trx, sql`AND q.folio_id = ${folio.id}`, currentTenant().actorId ?? null, 50) : [],
         postings: postings.map((x) => ({ id: x.id, lineId: roomOf(x), type: x.posting_type, txnCode: x.txn_code, description: x.description, amount: fmt(x.amount_minor, cur), quantity: Number(x.quantity), businessDate: x.business_date, postedAt: x.posted_at,
           sourceType: x.source_type, parentId: x.parent_posting_id, reversesId: x.reverses_posting_id, reversed: reversed.has(x.id), paymentId: x.payment_id, reason: x.note, createdBy: x.created_by })),
-        payments: payments.map((x) => { const a = x.payment_account_id ? accts.get(x.payment_account_id) : undefined; return { ...this.paymentView(x, cur), needsAction: rejOpen.has(x.id), voidedByName: x.voided_by ? voiderName.get(x.voided_by) ?? null : null, account: a ? { name: a.name, bankName: a.bank_name, last4: a.last4 } : null }; }),
+        payments: payments.map((x) => { const a = x.payment_account_id ? accts.get(x.payment_account_id) : undefined; return { ...this.paymentView(x, cur), needsAction: rejOpen.has(x.id), online: online.has(x.id), voidedByName: x.voided_by ? voiderName.get(x.voided_by) ?? null : null, account: a ? { name: a.name, bankName: a.bank_name, last4: a.last4 } : null }; }),
       };
     });
   }
