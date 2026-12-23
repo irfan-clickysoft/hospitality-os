@@ -198,6 +198,8 @@ export class GuestPortalService {
       if (isChange(cur.kind)) {          // a change to the booking is answered once: the booking may already be different because of the answer
         if (cur.status === 'DONE' || cur.status === 'DECLINED') throw new ConflictException({ code: 'ALREADY_ANSWERED', message: 'This has already been answered.' });
         if (i.status === 'DECLINED' && !i.staffNote) throw new HttpException({ code: 'NOTE_NEEDED', message: 'Tell the guest why, in a few words: they read it on their booking page.', field: 'staffNote' }, 422);
+        // done means the booking was changed: only making the change says so, or the guest's page would show a cancellation (or new dates) that never happened
+        if (i.status === 'DONE') throw new ConflictException({ code: 'USE_APPLY', message: 'Make the change the guest asked for: that changes the booking and marks this done.' });
       }
       await trx.updateTable('guest_request').set({ status: i.status, staff_note: i.staffNote ?? cur.staff_note, handled_by: currentTenant().actorId!, handled_at: new Date() as never }).where('id', '=', id).execute();
       await this.audit.record(trx, { action: 'guest_request.handle', resourceType: 'reservation', resourceId: cur.reservation_id, propertyId, before: { status: cur.status }, after: { requestId: id, status: i.status } });

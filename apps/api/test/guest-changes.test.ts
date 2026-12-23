@@ -179,6 +179,9 @@ describe('a guest cancels', () => {
     const hk = await staff(w, 'housekeeper'); expect((await apply(w, id, hk)).statusCode).toBe(403);
     const other = await hotel(); await code(call('POST', u(other, `guest-requests/${id}/apply`), O, {}), 404, 'NOT_FOUND');              // another branch's desk
     await code(call('PATCH', u(w, `guest-requests/${id}`), O, { status: 'DECLINED' }), 422, 'NOTE_NEEDED');
+    // done means the booking was changed: only applying the change marks it so
+    await code(call('PATCH', u(w, `guest-requests/${id}`), O, { status: 'DONE', staffNote: 'Cancelled' }), 409, 'USE_APPLY');
+    expect((await page(b)).requests[0]).toMatchObject({ status: 'NEW' }); expect((await detail(w, b)).status).toBe('CONFIRMED');
     await ok(call('PATCH', u(w, `guest-requests/${id}`), O, { status: 'DECLINED', staffNote: 'Please call us first' }));
     expect((await page(b)).requests[0]).toMatchObject({ status: 'DECLINED', staffNote: 'Please call us first' });
     expect((await detail(w, b)).status).toBe('CONFIRMED');
