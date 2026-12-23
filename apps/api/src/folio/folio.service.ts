@@ -238,8 +238,6 @@ export class FolioService {
   }
 
   async discount(propertyId: string, folioId: string, postingId: string, userId: string, i: z.infer<typeof S.DiscountPosting>) {
-    const d = await this.authz.check(userId, { permission: 'folio.post', scope: { propertyId }, discountPct: i.pct });
-    if (d.effect !== 'ALLOW') throw fail(403, 'APPROVAL_REQUIRED', 'This discount is above your limit and needs a manager');
     return this.tdb.tx(async (trx) => {
       const p = await this.property(trx, propertyId);
       const f = await this.folioRow(trx, propertyId, folioId, true);
@@ -249,15 +247,40 @@ export class FolioService {
       if (orig.posting_type !== 'CHARGE') throw fail(422, 'NOT_DISCOUNTABLE', 'Only charges can be discounted');
       if (await trx.selectFrom('folio_posting').select('id').where('reverses_posting_id', '=', postingId).executeTakeFirst()) throw fail(409, 'ALREADY_REVERSED', 'This charge was reversed');
       const bp = BigInt(Math.round(i.pct * 100));
-      const prior = (await trx.selectFrom('folio_posting').select('amount_minor').where('parent_posting_id', '=', postingId).where('posting_type', '=', 'DISCOUNT').execute()).reduce((a, x) => a + -BigInt(x.amount_minor), 0n);
+      const prior = await this.discountsOn(trx, [postingId]);
       const amount = (BigInt(orig.amount_minor) * bp) / 10000n;
       if (amount <= 0n) throw fail(422, 'AMOUNT_INVALID', 'That discount rounds to nothing');
+      // the limit is on everything taken off, so that a second discount on the same charge, or on a room already booked at a discount, is no way round it
+      const all = await this.cutWith(trx, orig, amount, prior);
+      const d = await this.authz.check(userId, { permission: 'folio.post', scope: { propertyId }, discountPct: Math.max(i.pct, all) });
+      if (d.effect !== 'ALLOW') throw fail(403, 'APPROVAL_REQUIRED', all > i.pct ? `With what was already taken off, this comes to ${all}%. That is above your limit and needs a manager.` : 'This discount is above your limit and needs a manager', { discountPct: Math.max(i.pct, all) });
       if (prior + amount > BigInt(orig.amount_minor)) throw fail(422, 'DISCOUNT_TOO_LARGE', 'Discounts on this charge would exceed the charge');
       const id = await this.post(trx, { folioId, propertyId, currency: f.currency, type: 'DISCOUNT', txnCode: 'DISCOUNT', amount: -amount, businessDate: p.business_date, sourceType: 'MANUAL', parentId: postingId,
         description: `Discount ${i.pct}% on ${orig.description ?? orig.txn_code}`, reasonCode: i.code ?? 'DISCOUNT', note: i.reason, userId, taxAs: taxAs(orig.txn_code) });
       await this.audit.record(trx, { action: 'folio.discount', resourceType: 'folio', resourceId: folioId, propertyId, after: { postingId: id, parent: postingId, pct: i.pct, amount: amount.toString() }, reasonCode: 'DISCOUNT', note: i.reason });
       return { postingId: id, discount: fmt(amount, f.currency), balance: fmt((await this.folioRow(trx, propertyId, folioId)).balance_minor, f.currency) };
     });
+  }
+
+  /** What the discounts given on these charges come to, leaving out those taken back. */
+  private async discountsOn(trx: Trx, postingIds: string[]): Promise<bigint> {
+    const r = await sql<{ s: string }>`SELECT coalesce(-sum(d.amount_minor), 0)::text AS s FROM folio_posting d WHERE d.parent_posting_id = ANY(${postingIds}::uuid[]) AND d.posting_type = 'DISCOUNT'
+      AND NOT EXISTS (SELECT 1 FROM folio_posting x WHERE x.reverses_posting_id = d.id)`.execute(trx);
+    return BigInt(r.rows[0]!.s);
+  }
+  /** Everything taken off a charge once `amount` more is, in percent. A room night counts as one: its room, its extras and the discount it was booked with. What a short stay was not charged for is no discount. */
+  private async cutWith(trx: Trx, orig: Selectable<DB['folio_posting']>, amount: bigint, prior: bigint): Promise<number> {
+    let base = BigInt(orig.amount_minor), off = prior + amount;
+    if (orig.source_type === 'ROOM_NIGHT' && orig.source_ref) {
+      const night = await trx.selectFrom('folio_posting as p').select(['p.id', 'p.posting_type', 'p.amount_minor']).where('p.folio_id', '=', orig.folio_id).where('p.source_type', '=', 'ROOM_NIGHT').where('p.source_ref', '=', orig.source_ref)
+        .where('p.posting_type', 'in', ['CHARGE', 'DISCOUNT']).where((eb) => eb.not(eb.exists(eb.selectFrom('folio_posting as x').select('x.id').whereRef('x.reverses_posting_id', '=', 'p.id')))).execute();
+      const booked = night.filter((x) => x.posting_type === 'DISCOUNT').reduce((a, x) => a - BigInt(x.amount_minor), 0n); const charges = night.filter((x) => x.posting_type === 'CHARGE');
+      const [lineId, date] = orig.source_ref.split(':');
+      const short = booked > 0n && !!(await trx.selectFrom('stay_night').select('source').where('reservation_room_id', '=', lineId!).where('business_date', '=', date!).where('source', '=', 'SHORT_STAY').executeTakeFirst());
+      base = charges.reduce((a, x) => a + BigInt(x.amount_minor), 0n) - (short ? booked : 0n);
+      off = (await this.discountsOn(trx, charges.map((x) => x.id))) + amount + (short ? 0n : booked);
+    }
+    return base > 0n ? Number((off * 10000n) / base) / 100 : 100;
   }
 
   /** Corrections never edit: a reversal posting cancels the original (and anything hanging off it), and the original stays visible. */

@@ -32,6 +32,8 @@ export class StaffController {
   assign(@Param('id', uuid()) id: string, @Body() body: unknown) { return this.svc.assign(me(), id, parse(S.AssignRole, body)); }
   @Post('users/:id/roles/bulk') @RequirePermission('role.manage', ANY)
   assignMany(@Param('id', uuid()) id: string, @Body() body: unknown) { return this.svc.assignMany(me(), id, parse(S.AssignRoles, body)); }
+  @Put('users/:id/discount-limit') @RequirePermission('role.manage', ANY)
+  discountLimit(@Param('id', uuid()) id: string, @Body() body: unknown) { return this.svc.setDiscountLimit(me(), id, parse(S.DiscountLimit, body)); }
   @Post('users/:id/roles/remove') @RequirePermission('role.manage', ANY) @HttpCode(200)
   revokeMany(@Param('id', uuid()) id: string, @Body() body: unknown) { return this.svc.revokeMany(me(), id, parse(S.RevokeRoles, body)); }
   @Delete('users/:id/roles/:assignmentId') @RequirePermission('role.manage', ANY)

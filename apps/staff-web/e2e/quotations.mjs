@@ -1,4 +1,4 @@
-// Browser test for quotations: write one, see the figures follow the screen, save, send, the customer accepts on the private page, the desk is told, and it becomes a booking.
+// Browser test for quotations: write one, see the figures follow the screen, save, send, the customer accepts on the private page, the desk is told, and it becomes a booking. The discount is above the front desk's limit, so the desk writes it and a manager sends it.
 import { chromium } from 'playwright';
 import { BASE } from './lib.mjs';
 const OUT = process.argv[2] ?? '.';
@@ -28,11 +28,20 @@ await page.screenshot({ path: `${OUT}/q1-editor.png` });
 await sheet.getByRole('button', { name: 'Save quotation' }).click();
 const view = page.getByRole('dialog', { name: /QT-/ }); await view.waitFor();
 check('saved as a draft with a number', /Draft/.test(await view.innerText()));
+await view.getByText(/ask a manager to open it and send it/).waitFor();
+check('the desk cannot send a discount above its limit', await view.getByRole('button', { name: 'Send to customer' }).isDisabled());
+const mctx = await browser.newContext({ viewport: { width: 1366, height: 900 } }); const mp = await mctx.newPage(); mp.on('pageerror', (e) => { console.log('PAGEERROR', e.message); fail.push(`pageerror ${e.message}`); });
+await mp.goto(BASE);
+await mp.getByLabel(/Company code/).fill('sunset'); await mp.getByLabel(/Email/).fill('manager@sunset.local'); await mp.getByLabel(/Password/).fill(process.env.E2E_PASSWORD ?? 'sunset-demo-passphrase'); await mp.locator('form button.primary').click();
+await mp.getByRole('navigation', { name: /Main navigation/ }).first().waitFor();
+await mp.evaluate(() => { window.location.hash = '/reservations?tab=quotes'; });
+await mp.getByRole('button', { name: /Acme Retreat Ltd/ }).first().click();
+const mview = mp.getByRole('dialog', { name: /QT-/ }); await mview.waitFor();
 await page.screenshot({ path: `${OUT}/q2-detail.png` });
-await view.getByRole('button', { name: 'Send to customer' }).click();
-const send = page.getByRole('dialog', { name: 'Send the quotation' }); await send.locator('textarea').waitFor();
+await mview.getByRole('button', { name: 'Send to customer' }).click();
+const send = mp.getByRole('dialog', { name: 'Send the quotation' }); await send.locator('textarea').waitFor();
 const text = await send.locator('textarea').inputValue(); check('the message carries the private link', /\/v1\/guest\/quote\//.test(text));
-await page.screenshot({ path: `${OUT}/q3-send.png` });
+await mp.screenshot({ path: `${OUT}/q3-send.png` });
 await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.waitForTimeout(400);       // the desk is not looking at it when the customer answers
 const url = new URL(text.match(/https?:\/\/\S+\/v1\/guest\/quote\/\S+/)?.[0] ?? '', BASE).toString();
 const cust = await ctx.newPage(); await cust.goto(url);
@@ -44,7 +53,7 @@ await page.evaluate(() => { window.location.hash = '/inbox'; }); await page.getB
 await page.evaluate(() => { window.location.hash = '/reservations?tab=quotes'; });
 await page.getByRole('button', { name: /Acme Retreat Ltd/ }).first().click();
 const v2 = page.getByRole('dialog', { name: /QT-/ }); await v2.getByRole('button', { name: 'Convert to booking' }).click();
-await v2.getByText(/Booked:/).waitFor(); check('it becomes a booking', true);
+await v2.getByText(/Booked:/).waitFor(); check('the desk makes it a booking at the price the manager sent', true);
 await page.screenshot({ path: `${OUT}/q5-booked.png` });
 const phone = await browser.newContext({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, isMobile: true }); const pp = await phone.newPage(); await pp.goto(url); await pp.screenshot({ path: `${OUT}/q6-customer-phone.png`, fullPage: true });
 await browser.close(); if (fail.length) { console.log('FAILED', fail); process.exit(1); } console.log('all passed');

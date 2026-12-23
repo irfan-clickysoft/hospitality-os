@@ -1,4 +1,4 @@
-// Browser test: the booking screen shows each night's rate and takes a different discount per night.
+// Browser test: the booking screen shows each night's rate and takes a different discount per night. A manager gives it: 40% is above the front desk's limit (see desklimit.mjs).
 import { chromium } from 'playwright';
 import { goTab, mainNav } from './lib.mjs';
 const BASE = process.env.STAFF_URL ?? 'http://localhost:3001';
@@ -12,7 +12,7 @@ const page = await (await browser.newContext({ viewport: { width: 1280, height: 
 page.on('pageerror', (e) => { console.log('PAGEERROR', e.message); fail.push('pageerror ' + e.message); });
 await page.goto(BASE);
 await page.getByLabel(/Company code/).fill('sunset');
-await page.getByLabel(/^Email/).fill('hira@sunset.local');
+await page.getByLabel(/^Email/).fill('manager@sunset.local');
 await page.getByLabel(/^Password/).fill(process.env.E2E_PASSWORD ?? 'sunset-demo-passphrase');
 await page.locator('form button.primary').click();
 await mainNav(page).waitFor();
@@ -54,6 +54,7 @@ check('the booking is made at the discounted prices', true);
 const msg = await sheet.locator('textarea').inputValue();
 check('the WhatsApp confirmation uses the hotel wording', /^Dear Late Walkin \d+,\n\nGreetings from Sunset BnB/.test(msg) && /Booking reference: [A-Z]+-\d+/.test(msg) && /Check-in: \d+ \w+ 20\d\d at 2:00 PM/.test(msg) && /Check-out: \d+ \w+ 20\d\d at 12:00 PM/.test(msg) && /Warm regards,\n.+\nSunset BnB/.test(msg));
 await sheet.locator('details select').selectOption('Mr.');
+await page.waitForFunction(() => document.querySelector('.sheet:last-of-type textarea')?.value.startsWith('Dear Mr.'), null, { timeout: 10000 }).catch(() => undefined);          // the server writes it anew
 check('choosing Mr. changes the greeting', (await sheet.locator('textarea').inputValue()).startsWith('Dear Mr. Late Walkin'));
 check('there is a send link to WhatsApp', (await sheet.getByRole('link', { name: 'Send on WhatsApp' }).getAttribute('href'))?.startsWith('https://wa.me/92346') === true);
 await browser.close();
