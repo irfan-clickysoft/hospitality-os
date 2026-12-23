@@ -86,6 +86,7 @@ export const ur: Record<Key, string> = {
   'rs.optionUntil': 'تک روکی گئی',
   'rs.penalty': 'فیس',
   'rs.waived': 'معاف',
+  'rs.partlyWaived': 'اس میں سے {amount} معاف',
   'rs.confirmOption': 'روکی ہوئی بکنگ کی تصدیق کریں',
   'src.WALK_IN': 'واک اِن',
   'src.PHONE': 'فون',

@@ -273,7 +273,7 @@ export class ReservationsService {
       id: res.id, confirmationNo: res.confirmation_no, status: res.status, source: res.source, channel: res.channel, marketSegment: res.market_segment, externalRef: res.external_ref, companyId: res.company_id,
       residency: res.residency, guest: { id: guest.id, fullName: guest.full_name, phone: guest.phone, email: guest.email, nationality: guest.nationality, vip: guest.vip },
       guarantee: { type: res.guarantee_type, atRisk: res.at_risk, deadline: res.guarantee_deadline, depositRequired: fmt(res.deposit_required_minor, cur), depositPaid: fmt(res.deposit_paid_minor, cur), reconfirmedAt: res.reconfirmed_at },
-      optionExpiresAt: res.option_expires_at, penalty: { amount: fmt(res.penalty_minor, cur), reason: res.penalty_reason, waived: res.penalty_waived },
+      optionExpiresAt: res.option_expires_at, penalty: { amount: fmt(res.penalty_minor, cur), reason: res.penalty_reason, waived: res.penalty_waived, waivedAmount: fmt(res.penalty_waived_minor, cur), charged: fmt(BigInt(res.penalty_minor) - BigInt(res.penalty_waived_minor), cur) },
       notes: { internal: res.notes_internal, guest: res.notes_guest, specialRequests: res.special_requests }, expectedArrival: res.expected_arrival ? String(res.expected_arrival).slice(0, 5) : null, totalExTax: fmt(total, cur), version: res.version, createdAt: res.created_at, cancelledAt: res.cancelled_at, cancelReason: res.cancel_reason,
       lines: lines.map((l) => {
         const a = assigns.filter((x) => x.assignment_ref === l.id);
@@ -395,11 +395,15 @@ export class ReservationsService {
     if (action === 'CANCEL' || action === 'EXPIRE' || action === 'NO_SHOW') {
       // the booking is cancelled only once no room is left: one room of a party going is in that room's history, and the booking stays as it is
       if (status === 'CANCELLED' || status === 'NO_SHOW') { set.cancelled_at = sql`now()`; set.cancel_reason = o.reason; }
-      if (penalty > 0n) { set.penalty_minor = (BigInt(res.penalty_minor) + penalty).toString(); set.penalty_reason = action === 'NO_SHOW' ? 'NO_SHOW' : 'LATE_CANCELLATION'; set.penalty_waived = !!o.waive; }
+      if (penalty > 0n) {        // fees add up over a booking's rooms; what was waived is counted apart, so one room's fee waived does not read as all of them
+        const total = BigInt(res.penalty_minor) + penalty, waived = BigInt(res.penalty_waived_minor) + (o.waive ? penalty : 0n);
+        set.penalty_minor = total.toString(); set.penalty_waived_minor = waived.toString(); set.penalty_waived = waived === total;
+        set.penalty_reason = action === 'NO_SHOW' ? 'NO_SHOW' : 'LATE_CANCELLATION';
+      }
     }
     if (action === 'REINSTATE') {
       const remaining = await trx.selectFrom('reservation_room').select('status').where('reservation_id', '=', id).where('status', 'in', ['CANCELLED', 'NO_SHOW']).execute();
-      if (!remaining.length) { set.penalty_minor = '0'; set.penalty_reason = null; set.penalty_waived = false; set.cancelled_at = null; set.cancel_reason = null; }
+      if (!remaining.length) { set.penalty_minor = '0'; set.penalty_waived_minor = '0'; set.penalty_reason = null; set.penalty_waived = false; set.cancelled_at = null; set.cancel_reason = null; }
     }
     if (Object.keys(set).length) await trx.updateTable('reservation').set(set as never).where('id', '=', id).execute();
     if (action === 'CANCEL' && isActive(status)) await this.syncDeposit(trx, res);                    // some rooms stay: the advance is for those

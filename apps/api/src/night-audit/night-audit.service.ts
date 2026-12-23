@@ -410,9 +410,9 @@ export class NightAuditService {
           await this.res.transition(trx, propertyId, resId, 'REINSTATE', { reason: `Day ${day} reopened: ${i.reason}`, lineIds: ls.map((l) => l.lineId), userId });
           for (const fee of await this.runFees(trx, propertyId, day, run, [resId])) {           // not already taken back by the reinstatement (another room on the booking may still be cancelled)
             await this.folios.reversePostingIn(trx, propertyId, fee.id, userId, `Day ${day} reopened: ${i.reason}`, 'DAY_REOPENED');
-            await sql`UPDATE reservation SET penalty_minor = greatest(penalty_minor - ${fee.amount_minor}::bigint, 0) WHERE tenant_id = ${currentTenant().tenantId} AND id = ${resId}`.execute(trx);
+            await sql`UPDATE reservation SET penalty_minor = greatest(penalty_minor - ${fee.amount_minor}::bigint, 0), penalty_waived_minor = least(penalty_waived_minor, greatest(penalty_minor - ${fee.amount_minor}::bigint, 0)) WHERE tenant_id = ${currentTenant().tenantId} AND id = ${resId}`.execute(trx);
           }
-          await sql`UPDATE reservation SET penalty_reason = NULL, penalty_waived = false WHERE tenant_id = ${currentTenant().tenantId} AND id = ${resId} AND penalty_minor = 0`.execute(trx);
+          await sql`UPDATE reservation SET penalty_reason = NULL, penalty_waived = false, penalty_waived_minor = 0 WHERE tenant_id = ${currentTenant().tenantId} AND id = ${resId} AND penalty_minor = 0`.execute(trx);
           await sql`RELEASE SAVEPOINT reopen_line`.execute(trx);
           reinstated.push(ls[0]!.confirmationNo);
           feesTakenOff += Money.parse(ls[0]!.fee.amount, ls[0]!.fee.currency).minor;                    // the fee is the booking's, shown on each of its rooms

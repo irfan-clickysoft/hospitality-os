@@ -92,11 +92,11 @@ export class WorkdayService {
       const cancelled = (await sql<{ reservation_id: string; confirmation_no: string; guest: string; arrival: string; departure: string; rooms: number; of_rooms: number; reason: string | null; penalty: string }>`
         SELECT r.id AS reservation_id, r.confirmation_no, g.full_name AS guest, min(l.arrival)::text AS arrival, max(l.departure)::text AS departure, count(*)::int AS rooms,
           (SELECT count(*)::int FROM reservation_room x WHERE x.tenant_id = r.tenant_id AND x.reservation_id = r.id) AS of_rooms,
-          coalesce((array_agg(h.reason ORDER BY h.occurred_at DESC) FILTER (WHERE h.reason IS NOT NULL))[1], r.cancel_reason) AS reason, r.penalty_minor::text AS penalty
+          coalesce((array_agg(h.reason ORDER BY h.occurred_at DESC) FILTER (WHERE h.reason IS NOT NULL))[1], r.cancel_reason) AS reason, (r.penalty_minor - r.penalty_waived_minor)::text AS penalty
         FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id AND r.tenant_id = l.tenant_id JOIN guest g ON g.id = r.guest_id AND g.tenant_id = r.tenant_id
           LEFT JOIN LATERAL (SELECT hh.reason, hh.occurred_at FROM reservation_history hh WHERE hh.tenant_id = l.tenant_id AND hh.reservation_room_id = l.id AND hh.to_status = 'CANCELLED' ORDER BY hh.occurred_at DESC LIMIT 1) h ON true
         WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.status = 'CANCELLED' AND l.cancelled_business_date = ${date}::date
-        GROUP BY r.id, r.tenant_id, r.confirmation_no, g.full_name, r.cancel_reason, r.penalty_minor ORDER BY max(h.occurred_at) NULLS LAST LIMIT 200`.execute(trx)).rows;
+        GROUP BY r.id, r.tenant_id, r.confirmation_no, g.full_name, r.cancel_reason, r.penalty_minor, r.penalty_waived_minor ORDER BY max(h.occurred_at) NULLS LAST LIMIT 200`.execute(trx)).rows;
       const booked = (await sql<{ n: number; rooms: number; nights: number; value: string; source: string }>`
         SELECT count(DISTINCT r.id)::int AS n, count(l.id)::int AS rooms, coalesce(sum(l.departure - l.arrival), 0)::int AS nights, coalesce(sum(l.total_minor), 0)::text AS value, r.source
         FROM reservation r JOIN reservation_room l ON l.reservation_id = r.id AND l.tenant_id = r.tenant_id
