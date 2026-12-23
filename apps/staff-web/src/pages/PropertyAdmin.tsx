@@ -15,6 +15,7 @@ import { RoomList, RoomPanel, type RoomRow } from './property/RoomPanel.js';
 import { SaveRow } from '../ui/SaveRow.js';
 import { TimingFeeRule } from './TimingFeeRule.js';
 import { ShortStayRule } from './ShortStayRule.js';
+import { OnlineDepositRule } from './OnlineDepositRule.js';
 
 interface Prop { id: string; code: string; name: string; status: string; timezone: string; currency?: string; businessDate?: string; weekendDays?: number[]; version?: number; city?: string | null; mapsUrl?: string | null; terms?: string | null; registrationStrict?: boolean; registrationRules?: string | null; nicopAloneOk?: boolean; checkInTime?: string; checkOutTime?: string }
 interface Status { property: Prop & { version: number; weekendDays: number[] }; steps: Record<string, boolean>; counts: { floors: number; roomTypes: number; rooms: number }; blockers: string[]; readyToGoLive: boolean }
@@ -189,6 +190,7 @@ function Details({ prop, onSaved }: { prop: Status['property']; onSaved: () => v
       <Branding prop={prop as never} onSaved={onSaved} />
       <ShortStayRule prop={prop as never} onSaved={onSaved} />
       <TimingFeeRule prop={prop as never} onSaved={onSaved} />
+      <OnlineDepositRule propertyId={prop.id} />
     </section>
   );
 }
