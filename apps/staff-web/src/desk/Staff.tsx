@@ -5,7 +5,8 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Empty, ErrorLine, Sheet } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Assignment { id: string; roleKey: string; role: string; scopeType: string; scopeId: string | null; scope: string | null; validTo: string | null }
 /** What the person may take off a price at one place before a manager has to agree. null: no limit. Only places where a limit applies are listed, so not a manager's. */
@@ -28,7 +29,7 @@ export function Staff() {
     <section className="stack">
       <h2>{t('nav.staff')}</h2>
       <div className="row"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('st.search')} aria-label={t('st.search')} /><button className="primary" onClick={() => setAdding(true)}>{t('st.add')}</button></div>
-      {!list.data ? <Spinner /> : shown.length === 0 ? <Empty text={t('common.none')} /> : (
+      {!list.data ? <Waiting on={list} /> : shown.length === 0 ? <Empty text={t('common.none')} /> : (
         <ul className="plain rows">{shown.map((u) => (
           <li key={u.id}><button className="row-card" onClick={() => setOpen(u.id)}>
             <span className="rc-main"><strong>{u.fullName}</strong><span className="muted small" dir="ltr">{u.email}</span><span className="muted small">{u.assignments.length ? u.assignments.map((a) => `${a.role}${a.scope ? ` · ${a.scope}` : ''}`).join(' · ') : t('st.noRoles')}</span></span>
@@ -148,7 +149,7 @@ function UserSheet({ user, onChanged, onLink, onClose, stepUp }: { user: User; o
         {(roles.data?.presets.length ?? 0) > 0 && (<fieldset className="stack"><legend>{t('st.presets')}</legend><p className="muted small">{t('st.presetsHelp')}</p>
           <div className="chips wrap">{roles.data!.presets.map((p) => <button key={p.key} type="button" className="chip" title={p.description} onClick={() => { setNote(null); setPick([...new Set([...pick, ...p.roles.filter((k) => !held.has(k))])]); }}>{p.name}</button>)}</div></fieldset>)}
         <fieldset className="stack"><legend>{t('st.chooseRoles')}</legend>
-          {!roles.data ? <Spinner /> : roles.data.items.map((r) => (
+          {!roles.data ? <Waiting on={roles} /> : roles.data.items.map((r) => (
             <div key={r.key} className="stack small">
               <label className="check"><input type="checkbox" checked={held.has(r.key) || pick.includes(r.key)} disabled={held.has(r.key) || busy} onChange={() => toggle(r.key)} /> <strong>{r.name}</strong>{held.has(r.key) && <span className="muted"> · {t('st.has')}</span>}</label>
               <details><summary className="muted small">{t('st.allows', { n: r.permissions.length })}</summary><ul className="small">{r.permissions.map((p) => <li key={p}>{labels[p] ?? p}</li>)}</ul></details>

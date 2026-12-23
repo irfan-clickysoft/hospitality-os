@@ -6,9 +6,10 @@ import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { Link, useRoute } from '../shell/router.js';
-import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { BookingPick, Photos, Timeline, stamp, type Event } from './CaseBits.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 const TYPES = ['GUEST_COMPLAINT', 'SERVICE_FAILURE', 'SAFETY', 'SECURITY', 'MEDICAL', 'INTERNAL'] as const;
 const CHANNELS = ['IN_PERSON', 'PHONE', 'WHATSAPP', 'EMAIL', 'ONLINE_REVIEW', 'STAFF'] as const;
@@ -43,7 +44,7 @@ export function Cases() {
         <div className="chips">{([['', 'cs.k.all'], ['guest', 'cs.k.guest'], ['incident', 'cs.k.incident']] as const).map(([k, l]) => <Chip key={k} active={kind === k} onClick={() => setKind(k)}>{t(l)}</Chip>)}</div>
         <label>{t('dm.search')}<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('cs.searchEx')} /></label>
         {live.data && !live.data.restrictedAccess && <p className="muted small">{t('cs.noRestricted')}</p>}
-        {!live.data ? <Spinner /> : live.data.items.length === 0 ? <Empty text={t('cs.empty')} /> : (
+        {!live.data ? <Waiting on={live} /> : live.data.items.length === 0 ? <Empty text={t('cs.empty')} /> : (
           <ul className="plain rows">{live.data.items.map((i) => (
             <li key={i.id}><button className="row-card" onClick={() => setOpen(i.id)}>
               <span className="rc-main"><strong>{t(`cs.t.${i.type}` as Key)}{i.category ? ` · ${i.category}` : ''}</strong><span className="muted small">{[i.ref, i.room && `${t('common.room')} ${i.room}`, i.guest, stamp(i.occurredAt, locale), i.owner].filter(Boolean).join(' · ')}</span><span className="small">{i.description.length > 110 ? `${i.description.slice(0, 110)}…` : i.description}</span></span>
@@ -92,7 +93,7 @@ function DetailSheet({ base, id, onChanged, onClose }: { base: string; id: strin
   const [edit, setEdit] = useState<Record<string, string> | null>(null); const ev = (k: string) => edit?.[k] ?? '';
   const [reply, setReply] = useState<string | null>(null);
   const d = live.data;
-  if (!d) return <Sheet title={t('cs.title')} onClose={onClose}>{live.error ? <ErrorLine code={live.error.code} detail={live.error.message} /> : <Spinner />}</Sheet>;
+  if (!d) return <Sheet title={t('cs.title')} onClose={onClose}><Waiting on={live} /></Sheet>;
   const manage = can('case.manage'); const active = d.status === 'OPEN' || d.status === 'IN_PROGRESS';
   const post = async (path: string, body?: unknown) => { const r = await run(() => api('POST', `${base}/${id}/${path}`, body ?? {})); if (r) { setForm(null); setText(''); live.reload(); onChanged(); } };
   const startEdit = () => setEdit({ owner: d.ownerId ?? '', rootCause: d.rootCause ?? '', corrective: d.correctiveAction ?? '', preventive: d.preventiveAction ?? '', compNote: d.compensationNote ?? '', comp: d.compensation?.amount ?? '', follow: d.followupAt ? d.followupAt.slice(0, 10) : '', followNote: d.followupNote ?? '', severity: d.severity });

@@ -5,15 +5,16 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { BillSheet } from './BillToCompany.js';
 import { PaymentSheet } from './PaymentSheet.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Space { id: string; name: string; nameUr: string | null; capacity: number | null; bufferMinutes: number; hourly: Amount | null; halfDay: Amount | null; fullDay: Amount | null; active: boolean; version: number }
 interface Hire {
   id: string; number: string; space: string; eventName: string; hostName: string; hostPhone: string | null; attendees: number | null; note: string | null; date: string; startTime: string; endTime: string; pricing: string; hours: number; amount: Amount;
-  status: 'BOOKED' | 'COMPLETED' | 'CANCELLED'; billTo: 'STAY' | 'SEPARATE'; stay: { reservationId: string; confirmationNo: string; guest: string } | null; bill: { folioId: string; folioNo: string; balance: Amount; status: string } | null; company: { name: string } | null; invoices: Array<{ id: string; number: string; docType: string }>; cancelReason: string | null; version: number;
+  status: 'BOOKED' | 'COMPLETED' | 'CANCELLED'; billTo: 'STAY' | 'SEPARATE'; stay: { reservationId: string; confirmationNo: string; guest: string } | null; bill: { folioId: string; folioNo: string; balance: Amount; status: string } | null; company: { id: string; name: string } | null; invoices: Array<{ id: string; number: string; docType: string }>; cancelReason: string | null; version: number;
 }
 interface Stay { reservationId: string; confirmationNo: string; guest: string; room: string | null; status: string }
 const tone = (s: string) => (s === 'COMPLETED' ? 'inspected' : s === 'CANCELLED' ? 'neutral' : 'warn') as 'inspected' | 'neutral' | 'warn';
@@ -35,7 +36,7 @@ export function Spaces() {
       <div className="chips">{(['calendar', ...(can('space.manage') ? ['spaces'] : [])] as const).map((v) => <Chip key={v} active={view === v} onClick={() => setView(v as typeof view)}>{t(`sp.v.${v}` as Key)}</Chip>)}</div>
       {book && view === 'calendar' && <div className="actions"><button className="primary" onClick={() => setBooking(true)}>{t('sp.newHire')}</button></div>}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
-      {view === 'spaces' ? <SpaceAdmin base={base} /> : !cal.data ? <Spinner /> : cal.data.items.length === 0 ? <Empty text={t('sp.nothing')} /> : days.map((d) => (
+      {view === 'spaces' ? <SpaceAdmin base={base} /> : !cal.data ? <Waiting on={cal} /> : cal.data.items.length === 0 ? <Empty text={t('sp.nothing')} /> : days.map((d) => (
         <div key={d} className="stack"><h3>{d}</h3>
           <ul className="plain">{cal.data!.items.filter((h) => h.date === d).map((h) => (
             <li key={h.id} className="card stack small">
@@ -53,11 +54,11 @@ export function Spaces() {
               {book && h.status === 'COMPLETED' && h.bill && h.bill.status === 'OPEN' && <div className="row">
                 <button disabled={busy} onClick={() => setPaying(h)}>{t('sp.takePayment')}</button>
                 {can('invoice.issue') && <button disabled={busy} onClick={() => { void run(() => api('POST', `${base}/bookings/${h.id}/invoices`, {})).then((r) => { if (r) cal.reload(); }); }}>{t('inv.issue')}</button>}
-                {can('ar.bill') && !h.bill.balance.amount.startsWith('-') && h.bill.balance.amount !== '0.00' && <button disabled={busy} onClick={() => setBilling(h)}>{t('ar.bill')}</button>}</div>}
+                {can('ar.bill') && (can('company.view') || h.company) && !h.bill.balance.amount.startsWith('-') && h.bill.balance.amount !== '0.00' && <button disabled={busy} onClick={() => setBilling(h)}>{t('ar.bill')}</button>}</div>}
             </li>))}</ul></div>))}
       {booking && <NewHire base={base} onDone={() => { setBooking(false); cal.reload(); }} onClose={() => setBooking(false)} />}
       {editing && <EditHire base={base} hire={editing} onDone={() => { setEditing(null); cal.reload(); }} onClose={() => setEditing(null)} />}
-      {billing?.bill && <BillSheet endpoint={`${base}/bookings/${billing.id}/bill-to-company`} companyId={billing.company ? (billing.company as { id?: string }).id ?? null : null} balance={billing.bill.balance} onDone={() => { setBilling(null); cal.reload(); }} onClose={() => setBilling(null)} />}
+      {billing?.bill && <BillSheet endpoint={`${base}/bookings/${billing.id}/bill-to-company`} companyId={billing.company?.id ?? null} companyName={billing.company?.name} balance={billing.bill.balance} onDone={() => { setBilling(null); cal.reload(); }} onClose={() => setBilling(null)} />}
       {paying?.bill && <PaymentSheet folioId={paying.bill.folioId} balance={paying.bill.balance} onDone={cal.reload} onClose={() => setPaying(null)} />}
     </section>
   );
@@ -100,7 +101,7 @@ function NewHire({ base, onDone, onClose }: { base: string; onDone: () => void; 
   const price = (p: string) => { const a = space && (p === 'HOURLY' ? space.hourly : p === 'HALF_DAY' ? space.halfDay : space.fullDay); return a ? money(a) : ''; };
   return (
     <Sheet title={t('sp.newHire')} onClose={onClose}>
-      {!spaces.data || !stays.data ? <Spinner /> : spaces.data.items.length === 0 ? <p className="muted">{t('sp.noSpaces')}</p> : (<>
+      {!spaces.data || !stays.data ? <Waiting on={[spaces, stays]} /> : spaces.data.items.length === 0 ? <p className="muted">{t('sp.noSpaces')}</p> : (<>
         <label>{t('sp.space')}<select value={space?.id ?? ''} onChange={(e) => setF({ ...f, spaceId: e.target.value })}>{spaces.data.items.map((s) => <option key={s.id} value={s.id}>{locale === 'ur' && s.nameUr ? s.nameUr : s.name}</option>)}</select></label>
         <label>{t('sp.event')}<input value={f.eventName} onChange={(e) => setF({ ...f, eventName: e.target.value })} /></label>
         <div className="grid2"><label>{t('sp.host')}<input value={f.hostName} onChange={(e) => setF({ ...f, hostName: e.target.value })} /></label><label>{t('sp.phone')}<input inputMode="tel" value={f.hostPhone} onChange={(e) => setF({ ...f, hostPhone: e.target.value })} dir="ltr" /></label></div>
@@ -135,7 +136,7 @@ function SpaceAdmin({ base }: { base: string }) {
         <button className="primary" disabled={busy || f.name.trim().length < 2} onClick={add}>{t('sp.addSpace')}</button>
         <ErrorLine code={problem?.code} detail={problem?.detail} />
       </div>
-      {!list.data ? <Spinner /> : <ul className="plain">{list.data.items.map((s) => (
+      {!list.data ? <Waiting on={list} /> : <ul className="plain">{list.data.items.map((s) => (
         <li key={s.id} className={`card stack small${s.active ? '' : ' struck'}`}>
           <div className="row between"><strong>{s.name}{s.nameUr ? ` · ${s.nameUr}` : ''}</strong><button className="link" disabled={busy} onClick={() => toggle(s)}>{s.active ? t('kt.off') : t('kt.on')}</button></div>
           <div className="row">{(['hourly', 'halfDay', 'fullDay'] as const).map((k) => <button key={k} className="link" onClick={() => reprice(s, k)}>{t(`sp.p.${k === 'hourly' ? 'HOURLY' : k === 'halfDay' ? 'HALF_DAY' : 'FULL_DAY'}` as Key)}: {s[k] ? money(s[k]!) : '—'}</button>)}</div>

@@ -3,66 +3,150 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { money } from '../lib/format.js';
+import { dateTime, money, newKey } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import type { Amount } from './types.js';
 import { ItemCard, type Card, type Tree } from './Menus.js';
 import { RecipeCard } from './Recipes.js';
 import { DocButtons } from './Documents.js';
+import { Waiting } from '../ui/Waiting.js';
+import { kitchenOnly } from '../shell/sections.js';
+import { Welcome } from '../pages/Help.js';
 
-interface OrderLine { id: string; menuItemId: string; name: string; variant: string | null; modifiers: Array<{ name: string }>; removed: string[]; quantity: number; total: Amount; note: string | null }
+interface OrderLine { id: string; menuItemId: string | null; name: string; variant: string | null; modifiers: Array<{ name: string }>; removed: string[]; quantity: number; total: Amount; note: string | null }
 interface Order { id: string; number: string; source?: 'STAFF' | 'GUEST'; payDigitally: boolean; status: string; room: string; guest: string; note: string | null; total: Amount; createdAt: string; cancelReason: string | null; lines: OrderLine[] }
 interface Stay { reservationRoomId: string; room: string; guest: string }
 const tone = (s: string) => (s === 'READY' ? 'clean' : s === 'PREPARING' ? 'cleaning' : s === 'DELIVERED' ? 'inspected' : s === 'CANCELLED' ? 'neutral' : 'warn') as 'clean' | 'cleaning' | 'inspected' | 'neutral' | 'warn';
 const age = (iso: string) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
 
-/** Room service: the kitchen queue, taking an order for a guest in the house, and the menu. The bill is charged when the food is handed over. */
+const STEPS = ['NEW', 'PREPARING', 'READY'] as const;
+const PAGE = 40, MOST = 200;
+
+/** The first screen of someone who works in the kitchen. */
+export function KitchenHome() { return <><Welcome /><Kitchen /></>; }
+
+/** Room service: the orders by the step they are at (accept, cook, ready), every order before them, taking an order for a guest in the house, and charging for something that is not on the menu.
+ *  Each order offers the one thing to do next. The bill is charged when the food is handed over. */
 export function Kitchen() {
   const { t, locale } = useT();
   const { property, can } = useAuth();
   const base = `/v1/properties/${property!.id}/fnb`;
-  const [view, setView] = useState<'queue' | 'done'>('queue'); const [taking, setTaking] = useState(false);
-  const queue = useLive<{ items: Order[] }>(view === 'queue' ? `${base}/orders` : `${base}/orders?status=ALL&limit=40`, 10_000);
+  const [view, setView] = useState<'queue' | 'done'>('queue'); const [limit, setLimit] = useState(PAGE);
+  const [sheet, setSheet] = useState<'order' | 'charge' | 'repair' | null>(null); const [notice, setNotice] = useState('');
+  const queue = useLive<{ items: Order[] }>(`${base}/orders`, 10_000);
+  const all = useLive<{ items: Order[] }>(view === 'done' ? `${base}/orders?status=ALL&limit=${limit}` : null, 10_000);
   const { busy, problem, run } = useAction();
   const [card, setCard] = useState<{ itemId: string; name: string } | null>(null);
-  const go = async (id: string, tail: string, body: unknown = {}) => { if (await run(() => api('POST', `${base}/orders/${id}/${tail}`, body))) queue.reload(); };
-  const manage = can('fnb.manage');
+  const reload = () => { queue.reload(); all.reload(); };
+  const go = async (id: string, tail: string, body: unknown = {}) => { setNotice(''); if (await run(() => api('POST', `${base}/orders/${id}/${tail}`, body))) reload(); };
+  const done = (text: string) => { setSheet(null); setNotice(text); reload(); };
+  const manage = can('fnb.manage'); const mine = kitchenOnly(can);
+  const ticket = (o: Order) => <Ticket key={o.id} o={o} busy={busy} manage={manage} onStep={(tail, body) => void go(o.id, tail, body)} onRecipe={(itemId, name) => setCard({ itemId, name })} />;
+  const open = queue.data?.items ?? [];
   return (
     <section className="stack">
-      <h2>{t('nav.kitchen')}</h2>
-      <div className="chips">{(['queue', 'done'] as const).map((v) => <Chip key={v} active={view === v} onClick={() => setView(v)}>{t(`kt.v.${v}` as Key)}</Chip>)}</div>
-      <div className="actions"><button className="primary" onClick={() => setTaking(true)}>{t('kt.newOrder')}</button></div>
+      {!mine && <h2>{t('nav.kitchen')}</h2>}
+      <div className="actions">
+        <button className="primary" onClick={() => { setNotice(''); setSheet('order'); }}>{t('kt.newOrder')}</button>
+        {manage && <button onClick={() => { setNotice(''); setSheet('charge'); }}>{t('kt.addCharge')}</button>}
+        {mine && can('maintenance.request') && <button className="link" onClick={() => { setNotice(''); setSheet('repair'); }}>{t('kt.repair')}</button>}
+      </div>
+      {notice && <p className="okbox" role="status">✓ {notice}</p>}
+      <div className="chips">{(['queue', 'done'] as const).map((v) => <Chip key={v} active={view === v} onClick={() => setView(v)}>{t(`kt.v.${v}` as Key)}{v === 'queue' && open.length ? ` (${open.length})` : ''}</Chip>)}</div>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
-      {!queue.data ? <Spinner /> : queue.data.items.length === 0 ? <Empty text={view === 'queue' ? t('kt.nothing') : t('common.none')} /> : (
-        <ul className="plain">{queue.data.items.map((o) => (
-          <li key={o.id} className="card stack small">
-            <div className="row between"><strong>{t('d.room')} {o.room} · {o.guest}</strong><span className="row">{o.source === 'GUEST' && <Badge tone="neutral">{t('kt.fromGuest')}</Badge>}<Badge tone={tone(o.status)}>{t(`kt.s.${o.status}` as Key)}</Badge></span></div>
-            <span className="muted">{o.number} · {t('kt.minutes', { n: age(o.createdAt) })} · {money(o.total)}{o.payDigitally ? ` · ${t('kt.digital')}` : ''}</span>
-            <ul className="plain">{o.lines.map((l) => <li key={l.id}><strong>{l.quantity} ×</strong> {l.name}{l.variant ? ` (${l.variant})` : ''}{l.modifiers.length ? ` + ${l.modifiers.map((m) => m.name).join(', ')}` : ''}{l.removed.length ? ` — ${t('kt.no')} ${l.removed.join(', ')}` : ''}{l.note ? <span className="muted"> — {l.note}</span> : null} <button className="link" onClick={() => setCard({ itemId: l.menuItemId, name: l.name })}>{t('rc.howTo')}</button></li>)}</ul>
-            <DocButtons kind="order" refId={o.id} labels={{ open: 'doc.printSlip' }} />
-            {o.note && <span className="warnbox">{o.note}</span>}{o.cancelReason && <span className="muted">{o.cancelReason}</span>}
-            {['NEW', 'PREPARING', 'READY'].includes(o.status) && (
-              <div className="row">
-                {manage && o.status === 'NEW' && <button disabled={busy} onClick={() => go(o.id, 'prepare')}>{t('kt.prepare')}</button>}
-                {manage && o.status !== 'READY' && <button className={o.status === 'PREPARING' ? 'primary' : ''} disabled={busy} onClick={() => go(o.id, 'ready')}>{t('kt.ready')}</button>}
-                {(o.status === 'READY' || manage) && <button className={o.status === 'READY' ? 'primary' : ''} disabled={busy} onClick={() => go(o.id, 'deliver')}>{t('kt.deliver')}</button>}
-                <button className="link" disabled={busy} onClick={() => { const r = window.prompt(t('kt.cancelWhy')); if (r && r.trim().length >= 3) void go(o.id, 'cancel', { reason: r.trim() }); }}>{t('kt.cancel')}</button>
-              </div>)}
-          </li>))}</ul>)}
+      {view === 'queue' && (!queue.data ? <Waiting on={queue} /> : open.length === 0 ? <Empty text={t('kt.nothing')} /> : (
+        <div className="kt-board">{STEPS.map((step) => { const at = open.filter((o) => o.status === step); return (
+          <section key={step} className={`kt-col${at.length ? '' : ' none'}`} aria-label={t(`kt.g.${step}` as Key)}>
+            <h3>{t(`kt.g.${step}` as Key)} <span className="muted">{at.length}</span></h3>
+            {at.length === 0 ? <p className="muted small">{t('common.none')}</p> : <ul className="plain">{at.map(ticket)}</ul>}
+          </section>); })}</div>))}
+      {view === 'done' && (!all.data ? <Waiting on={all} /> : all.data.items.length === 0 ? <Empty text={t('common.none')} /> : (<>
+        <ul className="plain">{all.data.items.map(ticket)}</ul>
+        {all.data.items.length >= limit && limit < MOST && <div className="actions"><button onClick={() => setLimit((n) => Math.min(MOST, n + PAGE))}>{t('kt.more')}</button></div>}
+      </>))}
       {card && <RecipeCard base={`/v1/properties/${property!.id}`} itemId={card.itemId} name={card.name} onClose={() => setCard(null)} />}
-      {taking && <TakeOrder base={base} locale={locale} onDone={() => { setTaking(false); queue.reload(); }} onClose={() => setTaking(false)} />}
+      {sheet === 'order' && <TakeOrder base={base} locale={locale} offMenu={manage} onDone={() => done('')} onClose={() => setSheet(null)} />}
+      {sheet === 'charge' && <AddCharge base={base} onDone={(o) => done(t('kt.charged', { amount: money(o.total), room: o.room }))} onClose={() => setSheet(null)} />}
+      {sheet === 'repair' && <AskRepair base={`/v1/properties/${property!.id}`} onDone={() => done(t('kt.repairSent'))} onClose={() => setSheet(null)} />}
     </section>
+  );
+}
+
+function Ticket({ o, busy, manage, onStep, onRecipe }: { o: Order; busy: boolean; manage: boolean; onStep: (tail: string, body?: unknown) => void; onRecipe: (itemId: string, name: string) => void }) {
+  const { t, locale } = useT(); const { property } = useAuth();
+  const waiting = (STEPS as readonly string[]).includes(o.status);
+  return (
+    <li className="card stack small">
+      <div className="row between"><strong>{t('d.room')} {o.room} · {o.guest}</strong><span className="row">{o.source === 'GUEST' && <Badge tone="neutral">{t('kt.fromGuest')}</Badge>}<Badge tone={tone(o.status)}>{t(`kt.s.${o.status}` as Key)}</Badge></span></div>
+      <span className="muted">{o.number} · {waiting ? t('kt.minutes', { n: age(o.createdAt) }) : dateTime(o.createdAt, locale, property!.timezone)} · {money(o.total)}{o.payDigitally ? ` · ${t('kt.digital')}` : ''}</span>
+      <ul className="plain">{o.lines.map((l) => <li key={l.id}><strong>{l.quantity} ×</strong> {l.name}{l.variant ? ` (${l.variant})` : ''}{l.modifiers.length ? ` + ${l.modifiers.map((m) => m.name).join(', ')}` : ''}{l.removed.length ? ` — ${t('kt.no')} ${l.removed.join(', ')}` : ''}{l.note ? <span className="muted"> — {l.note}</span> : null} {l.menuItemId ? <button className="link" onClick={() => onRecipe(l.menuItemId!, l.name)}>{t('rc.howTo')}</button> : <span className="muted">{t('kt.offMenuTag')}</span>}</li>)}</ul>
+      {o.note && <span className="warnbox">{o.note}</span>}{o.cancelReason && <span className="muted">{o.cancelReason}</span>}
+      {o.status === 'NEW' && !manage && <span className="muted">{t('kt.waitsForKitchen')}</span>}
+      <div className="row wrap">
+        {manage && o.status === 'NEW' && <button className="primary" disabled={busy} onClick={() => onStep('prepare')}>{t('kt.prepare')}</button>}
+        {manage && o.status === 'PREPARING' && <button className="primary" disabled={busy} onClick={() => onStep('ready')}>{t('kt.ready')}</button>}
+        {o.status === 'READY' && <button className="primary" disabled={busy} onClick={() => onStep('deliver')}>{t('kt.deliver')}</button>}
+        <DocButtons kind="order" refId={o.id} labels={{ open: 'doc.printSlip' }} />
+        {waiting && <button className="link" disabled={busy} onClick={() => { const why = window.prompt(t('kt.cancelWhy')); if (why && why.trim().length >= 3) onStep('cancel', { reason: why.trim() }); }}>{t('kt.cancel')}</button>}
+      </div>
+    </li>
+  );
+}
+
+const priceOk = (s: string) => /^\d{1,9}(\.\d{1,2})?$/.test(s.trim()) && Number(s) > 0;
+
+/** Something the guest had that is not on the menu: it goes on the bill of their room at once, taxed like other food. */
+function AddCharge({ base, onDone, onClose }: { base: string; onDone: (o: Order) => void; onClose: () => void }) {
+  const { t } = useT(); const key = useState(newKey)[0];   // pressing again after a lost answer must not bill the guest twice
+  const stays = useLive<{ items: Stay[] }>(`${base}/in-house`, 120_000);
+  const [stay, setStay] = useState(''); const [name, setName] = useState(''); const [price, setPrice] = useState(''); const [qty, setQty] = useState('1'); const [digital, setDigital] = useState(false);
+  const { busy, problem, run } = useAction();
+  const n = Number(qty); const ready = !!stay && name.trim().length >= 2 && priceOk(price) && Number.isInteger(n) && n >= 1 && n <= 99;
+  const room = stays.data?.items.find((s) => s.reservationRoomId === stay)?.room;
+  const go = async () => { const o = await run(() => api<Order>('POST', `${base}/charges`, { reservationRoomId: stay, name: name.trim(), price: price.trim(), quantity: n, payDigitally: digital }, { 'idempotency-key': key })); if (o) onDone(o); };
+  return (
+    <Sheet title={t('kt.addCharge')} onClose={onClose}>
+      <p className="muted small">{t('kt.chargeHint')}</p>
+      {!stays.data ? <Waiting on={stays} /> : (<>
+        <label>{t('d.room')}<select value={stay} onChange={(e) => setStay(e.target.value)}><option value="">—</option>{stays.data.items.map((s) => <option key={s.reservationRoomId} value={s.reservationRoomId}>{s.room} · {s.guest}</option>)}</select></label>
+        <label>{t('kt.chargeFor')}<input value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder={t('kt.chargeEx')} /></label>
+        <div className="grid2"><label>{t('kt.priceEach')}<input inputMode="decimal" dir="ltr" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
+          <label>{t('kt.howMany')}<input inputMode="numeric" dir="ltr" value={qty} onChange={(e) => setQty(e.target.value)} /></label></div>
+        <label className="row"><input type="checkbox" checked={digital} onChange={(e) => setDigital(e.target.checked)} /> {t('kt.payDigital')}</label>
+        <ErrorLine code={problem?.code} detail={problem?.detail} />
+        <div className="actions"><button className="primary" disabled={busy || !ready} onClick={go}>{ready && room ? t('kt.chargeGo', { amount: money({ amount: (Number(price) * n).toFixed(2), currency: 'PKR' }), room }) : t('kt.addCharge')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
+      </>)}
+    </Sheet>
+  );
+}
+
+const FAULTS = ['APPLIANCE', 'ELECTRICAL', 'PLUMBING', 'SAFETY', 'FUMIGATION', 'OTHER'] as const;
+/** Something in the kitchen is broken: tell maintenance, without opening the hotel's whole list of repairs. */
+function AskRepair({ base, onDone, onClose }: { base: string; onDone: () => void; onClose: () => void }) {
+  const { t } = useT(); const { busy, problem, run } = useAction();
+  const [title, setTitle] = useState(''); const [kind, setKind] = useState<string>('APPLIANCE'); const [more, setMore] = useState(''); const [urgent, setUrgent] = useState(false);
+  const go = async () => { if (await run(() => api('POST', `${base}/work-orders`, { title: title.trim(), category: kind, priority: urgent ? 1 : 3, area: 'Kitchen', ...(more.trim() ? { description: more.trim() } : {}) }))) onDone(); };
+  return (
+    <Sheet title={t('kt.repair')} onClose={onClose}>
+      <p className="muted small">{t('mw.requestNote')}</p>
+      <label>{t('mt.title')}<input value={title} maxLength={160} onChange={(e) => setTitle(e.target.value)} placeholder={t('kt.repairEx')} /></label>
+      <label>{t('mt.category')}<select value={kind} onChange={(e) => setKind(e.target.value)}>{FAULTS.map((c) => <option key={c} value={c}>{t(`mt.c.${c}` as Key)}</option>)}</select></label>
+      <label>{t('mw.details')}<textarea rows={3} maxLength={2000} value={more} onChange={(e) => setMore(e.target.value)} /></label>
+      <label className="row"><input type="checkbox" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} /> {t('mt.p.1')}</label>
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+      <div className="actions"><button className="primary" disabled={busy || title.trim().length < 3} onClick={go}>{t('mw.send')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
+    </Sheet>
   );
 }
 
 interface Opt { id: string; name: string; priceDelta: Amount; active: boolean }
 interface Grp { id: string; name: string; minSelect: number; maxSelect: number; options: Opt[] }
 interface Full extends Card { variantList: Array<{ id: string; name: string; price: Amount; active: boolean }>; modifierGroups: Grp[]; removableIngredients: string[]; minQuantity: number; maxQuantity: number; specialInstructions: boolean }
-interface Line { key: number; item: Card; variantId: string | null; variantName: string | null; unit: number; optionIds: string[]; optionNames: string[]; removed: string[]; note: string; qty: number }
+interface Line { key: number; item: Card | null; offName?: string; variantId: string | null; variantName: string | null; unit: number; optionIds: string[]; optionNames: string[]; removed: string[]; note: string; qty: number }
 let lineKey = 0;
 
-function TakeOrder({ base, locale, onDone, onClose }: { base: string; locale: string; onDone: () => void; onClose: () => void }) {
+function TakeOrder({ base, locale, offMenu, onDone, onClose }: { base: string; locale: string; offMenu: boolean; onDone: () => void; onClose: () => void }) {
   const { t } = useT();
   const root = base.replace(/\/fnb$/, '');
   const stays = useLive<{ items: Stay[] }>(`${base}/in-house`, 120_000);
@@ -74,18 +158,19 @@ function TakeOrder({ base, locale, onDone, onClose }: { base: string; locale: st
   const [choosing, setChoosing] = useState<Card | null>(null);
   const { busy, problem, run } = useAction();
   const total = lines.reduce((a, l) => a + l.unit * l.qty, 0);
-  const go = async () => { if (await run(() => api('POST', `${base}/orders`, { reservationRoomId: stay, payDigitally: digital, ...(note.trim() ? { note: note.trim() } : {}), lines: lines.map((l) => ({ menuItemId: l.item.id, quantity: l.qty, ...(l.variantId ? { variantId: l.variantId } : {}), modifierOptionIds: l.optionIds, removed: l.removed, ...(l.note.trim() ? { note: l.note.trim() } : {}) })) }))) onDone(); };
+  const go = async () => { if (await run(() => api('POST', `${base}/orders`, { reservationRoomId: stay, payDigitally: digital, ...(note.trim() ? { note: note.trim() } : {}), lines: lines.map((l) => (!l.item ? { name: l.offName, price: l.unit.toFixed(2), quantity: l.qty } : { menuItemId: l.item.id, quantity: l.qty, ...(l.variantId ? { variantId: l.variantId } : {}), modifierOptionIds: l.optionIds, removed: l.removed, ...(l.note.trim() ? { note: l.note.trim() } : {}) })) }))) onDone(); };
   const cards = (tree.data?.menus ?? []).filter((m) => m.status === 'ACTIVE');
   return (
     <Sheet title={t('kt.newOrder')} onClose={onClose}>
-      {!stays.data || !outlets.data ? <Spinner /> : (<>
+      {!stays.data || !outlets.data ? <Waiting on={[stays, outlets]} /> : (<>
         <label>{t('d.room')}<select value={stay} onChange={(e) => setStay(e.target.value)}><option value="">—</option>{stays.data.items.map((s) => <option key={s.reservationRoomId} value={s.reservationRoomId}>{s.room} · {s.guest}</option>)}</select></label>
         {outlets.data.items.length > 1 && <label>{t('mn.outlet')}<select value={cur} onChange={(e) => setOutlet(e.target.value)}>{outlets.data.items.filter((o) => o.status === 'ACTIVE').map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>}
         {tree.data && cards.every((m) => m.categories.every((c) => c.items.length === 0)) && <p className="muted">{t('kt.noMenu')}</p>}
         {cards.map((m) => m.categories.filter((c) => c.items.length).map((c) => (<div key={c.id} className="stack"><h3>{locale === 'ur' && c.nameUr ? c.nameUr : c.name}</h3>
           {c.items.map((i) => <ItemCard key={i.id} c={i} locale={locale} action={<div className="row"><button disabled={!i.orderable} onClick={() => setChoosing(i)}>{t('mn.addToOrder')}</button></div>} />)}</div>)))}
+        {offMenu && <OffMenu onAdd={(offName, unit, qty) => setLines((x) => [...x, { key: ++lineKey, item: null, offName, unit, qty, variantId: null, variantName: null, optionIds: [], optionNames: [], removed: [], note: '' }])} />}
         {lines.length > 0 && <div className="stack"><h3>{t('kt.yourOrder')}</h3>{lines.map((l) => (
-          <div key={l.key} className="row between small"><span>{l.qty} × {l.item.name}{l.variantName ? ` (${l.variantName})` : ''}{l.optionNames.length ? ` + ${l.optionNames.join(', ')}` : ''}{l.removed.length ? ` — ${t('kt.no')} ${l.removed.join(', ')}` : ''}{l.note ? ` — ${l.note}` : ''}</span>
+          <div key={l.key} className="row between small"><span>{l.qty} × {l.item?.name ?? l.offName}{l.variantName ? ` (${l.variantName})` : ''}{l.optionNames.length ? ` + ${l.optionNames.join(', ')}` : ''}{l.removed.length ? ` — ${t('kt.no')} ${l.removed.join(', ')}` : ''}{l.note ? ` — ${l.note}` : ''}</span>
             <button className="link" onClick={() => setLines(lines.filter((x) => x.key !== l.key))}>{t('mn.remove')}</button></div>))}</div>}
         <label>{t('common.note')}<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
         <label className="row"><input type="checkbox" checked={digital} onChange={(e) => setDigital(e.target.checked)} /> {t('kt.payDigital')}</label>
@@ -98,13 +183,28 @@ function TakeOrder({ base, locale, onDone, onClose }: { base: string; locale: st
   );
 }
 
+/** A dish the kitchen makes for this guest that is not on the menu: what it is and what it costs. */
+function OffMenu({ onAdd }: { onAdd: (name: string, unit: number, qty: number) => void }) {
+  const { t } = useT(); const [name, setName] = useState(''); const [price, setPrice] = useState(''); const [qty, setQty] = useState('1');
+  const n = Number(qty); const ok = name.trim().length >= 2 && priceOk(price) && Number.isInteger(n) && n >= 1 && n <= 99;
+  return (
+    <details className="card inner"><summary>{t('kt.offMenu')}</summary>
+      <div className="stack">
+        <label>{t('kt.offMenuName')}<input value={name} maxLength={120} onChange={(e) => setName(e.target.value)} /></label>
+        <div className="grid2"><label>{t('kt.priceEach')}<input inputMode="decimal" dir="ltr" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
+          <label>{t('kt.howMany')}<input inputMode="numeric" dir="ltr" value={qty} onChange={(e) => setQty(e.target.value)} /></label></div>
+        <div className="row"><button disabled={!ok} onClick={() => { onAdd(name.trim(), Number(price), n); setName(''); setPrice(''); setQty('1'); }}>{t('mn.addToOrder')}</button></div>
+      </div></details>
+  );
+}
+
 /** What the guest wants on this dish: the size, the extras, anything to leave out, and the quantity. */
 function Choose({ base, card, onAdd, onClose }: { base: string; card: Card; onAdd: (l: Omit<Line, 'key'>) => void; onClose: () => void }) {
   const { t } = useT();
   const d = useLive<Full>(`${base}/menu-items/${card.id}`, 300_000);
   const [size, setSize] = useState(''); const [picked, setPicked] = useState<string[]>([]); const [removed, setRemoved] = useState<string[]>([]); const [qty, setQty] = useState(1); const [note, setNote] = useState('');
   const x = d.data;
-  if (!x) return <Sheet title={card.name} onClose={onClose}><Spinner /></Sheet>;
+  if (!x) return <Sheet title={card.name} onClose={onClose}><Waiting on={d} /></Sheet>;
   const sizes = x.variantList.filter((v) => v.active);
   const chosen = sizes.find((v) => v.id === size);
   const opts = x.modifierGroups.flatMap((g) => g.options.filter((o) => o.active));

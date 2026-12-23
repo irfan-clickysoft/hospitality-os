@@ -60,7 +60,9 @@ export class InsightsService {
   reportDef(reportId: string) { return REGISTRY.find((x) => x.id === reportId) ?? null; }
 
   private async allowed(userId: string, d: Def, propertyId: string): Promise<boolean> {
-    for (const permission of d.permissions) if ((await this.authz.check(userId, { permission, scope: { propertyId } })).effect === 'ALLOW') return true;
+    const may = async (permission: string) => (await this.authz.check(userId, { permission, scope: { propertyId } })).effect === 'ALLOW';
+    if (!(await may('report.center'))) return false;                              // the desk and the till need some of the rights below for their work, but have no reports
+    for (const permission of d.permissions) if (await may(permission)) return true;
     return false;
   }
 

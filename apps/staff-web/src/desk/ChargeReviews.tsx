@@ -4,8 +4,9 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
-import { ErrorLine, Spinner } from '../ui/kit.js';
+import { ErrorLine } from '../ui/kit.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Review { id: string; kind: string; txnCode: string; message: string; amount: Amount; description: string | null; folioNo: string | null; openedAt: string }
 
@@ -21,7 +22,7 @@ export function ChargeReviews() {
     <div className="stack">
       <h3>{t('cr.title')}</h3>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
-      {!list.data ? <Spinner /> : list.data.items.length === 0 ? <p className="ok">✓ {t('cr.none')}</p> : (
+      {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <p className="ok">✓ {t('cr.none')}</p> : (
         <ul className="plain">{list.data.items.map((r) => (
           <li key={r.id} className="card inner stack small">
             <div className="row between"><strong>{t(`cr.k.${r.kind}` as Key)}</strong><strong>{money(r.amount)}</strong></div>

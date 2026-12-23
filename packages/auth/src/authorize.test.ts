@@ -103,6 +103,14 @@ describe('role templates', () => {
       expect(r.permissions.filter((p) => SENSITIVE_PERMISSIONS.has(p)), k).toEqual(k === 'front_desk_agent' ? ['frontdesk.view_id'] : []);
     }
   });
+  it('the front desk and the cashier have no reports and no companies; whoever may read the figures can open the reporting centre', () => {
+    for (const k of ['front_desk_agent', 'cashier']) for (const p of ['report.center', 'report.view', 'report.schedule', 'management.view', 'company.view', 'company.manage']) expect(ROLE_TEMPLATES.find((x) => x.key === k)!.permissions, `${k} ${p}`).not.toContain(p);
+    for (const r of ROLE_TEMPLATES) if (['report.view', 'management.view', 'report.schedule'].some((p) => r.permissions.includes(p))) expect(r.permissions, r.key).toContain('report.center');
+  });
+  it('the kitchen has its orders, menu and recipes, and can say that something is broken; nothing of the bookings, bills, reports or repairs', () => {
+    const of = (k: string) => [...ROLE_TEMPLATES.find((x) => x.key === k)!.permissions].sort();
+    expect(of('kitchen_cook')).toEqual(['fnb.manage', 'fnb.order', 'maintenance.request']); expect(of('head_chef')).toEqual(['fnb.manage', 'fnb.order', 'maintenance.request', 'recipe.approve']); expect(of('kitchen_support')).toEqual(['fnb.order']);
+  });
   it('gate security cannot see guest financials or full reservation data', () => {
     const r = ROLE_TEMPLATES.find((x) => x.key === 'gate_security')!;
     expect(r.permissions).not.toContain('reservation.view');

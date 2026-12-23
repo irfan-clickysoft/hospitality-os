@@ -6,7 +6,8 @@ import { useAction } from '../lib/action.js';
 import { shortDate } from '../lib/format.js';
 import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
-import { Empty, ErrorLine, Spinner } from '../ui/kit.js';
+import { Empty, ErrorLine } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Item { id: string; status: string; requestedBy: string; mine: boolean; code: string; note: string | null; pct: number; amount: string; rooms: number; arrival: string; departure: string; adults: number; children: number; decidedBy: string | null; decisionNote: string | null; createdAt: string }
 
@@ -24,7 +25,7 @@ export function DiscountApprovals() {
     const r = await run(() => withStepUp(() => api('POST', `${base}/${i.id}/${verb}`, note.trim() ? { note: note.trim() } : {})));
     if (r !== undefined) { setOpen(null); setNote(''); list.reload(); }
   };
-  if (!list.data) return <Spinner />;
+  if (!list.data) return <Waiting on={list} />;
   const items = list.data.items;
   return (
     <div className="stack">

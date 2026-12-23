@@ -6,9 +6,10 @@ import { useAction } from '../lib/action.js';
 import { money, newKey } from '../lib/format.js';
 import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { AccountPicker } from './AccountPicker.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Claim {
   id: string; reservationId: string; confirmationNo: string; otaRef: string | null; source: string; guest: string | null; kind: string; status: string;
@@ -78,7 +79,7 @@ export function OtaTab() {
         <div className="card stack small"><div className="row between"><strong>{t('ota.owed')}</strong><strong>{money(ageing.data.total)}</strong></div>
           {(['d0_30', 'd31_60', 'd61_90', 'd90plus'] as const).map((b) => ageing.data!.buckets[b]!.amount !== '0.00' && <div key={b} className="row between"><span className="muted">{t(`ota.b.${b}` as Key)}</span><span dir="ltr">{money(ageing.data!.buckets[b]!)}</span></div>)}</div>)}
       <div className="chips"><Chip active={filter === 'OPEN'} onClick={() => setFilter('OPEN')}>{t('ota.f.open')}</Chip><Chip active={filter === 'ALL'} onClick={() => setFilter('ALL')}>{t('ota.f.all')}</Chip></div>
-      {!list.data ? <Spinner /> : list.data.items.length === 0 ? <Empty text={t('common.none')} /> : (
+      {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('common.none')} /> : (
         <ul className="plain rows">{list.data.items.map((c) => (
           <li key={c.id}><button className="row-card" onClick={() => setOpen(c.id)}>
             <span className="rc-main"><strong>{c.guest}</strong><span className="muted small">{c.confirmationNo}{c.otaRef ? ` · ${c.otaRef}` : ''} · {t(`ota.k.${c.kind}` as Key)} · {t('ota.age', { n: c.ageDays ?? 0 })}</span></span>
@@ -102,7 +103,7 @@ function ClaimSheetView({ id, onChanged, onClose }: { id: string; onChanged: () 
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
   return (
     <Sheet title={c ? `${c.guest} · ${c.confirmationNo}` : '…'} onClose={onClose}>
-      {!c ? <Spinner /> : (<>
+      {!c ? <Waiting on={h} /> : (<>
         <div className="card inner stack small">
           <div className="row between"><span>{t(`ota.k.${c.kind}` as Key)}</span><Badge tone={tone(c.status)}>{t(`ota.s.${c.status}` as Key)}</Badge></div>
           <div className="row between"><span className="muted">{t('ar.amount')}</span><strong>{money(c.amount)}</strong></div>

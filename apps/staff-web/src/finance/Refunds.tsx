@@ -10,7 +10,8 @@ import { AccountPicker } from '../desk/AccountPicker.js';
 import { CancelEffect } from '../desk/CancelEffect.js';
 import { statusText } from '../desk/RefundRequests.js';
 import type { RefundRequest } from '../desk/types.js';
-import { Badge, Chip, ErrorLine, Spinner } from '../ui/kit.js';
+import { Badge, Chip, ErrorLine } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 /**
  * Finance → Refunds: every refund and void the desks have asked for, in the branches this person covers.
@@ -34,7 +35,7 @@ export function Refunds() {
         <Chip active={view === 'open'} onClick={() => setView('open')}>{t('rq.open')}</Chip>
         <Chip active={view === 'closed'} onClick={() => setView('closed')}>{t('rq.history')}</Chip>
       </div>
-      {!items ? (live.error ? <ErrorLine code={live.error.code} /> : <Spinner />)
+      {!items ? <Waiting on={live} />
         : items.length === 0 ? <p className="okbox">{view === 'open' ? t('rq.none') : t('rq.noHistory')}</p>
         : view === 'open' ? groups.map((g) => (
           <section key={g.id} className="stack" aria-labelledby={`rq-${g.id}`}>

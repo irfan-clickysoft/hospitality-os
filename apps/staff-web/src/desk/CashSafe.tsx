@@ -5,8 +5,9 @@ import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
-import { ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { ErrorLine, Sheet } from '../ui/kit.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Safe {
   balance: Amount; collected: Amount; handedOver: Amount;
@@ -22,7 +23,7 @@ export function CashSafe() {
   const safe = useLive<Safe>(can('cashier.review') ? base : null, 60_000);
   const [dlg, setDlg] = useState(false);
   if (!can('cashier.review')) return null;
-  if (!safe.data) return <Spinner />;
+  if (!safe.data) return <Waiting on={safe} />;
   const s = safe.data;
   return (
     <div className="card stack">

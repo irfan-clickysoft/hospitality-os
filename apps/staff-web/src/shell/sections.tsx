@@ -9,12 +9,25 @@ export interface Tab { id: string; label: Key; show: (can: Can) => boolean; Page
 export interface Section { id: string; path: string; label: Key; icon: IconName; show: (can: Can) => boolean; tabs?: Tab[]; primary?: boolean }
 const any = (...p: string[]) => (can: Can) => p.some(can);
 
+// any of these means the person has other work than the kitchen's, and keeps the ordinary menu
+const NOT_ONLY_KITCHEN = ['management.view', 'reservation.view', 'frontdesk.check_in', 'housekeeping.view', 'housekeeping.update', 'maintenance.view', 'maintenance.work', 'cashier.operate', 'payment.verify', 'report.view', 'report.center', 'finance.view', 'books.view',
+  'company.view', 'visitor.log', 'arrivals.view_masked', 'compliance.view', 'case.view', 'damage.view', 'space.view', 'rate.manage', 'property.manage', 'user.manage', 'tax.configure', 'tax.approve'];
+/** A cook, a chef or a kitchen helper with no other job here: their menu is the orders, the menu and the recipes, and nothing else. */
+export const kitchenOnly = (can: Can): boolean => can('fnb.order') && !NOT_ONLY_KITCHEN.some(can);
+const exceptKitchen = (show: (can: Can) => boolean) => (can: Can) => !kitchenOnly(can) && show(can);
+/** Where the shared places (Today, Tasks, Administration, and the links that lead there) take someone who works only in the kitchen. */
+export function kitchenPlace(seg: string | undefined, tab: string | null): string | null {
+  if (!seg || seg === 'today' || seg === 'tasks') return '/orders';
+  if (seg === 'admin') return tab === 'menus' ? '/menu' : tab === 'recipes' ? '/recipes' : '/orders';
+  return null;
+}
+
 /**
  * The ten places staff can go. Each section shows only what the signed-in person may use; the screens built earlier live on as tabs inside the section they belong to,
- * so nothing was removed — it was put where a hotel person would look for it.
+ * so nothing was removed — it was put where a hotel person would look for it. People who work only in the kitchen get three places of their own instead (the last three).
  */
 export const SECTIONS: Section[] = [
-  { id: 'today', path: '/today', label: 'nav.today', icon: 'today', show: () => true, primary: true },
+  { id: 'today', path: '/today', label: 'nav.today', icon: 'today', show: exceptKitchen(() => true), primary: true },
   { id: 'reservations', path: '/reservations', label: 'nav.reservations', icon: 'reservations', show: any('reservation.view', 'cashier.operate', 'payment.verify', 'company.view', 'ota.claim', 'space.view'), primary: true, tabs: [
     { id: 'bookings', label: 'nav.bookings', show: any('reservation.view'), Page: L(() => import('../pages/ReservationsList.js'), 'ReservationsList') },
     { id: 'groups', label: 'grp.nav', show: any('reservation.view'), Page: L(() => import('../desk/Groups.js'), 'Groups') },
@@ -39,8 +52,8 @@ export const SECTIONS: Section[] = [
     { id: 'lost', label: 'nav.lostFound', show: any('housekeeping.view'), Page: L(() => import('../screens/LostFound.js'), 'LostFound') },
   ] },
   { id: 'guests', path: '/guests', label: 'nav.guests', icon: 'guests', show: any('guest.view') },
-  { id: 'inbox', path: '/inbox', label: 'nav.inbox', icon: 'inbox', show: () => true, primary: true },
-  { id: 'tasks', path: '/tasks', label: 'nav.tasks', icon: 'tasks', show: any('maintenance.view', 'maintenance.request', 'compliance.view', 'fnb.order', 'visitor.log', 'arrivals.view_masked', 'frontdesk.check_in', 'damage.view', 'damage.report', 'case.view', 'case.report'), tabs: [
+  { id: 'inbox', path: '/inbox', label: 'nav.inbox', icon: 'inbox', show: exceptKitchen(() => true), primary: true },
+  { id: 'tasks', path: '/tasks', label: 'nav.tasks', icon: 'tasks', show: exceptKitchen(any('maintenance.view', 'maintenance.request', 'compliance.view', 'fnb.order', 'visitor.log', 'arrivals.view_masked', 'frontdesk.check_in', 'damage.view', 'damage.report', 'case.view', 'case.report')), tabs: [
     { id: 'gate', label: 'nav.gate', show: any('visitor.log', 'arrivals.view_masked'), Page: L(() => import('../desk/Gate.js'), 'Gate') },
     { id: 'hoteleye', label: 'nav.hotelEye', show: any('frontdesk.check_in'), Page: L(() => import('../desk/HotelEye.js'), 'HotelEye') },
     { id: 'closures', label: 'cl.nav', show: any('inventory.block'), Page: L(() => import('../desk/Closures.js'), 'Closures') },
@@ -50,10 +63,10 @@ export const SECTIONS: Section[] = [
     { id: 'cases', label: 'cs.nav', show: any('case.view', 'case.report'), Page: L(() => import('../desk/Cases.js'), 'Cases') },
     { id: 'kitchen', label: 'nav.kitchen', show: any('fnb.order'), Page: L(() => import('../desk/Kitchen.js'), 'Kitchen') },
   ] },
-  { id: 'reports', path: '/reports', label: 'nav.reports', icon: 'reports', show: any('management.view', 'report.view', 'nightaudit.run', 'audit.view', 'reservation.view', 'housekeeping.view', 'cashier.review', 'books.view'), tabs: [
+  { id: 'reports', path: '/reports', label: 'nav.reports', icon: 'reports', show: any('report.center', 'nightaudit.run', 'audit.view', 'books.view'), tabs: [
     { id: 'day', label: 'dy.nav', show: any('management.view'), Page: L(() => import('../insights/DayReview.js'), 'DayReview') },
-    { id: 'center', label: 'ins.nav', show: any('management.view', 'report.view', 'reservation.view', 'housekeeping.view', 'cashier.review', 'nightaudit.run'), Page: L(() => import('../insights/ReportingCenter.js'), 'ReportingCenter') },
-    { id: 'schedules', label: 'sch.nav', show: any('management.view', 'report.view', 'reservation.view', 'housekeeping.view', 'cashier.review', 'report.schedule'), Page: L(() => import('../insights/Scheduled.js'), 'Scheduled') },
+    { id: 'center', label: 'ins.nav', show: any('report.center'), Page: L(() => import('../insights/ReportingCenter.js'), 'ReportingCenter') },
+    { id: 'schedules', label: 'sch.nav', show: any('report.center'), Page: L(() => import('../insights/Scheduled.js'), 'Scheduled') },
     { id: 'overview', label: 'nav.management', show: any('management.view'), Page: L(() => import('../desk/Management.js'), 'Management') },
     { id: 'budgets', label: 'bg.nav', show: any('rate.manage', 'management.view', 'report.view'), Page: L(() => import('../insights/Budgets.js'), 'Budgets') },
     { id: 'downloads', label: 'nav.downloads', show: any('report.view'), Page: L(() => import('../desk/Reports.js'), 'Reports') },
@@ -88,7 +101,7 @@ export const SECTIONS: Section[] = [
     { id: 'posting', label: 'fin.posting', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinPosting') },
     { id: 'periods', label: 'fin.periods', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinPeriods') },
   ] },
-  { id: 'admin', path: '/admin', label: 'nav.admin', icon: 'admin', show: any('property.manage', 'property.guest_info', 'integration.manage', 'rate.manage', 'tax.configure', 'tax.approve', 'paymentaccount.view', 'management.view', 'user.manage', 'data.import', 'fnb.manage'), tabs: [
+  { id: 'admin', path: '/admin', label: 'nav.admin', icon: 'admin', show: exceptKitchen(any('property.manage', 'property.guest_info', 'integration.manage', 'rate.manage', 'tax.configure', 'tax.approve', 'paymentaccount.view', 'management.view', 'user.manage', 'data.import', 'fnb.manage')), tabs: [
     { id: 'properties', label: 'nav.properties', show: any('property.manage'), Page: L(() => import('../pages/PropertyAdmin.js'), 'PropertiesTab') },
     { id: 'rooms', label: 'nav.rooms', show: any('property.manage'), Page: L(() => import('../desk/Rooms.js'), 'Rooms') },
     { id: 'menus', label: 'mn.nav', show: any('fnb.manage'), Page: L(() => import('../desk/Menus.js'), 'Menus') },
@@ -106,14 +119,19 @@ export const SECTIONS: Section[] = [
     { id: 'staff', label: 'nav.staff', show: any('user.manage'), Page: L(() => import('../desk/Staff.js'), 'Staff') },
     { id: 'import', label: 'nav.import', show: any('data.import'), Page: L(() => import('../desk/Import.js'), 'Import') },
   ] },
+  // the kitchen
+  { id: 'orders', path: '/orders', label: 'nav.orders', icon: 'orders', show: kitchenOnly, primary: true, tabs: [{ id: 'orders', label: 'nav.orders', show: kitchenOnly, Page: L(() => import('../desk/Kitchen.js'), 'KitchenHome') }] },
+  { id: 'menu', path: '/menu', label: 'nav.menu', icon: 'dish', show: (can) => kitchenOnly(can) && can('fnb.manage'), primary: true, tabs: [{ id: 'menus', label: 'nav.menu', show: any('fnb.manage'), Page: L(() => import('../desk/Menus.js'), 'Menus') }] },
+  { id: 'recipes', path: '/recipes', label: 'rc.nav', icon: 'book', show: (can) => kitchenOnly(can) && can('fnb.manage'), primary: true, tabs: [{ id: 'recipes', label: 'rc.nav', show: any('fnb.manage'), Page: L(() => import('../desk/Recipes.js'), 'Recipes') }] },
 ];
 
 /** The first section that has something this person may open (where a person with a narrow job lands). */
 export const sectionFor = (path: string): Section | undefined => SECTIONS.find((s) => path === s.path || path.startsWith(`${s.path}/`));
 
 /** What kind of work this person mostly does. Drives their Today and the label in the profile menu. */
-export type Persona = 'manager' | 'frontdesk' | 'housekeeping' | 'maintenance' | 'accounts' | 'staff';
+export type Persona = 'manager' | 'frontdesk' | 'housekeeping' | 'maintenance' | 'accounts' | 'kitchen' | 'staff';
 export function personaOf(can: Can): Persona {
+  if (kitchenOnly(can)) return 'kitchen';
   if (can('management.view')) return 'manager';
   if (can('frontdesk.check_in') || can('reservation.view')) return 'frontdesk';
   if (can('housekeeping.update') || can('housekeeping.view')) return 'housekeeping';

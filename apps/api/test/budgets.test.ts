@@ -52,7 +52,8 @@ describe('budgets', () => {
     await code(call('PUT', u(w, 'budgets/2026-11'), O, { roomRevenue: 'abc' }), 400, 'VALIDATION_FAILED');
     await ok(call('PUT', u(w, 'budgets/2026-11'), O, { roomRevenue: '300000', fnbRevenue: '50000', occupancyPct: 60, note: 'Owner plan' }));
     const y = await ok(call('GET', u(w, 'budgets?year=2026'), O)); expect(y.items).toHaveLength(12); expect(y.items[10]).toMatchObject({ month: '2026-11', roomRevenue: '300000.00', fnbRevenue: '50000.00', occupancyPct: 60, set: true }); expect(y.items[9].set).toBe(false);
-    const ro = await ok(call('GET', u(w, 'budgets?year=2026'), fd.h)); expect(ro.items[10].set).toBe(true);        // anyone who can see reports may read it
+    await code(call('GET', u(w, 'budgets?year=2026'), fd.h), 403, 'PERMISSION_DENIED');                          // the desk has no reports
+    const ro = await ok(call('GET', u(w, 'budgets?year=2026'), (await staff(w, 'night_auditor')).h)); expect(ro.items[10].set).toBe(true);        // anyone who can see reports may read it
     await ok(call('PUT', u(w, 'budgets/2026-11'), O, { roomRevenue: '360000', fnbRevenue: '50000', occupancyPct: 60 }));
     const v = await ok(call('GET', u(w, 'insights/budget-variance'), O)); const room = v.rows.find((x: any) => x.what === 'Room revenue');
     expect(room).toMatchObject({ full: '360000.00', todate: '120000.00' });            // 10 of 30 days

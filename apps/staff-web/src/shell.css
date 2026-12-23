@@ -46,7 +46,7 @@ button.is-disabled { opacity: .55; cursor: not-allowed; }
 .rail { display: none; }
 .bottomnav { position: fixed; inset-inline: 0; bottom: 0; z-index: 30; display: flex; background: var(--nav-bg); padding-bottom: env(safe-area-inset-bottom); }
 .bottomnav .navitem { flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-height: 60px; font-size: .75rem; position: relative; border-radius: 0; text-align: center; }
-.bottomnav .navitem .count { position: absolute; top: 4px; inset-inline-start: 55%; margin: 0; }
+.bottomnav .navitem .count { position: absolute; top: 4px; inset-inline: 55% auto; margin: 0; }
 .navitem { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; color: var(--nav-ink); text-decoration: none; border-radius: 10px; background: transparent; border: 0; cursor: pointer; width: 100%; }
 .navitem:hover { background: rgba(255,255,255,.1); } .navitem.on { background: var(--nav-on); color: #fff; font-weight: 700; box-shadow: inset 3px 0 0 #fff; }
 .morenav { position: fixed; inset-inline: 0; bottom: 60px; z-index: 29; background: var(--nav-bg); padding: 8px; border-top: 1px solid rgba(255,255,255,.2); max-height: 60dvh; overflow: auto; }
@@ -215,3 +215,7 @@ a:not([class]) { color: var(--info-fg); }
 /* one Save for a long page, kept in sight */
 .savebar.actions { position: sticky; inset-block-end: calc(62px + env(safe-area-inset-bottom)); z-index: 5; background: var(--bg, var(--card)); padding-block: 10px; border-block-start: 1px solid var(--line); align-items: center; } .savebar.actions > button { flex: 0 1 auto; } @media (min-width: 900px) { .savebar.actions { inset-block-end: 0; } }
 a.chip { display: inline-flex; align-items: center; text-decoration: none; }
+/* the kitchen's orders: a column for each step on a wide screen, one list on a phone */
+.kt-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.kt-col { display: grid; gap: 10px; align-content: start; min-width: 0; } .kt-col h3 { margin: 0; } .kt-col ul { display: grid; gap: 10px; margin: 0; }
+@media (max-width: 900px) { .kt-board { grid-template-columns: minmax(0, 1fr); } .kt-col.none { display: none; } }

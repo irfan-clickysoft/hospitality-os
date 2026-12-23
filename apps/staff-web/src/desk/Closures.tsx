@@ -6,7 +6,8 @@ import { useAction } from '../lib/action.js';
 import { addDays, shortDate } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { Banner } from '../ui/ds.js';
-import { Chip, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Chip, ErrorLine, Sheet } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Closure { id: string; roomId: string; room: string; roomType: string; type: 'OUT_OF_ORDER' | 'OUT_OF_SERVICE'; startDate: string; endDate: string; reason: string; by: string | null; state: 'NOW' | 'PLANNED' | 'DONE' }
 interface Room { id: string; number: string; roomTypeId: string; status: string }
@@ -21,7 +22,7 @@ export function Closures() {
   const list = useLive<{ businessDate: string; items: Closure[] }>(`${base}/closures`, 60_000);
   const [planning, setPlanning] = useState(false); const [ending, setEnding] = useState<Closure | null>(null);
   const { busy, problem, run } = useAction();
-  if (!list.data) return <Spinner />;
+  if (!list.data) return <Waiting on={list} />;
   const bd = list.data.businessDate; const edit = can('inventory.block');
   const group = (s: Closure['state']) => list.data!.items.filter((x) => x.state === s);
   const cancel = async (c: Closure) => { if (await run(() => api('DELETE', `${base}/room-blocks/${c.id}`))) list.reload(); };
@@ -82,7 +83,7 @@ function Plan({ base, bd, onClose, onDone }: { base: string; bd: string; onClose
   const inHouse = pv.data?.rooms.filter((r) => r.inHouse) ?? []; const clash = pv.data?.rooms.filter((r) => r.alreadyClosed) ?? []; const short = pv.data?.rooms.filter((r) => r.oversoldDates.length) ?? [];
   const ready = valid && !!pv.data && pv.data.canClose && (affected.length === 0 || release) && (short.length === 0 || (ack && can('inventory.overbook')));
   const go = async () => { if (await run(() => api('POST', `${base}/closures`, body))) onDone(); };
-  if (!rooms.data || !types.data) return <Sheet title={t('cl.plan')} onClose={onClose}><Spinner /></Sheet>;
+  if (!rooms.data || !types.data) return <Sheet title={t('cl.plan')} onClose={onClose}><Waiting on={[rooms, types]} /></Sheet>;
   return (
     <Sheet title={t('cl.plan')} onClose={onClose} wide>
       <div className="stack">

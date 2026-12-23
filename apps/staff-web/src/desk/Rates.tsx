@@ -4,8 +4,9 @@ import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
-import { Chip, ErrorLine, Spinner } from '../ui/kit.js';
+import { Chip, ErrorLine } from '../ui/kit.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Plan { id: string; code: string; name: string; kind: 'BASE' | 'DERIVED'; parentPlanId: string | null; derive: { type: string; value: number | string; roundTo: string } | null; extraBed: Amount; status: string; version: number }
 interface PlanDetail extends Plan { baseRates: Array<{ roomTypeId: string; amount: Amount; weekendAmount: Amount | null; extraAdult: Amount; extraChild: Amount }> }
@@ -26,7 +27,7 @@ export function Rates() {
   return (
     <section className="stack">
       <h2>{t('nav.rates')}</h2>
-      {!plans.data ? <Spinner /> : <>
+      {!plans.data ? <Waiting on={plans} /> : <>
         <WeekendCard base={base} />
         <div className="chips">{list.map((p) => <Chip key={p.id} active={plan?.id === p.id} onClick={() => setPick(p.id)}>{p.name}</Chip>)}</div>
         {plan && <PlanEditor key={plan.id} base={base} plan={plan} all={list} onSaved={plans.reload} />}
@@ -60,7 +61,7 @@ function PlanEditor({ base, plan, all, onSaved }: { base: string; plan: Plan; al
   const detail = useLive<PlanDetail>(`${base}/rate-plans/${plan.id}`, 120_000);
   const types = useLive<{ items: RoomType[] }>(`${base}/room-types`, 120_000);
   const edit = can('rate.manage');
-  if (!detail.data || !types.data) return <Spinner />;
+  if (!detail.data || !types.data) return <Waiting on={[detail, types]} />;
   const reload = () => { detail.reload(); types.reload(); onSaved(); };
   return plan.kind === 'DERIVED'
     ? <DerivedEditor base={base} plan={detail.data} parent={all.find((p) => p.id === plan.parentPlanId)} edit={edit} onSaved={reload} />

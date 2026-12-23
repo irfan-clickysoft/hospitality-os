@@ -8,6 +8,7 @@ import { CLOCK, type ClockLike } from '../common/clock.js';
 import { fmt, type Trx } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { FolioService } from '../folio/folio.service.js';
+import { IdempotencyService, hashRequest } from '../idempotency/idempotency.service.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { RecipesService } from '../recipes/recipes.service.js';
@@ -32,6 +33,7 @@ export class FnbService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(OutboxService) private readonly outbox: OutboxService,
     @Inject(RecipesService) private readonly recipes: RecipesService,
+    @Inject(IdempotencyService) private readonly idem: IdempotencyService,
     @Inject(CLOCK) private readonly clock: ClockLike,
   ) {}
 
@@ -105,92 +107,115 @@ export class FnbService {
   /**
    * A new order to a room. Staff take it at the desk or in the kitchen; a guest who is in the house places it on their own booking link (`guest`), and then only for that booking,
    * only from outlets the hotel has opened to guests, one outlet per order, and with a limit on how many orders can be on the way.
+   * The kitchen can also take something that is not on the menu, with its own name and price; the desk and the guest cannot.
    */
   async create(propertyId: string, userId: string | null, i: z.infer<typeof S.CreateOrder>, guest?: { reservationId: string }) {
     if (!userId && !guest) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Sign in to take an order' });
-    return this.tdb.tx(async (trx) => {
+    if (i.lines.some((l) => !l.menuItemId) && (guest || !(await this.can(userId!, 'fnb.manage', propertyId)))) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Only the kitchen can sell something that is not on the menu' });
+    return this.tdb.tx(async (trx) => this.view(trx, await this.place(trx, propertyId, userId, i, guest)));
+  }
+  /**
+   * The kitchen charges a guest for something they already had that is not on the menu. It is kept as an order that is already delivered, so it has a number, is on the list of orders and in the reports,
+   * and is taxed and taken off the bill like any other food. The same key never bills the guest twice.
+   */
+  async charge(propertyId: string, userId: string, key: string, i: z.infer<typeof S.Charge>) {
+    const hash = hashRequest('POST', `/v1/properties/${propertyId}/fnb/charges`, i);
+    return this.tdb.tx((trx) => this.idem.run(trx, key, hash, async () => {
       const p = await this.folios.property(trx, propertyId);
-      const row = await sql<{ id: string; reservation_id: string; room: string; guest: string }>`
-        SELECT l.id, l.reservation_id, rm.number AS room, g.full_name AS guest FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
-        JOIN room_assignment a ON a.assignment_ref = l.id AND a.status = 'IN_HOUSE' JOIN room rm ON rm.id = a.room_id
-        WHERE l.tenant_id = ${currentTenant().tenantId} AND l.property_id = ${propertyId} AND l.id = ${i.reservationRoomId} AND l.status = 'CHECKED_IN'
-          ${guest ? sql`AND l.reservation_id = ${guest.reservationId}` : sql``}`.execute(trx);
-      const stay = row.rows[0];
-      if (!stay) throw fail(422, 'NOT_IN_HOUSE', 'Room service is only for guests who are in the house');
-      if (guest) {                                                                // one booking orders one at a time, so two phones on the same link cannot both slip past the limits
-        await trx.selectFrom('reservation').select('id').where('id', '=', stay.reservation_id).forUpdate().executeTakeFirstOrThrow();
-        const mine = await sql<{ open: number; hour: number }>`SELECT count(*) FILTER (WHERE status IN ('NEW','PREPARING','READY'))::int AS open, count(*) FILTER (WHERE created_at > now() - interval '1 hour')::int AS hour
-          FROM fnb_order WHERE tenant_id = ${currentTenant().tenantId} AND reservation_id = ${stay.reservation_id} AND source = 'GUEST'`.execute(trx);
-        const n = mine.rows[0]!;
-        if (n.open >= GUEST_OPEN_ORDERS) throw fail(409, 'TOO_MANY_OPEN', `You have ${n.open} orders on the way. Please wait for one to arrive, or call the front desk.`);
-        if (n.hour >= GUEST_ORDERS_PER_HOUR) throw fail(409, 'TOO_MANY_ORDERS', 'You have placed several orders in the last hour. Please call the front desk to order more.');
+      const o = await this.place(trx, propertyId, userId, { reservationRoomId: i.reservationRoomId, payDigitally: i.payDigitally, note: i.note, lines: [{ name: i.name, price: i.price, quantity: i.quantity, modifierOptionIds: [], removed: [] }] });
+      await this.bill(trx, o, p.business_date, userId);
+      const u = await trx.updateTable('fnb_order').set({ status: 'DELIVERED', delivered_at: new Date(this.clock.now()), delivered_by: userId, business_date: p.business_date, version: sql`version + 1` } as never).where('id', '=', o.id).returningAll().executeTakeFirstOrThrow();
+      await this.audit.record(trx, { action: 'fnb.charge', resourceType: 'fnb_order', resourceId: o.id, propertyId, after: { number: o.number, room: o.room_number, name: i.name, price: i.price, quantity: i.quantity } });
+      await this.outbox.publish(trx, { aggregateType: 'fnb_order', aggregateId: o.id, eventType: 'FnbOrderChanged', propertyId, businessDate: p.business_date, payload: { orderId: o.id, number: o.number, from: o.status, to: u.status } });
+      return { statusCode: 201, body: await this.view(trx, u) };
+    }));
+  }
+  private async place(trx: Trx, propertyId: string, userId: string | null, i: z.infer<typeof S.CreateOrder>, guest?: { reservationId: string }): Promise<Order> {
+    const p = await this.folios.property(trx, propertyId);
+    const row = await sql<{ id: string; reservation_id: string; room: string; guest: string }>`
+      SELECT l.id, l.reservation_id, rm.number AS room, g.full_name AS guest FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
+      JOIN room_assignment a ON a.assignment_ref = l.id AND a.status = 'IN_HOUSE' JOIN room rm ON rm.id = a.room_id
+      WHERE l.tenant_id = ${currentTenant().tenantId} AND l.property_id = ${propertyId} AND l.id = ${i.reservationRoomId} AND l.status = 'CHECKED_IN'
+        ${guest ? sql`AND l.reservation_id = ${guest.reservationId}` : sql``}`.execute(trx);
+    const stay = row.rows[0];
+    if (!stay) throw fail(422, 'NOT_IN_HOUSE', 'Room service is only for guests who are in the house');
+    if (guest) {                                                                // one booking orders one at a time, so two phones on the same link cannot both slip past the limits
+      await trx.selectFrom('reservation').select('id').where('id', '=', stay.reservation_id).forUpdate().executeTakeFirstOrThrow();
+      const mine = await sql<{ open: number; hour: number }>`SELECT count(*) FILTER (WHERE status IN ('NEW','PREPARING','READY'))::int AS open, count(*) FILTER (WHERE created_at > now() - interval '1 hour')::int AS hour
+        FROM fnb_order WHERE tenant_id = ${currentTenant().tenantId} AND reservation_id = ${stay.reservation_id} AND source = 'GUEST'`.execute(trx);
+      const n = mine.rows[0]!;
+      if (n.open >= GUEST_OPEN_ORDERS) throw fail(409, 'TOO_MANY_OPEN', `You have ${n.open} orders on the way. Please wait for one to arrive, or call the front desk.`);
+      if (n.hour >= GUEST_ORDERS_PER_HOUR) throw fail(409, 'TOO_MANY_ORDERS', 'You have placed several orders in the last hour. Please call the front desk to order more.');
+    }
+    const folio = await this.folios.ensureGuestFolio(trx, propertyId, stay.reservation_id);
+    if (folio.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This guest’s bill is closed');
+    const ids = [...new Set(i.lines.map((l) => l.menuItemId).filter((x): x is string => !!x))];
+    const items = ids.length ? await trx.selectFrom('menu_item').selectAll().where('property_id', '=', propertyId).where('id', 'in', ids).execute() : [];
+    const byId = new Map(items.map((m) => [m.id, m]));
+    const tz = (await trx.selectFrom('property').select('timezone').where('id', '=', propertyId).executeTakeFirstOrThrow()).timezone;
+    const now = nowAt(this.clock.now(), tz);
+    const catIds = items.map((m) => m.category_id).filter((x): x is string => !!x);
+    const cats = catIds.length ? await trx.selectFrom('menu_category').select(['id', 'menu_id']).where('id', 'in', catIds).execute() : [];
+    const menuIds = [...new Set(cats.map((c) => c.menu_id))];
+    const menus = menuIds.length ? await trx.selectFrom('menu').selectAll().where('id', 'in', menuIds).execute() : [];
+    const outlets = menus.length ? await trx.selectFrom('outlet').selectAll().where('id', 'in', [...new Set(menus.map((m) => m.outlet_id))]).execute() : [];
+    const variants = ids.length ? await trx.selectFrom('menu_item_variant').selectAll().where('item_id', 'in', ids).where('active', '=', true).execute() : [];
+    const links = ids.length ? await trx.selectFrom('menu_item_modifier_group').select(['item_id', 'group_id']).where('item_id', 'in', ids).execute() : [];
+    const groups = links.length ? await trx.selectFrom('modifier_group').selectAll().where('id', 'in', [...new Set(links.map((x) => x.group_id))]).where('active', '=', true).execute() : [];
+    const options = groups.length ? await trx.selectFrom('modifier_option').selectAll().where('group_id', 'in', groups.map((g) => g.id)).where('active', '=', true).execute() : [];
+    const asked = new Map<string, number>(); let outletId: string | null = null;
+    let total = 0n; const lines = i.lines.map((l) => {
+      if (!l.menuItemId) {                                                      // not on the menu: the kitchen's own name and price
+        const unit = Money.parse(l.price!, p.currency).minor; const lineMinor = unit * BigInt(l.quantity); total += lineMinor;
+        return { menuItemId: null, name: l.name!, variant: null, modifiers: [], removed: [], quantity: l.quantity, unit, lineMinor, note: l.note ?? null };
       }
-      const folio = await this.folios.ensureGuestFolio(trx, propertyId, stay.reservation_id);
-      if (folio.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This guest’s bill is closed');
-      const ids = [...new Set(i.lines.map((l) => l.menuItemId))];
-      const items = await trx.selectFrom('menu_item').selectAll().where('property_id', '=', propertyId).where('id', 'in', ids).execute();
-      const byId = new Map(items.map((m) => [m.id, m]));
-      const tz = (await trx.selectFrom('property').select('timezone').where('id', '=', propertyId).executeTakeFirstOrThrow()).timezone;
-      const now = nowAt(this.clock.now(), tz);
-      const catIds = items.map((m) => m.category_id).filter((x): x is string => !!x);
-      const cats = catIds.length ? await trx.selectFrom('menu_category').select(['id', 'menu_id']).where('id', 'in', catIds).execute() : [];
-      const menuIds = [...new Set(cats.map((c) => c.menu_id))];
-      const menus = menuIds.length ? await trx.selectFrom('menu').selectAll().where('id', 'in', menuIds).execute() : [];
-      const outlets = menus.length ? await trx.selectFrom('outlet').selectAll().where('id', 'in', [...new Set(menus.map((m) => m.outlet_id))]).execute() : [];
-      const variants = await trx.selectFrom('menu_item_variant').selectAll().where('item_id', 'in', ids).where('active', '=', true).execute();
-      const links = await trx.selectFrom('menu_item_modifier_group').select(['item_id', 'group_id']).where('item_id', 'in', ids).execute();
-      const groups = links.length ? await trx.selectFrom('modifier_group').selectAll().where('id', 'in', [...new Set(links.map((x) => x.group_id))]).where('active', '=', true).execute() : [];
-      const options = groups.length ? await trx.selectFrom('modifier_option').selectAll().where('group_id', 'in', groups.map((g) => g.id)).where('active', '=', true).execute() : [];
-      const asked = new Map<string, number>(); let outletId: string | null = null;
-      let total = 0n; const lines = i.lines.map((l) => {
-        const m = byId.get(l.menuItemId);
-        if (!m) throw fail(422, 'MENU_ITEM_INVALID', 'An item is not on this menu');
-        const menu = menus.find((x) => x.id === cats.find((c) => c.id === m.category_id)?.menu_id);
-        const outlet = outlets.find((o) => o.id === menu?.outlet_id);
-        if (guest) {
-          if (!outlet?.guest_orders) throw fail(422, 'NOT_FOR_GUESTS', `"${m.name}" cannot be ordered here. Please call the front desk.`);
-          if (outletId && outlet.id !== outletId) throw fail(422, 'ONE_OUTLET', 'Please order from one menu at a time');
-        }
-        if (outlet) outletId ??= outlet.id;
-        const why = whyNot(m as never, menu as never, outlet, now);
-        if (why) throw fail(422, why === 'INACTIVE' ? 'MENU_ITEM_UNAVAILABLE' : 'ITEM_NOT_ORDERABLE', `"${m.name}" ${WHY[why]}`);
-        if (l.quantity < m.min_quantity) throw fail(422, 'QUANTITY_TOO_LOW', `"${m.name}" must be ordered at least ${m.min_quantity} at a time`);
-        if (m.max_quantity && l.quantity > m.max_quantity) throw fail(422, 'QUANTITY_TOO_HIGH', `"${m.name}" can be ordered at most ${m.max_quantity} at a time`);
-        if (l.note && !m.special_instructions) throw fail(422, 'NOTE_NOT_ALLOWED', `"${m.name}" does not take special instructions`);
-        const sizes = variants.filter((v) => v.item_id === m.id);
-        const size = l.variantId ? sizes.find((v) => v.id === l.variantId) : undefined;
-        if (l.variantId && !size) throw fail(422, 'VARIANT_INVALID', `That size is not offered for "${m.name}"`);
-        if (!size && sizes.length) throw fail(422, 'VARIANT_REQUIRED', `Choose a size for "${m.name}"`);
-        const attached = groups.filter((g) => links.some((x) => x.item_id === m.id && x.group_id === g.id));
-        const picked = l.modifierOptionIds.map((id) => options.find((o) => o.id === id && attached.some((g) => g.id === o.group_id)));
-        if (picked.some((o) => !o)) throw fail(422, 'OPTION_INVALID', `An option is not offered for "${m.name}"`);
-        if (new Set(l.modifierOptionIds).size !== l.modifierOptionIds.length) throw fail(422, 'OPTION_INVALID', 'An option was chosen twice');
-        for (const g of attached) {
-          const n = picked.filter((o) => o!.group_id === g.id).length;
-          if (n < g.min_select) throw fail(422, 'OPTION_REQUIRED', `Choose ${g.min_select === 1 ? 'one' : `at least ${g.min_select}`} for "${g.name}" on "${m.name}"`);
-          if (n > g.max_select) throw fail(422, 'OPTION_TOO_MANY', `"${g.name}" on "${m.name}" allows at most ${g.max_select}`);
-        }
-        const can = new Set(m.removable_ingredients ?? []);
-        const bad = l.removed.find((r) => !can.has(r));
-        if (bad) throw fail(422, 'CANNOT_REMOVE', `"${bad}" cannot be left out of "${m.name}"`);
-        const unit = BigInt(size ? size.price_minor : m.discounted_price_minor ?? m.price_minor) + picked.reduce((a, o) => a + BigInt(o!.price_delta_minor), 0n);
-        const lineMinor = unit * BigInt(l.quantity); total += lineMinor;
-        if (m.availability === 'LIMITED') asked.set(m.id, (asked.get(m.id) ?? 0) + l.quantity);
-        return { menuItemId: m.id, name: m.name, variant: size?.name ?? null, modifiers: picked.map((o) => ({ name: o!.name, price: o!.price_delta_minor })), removed: l.removed, quantity: l.quantity, unit, lineMinor, note: l.note ?? null };
-      });
-      for (const [id, q] of asked) {                                              // a limited dish is counted down atomically, so two waiters cannot both take the last one
-        const r = await sql`UPDATE menu_item SET limited_quantity = limited_quantity - ${q} WHERE id = ${id} AND availability = 'LIMITED' AND limited_quantity >= ${q}`.execute(trx);
-        if (!Number(r.numAffectedRows)) throw fail(409, 'ITEM_NOT_ORDERABLE', `"${byId.get(id)!.name}" does not have ${q} left`);
+      const m = byId.get(l.menuItemId);
+      if (!m) throw fail(422, 'MENU_ITEM_INVALID', 'An item is not on this menu');
+      const menu = menus.find((x) => x.id === cats.find((c) => c.id === m.category_id)?.menu_id);
+      const outlet = outlets.find((o) => o.id === menu?.outlet_id);
+      if (guest) {
+        if (!outlet?.guest_orders) throw fail(422, 'NOT_FOR_GUESTS', `"${m.name}" cannot be ordered here. Please call the front desk.`);
+        if (outletId && outlet.id !== outletId) throw fail(422, 'ONE_OUTLET', 'Please order from one menu at a time');
       }
-      const seq = (await sql<{ v: string }>`INSERT INTO property_counter (tenant_id, property_id, name, value) VALUES (${currentTenant().tenantId}, ${propertyId}, 'fnb', 1)
-        ON CONFLICT (tenant_id, property_id, name) DO UPDATE SET value = property_counter.value + 1 RETURNING value::text AS v`.execute(trx)).rows[0]!.v;
-      const o = await trx.insertInto('fnb_order').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, number: `${p.code}-FB${seq.padStart(5, '0')}`, reservation_id: stay.reservation_id, reservation_room_id: stay.id, folio_id: folio.id,
-        room_number: stay.room, guest_name: stay.guest, note: i.note ?? null, pay_digital: i.payDigitally, total_minor: total.toString(), currency: p.currency, created_by: userId, source: guest ? 'GUEST' : 'STAFF', outlet_id: outletId } as never).returningAll().executeTakeFirstOrThrow();
-      await trx.insertInto('fnb_order_line').values(lines.map((l) => ({ tenant_id: currentTenant().tenantId, order_id: o.id, menu_item_id: l.menuItemId, name: l.name, quantity: l.quantity, unit_price_minor: l.unit.toString(), line_minor: l.lineMinor.toString(), note: l.note, variant_name: l.variant, modifiers: JSON.stringify(l.modifiers), removed: l.removed })) as never).execute();
-      await this.audit.record(trx, { action: 'fnb.order_create', resourceType: 'fnb_order', resourceId: o.id, propertyId, after: { number: o.number, room: stay.room, total: total.toString(), source: o.source } });
-      await this.outbox.publish(trx, { aggregateType: 'fnb_order', aggregateId: o.id, eventType: 'FnbOrderPlaced', propertyId, businessDate: p.business_date, payload: { orderId: o.id, number: o.number, room: stay.room, source: o.source } });
-      return this.view(trx, o);
+      if (outlet) outletId ??= outlet.id;
+      const why = whyNot(m as never, menu as never, outlet, now);
+      if (why) throw fail(422, why === 'INACTIVE' ? 'MENU_ITEM_UNAVAILABLE' : 'ITEM_NOT_ORDERABLE', `"${m.name}" ${WHY[why]}`);
+      if (l.quantity < m.min_quantity) throw fail(422, 'QUANTITY_TOO_LOW', `"${m.name}" must be ordered at least ${m.min_quantity} at a time`);
+      if (m.max_quantity && l.quantity > m.max_quantity) throw fail(422, 'QUANTITY_TOO_HIGH', `"${m.name}" can be ordered at most ${m.max_quantity} at a time`);
+      if (l.note && !m.special_instructions) throw fail(422, 'NOTE_NOT_ALLOWED', `"${m.name}" does not take special instructions`);
+      const sizes = variants.filter((v) => v.item_id === m.id);
+      const size = l.variantId ? sizes.find((v) => v.id === l.variantId) : undefined;
+      if (l.variantId && !size) throw fail(422, 'VARIANT_INVALID', `That size is not offered for "${m.name}"`);
+      if (!size && sizes.length) throw fail(422, 'VARIANT_REQUIRED', `Choose a size for "${m.name}"`);
+      const attached = groups.filter((g) => links.some((x) => x.item_id === m.id && x.group_id === g.id));
+      const picked = l.modifierOptionIds.map((id) => options.find((o) => o.id === id && attached.some((g) => g.id === o.group_id)));
+      if (picked.some((o) => !o)) throw fail(422, 'OPTION_INVALID', `An option is not offered for "${m.name}"`);
+      if (new Set(l.modifierOptionIds).size !== l.modifierOptionIds.length) throw fail(422, 'OPTION_INVALID', 'An option was chosen twice');
+      for (const g of attached) {
+        const n = picked.filter((o) => o!.group_id === g.id).length;
+        if (n < g.min_select) throw fail(422, 'OPTION_REQUIRED', `Choose ${g.min_select === 1 ? 'one' : `at least ${g.min_select}`} for "${g.name}" on "${m.name}"`);
+        if (n > g.max_select) throw fail(422, 'OPTION_TOO_MANY', `"${g.name}" on "${m.name}" allows at most ${g.max_select}`);
+      }
+      const can = new Set(m.removable_ingredients ?? []);
+      const bad = l.removed.find((r) => !can.has(r));
+      if (bad) throw fail(422, 'CANNOT_REMOVE', `"${bad}" cannot be left out of "${m.name}"`);
+      const unit = BigInt(size ? size.price_minor : m.discounted_price_minor ?? m.price_minor) + picked.reduce((a, o) => a + BigInt(o!.price_delta_minor), 0n);
+      const lineMinor = unit * BigInt(l.quantity); total += lineMinor;
+      if (m.availability === 'LIMITED') asked.set(m.id, (asked.get(m.id) ?? 0) + l.quantity);
+      return { menuItemId: m.id, name: m.name, variant: size?.name ?? null, modifiers: picked.map((o) => ({ name: o!.name, price: o!.price_delta_minor })), removed: l.removed, quantity: l.quantity, unit, lineMinor, note: l.note ?? null };
     });
+    for (const [id, q] of asked) {                                              // a limited dish is counted down atomically, so two waiters cannot both take the last one
+      const r = await sql`UPDATE menu_item SET limited_quantity = limited_quantity - ${q} WHERE id = ${id} AND availability = 'LIMITED' AND limited_quantity >= ${q}`.execute(trx);
+      if (!Number(r.numAffectedRows)) throw fail(409, 'ITEM_NOT_ORDERABLE', `"${byId.get(id)!.name}" does not have ${q} left`);
+    }
+    const seq = (await sql<{ v: string }>`INSERT INTO property_counter (tenant_id, property_id, name, value) VALUES (${currentTenant().tenantId}, ${propertyId}, 'fnb', 1)
+      ON CONFLICT (tenant_id, property_id, name) DO UPDATE SET value = property_counter.value + 1 RETURNING value::text AS v`.execute(trx)).rows[0]!.v;
+    const o = await trx.insertInto('fnb_order').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, number: `${p.code}-FB${seq.padStart(5, '0')}`, reservation_id: stay.reservation_id, reservation_room_id: stay.id, folio_id: folio.id,
+      room_number: stay.room, guest_name: stay.guest, note: i.note ?? null, pay_digital: i.payDigitally, total_minor: total.toString(), currency: p.currency, created_by: userId, source: guest ? 'GUEST' : 'STAFF', outlet_id: outletId } as never).returningAll().executeTakeFirstOrThrow();
+    await trx.insertInto('fnb_order_line').values(lines.map((l) => ({ tenant_id: currentTenant().tenantId, order_id: o.id, menu_item_id: l.menuItemId, name: l.name, quantity: l.quantity, unit_price_minor: l.unit.toString(), line_minor: l.lineMinor.toString(), note: l.note, variant_name: l.variant, modifiers: JSON.stringify(l.modifiers), removed: l.removed })) as never).execute();
+    await this.audit.record(trx, { action: 'fnb.order_create', resourceType: 'fnb_order', resourceId: o.id, propertyId, after: { number: o.number, room: stay.room, total: total.toString(), source: o.source } });
+    await this.outbox.publish(trx, { aggregateType: 'fnb_order', aggregateId: o.id, eventType: 'FnbOrderPlaced', propertyId, businessDate: p.business_date, payload: { orderId: o.id, number: o.number, room: stay.room, source: o.source } });
+    return o;
   }
 
   private async move(propertyId: string, id: string, userId: string, action: string, fn: (trx: Trx, o: Order, bd: string, manager: boolean) => Promise<Record<string, unknown>>, need: 'manage' | 'order') {
@@ -240,21 +265,26 @@ export class FnbService {
     return this.move(pid, id, userId, 'deliver', async (trx, o, bd, manager) => {
       if (o.status === 'DELIVERED' || o.status === 'CANCELLED') throw this.wrong(o);
       if (o.status !== 'READY' && !manager) throw fail(409, 'NOT_READY', 'The kitchen has not marked this order ready');
-      const f = await this.folios.folioRow(trx, pid, o.folio_id, true);
-      if (f.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This guest’s bill is closed');
-      const lines = await trx.selectFrom('fnb_order_line').selectAll().where('order_id', '=', o.id).execute();
-      for (const l of lines) {
-        const amount = BigInt(l.line_minor);
-        if (amount === 0n) continue;                                              // a complimentary item has nothing to charge
-        const postingId = await this.folios.post(trx, { folioId: o.folio_id, propertyId: pid, currency: o.currency, type: 'CHARGE', txnCode: o.pay_digital ? 'FNB_DIGITAL' : 'FNB', amount, quantity: l.quantity, unitPrice: BigInt(l.unit_price_minor), businessDate: bd, sourceType: 'FNB_ORDER', sourceRef: l.id,
-          lineId: o.reservation_room_id, description: `${o.number} · ${l.name}`, idempotencyKey: `fnb:${o.id}:${l.id}`, userId });
-        await trx.updateTable('fnb_order_line').set({ posting_id: postingId } as never).where('id', '=', l.id).execute();
-      }
-      for (const l of lines) {                                                    // the food leaves the store when it is handed over, free items included
-        await this.recipes.deduct(trx, pid, userId, { id: l.id, menuItemId: l.menu_item_id, quantity: l.quantity, removed: l.removed });
-      }
+      await this.bill(trx, o, bd, userId);
       return { status: 'DELIVERED', delivered_at: new Date(this.clock.now()), delivered_by: userId, business_date: bd };
     }, 'order');
+  }
+  /** One charge on the guest's bill for each line, and the ingredients out of the store. */
+  private async bill(trx: Trx, o: Order, bd: string, userId: string) {
+    const pid = o.property_id;
+    const f = await this.folios.folioRow(trx, pid, o.folio_id, true);
+    if (f.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This guest’s bill is closed');
+    const lines = await trx.selectFrom('fnb_order_line').selectAll().where('order_id', '=', o.id).execute();
+    for (const l of lines) {
+      const amount = BigInt(l.line_minor);
+      if (amount === 0n) continue;                                              // a complimentary item has nothing to charge
+      const postingId = await this.folios.post(trx, { folioId: o.folio_id, propertyId: pid, currency: o.currency, type: 'CHARGE', txnCode: o.pay_digital ? 'FNB_DIGITAL' : 'FNB', amount, quantity: l.quantity, unitPrice: BigInt(l.unit_price_minor), businessDate: bd, sourceType: 'FNB_ORDER', sourceRef: l.id,
+        lineId: o.reservation_room_id, description: `${o.number} · ${l.name}`, idempotencyKey: `fnb:${o.id}:${l.id}`, userId });
+      await trx.updateTable('fnb_order_line').set({ posting_id: postingId } as never).where('id', '=', l.id).execute();
+    }
+    for (const l of lines) {                                                    // the food leaves the store when it is handed over, free items included
+      if (l.menu_item_id) await this.recipes.deduct(trx, pid, userId, { id: l.id, menuItemId: l.menu_item_id, quantity: l.quantity, removed: l.removed });
+    }
   }
 
   async queue(propertyId: string, q: z.infer<typeof S.QueueQuery>) {

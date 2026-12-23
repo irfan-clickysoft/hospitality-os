@@ -8,6 +8,7 @@ import { useLive } from '../state.js';
 import { Banner, Field, StatusBadge } from '../ui/ds.js';
 import { ErrorLine } from '../ui/kit.js';
 import { EmailLog } from './EmailLog.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Item { event: string; channel: 'WHATSAPP' | 'EMAIL'; title: string; subject: string | null; body: string; custom: boolean; variables: string[]; defaultBody: string; defaultSubject: string | null }
 
@@ -22,6 +23,7 @@ export function MessageTemplates() {
     <section className="stack">
       <h2>{t('gmt.title')}</h2>
       <p className="muted">{t('gmt.intro')}</p>
+      {!list.data && <Waiting on={list} />}
       {list.data && cur && (
         <div className="split">
           <ul className="plain mt-list" aria-label={t('gmt.title')}>{items.map((x) => (

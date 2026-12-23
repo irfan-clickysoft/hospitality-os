@@ -4,7 +4,8 @@ import { useT } from '../i18n/index.js';
 import { useAction } from '../lib/action.js';
 import { newKey } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Empty, ErrorLine, Sheet } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Dep { id: string; number: string; reservationId: string; confirmationNo: string; guest: string; method: string; reference: string | null; takenOn: string; daysHeld: number; amount: string; refunded: string; applied: string; held: string; status: 'HELD' | 'SETTLED' }
 const METHODS = ['CASH', 'CARD_SLIP', 'WALLET', 'BANK_TRANSFER'] as const;
@@ -17,7 +18,7 @@ export function SecurityDeposits({ reservationId, onChange }: { reservationId: s
   const { busy, problem, run } = useAction(); const key = useMemo(newKey, []);
   const [adding, setAdding] = useState(false); const [f, setF] = useState({ amount: '', method: 'CASH' as (typeof METHODS)[number], reference: '', note: '' });
   const [act, setAct] = useState<{ d: Dep; kind: 'refund' | 'apply'; amount: string; reason: string } | null>(null);
-  if (!list.data) return <Spinner />;
+  if (!list.data) return <Waiting on={list} />;
   const items = list.data.items; const take = can('payment.take'); const done = () => { list.reload(); onChange?.(); };
   if (items.length === 0 && !take) return null;
   return (
@@ -53,7 +54,7 @@ export function SecurityDeposits({ reservationId, onChange }: { reservationId: s
 /** Every deposit still being held, oldest first, so none is forgotten after the guest leaves. */
 export function SecurityDepositsTab() {
   const { t } = useT(); const { property } = useAuth(); const d = useLive<{ items: Dep[]; heldTotal: string }>(`/v1/properties/${property!.id}/security-deposits?status=HELD`, 30_000);
-  if (!d.data) return <Spinner />;
+  if (!d.data) return <Waiting on={d} />;
   const rows = [...d.data.items].sort((a, b) => b.daysHeld - a.daysHeld);
   return (
     <section className="stack">

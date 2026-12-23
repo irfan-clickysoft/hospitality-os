@@ -68,7 +68,7 @@ export class CompaniesController {
     return r;
   }
   @Get('properties/:propertyId/reservations/:id/company-billings') @RequirePermission('folio.view', P)
-  billings(@Param('id', uuid()) id: string) { return this.ar.items({ reservationId: id }); }
+  billings(@Param('id', uuid()) id: string) { return this.ar.forReservation(id); }
   @Post('properties/:propertyId/ar-items/:itemId/void') @RequirePermission('folio.adjust', P) @HttpCode(200)
   voidItem(@Param('propertyId', uuid()) pid: string, @Param('itemId', uuid()) id: string, @Body() body: unknown) { return this.ar.voidItem(pid, id, me(), parse(S.VoidItem, body).reason); }
 }

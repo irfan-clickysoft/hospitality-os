@@ -2,8 +2,9 @@ import { useMemo } from 'react';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAuth, useLive } from '../state.js';
-import { HkBadge, Spinner } from '../ui/kit.js';
+import { HkBadge } from '../ui/kit.js';
 import type { RackData } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 /** Rooms of one type that can take the stay, with their housekeeping state. A room that is not free for the dates is shown but cannot be chosen. */
 export function RoomPicker({ roomTypeId, arrival, departure, value, onChange }: { roomTypeId: string; arrival: string; departure: string; value: string | null; onChange: (id: string, hk: string) => void }) {
@@ -12,7 +13,7 @@ export function RoomPicker({ roomTypeId, arrival, departure, value, onChange }: 
   const free = useLive<{ items: Array<{ id: string; number: string }> }>(`/v1/properties/${property!.id}/available-rooms?roomTypeId=${roomTypeId}&arrival=${arrival}&departure=${departure}`, 60_000);
   const rack = useLive<RackData>(`/v1/properties/${property!.id}/rack?days=1`, 30_000);
   const rooms = useMemo(() => (rack.data?.rooms ?? []).filter((r) => r.roomTypeId === roomTypeId), [rack.data, roomTypeId]);
-  if (!free.data || !rack.data) return <Spinner />;
+  if (!free.data || !rack.data) return <Waiting on={[free, rack]} />;
   const ids = new Set(free.data.items.map((i) => i.id));
   return (
     <ul className="plain room-picker" aria-label={t('d.chooseRoom')}>

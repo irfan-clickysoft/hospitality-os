@@ -5,7 +5,8 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Row { id: string; confirmationNo: string; room: string | null; arrival: string; departure: string; name: string; ageGroup: string; guestType: string | null; nationality: string | null; idType: string | null; idLast4: string | null; entered: { at: string; by: string | null; ref: string | null } | null }
 interface Detail { id: string; confirmationNo: string; fields: Array<{ key: string; value: string }>; entered: { at: string; ref: string | null } | null }
@@ -27,7 +28,7 @@ export function HotelEye() {
         <Chip active={state === 'pending'} onClick={() => setState('pending')}>{t('he.pending')}{list.data ? ` (${list.data.pending})` : ''}</Chip>
         <Chip active={state === 'done'} onClick={() => setState('done')}>{t('he.done')}</Chip>
       </div>
-      {!list.data ? <Spinner /> : list.data.items.length === 0 ? <Empty text={t(state === 'pending' ? 'he.noneLeft' : 'common.none')} /> : (
+      {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t(state === 'pending' ? 'he.noneLeft' : 'common.none')} /> : (
         <ul className="plain">{list.data.items.map((r) => (
           <li key={r.id} className="card inner row between small">
             <span><strong>{r.name}</strong> · {r.room ? `${t('d.room')} ${r.room} · ` : ''}{r.confirmationNo} · {r.arrival} → {r.departure}<br /><span className="muted" dir="ltr">{[r.nationality, r.idType && `${r.idType} …${r.idLast4 ?? ''}`].filter(Boolean).join(' · ')}</span></span>

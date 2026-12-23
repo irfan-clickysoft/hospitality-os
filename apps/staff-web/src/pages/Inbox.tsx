@@ -4,7 +4,7 @@ import { api } from '../api/client.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useAuth } from '../state.js';
-import { Banner, LevelBadge, Skeleton, type Level } from '../ui/ds.js';
+import { Banner, LevelBadge, type Level } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
 import { Empty, ErrorLine } from '../ui/kit.js';
 import { useInbox, type InboxItem } from '../shell/context.js';
@@ -12,6 +12,7 @@ import { Link, useRoute, useSetQuery } from '../shell/router.js';
 import { pettyTarget } from '../lib/petty-link.js';
 import { CHANGE_KINDS } from './guest/types.js';
 import { bookingLink } from '../lib/booking-link.js';
+import { Waiting } from '../ui/Waiting.js';
 
 const TARGET: Record<string, string> = { REFUND_TO_APPROVE: '/finance?tab=refunds', REFUND_TO_SEND: '/finance?tab=refunds', NO_SHOW_CANDIDATES: '/reservations?tab=bookings', COMPLIANCE_TASKS: '/tasks?tab=compliance', CHARGE_REVIEWS: '/tasks?tab=compliance', PAYMENT_TO_VERIFY: '/reservations?tab=cashier', RATE_TO_APPROVE: '/admin?tab=seasons', CALLBACK_REQUEST: '/reservations?tab=callbacks', ROOM_CLOSING: '/housekeeping', ROOM_REOPENING: '/housekeeping', RATE_APPROVED: '/admin?tab=seasons', RATE_REJECTED: '/admin?tab=seasons', QUOTATION_ACCEPTED: '/reservations?tab=quotes', QUOTATION_DECLINED: '/reservations?tab=quotes', WORK_ORDER_MINE: '/tasks?tab=maintenance', WORK_ORDER_URGENT: '/tasks?tab=maintenance', AUDIT_STOPPED: '/reports?tab=nightaudit', AUDIT_MISSED: '/reports?tab=nightaudit', AUDIT_DUE: '/reports?tab=nightaudit', ROOM_SERVICE_ORDER: '/tasks?tab=kitchen' };
 /** A guest's change to their own booking is answered where its price is shown, not on the booking. */
@@ -32,7 +33,7 @@ export function Inbox() {
     <section aria-labelledby="h-inbox">
       <div className="page-head"><h1 id="h-inbox">{t('nav.inbox')}</h1><button onClick={inbox.reload}>{t('common.refresh')}</button></div>
       {inbox.offline && <Banner level="ACTION" title={t('state.staleTitle')}>{t('state.staleText')}</Banner>}
-      {!d ? <Skeleton rows={4} /> : (<>
+      {!d ? <Waiting on={inbox} rows={4} /> : (<>
         <div className="chips" role="group" aria-label={t('inbox.filter')}>
           <button className={`chip${!filter ? ' on' : ''}`} aria-pressed={!filter} onClick={() => setQuery({ level: null })}>{t('inbox.all', { n: d.summary.total })}</button>
           {(['BLOCKER', 'ACTION', 'INFO'] as const).map((l) => <button key={l} className={`chip${filter === l ? ' on' : ''}`} aria-pressed={filter === l} onClick={() => setQuery({ level: l })}>{t(`lvl.${l}` as Key)} · {count(l)}</button>)}

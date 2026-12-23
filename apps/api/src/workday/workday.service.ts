@@ -267,10 +267,10 @@ export class WorkdayService {
           GROUP BY c.tenant_id, c.id, rm.number, g.full_name ORDER BY max(w.done_at) LIMIT 20`.execute(trx);
         for (const c of wd.rows) items.push({ id: `CASE_WORK_DONE:${c.id}`, kind: 'CASE_WORK_DONE', level: 'ACTION', at: c.done_at ? new Date(c.done_at).toISOString() : null, roomNumber: c.room ?? undefined, guest: c.guest ?? undefined, title: [c.ref, c.category].filter(Boolean).join(' · ') });
       }
-      // room service a guest ordered on their own link, until the kitchen starts on it
+      // room service a guest ordered on their own link, until the kitchen starts on it; someone who works in the kitchen and sees no bookings is told of the orders the desk took too
       if (kitchen) {
         const rs = await sql<{ id: string; number: string; room_number: string; guest_name: string; reservation_id: string; created_at: Date }>`SELECT id, number, room_number, guest_name, reservation_id, created_at FROM fnb_order
-          WHERE tenant_id = ${t} AND property_id = ${propertyId} AND source = 'GUEST' AND status = 'NEW' ORDER BY created_at LIMIT 20`.execute(trx);
+          WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'NEW' ${seeRes ? sql`AND source = 'GUEST'` : sql``} ORDER BY created_at LIMIT 20`.execute(trx);
         for (const o of rs.rows) items.push({ id: `ROOM_SERVICE_ORDER:${o.id}`, kind: 'ROOM_SERVICE_ORDER', level: 'ACTION', at: o.created_at.toISOString(), roomNumber: o.room_number, guest: o.guest_name, title: o.number });
       }
       // guests who asked the voice agent to call them back, until someone has called

@@ -4,7 +4,8 @@ import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
-import { ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { ErrorLine, Sheet } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Faq { id: string; propertyId: string | null; questionEn: string; answerEn: string; questionUr: string | null; answerUr: string | null; tags: string[]; sortOrder: number; active: boolean }
 /** Common questions to start from: shown in the screen's language, filled into the English question. */
@@ -16,7 +17,7 @@ export function GuestFaq() {
   const { t } = useT(); const { properties } = useAuth();
   const list = useLive<{ items: Faq[] }>('/v1/faq', 120_000);
   const [edit, setEdit] = useState<Faq | 'new' | null>(null); const [start, setStart] = useState('');
-  if (!list.data) return <Spinner />;
+  if (!list.data) return <Waiting on={list} />;
   const where = (id: string | null) => (id ? properties.find((p) => p.id === id)?.name ?? '?' : t('fq.all'));
   return (
     <section className="stack">

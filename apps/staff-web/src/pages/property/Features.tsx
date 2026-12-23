@@ -3,12 +3,13 @@ import { api } from '../../api/client.js';
 import { useT } from '../../i18n/index.js';
 import { useAction } from '../../lib/action.js';
 import { useLive } from '../../state.js';
-import { Field, InlineConfirm, SidePanel, Skeleton, StatusBadge } from '../../ui/ds.js';
+import { Field, InlineConfirm, SidePanel, StatusBadge } from '../../ui/ds.js';
 import { Icon } from '../../ui/icons.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { amenityIcon, GIcon } from '../guest/icons.js';
 import { Pictures, type Media } from './Pictures.js';
 import { PictureCount } from './RoomPanel.js';
+import { Waiting } from '../../ui/Waiting.js';
 
 interface Feature { id: string; name: string; nameUr: string | null; description: string | null; capacity: number | null; hours: string | null; shown: boolean; version: number; media: Media[] }
 type Start = Pick<Feature, 'name' | 'nameUr'>;
@@ -28,7 +29,7 @@ export function FeaturesPart({ id, name }: { id: string; name: string }) {
       <div className="branchpics"><Pictures base={`${base}/media/branch/${id}`} title={t('ps.branchPics', { name })} hint={t('ps.branchPicsHint')} /></div>
       <section className="block" aria-labelledby="h-feat"><div className="block-head"><h3 id="h-feat">{t('ps.features')}</h3><button className="primary" onClick={() => setStart({ name: '', nameUr: null })}>{t('ps.addFeature')}</button></div>
         <p className="muted small">{t('ps.featuresHint', { name })}</p>
-        {!list.data ? <Skeleton rows={2} /> : items.length === 0 ? <p className="muted">{t('ps.noFeatures')}</p> : (
+        {!list.data ? <Waiting on={list} rows={2} /> : items.length === 0 ? <p className="muted">{t('ps.noFeatures')}</p> : (
           <ul className="plain queue">{items.map((x, i) => { const cover = x.media.find((m) => m.kind === 'IMAGE'); return (
             <li key={x.id} className="feat-row"><button className="qrow" onClick={() => setOpen(x.id)} aria-haspopup="dialog">
               <span className="feat-pic" aria-hidden="true">{cover ? <img src={`${cover.url}?w=480`} alt="" loading="lazy" /> : <GIcon name={amenityIcon(x.name, 'star')} />}</span>

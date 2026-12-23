@@ -7,6 +7,7 @@ import { whatsappNumber } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { EmailSend } from './EmailSend.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Row { id?: string; label: string; roomTypeId: string | null; p1: string | null; p2: string | null; p3: string | null; p4: string | null }
 interface Billing { contactName?: string | null; phone?: string | null; email?: string | null; steps: string[] }
@@ -31,7 +32,7 @@ export function RateProposals() {
       <p className="muted small">{t('rpr.intro')}</p>
       <div className="toolbar"><div className="chips" role="group" aria-label={t('rpr.title')}>{(['OPEN', 'ARCHIVED', 'ALL'] as const).map((s) => <Chip key={s} active={status === s} onClick={() => setStatus(s)}>{t(`rpr.f.${s}` as Key)}</Chip>)}</div>
         <input type="search" className="filter" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('rpr.search')} aria-label={t('rpr.search')} /></div>
-      {!list.data ? <Spinner /> : list.data.items.length === 0 ? <Empty text={t('rpr.none')} /> : (
+      {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('rpr.none')} /> : (
         <ul className="plain queue">{list.data.items.map((x) => (
           <li key={x.id}><button className="qrow" onClick={() => setOpen(x.id)}>
             <span className="avatar" aria-hidden="true">{x.companyName.slice(0, 2).toUpperCase()}</span>
@@ -116,7 +117,7 @@ function ProposalView({ id, base, canWrite, onClose, onEdit, onOpen }: { id: str
   const p = d.data;
   return (
     <Sheet title={p ? `${p.number} · ${p.companyName}` : '…'} onClose={onClose}>
-      {!p ? <Spinner /> : (
+      {!p ? <Waiting on={d} /> : (
         <div className="stack">
           <div className="row"><Badge tone={TONE[p.status] ?? 'neutral'}>{t(`rpr.s.${p.status}` as Key)}</Badge><span className="muted small">{p.validFrom} → {p.validTo}{p.views ? ` · ${t('qt.viewed', { n: p.views })}` : ''}{p.reference ? ` · ${p.reference}` : ''}</span></div>
           <ul className="plain small">{p.rows.map((r, k) => <li key={k} className="row between"><span>{r.label}</span><span className="muted" dir="ltr">{[r.p1, r.p2, r.p3, r.p4].map((x) => x ?? '—').join(' / ')}</span></li>)}</ul>

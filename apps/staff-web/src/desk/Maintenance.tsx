@@ -6,9 +6,10 @@ import { useAction } from '../lib/action.js';
 import { addDays, money, whatsappNumber } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { Link, useRoute } from '../shell/router.js';
-import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import type { Amount } from './types.js';
 import { BillsOverview, Bills, Gallery, SchedulesSheet, type BillsBlock, type MediaItem } from './MaintenanceExtras.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Sla { responseHours: number | null; fixHours: number | null; respondedAfter: number | null; fixedAfter: number | null; responseBreached: boolean; fixBreached: boolean }
 interface Order {
@@ -63,7 +64,7 @@ export function Maintenance() {
             <tr key={g.key ?? '—'}><th scope="row">{g.key ? <button className="link" onClick={() => { setPick({ by, key: g.key! }); setFilter('ACTIVE'); }}>{by === 'kind' ? t(`mw.k.${g.key}` as Key) : by === 'category' ? t(`mt.c.${g.key}` as Key) : g.label}</button> : '—'}</th>
               <td>{g.requested}</td><td>{g.open + g.active}</td><td>{g.done}</td><td>{g.overdue || '—'}</td><td dir="ltr">{money(g.estimated)}</td><td dir="ltr">{money(g.actual)}</td></tr>))}</tbody></table>
       )}
-      {!list.data ? <Spinner /> : list.data.items.length === 0 ? <Empty text={t('common.none')} /> : (
+      {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('common.none')} /> : (
         <ul className="plain rows">{list.data.items.map((o) => (
           <li key={o.id}><button className="row-card" onClick={() => setOpen(o.id)}>
             <span className="rc-main"><strong>{o.room ? `${t('d.room')} ${o.room} · ` : ''}{o.title}</strong><span className="muted small">{o.number} · {t(`mw.k.${o.kind}` as Key)} · {t(`mt.c.${o.category}` as Key)} · {o.contractor ?? o.assignee ?? t('mt.unassigned')}{o.dueDate ? ` · ${t('ar.due', { date: o.dueDate })}` : ''}{o.estimatedCost && o.estimatedCost.amount !== '0.00' ? ` · ${t('mw.est')} ${money(o.estimatedCost)}` : ''}</span></span>
@@ -148,7 +149,7 @@ function OrderSheet({ base, id, onChanged, onClose }: { base: string; id: string
   const estimate = f.estimate.trim() ? { estimatedCost: f.estimate.trim() } : {};
   return (
     <Sheet title={o ? `${o.number} · ${o.title}` : '…'} onClose={onClose}>
-      {!o ? <Spinner /> : (<>
+      {!o ? <Waiting on={d} /> : (<>
         <div className="card inner stack small">
           <div className="row between"><span>{o.room ? `${t('d.room')} ${o.room}` : o.area ?? ''}</span><Badge tone={tone(o.status)}>{t(`mt.s.${o.status}` as Key)}</Badge></div>
           <span className="muted">{t(`mw.k.${o.kind}` as Key)} · {t(`mt.c.${o.category}` as Key)} · {t(`mt.p.${o.priority}` as Key)}{o.dueDate ? ` · ${t('ar.due', { date: o.dueDate })}` : ''}</span>
@@ -228,7 +229,7 @@ function VendorsSheet({ onClose }: { onClose: () => void }) {
     <Sheet title={t('mw.contractors')} onClose={onClose}>
       <p className="muted small">{t('mw.contractorsHint')}</p>
       {can('maintenance.vendor') && <div className="actions"><button className="primary" onClick={() => setEdit('new')}>{t('mw.addContractor')}</button></div>}
-      {!list.data ? <Spinner /> : list.data.items.length === 0 ? <Empty text={t('common.none')} /> : (
+      {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('common.none')} /> : (
         <ul className="plain rows">{list.data.items.map((v) => (
           <li key={v.id}><button className="row-card" onClick={() => can('maintenance.vendor') && setEdit(v)}>
             <span className="rc-main"><strong>{v.name}</strong><span className="muted small">{[t(`mt.c.${v.trade}` as Key) === `mt.c.${v.trade}` ? v.trade : t(`mt.c.${v.trade}` as Key), v.contactName, v.phone, v.contractRef, v.slaResponseHours ? `${t('mw.respond')} ${v.slaResponseHours} h` : null, v.slaFixHours ? `${t('mw.fix')} ${v.slaFixHours} h` : null].filter(Boolean).join(' · ')}</span></span>

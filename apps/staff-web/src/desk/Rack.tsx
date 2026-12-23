@@ -3,7 +3,7 @@ import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { addDays, dayRange, shortDate, weekday } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
-import { Chip, HkBadge, Sheet, Spinner } from '../ui/kit.js';
+import { Chip, HkBadge, Sheet } from '../ui/kit.js';
 import { NewBooking } from './NewBooking.js';
 import { navigate } from '../shell/router.js';
 import { RoomPicker } from './RoomPicker.js';
@@ -13,6 +13,7 @@ import { useAction } from '../lib/action.js';
 import { ErrorLine } from '../ui/kit.js';
 import { useStepUp } from '../lib/stepup.js';
 import { bookingLink } from '../lib/booking-link.js';
+import { Waiting } from '../ui/Waiting.js';
 
 const DAYS = 14;
 
@@ -27,7 +28,7 @@ export function Rack() {
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const d = live.data;
   const days = useMemo(() => (d ? dayRange(d.from, DAYS) : []), [d]);
-  if (!d) return <Spinner />;
+  if (!d) return <Waiting on={live} />;
   const rooms = d.rooms.filter((r) => typeFilter === 'ALL' || r.roomTypeId === typeFilter);
   const col = (date: string) => Math.max(0, Math.min(DAYS, Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${d.from}T00:00:00Z`)) / 86_400_000)));
   /** A night already taken by a stay or a block has no "book here" button underneath the bar (it could be reached by keyboard but not seen). */

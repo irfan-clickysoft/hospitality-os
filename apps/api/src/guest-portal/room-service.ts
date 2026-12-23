@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { DB } from '@hos/db';
 import { TenantDb } from '../db/tenant-db.js';
 import { FnbService } from '../fnb/fnb.service.js';
-import { CreateOrder } from '../fnb/schemas.js';
+import { MenuLine } from '../fnb/schemas.js';
 import { MenuService } from '../menu/menu.service.js';
 import { uuid } from '../property-setup/schemas.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
@@ -13,7 +13,7 @@ type Trx = Transaction<DB>;
 const fail = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
 
 /** What a guest sends to order: the room (only when more than one room on the booking is checked in), a note for the kitchen, and the dishes. */
-export const GuestOrderBody = z.object({ reservationRoomId: uuid.optional(), note: z.string().trim().max(300).nullish(), lines: CreateOrder.shape.lines.max(20) });
+export const GuestOrderBody = z.object({ reservationRoomId: uuid.optional(), note: z.string().trim().max(300).nullish(), lines: z.array(MenuLine).min(1).max(20) });
 
 type StaffView = Awaited<ReturnType<FnbService['view']>>;
 type Card = Awaited<ReturnType<MenuService['tree']>>['menus'][number]['categories'][number]['items'][number];

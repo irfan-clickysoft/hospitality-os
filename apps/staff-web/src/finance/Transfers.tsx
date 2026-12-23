@@ -5,10 +5,11 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money, shortDate } from '../lib/format.js';
 import { useLive } from '../state.js';
-import { Chip, ErrorLine, Spinner } from '../ui/kit.js';
+import { Chip, ErrorLine } from '../ui/kit.js';
 import { SlipLinks } from '../desk/Documents.js';
 import { Link } from '../shell/router.js';
 import { AccountName, accountText } from '../ui/AccountName.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Amount { amount: string; currency: string }
 interface Account { id: string; kind: string; name: string; bankName: string | null; accountTitle: string | null; last4: string | null; ownerType: string; ownerName: string | null; flagged: boolean }
@@ -50,7 +51,7 @@ export function TransferList({ propertyId, title, allBranches }: { propertyId?: 
   const live = useLive<Data>(`/v1/bank-transfers/pending${propertyId ? `?propertyId=${propertyId}` : ''}`, 30_000);
   const [pick, setPick] = useState<string | null>(null);
   const d = live.data;
-  if (!d) return propertyId ? null : live.error ? <ErrorLine code={live.error.code} /> : <Spinner />;
+  if (!d) return propertyId ? null : <Waiting on={live} />;
   if (propertyId && d.count === 0) return null;
   const chosen = d.banks.find((b) => b.key === pick) ?? null;
   const shown = chosen ? [chosen] : d.banks;

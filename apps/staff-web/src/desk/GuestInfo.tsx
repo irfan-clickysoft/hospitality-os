@@ -7,9 +7,10 @@ import { canShowMap, mapEmbedUrl, mapLink } from '../lib/maps.js';
 import { Link } from '../shell/router.js';
 import { useAuth, useLive } from '../state.js';
 import { Field, StatusBadge } from '../ui/ds.js';
-import { ErrorLine, Spinner } from '../ui/kit.js';
+import { ErrorLine } from '../ui/kit.js';
 import { SaveRow } from '../ui/SaveRow.js';
 import { badRule, RulesEditor } from './RulesEditor.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Wifi { label: string; network: string; password: string }
 interface Info { wifi: Wifi[]; whatsapp: string | null; mealTimes: string | null; houseRules: string | null; parking: string | null; goodToKnow: string | null;
@@ -20,7 +21,7 @@ interface Info { wifi: Wifi[]; whatsapp: string | null; mealTimes: string | null
 export function GuestInfo() {
   const { property } = useAuth();
   const info = useLive<Info>(`/v1/properties/${property!.id}/guest-info`, 300_000);
-  if (!info.data) return <Spinner />;
+  if (!info.data) return <Waiting on={info} />;
   return <Form key={property!.id} pid={property!.id} start={info.data} onSaved={info.reload} />;
 }
 

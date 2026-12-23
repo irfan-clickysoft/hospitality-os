@@ -1,7 +1,8 @@
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useLive } from '../state.js';
-import { Badge, Empty, Spinner } from '../ui/kit.js';
+import { Badge, Empty } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Check { code: string; status: 'OK' | 'ACTION' | 'NOTE'; propertyId: string | null; propertyName: string | null; count?: number; detail?: string }
 
@@ -12,7 +13,7 @@ const days = (d?: string) => (d ? d.split(',').map((x) => DAYS[Number(x) - 1] ??
 export function Readiness() {
   const { t } = useT();
   const r = useLive<{ items: Check[]; summary: { action: number; note: number; ok: number } }>('/v1/readiness', 60_000);
-  if (!r.data) return <Spinner />;
+  if (!r.data) return <Waiting on={r} />;
   const tone = (s: Check['status']) => (s === 'OK' ? 'clean' : s === 'ACTION' ? 'dirty' : 'warn') as 'clean' | 'dirty' | 'warn';
   const groups = [...new Set(r.data.items.map((x) => x.propertyName ?? ''))];
   return (
