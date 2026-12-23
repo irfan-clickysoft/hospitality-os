@@ -3,6 +3,7 @@ import { api, ApiError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
+import { BANKS, OTHER_BANK, sentFrom, WALLETS } from '../lib/banks.js';
 import { money } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
@@ -112,28 +113,39 @@ export function SlipLinks({ paymentId, count, propertyId }: { paymentId: string;
 
 /** On the guest's booking page: send the picture or PDF of the transfer, and see what the hotel did with it. */
 export function GuestSlipUpload({ token, onSent, accounts = [] }: { token: string; onSent: () => void; accounts?: Array<{ id: string; bankName: string; title: string | null; last4: string | null }> }) {
-  const { t } = useT(); const pick = useRef<HTMLInputElement>(null);
-  const [f, setF] = useState({ amount: '', reference: '', bank: '', accountId: '' }); const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null); const [sent, setSent] = useState(false);
+  const { t } = useT(); const pick = useRef<HTMLInputElement>(null); const named = useRef<HTMLInputElement>(null);
+  const empty = { amount: '', reference: '', from: '', other: '', accountId: '' };
+  const [f, setF] = useState(empty); const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null); const [sent, setSent] = useState(false); const [unnamed, setUnnamed] = useState(false);
+  const bank = sentFrom(f.from, f.other);
+  // "another bank" without its name would tell the hotel nothing, so the name comes before the slip
+  const choose = () => { if (bank === null) { setUnnamed(true); named.current?.focus(); return; } pick.current?.click(); };
   const send = async (files: FileList | null) => {
     const file = files?.[0]; if (!file) return;
     setBusy(true); setErr(null);
     try {
       const fd = new FormData();
-      for (const [k, v] of Object.entries(f)) if (v.trim()) fd.append(k, v.trim());                 // the details go first, so the server has them when the file arrives
+      for (const [k, v] of Object.entries({ amount: f.amount, reference: f.reference, bank: bank ?? '', accountId: f.accountId })) if (v.trim()) fd.append(k, v.trim());                 // the details go first, so the server has them when the file arrives
       fd.append('file', file);
-      await api('POST', `/v1/guest/booking/${token}/slips`, fd); setSent(true); setF({ amount: '', reference: '', bank: '', accountId: '' }); onSent();
+      await api('POST', `/v1/guest/booking/${token}/slips`, fd); setSent(true); setF(empty); onSent();
     } catch (e) { setErr(e instanceof ApiError ? e.code : 'ERROR'); } finally { setBusy(false); }
   };
   return (
     <div className="card inner stack">
       <p className="muted small">{t('doc.guestHelp')}</p>
-      <div className="grid2"><label>{t('doc.guestAmount')}<input inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} dir="ltr" /></label><label>{t('doc.guestBank')}<input value={f.bank} maxLength={80} onChange={(e) => setF({ ...f, bank: e.target.value })} /></label></div>
-      <label>{t('doc.guestRef')}<input value={f.reference} maxLength={80} onChange={(e) => setF({ ...f, reference: e.target.value })} dir="ltr" /></label>
+      <div className="grid2"><label>{t('doc.guestAmount')}<input inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} dir="ltr" /></label>
+        <label>{t('doc.guestRef')}<input value={f.reference} maxLength={80} onChange={(e) => setF({ ...f, reference: e.target.value })} dir="ltr" /></label></div>
+      <label>{t('doc.guestFrom')}<select value={f.from} onChange={(e) => { setF({ ...f, from: e.target.value }); setUnnamed(false); }}>
+        <option value="">{t('doc.guestFromPick')}</option>
+        <optgroup label={t('doc.guestWallets')}>{WALLETS.map((x) => <option key={x} value={x}>{x}</option>)}</optgroup>
+        <optgroup label={t('doc.guestBanks')}>{BANKS.map((x) => <option key={x} value={x}>{x}</option>)}</optgroup>
+        <option value={OTHER_BANK}>{t('doc.guestOther')}</option></select></label>
+      {f.from === OTHER_BANK && <label>{t('doc.guestOtherName')}<input ref={named} value={f.other} maxLength={80} aria-invalid={unnamed || undefined} aria-describedby={unnamed ? 'slip-other-help' : undefined} onChange={(e) => { setF({ ...f, other: e.target.value }); setUnnamed(false); }} />
+        {unnamed && <small id="slip-other-help" className="error" role="alert">{t('doc.guestOtherNeeded')}</small>}</label>}
       {accounts.length > 0 && <label>{t('doc.payInto')}<select value={f.accountId} onChange={(e) => setF({ ...f, accountId: e.target.value })}>
         <option value="">{t('doc.payIntoUnsure')}</option>
         {accounts.map((a) => <option key={a.id} value={a.id}>{accountText({ bankName: a.bankName, last4: a.last4 })}{a.title ? ` · ${a.title}` : ''}</option>)}</select></label>}
       <input ref={pick} type="file" hidden accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => { void send(e.target.files); e.target.value = ''; }} />
-      <button className="primary" type="button" disabled={busy} onClick={() => pick.current?.click()}>{busy ? t('ps.uploading') : t('doc.guestChoose')}</button>
+      <button className="primary" type="button" disabled={busy} onClick={choose}>{busy ? t('ps.uploading') : t('doc.guestChoose')}</button>
       {sent && <p className="okbox" role="status">{t('doc.guestSent')}</p>}
       {err && <p className="warnbox" role="alert">{t(`err.${err}` as Key) === `err.${err}` ? t('err.generic') : t(`err.${err}` as Key)}</p>}
     </div>

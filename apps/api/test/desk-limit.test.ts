@@ -113,3 +113,32 @@ describe('a quotation with a discount above the limit', () => {
     await ok(call('POST', u(w, `quotations/${old.id}/convert`), w.M, {}));
   });
 });
+
+describe('a booking a manager gave a bigger discount, changed at the desk before the guest arrives', () => {
+  const change = async (w: W, b: { id: string; line: string }, body: object, h: Record<string, string>, tail = '') => {
+    const l = (await ok(call('GET', u(w, `reservations/${b.id}`), h))).lines[0];
+    return call(tail ? 'POST' : 'PATCH', u(w, `reservations/${b.id}/rooms/${b.line}${tail}`), h, { ...body, reason: 'The guest asked', version: l.version });
+  };
+  const book = async (w: W, h: Record<string, string>, body: Record<string, unknown>) => reserve(w, (await option(w, { arrival: '2026-11-10', departure: '2026-11-12', ...body }, h)).quoteToken, h);
+
+  it('more nights at that price need a manager, in the preview and when saved; fewer nights or other dates do not', async () => {
+    const w = await branch(); const b = await book(w, w.M, { discountPct: 40 });
+    for (const tail of ['/modify-preview', '']) { const no = await code(change(w, b, { departure: '2026-11-20' }, w.D, tail), 403, 'APPROVAL_REQUIRED'); expect(no.detail).toContain('40%'); }
+    expect((await ok(change(w, b, { arrival: '2026-11-15', departure: '2026-11-17' }, w.D))).change.newTotal.amount).toBe('12000.00');        // the same two nights, a few days later
+    expect((await ok(change(w, b, { departure: '2026-11-16' }, w.D))).change.newTotal.amount).toBe('6000.00');
+    expect((await ok(change(w, b, { departure: '2026-11-18' }, w.M))).change.newTotal.amount).toBe('18000.00');                               // the manager may
+  });
+  it('a room of another type at that price needs a manager too', async () => {
+    const w = await branch(); const b = await book(w, w.M, { discountPct: 40 });
+    const exe = (await ok(call('POST', `/v1/properties/${w.pid}/room-types`, O, { code: 'EXE', name: 'Executive', maxAdults: 3, maxChildren: 2, maxOccupancy: 4, baseOccupancy: 2 }), 201)).id as string;
+    await ok(call('POST', `/v1/properties/${w.pid}/rooms/bulk`, O, { roomTypeId: exe, from: 201, to: 202 }), 201);
+    const plan = (await ok(call('GET', `/v1/properties/${w.pid}/rate-plans`, O))).items[0].id as string;
+    await ok(call('PUT', `/v1/properties/${w.pid}/rate-plans/${plan}/base-rates`, O, { items: [{ roomTypeId: exe, amount: '20000' }] }));
+    await code(change(w, b, { roomTypeId: exe }, w.D), 403, 'APPROVAL_REQUIRED');
+    expect((await ok(change(w, b, { roomTypeId: exe }, w.M))).change.newTotal.amount).toBe('24000.00');
+  });
+  it('within the desk’s own limit nothing changes: more nights at 10% off', async () => {
+    const w = await branch(); const b = await book(w, w.D, { discountPct: 10 });
+    expect((await ok(change(w, b, { departure: '2026-11-14' }, w.D))).change.newTotal.amount).toBe('36000.00');
+  });
+});

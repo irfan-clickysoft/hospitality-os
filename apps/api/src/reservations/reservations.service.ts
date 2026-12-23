@@ -5,7 +5,7 @@ import { BadRequestException, ConflictException, ForbiddenException, HttpExcepti
 import { sql, type Transaction } from 'kysely';
 import type { z } from 'zod';
 import type { DB, ResStatus } from '@hos/db';
-import { perNightDiscounts } from '../rates/night-discount.js';
+import { carriedCuts, cutPct, givenAgain, perNightDiscounts, toBp } from '../rates/night-discount.js';
 import { Money, addDays, hoursBeforeArrival, nightsOf } from '@hos/domain-types';
 import { cancellationFee, depositFor, noShowFee, type DepositRule } from '@hos/rates';
 import { AuditService } from '../audit/audit.service.js';
@@ -517,7 +517,17 @@ export class ReservationsService {
         return (samePricing || i.keepRate) && old ? { date: n.date, source: `KEPT:${old.source}`, room: BigInt(old.room_minor), extras: BigInt(old.extras_minor) } : { date: n.date, source: n.source, room: n.roomMinor, extras: n.totalMinor - n.roomMinor };
       });
       const subtotal = nights.reduce((a, n) => a + n.room + n.extras, 0n);
-      const discount = (subtotal * BigInt(Math.round(Number(line.discount_pct) * 100))) / 10000n;
+      // the discount goes night by night: a night that stays costs what was agreed for it, whatever the other nights have off
+      const had = [...oldNights.values()].map((n) => ({ date: n.business_date, gross: BigInt(n.room_minor) + BigInt(n.extras_minor), cut: BigInt(n.discount_minor) })).sort((a, b) => a.date.localeCompare(b.date));
+      const now = nights.map((n) => ({ date: n.date, gross: n.room + n.extras }));
+      const cuts = had.length ? carriedCuts(had, now) : perNightDiscounts(now.map((n) => n.gross), now.map(() => toBp(Number(line.discount_pct))));
+      const discount = cuts.reduce((a, c) => a + c, 0n);
+      if (userId !== null) {          // the same limits as any discount: carrying it onto more nights, or onto another type of room, is giving it again. The same nights on other dates are what was agreed.
+        const will = now.map((n, k) => ({ ...n, cut: cuts[k]! })); const top = next.roomTypeId !== line.room_type_id ? Math.max(...will.map(cutPct)) : givenAgain(had, will);
+        if (top > 0 && (await this.authz.check(userId, { permission: 'reservation.modify', scope: { propertyId }, discountPct: top })).effect !== 'ALLOW')
+          throw new ForbiddenException({ code: 'APPROVAL_REQUIRED', message: `This booking has ${top}% off. Giving that to more nights, or to another type of room, is above what you may give: ask a manager to make this change.`, discountPct: top });
+      }
+      const pct = cutPct({ gross: subtotal, cut: discount }); const discountPct = Math.abs(pct - Number(line.discount_pct)) <= 0.01 ? line.discount_pct : String(pct);
 
       const col = holdsInventory(line.status)!;
       await this.giveBackInventory(trx, propertyId, id, line, col);
@@ -543,9 +553,9 @@ export class ReservationsService {
       const depositDue = depositFor(depositRule, gross as never, subtotal - discount);
       const before = { arrival: line.arrival, departure: line.departure, roomTypeId: line.room_type_id, total: fmt(line.total_minor, res.currency).amount };
       await trx.updateTable('reservation_room').set({ arrival: next.arrival, departure: next.departure, room_type_id: next.roomTypeId, adults: next.adults, children: next.children, extra_beds: next.extraBeds,
-        subtotal_minor: subtotal.toString(), discount_minor: discount.toString(), total_minor: (subtotal - discount).toString(), deposit_due_minor: depositDue.toString(), version: sql`version + 1` as never } as never)
+        subtotal_minor: subtotal.toString(), discount_pct: discountPct, discount_minor: discount.toString(), total_minor: (subtotal - discount).toString(), deposit_due_minor: depositDue.toString(), version: sql`version + 1` as never } as never)
         .where('id', '=', lineId).execute();
-      await this.insertNights(trx, propertyId, lineId, nights, discount);
+      await this.insertNights(trx, propertyId, lineId, nights, discount, cuts);
       await this.syncDeposit(trx, res);
       await trx.updateTable('reservation').set({ version: sql`version + 1` as never }).where('id', '=', id).execute();
       const after = { arrival: next.arrival, departure: next.departure, roomTypeId: next.roomTypeId, total: fmt(subtotal - discount, res.currency).amount };

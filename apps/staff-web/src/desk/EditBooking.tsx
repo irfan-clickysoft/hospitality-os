@@ -72,7 +72,7 @@ export function EditBookingSheet({ r, line, businessDate, onDone, onClose }: { r
           <div className="card inner stack" role="status"><div className="row between"><span>{t('eb.newTotal')}</span><strong className="big">{money(pre.newTotal)}</strong></div>
             <p className="small">{t('snd.was')}: <span dir="ltr">{money(pre.previousTotal)}</span> · {t('snd.change')}: <strong dir="ltr">{diff(pre)}</strong></p>
             {pre.note && <p className="muted small">{pre.note}</p>}<p className="muted small">{t('eb.rateNote')}</p></div>
-        ) : preErr ? <ErrorLine code={preErr} /> : nightsOk && guestsOk ? <p className="muted small" role="status">{t('common.loading')}</p> : null)}
+        ) : preErr === 'APPROVAL_REQUIRED' ? <p className="warnbox" role="alert">{t('eb.needsManager')}</p> : preErr ? <ErrorLine code={preErr} /> : nightsOk && guestsOk ? <p className="muted small" role="status">{t('common.loading')}</p> : null)}
         <label>{t('eb.why')}<input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder={t('eb.whyHint')} /></label>
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         <div className="actions"><button className="primary" disabled={!ready} onClick={() => void save()}>{t('eb.save')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>

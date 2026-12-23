@@ -143,3 +143,36 @@ describe('extending a guest who has a discount (the extra nights keep their pric
     await invalid(call('POST', line(w, b, 'extend'), O, { departure: '2026-11-08', discount: { kind: 'PCT', value: '120', reason: { code: 'LONG_STAY' } } }));
   });
 });
+
+describe('changing a booking before arrival keeps the price of each night', () => {
+  const lineOf = async (w: W, b: { id: string }) => (await ok(call('GET', u(w, `reservations/${b.id}`), O))).lines[0];
+  const change = async (w: W, b: { id: string; line: string }, body: object, h = O) => { const l = await lineOf(w, b); return call('PATCH', u(w, `reservations/${b.id}/rooms/${b.line}`), h, { ...body, reason: 'The guest asked', version: l.version }); };
+  const nights = async (b: { line: string }) => (await adminDb.selectFrom('stay_night').select(['business_date', 'total_minor']).where('reservation_room_id', '=', b.line).orderBy('business_date').execute()).map((x) => Number(x.total_minor) / 100);
+  const book = async (w: W, body: Record<string, unknown>) => reserve(w, (await option(w, { arrival: '2026-11-10', ...body })).quoteToken);
+
+  it('three nights agreed at 30,000 stay 30,000 when a fourth is added at the same price', async () => {
+    const w = await ramna(); const b = await book(w, { departure: '2026-11-13', agreedTotal: '30000' });
+    const r = await ok(change(w, b, { departure: '2026-11-14' }));
+    expect(r.change.newTotal.amount).toBe('40000.00'); expect(await nights(b)).toEqual([10000, 10000, 10000, 10000]); expect((await lineOf(w, b)).total.amount).toBe('40000.00');
+  });
+  it('a first night at 7,000 and a second at the rate: dropping the second leaves 7,000, dropping the first leaves the rate', async () => {
+    const w = await ramna(); const two = { departure: '2026-11-12', nightPrices: [{ date: '2026-11-10', price: '7000' }] };
+    const a = await book(w, two), b = await book(w, two);
+    const x = await ok(change(w, a, { departure: '2026-11-11' })); expect(x.change.newTotal.amount).toBe('7000.00'); expect((await lineOf(w, a)).discount).toMatchObject({ pct: 50, amount: { amount: '7000.00' } });
+    const y = await ok(change(w, b, { arrival: '2026-11-11' })); expect(y.change.newTotal.amount).toBe('14000.00'); expect((await lineOf(w, b)).discount).toMatchObject({ pct: 0, amount: { amount: '0.00' } });
+  });
+  it('a new night gets what the night next to it has off; a night given free is not carried on to others', async () => {
+    const w = await ramna(); const a = await book(w, { departure: '2026-11-12', nightDiscounts: [{ date: '2026-11-10', pct: 50 }, { date: '2026-11-11', pct: 10 }] });
+    await ok(change(w, a, { departure: '2026-11-13' })); expect(await nights(a)).toEqual([7000, 12600, 12600]);
+    const b = await book(w, { departure: '2026-11-13', nightDiscounts: [{ date: '2026-11-12', pct: 100 }] });
+    await ok(change(w, b, { departure: '2026-11-14' })); expect(await nights(b)).toEqual([14000, 14000, 0, 14000]);
+  });
+  it('the whole stay moved to other dates keeps its prices night by night', async () => {
+    const w = await ramna(); const b = await book(w, { departure: '2026-11-12', nightPrices: [{ date: '2026-11-10', price: '7000' }] });
+    await ok(change(w, b, { arrival: '2026-11-20', departure: '2026-11-22' })); expect(await nights(b)).toEqual([7000, 14000]);
+  });
+  it('a third guest is charged for, less the same share', async () => {
+    const w = await ramna(); const b = await book(w, { departure: '2026-11-12', discountPct: 50 });
+    const r = await ok(change(w, b, { adults: 3 })); expect(r.change.newTotal.amount).toBe('17000.00'); expect((await lineOf(w, b)).discount.pct).toBe(50);
+  });
+});
