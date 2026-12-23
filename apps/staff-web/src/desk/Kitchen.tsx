@@ -5,11 +5,12 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import type { Amount } from './types.js';
 import { ItemCard, type Card, type Tree } from './Menus.js';
 import { RecipeCard } from './Recipes.js';
 import { DocButtons } from './Documents.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface OrderLine { id: string; menuItemId: string; name: string; variant: string | null; modifiers: Array<{ name: string }>; removed: string[]; quantity: number; total: Amount; note: string | null }
 interface Order { id: string; number: string; source?: 'STAFF' | 'GUEST'; payDigitally: boolean; status: string; room: string; guest: string; note: string | null; total: Amount; createdAt: string; cancelReason: string | null; lines: OrderLine[] }
@@ -34,7 +35,7 @@ export function Kitchen() {
       <div className="chips">{(['queue', 'done'] as const).map((v) => <Chip key={v} active={view === v} onClick={() => setView(v)}>{t(`kt.v.${v}` as Key)}</Chip>)}</div>
       <div className="actions"><button className="primary" onClick={() => setTaking(true)}>{t('kt.newOrder')}</button></div>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
-      {!queue.data ? <Spinner /> : queue.data.items.length === 0 ? <Empty text={view === 'queue' ? t('kt.nothing') : t('common.none')} /> : (
+      {!queue.data ? <Waiting on={queue} /> : queue.data.items.length === 0 ? <Empty text={view === 'queue' ? t('kt.nothing') : t('common.none')} /> : (
         <ul className="plain">{queue.data.items.map((o) => (
           <li key={o.id} className="card stack small">
             <div className="row between"><strong>{t('d.room')} {o.room} · {o.guest}</strong><span className="row">{o.source === 'GUEST' && <Badge tone="neutral">{t('kt.fromGuest')}</Badge>}<Badge tone={tone(o.status)}>{t(`kt.s.${o.status}` as Key)}</Badge></span></div>
@@ -78,7 +79,7 @@ function TakeOrder({ base, locale, onDone, onClose }: { base: string; locale: st
   const cards = (tree.data?.menus ?? []).filter((m) => m.status === 'ACTIVE');
   return (
     <Sheet title={t('kt.newOrder')} onClose={onClose}>
-      {!stays.data || !outlets.data ? <Spinner /> : (<>
+      {!stays.data || !outlets.data ? <Waiting on={[stays, outlets]} /> : (<>
         <label>{t('d.room')}<select value={stay} onChange={(e) => setStay(e.target.value)}><option value="">—</option>{stays.data.items.map((s) => <option key={s.reservationRoomId} value={s.reservationRoomId}>{s.room} · {s.guest}</option>)}</select></label>
         {outlets.data.items.length > 1 && <label>{t('mn.outlet')}<select value={cur} onChange={(e) => setOutlet(e.target.value)}>{outlets.data.items.filter((o) => o.status === 'ACTIVE').map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>}
         {tree.data && cards.every((m) => m.categories.every((c) => c.items.length === 0)) && <p className="muted">{t('kt.noMenu')}</p>}
@@ -104,7 +105,7 @@ function Choose({ base, card, onAdd, onClose }: { base: string; card: Card; onAd
   const d = useLive<Full>(`${base}/menu-items/${card.id}`, 300_000);
   const [size, setSize] = useState(''); const [picked, setPicked] = useState<string[]>([]); const [removed, setRemoved] = useState<string[]>([]); const [qty, setQty] = useState(1); const [note, setNote] = useState('');
   const x = d.data;
-  if (!x) return <Sheet title={card.name} onClose={onClose}><Spinner /></Sheet>;
+  if (!x) return <Sheet title={card.name} onClose={onClose}><Waiting on={d} /></Sheet>;
   const sizes = x.variantList.filter((v) => v.active);
   const chosen = sizes.find((v) => v.id === size);
   const opts = x.modifierGroups.flatMap((g) => g.options.filter((o) => o.active));

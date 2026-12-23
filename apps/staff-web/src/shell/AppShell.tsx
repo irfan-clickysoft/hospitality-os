@@ -25,6 +25,7 @@ import { Workspace } from '../pages/Workspace.js';
 import { SectionPage, Guests, RoomsLive } from '../pages/Section.js';
 import { pettyTarget } from '../lib/petty-link.js';
 import { bookingLink } from '../lib/booking-link.js';
+import { Waiting } from '../ui/Waiting.js';
 
 const COLLAPSE = 'hos.nav.collapsed';
 
@@ -128,7 +129,7 @@ function Frame() {
             {(close) => (
               <div className="pop-body">
                 <h2 className="pop-title">{t('shell.alerts')}</h2>
-                {!inbox.data ? <Skeleton rows={2} /> : inbox.data.items.length === 0 ? <p className="muted">{t('inbox.clear')}</p> : (
+                {!inbox.data ? <Waiting on={inbox} rows={2} /> : inbox.data.items.length === 0 ? <p className="muted">{t('inbox.clear')}</p> : (
                   <ul className="plain">{inbox.data.items.filter((i) => i.level !== 'INFO').slice(0, 5).map((i) => (
                     <li key={i.id}><Link to={i.kind.startsWith('PETTY_') ? pettyTarget(i) : i.kind === 'PAYMENT_TO_VERIFY' ? '/reservations?tab=cashier' : i.kind === 'REFUND_TO_APPROVE' || i.kind === 'REFUND_TO_SEND' ? '/finance?tab=refunds' : i.kind.startsWith('RATE_') ? '/admin?tab=seasons' : i.kind === 'CALLBACK_REQUEST' ? '/reservations?tab=callbacks' : i.kind === 'ROOM_SERVICE_ORDER' ? '/tasks?tab=kitchen' : i.kind.startsWith('GUEST_PROBLEM') || i.kind === 'CASE_WORK_DONE' ? `/tasks?tab=cases&id=${i.id.split(':')[1]}` : i.kind === 'ROOM_CLOSING' || i.kind === 'ROOM_REOPENING' ? '/housekeeping' : i.kind.startsWith('AUDIT_') ? '/reports?tab=nightaudit' : i.kind === 'ONLINE_PAYMENT_REVIEW' || i.kind.startsWith('DEPOSIT_TO_') ? `/reservations/${i.reservationId}?tab=bill` : i.reservationId ? bookingLink(i.reservationId, i.lineId) : i.kind.startsWith('FEEDBACK_') ? `/feedback?id=${i.id.split(':')[1]}${i.kind === 'FEEDBACK_NEW' ? '&tab=queue' : ''}` : '/inbox'} onClick={close} className="alert-row"><Icon name={i.level === 'BLOCKER' ? 'stop' : 'alert'} size={16} /><span>{t(`ib.${i.kind}` as Key, { guest: i.guest ?? '', room: i.roomNumber ?? '', n: i.count ?? 0, title: i.title ?? '' })}</span></Link></li>))}</ul>)}
                 <Link to="/inbox" className="button" onClick={close}>{t('shell.openInbox')}</Link>
@@ -183,7 +184,7 @@ function Frame() {
           <ul className="plain">{sections.filter((s) => !s.primary).map((s) => <li key={s.id}><Link to={hrefFor(s.id, s.path)} className="navitem wide-item"><Icon name={s.icon} /><span>{t(s.label)}</span></Link></li>)}</ul>
         </div>)}
 
-      <InboxProvider value={{ data: inbox.data, offline: inbox.offline, reload: inbox.reload }}>
+      <InboxProvider value={{ data: inbox.data, error: inbox.error, offline: inbox.offline, reload: inbox.reload }}>
         <main id="main" tabIndex={-1} key={property.id} className="main">
           <Guard resetKey={route.full} fallback={(error, retry) => <ScreenFailed error={error} retry={retry} />}>
             <Suspense fallback={<Skeleton rows={4} />}>{page}</Suspense>

@@ -6,9 +6,10 @@ import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { BookingPick, Photos, Timeline, stamp, type Event } from './CaseBits.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 const CATS = ['FURNITURE', 'FIXTURE', 'ELECTRONICS', 'LINEN', 'WALLS_FLOORS', 'APPLIANCE', 'KEYS', 'OTHER'] as const;
 interface Row { id: string; ref: string; status: string; area: string; category: string; severity: string; discoveredAt: string; room: string | null; guest: string | null; confirmationNo: string | null; photos: number; estimated: Amount | null; charge: Amount | null; waived: Amount }
@@ -36,7 +37,7 @@ export function Damage() {
       {view && <>
         <div className="chips">{Object.keys(FILTERS).map((f) => <Chip key={f} active={filter === f} onClick={() => setFilter(f)}>{t(`dm.f.${f}` as Key)}</Chip>)}</div>
         <label>{t('dm.search')}<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('dm.searchEx')} /></label>
-        {!live.data ? <Spinner /> : live.data.items.length === 0 ? <Empty text={t('dm.empty')} /> : (
+        {!live.data ? <Waiting on={live} /> : live.data.items.length === 0 ? <Empty text={t('dm.empty')} /> : (
           <ul className="plain rows">{live.data.items.map((i) => (
             <li key={i.id}><button className="row-card" onClick={() => setOpen(i.id)}>
               <span className="rc-main"><strong>{i.area}</strong><span className="muted small">{[i.ref, i.room && `${t('common.room')} ${i.room}`, i.guest, stamp(i.discoveredAt, locale)].filter(Boolean).join(' · ')}</span></span>
@@ -77,7 +78,7 @@ function DetailSheet({ base, id, onChanged, onClose }: { base: string; id: strin
   const live = useLive<Detail>(`${base}/${id}`, 0);
   const [form, setForm] = useState<null | 'verify' | 'approve' | 'waive' | 'dismiss' | 'resolve' | 'respond' | 'note' | 'costs'>(null); const [a, setA] = useState(''); const [b, setB] = useState('');
   const d = live.data;
-  if (!d) return <Sheet title={t('dm.title')} onClose={onClose}>{live.error ? <ErrorLine code={live.error.code} detail={live.error.message} /> : <Spinner />}</Sheet>;
+  if (!d) return <Sheet title={t('dm.title')} onClose={onClose}><Waiting on={live} /></Sheet>;
   const manage = can('damage.manage'); const charge = can('damage.charge') && d.canCharge; const open = OPEN.includes(d.status);
   const post = async (path: string, body?: unknown, sensitive = false) => { const r = await run(() => (sensitive ? withStepUp(() => api('POST', `${base}/${id}/${path}`, body ?? {})) : api('POST', `${base}/${id}/${path}`, body ?? {}))); if (r) { setForm(null); setA(''); setB(''); live.reload(); onChanged(); } };
   const kv = (k: string, v: string | null | undefined) => v ? <div><dt className="muted small">{k}</dt><dd>{v}</dd></div> : null;

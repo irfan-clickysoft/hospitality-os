@@ -5,9 +5,10 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
 import { Link, useRoute } from '../shell/router.js';
-import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { stamp } from '../desk/CaseBits.js';
 import type { CatalogItem } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Sched { id: string; reportId: string; reportName: string; name: string; period: string; frequency: string; weekday: number | null; monthDay: number | null; alert: { kpi: string; op: string; value: number } | null; recipients: Array<{ id: string; name: string }>; active: boolean; pausedReason: string | null; lastRunOn: string | null; lastStatus: string | null }
 interface Recent { id: string; schedule: string; report: string; forDate: string; generatedAt: string; expiresAt: string; expired: boolean; status: string; note: string | null; recipients: number; opened: number; mailFailed: number }
@@ -26,14 +27,14 @@ export function Scheduled() {
     <section className="stack">
       <h2>{t('sch.title')}</h2><p className="muted small">{t('sch.help')}</p>
       <h3>{t('sch.mine')}</h3>
-      {!mine.data ? <Spinner /> : mine.data.items.length === 0 ? <Empty text={t('sch.mineEmpty')} /> : (
+      {!mine.data ? <Waiting on={mine} /> : mine.data.items.length === 0 ? <Empty text={t('sch.mineEmpty')} /> : (
         <ul className="plain rows">{mine.data.items.map((d) => (
           <li key={d.id} className="card inner row between"><span><strong>{d.schedule}</strong><br /><span className="muted small">{d.report} · {d.forDate} · {d.expired ? t('sch.expired') : `${t('sch.expires')} ${stamp(d.expiresAt, locale)}`}</span>{d.note && <><br /><span className="small">{d.note}</span></>}</span>
             {d.expired ? <Badge tone="neutral">{t('sch.expired')}</Badge> : <Link to={`/reports/center?d=${d.id}`} className="button">{d.opened ? t('sch.openAgain') : t('sch.open')}</Link>}</li>))}</ul>)}
       {manage && <>
         <div className="row between"><h3>{t('sch.schedules')}</h3><button className="primary small" onClick={() => setCreating('')}>{t('sch.new')}</button></div>
         <ErrorLine code={problem?.code} detail={problem?.detail} />
-        {!list.data ? <Spinner /> : list.data.items.length === 0 ? <Empty text={t('sch.empty')} /> : (
+        {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('sch.empty')} /> : (
           <ul className="plain rows">{list.data.items.map((s) => (
             <li key={s.id} className="card inner stack">
               <div className="row between"><span><strong>{s.name}</strong> <span className="muted small">{s.reportName}</span></span>{s.active ? <Badge tone="clean">{t('sch.active')}</Badge> : <Badge tone="warn">{t('sch.paused')}</Badge>}</div>
@@ -83,7 +84,7 @@ function CreateSheet({ base, start, onDone, onClose }: { base: string; start: st
       {alertOn && <div className="grid2"><label>{t('sch.alertKpi')}<input value={kpi} onChange={(e) => setKpi(e.target.value)} dir="ltr" placeholder="od" list="kpi-keys" /></label><div className="grid2"><label>{t('sch.alertOp')}<select value={op} onChange={(e) => setOp(e.target.value as typeof op)}>{OPS.map((o) => <option key={o} value={o}>{t(`sch.op.${o}` as Key)}</option>)}</select></label><label>{t('sch.alertValue')}<input value={val} onChange={(e) => setVal(e.target.value)} inputMode="decimal" dir="ltr" /></label></div></div>}
       {alertOn && <p className="muted small">{t('sch.alertHelp')}</p>}
       <fieldset className="guestcard"><legend>{t('sch.recipientsLegend')}</legend>
-        {!report ? <p className="muted small">{t('sch.pickReport')}</p> : !people.data ? <Spinner /> : people.data.items.map((p) => <label key={p.id} className="check"><input type="checkbox" disabled={!p.canOpen} checked={picked.includes(p.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, p.id] : picked.filter((x) => x !== p.id))} /> {p.name} <span className="muted small">{p.email}{p.canOpen ? '' : ` — ${t('sch.noAccess')}`}</span></label>)}
+        {!report ? <p className="muted small">{t('sch.pickReport')}</p> : !people.data ? <Waiting on={people} /> : people.data.items.map((p) => <label key={p.id} className="check"><input type="checkbox" disabled={!p.canOpen} checked={picked.includes(p.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, p.id] : picked.filter((x) => x !== p.id))} /> {p.name} <span className="muted small">{p.email}{p.canOpen ? '' : ` — ${t('sch.noAccess')}`}</span></label>)}
       </fieldset>
       <p className="muted small">{t('sch.linkNote')}</p>
       <ErrorLine code={problem?.code} detail={problem?.detail} />

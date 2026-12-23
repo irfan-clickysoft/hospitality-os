@@ -4,8 +4,9 @@ import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { ChargeReviews } from './ChargeReviews.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Rule { id: string; name: string; description: string | null; status: string; stages: string[]; conditions: { nationalities?: string[]; excludeNationalities?: string[]; residency?: string; minGuests?: number; minNights?: number }; action: string; message: string; messageUr: string | null; documentTypes: string[]; taskTitle: string | null; version: number }
 interface Task { id: string; title: string; dueDate: string | null; confirmationNo: string; guest: string; nationality: string | null; arrival: string | null }
@@ -28,7 +29,7 @@ export function Compliance() {
       <h2>{t('nav.compliance')}</h2>
       <ChargeReviews />
       <h3>{t('cmp.tasks')}</h3>
-      {!tasks.data ? <Spinner /> : tasks.data.items.length === 0 ? <p className="ok">✓ {t('cmp.noTasks')}</p> : (
+      {!tasks.data ? <Waiting on={tasks} /> : tasks.data.items.length === 0 ? <p className="ok">✓ {t('cmp.noTasks')}</p> : (
         <ul className="plain">{tasks.data.items.map((x) => (
           <li key={x.id} className="card inner small stack"><div className="row between"><strong>{x.title}</strong><span className="muted">{x.arrival}</span></div>
             <span className="muted">{x.guest} · {x.confirmationNo}{x.nationality ? ` · ${x.nationality}` : ''}</span>
@@ -36,7 +37,7 @@ export function Compliance() {
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       <h3>{t('cmp.rules')}</h3>
       {can('compliance.manage') && <div className="actions"><button className="primary" onClick={() => setEdit('new')}>{t('cmp.newRule')}</button></div>}
-      {!rules.data ? <Spinner /> : rules.data.items.length === 0 ? <Empty text={t('cmp.noRules')} /> : (
+      {!rules.data ? <Waiting on={rules} /> : rules.data.items.length === 0 ? <Empty text={t('cmp.noRules')} /> : (
         <ul className="plain rows">{rules.data.items.map((r) => (
           <li key={r.id}><button className="row-card" onClick={() => setEdit(r)}>
             <span className="rc-main"><strong>{r.name}</strong><span className="muted small">{t(`cmp.a.${r.action}` as Key)} · {r.stages.map((s) => t(`cmp.st.${s}` as Key)).join(' + ')}{r.conditions.nationalities?.length ? ` · ${r.conditions.nationalities.join(' ')}` : ''}{r.conditions.residency ? ` · ${t(`tax.res.${r.conditions.residency}` as Key)}` : ''}</span></span>

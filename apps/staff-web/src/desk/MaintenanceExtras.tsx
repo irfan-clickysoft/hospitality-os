@@ -5,9 +5,10 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import type { Amount } from './types.js';
 import { AssigneeSelect, assignBody, useAssignees, type Vendor } from './Maintenance.js';
+import { Waiting } from '../ui/Waiting.js';
 
 export interface MediaItem { id: string; kind: 'IMAGE' | 'VIDEO'; stage: 'REPORTED' | 'PROGRESS' | 'COMPLETED'; url: string; by: string | null; uploadedBy: string }
 interface BillRow { id: string; workOrderId: string; orderNumber: string; orderTitle: string; payee: string | null; billNo: string; billDate: string; dueDate: string | null; amount: Amount; note: string | null; hasFile: boolean; status: 'RECEIVED' | 'APPROVED' | 'REJECTED' | 'PAID'; rejectReason: string | null; paidMethod: string | null; paidRef: string | null }
@@ -89,7 +90,7 @@ export function BillsOverview({ propertyId, onOpenOrder, onClose }: { propertyId
   const d = useLive<{ items: BillRow[]; totals: { awaitingApproval: Amount; approvedUnpaid: Amount; paid: Amount }; owedByPayee: Array<{ payee: string; amount: Amount }> }>(`/v1/properties/${propertyId}/maintenance-bills?status=${st}`, 30_000);
   return (
     <Sheet title={t('mx.bills')} onClose={onClose}>
-      {!d.data ? <Spinner /> : (<>
+      {!d.data ? <Waiting on={d} /> : (<>
         <div className="card inner stack small"><div className="row between"><span>{t('mx.awaiting')}</span><strong>{money(d.data.totals.awaitingApproval)}</strong></div><div className="row between"><span>{t('mx.toPay')}</span><strong>{money(d.data.totals.approvedUnpaid)}</strong></div><div className="row between"><span>{t('mx.paid')}</span><span>{money(d.data.totals.paid)}</span></div></div>
         {d.data.owedByPayee.length > 0 && <><h3>{t('mx.owedBy')}</h3><ul className="plain small">{d.data.owedByPayee.map((o) => <li key={o.payee} className="row between"><span>{o.payee}</span><strong>{money(o.amount)}</strong></li>)}</ul></>}
         <div className="chips" role="group">{(['OPEN', 'RECEIVED', 'APPROVED', 'PAID', 'ALL'] as const).map((s) => <Chip key={s} active={st === s} onClick={() => setSt(s)}>{t(`mx.bf.${s}` as Key)}</Chip>)}</div>
@@ -138,7 +139,7 @@ export function SchedulesSheet({ propertyId, onClose }: { propertyId: string; on
           <div className="actions"><button className="primary" disabled={busy || f.title.trim().length < 3 || !f.firstDue || !Number(f.everyN)} onClick={create}>{t('common.save')}</button><button onClick={() => setAdding(false)}>{t('common.cancel')}</button></div>
         </div>)}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
-      {!list.data ? <Spinner /> : list.data.items.length === 0 ? <Empty text={t('mx.noSchedules')} /> : (
+      {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('mx.noSchedules')} /> : (
         <ul className="plain">{list.data.items.map((s) => (
           <li key={s.id} className={`card inner stack small${s.active ? '' : ' struck'}`}>
             <strong>{s.title}{s.room ? ` · ${t('d.room')} ${s.room}` : s.area ? ` · ${s.area}` : ''}</strong>

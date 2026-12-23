@@ -4,7 +4,8 @@ import { useT } from '../i18n/index.js';
 import { useAction } from '../lib/action.js';
 import { shortDate, whatsappNumber } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
-import { ErrorLine, Spinner } from '../ui/kit.js';
+import { ErrorLine } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Cb { id: string; reference: string; name: string; phone: string; phoneSource?: 'GIVEN' | 'CALLER_ID'; topic: string; preferredTime: string | null; arrival: string | null; departure: string | null; guests: number | null; language: string | null; status: 'NEW' | 'DONE' | 'CANCELLED'; outcome: string | null; createdAt: string; doneAt: string | null; doneBy: string | null }
 
@@ -15,7 +16,7 @@ export function Callbacks() {
   const list = useLive<{ items: Cb[] }>(base, 30_000);
   const [note, setNote] = useState<Record<string, string>>({});
   const { busy, problem, run } = useAction();
-  if (!list.data) return <Spinner />;
+  if (!list.data) return <Waiting on={list} />;
   const open = list.data.items.filter((c) => c.status === 'NEW'); const done = list.data.items.filter((c) => c.status !== 'NEW');
   const when = (iso: string) => new Date(iso).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
   const close = async (c: Cb, how: 'done' | 'cancel') => { if (await run(() => api('POST', `${base}/${c.id}/${how}`, { ...(note[c.id]?.trim() ? { outcome: note[c.id]!.trim() } : {}) }))) list.reload(); };

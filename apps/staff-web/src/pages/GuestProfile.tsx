@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, NetworkError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import { useAuth, useLive, useWork } from '../state.js';
-import { Banner, Field, SaveState, SidePanel, Skeleton, StatusBadge, type SaveStatus } from '../ui/ds.js';
+import { Banner, Field, SaveState, SidePanel, StatusBadge, type SaveStatus } from '../ui/ds.js';
 import { ErrorLine } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Guest { id: string; fullName: string; phone: string | null; email: string | null; nationality: string | null; residency: string; vip: boolean; doNotRent: boolean; notes: string | null; version: number }
 type Form = { phone: string; email: string; notes: string; vip: boolean };
@@ -40,7 +41,7 @@ export function GuestProfile({ id, stays, onClose }: { id: string; stays: React.
 
   return (
     <SidePanel title={g.data?.fullName ?? t('common.loading')} subtitle={g.data?.nationality ?? undefined} onClose={onClose}>
-      {!g.data || !f ? <Skeleton rows={4} /> : (<>
+      {!g.data || !f ? <Waiting on={g} rows={4} /> : (<>
         <div className="row between"><span>{g.data.doNotRent && <StatusBadge tone="danger" icon="stop">{t('bl.GUEST_FLAGGED')}</StatusBadge>}</span>{editable && <SaveState s={save} onRetry={() => void flush()} />}</div>
         {save.kind === 'conflict' && <Banner level="BLOCKER" title={t('gp.conflictTitle')} action={<span className="actions"><button onClick={() => { dirty.current = false; setSave({ kind: 'idle' }); g.reload(); }}>{t('save.useTheirs')}</button><button className="primary" onClick={() => void keepMine()}>{t('save.keepMine')}</button></span>}>{t('save.conflictText')}</Banner>}
         <Field label={t('ci.phone')}>{(p) => <input {...p} type="tel" dir="ltr" value={f.phone} disabled={!editable} onChange={(e) => edit({ phone: e.target.value })} />}</Field>

@@ -11,6 +11,7 @@ import { EmailSend } from './EmailSend.js';
 import { AccountPicker } from './AccountPicker.js';
 import type { Billing, CompanyLite } from './BillToCompany.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Company extends CompanyLite { ntn: string | null; strn: string | null; address: string | null; contactName: string | null; contactPhone: string | null; contactEmail: string | null; holdReason: string | null; notes: string | null; overdue: Amount }
 interface Receipt { id: string; companyId: string; companyName?: string; method: string; amount: Amount; withheld: Amount; total: Amount; reference: string; receivedOn: string; status: string; withholdingRef: string | null; createdBy: string }
@@ -38,7 +39,7 @@ export function Companies() {
         </div>)}
       {pending.data && pending.data.items.length > 0 && <PendingReceipts items={pending.data.items} onDone={reload} />}
       <div className="row"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('ar.search')} aria-label={t('ar.search')} />{can('company.manage') && <button className="primary" onClick={() => setCreating(true)}>{t('ar.newCompany')}</button>}</div>
-      {!list.data ? <Spinner /> : list.data.items.length === 0 ? <Empty text={t('common.none')} /> : (
+      {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('common.none')} /> : (
         <ul className="plain rows">{list.data.items.map((c) => (
           <li key={c.id}><button className="row-card" onClick={() => setOpen(c.id)}>
             <span className="rc-main"><strong>{c.name}</strong><span className="muted small">{t('ar.limit', { amount: money(c.creditLimit) })} · {t('ar.terms', { n: c.termsDays })}</span></span>
@@ -108,7 +109,7 @@ function CompanySheet({ id, onChanged, onClose }: { id: string; onChanged: () =>
   const done = () => { co.reload(); items.reload(); onChanged(); setDialog(null); };
   return (
     <Sheet title={c?.name ?? '…'} onClose={onClose}>
-      {!c ? <Spinner /> : (<>
+      {!c ? <Waiting on={co} /> : (<>
         <div className="card inner stack small">
           <div className="row between"><span>{t('ar.owes')}</span><strong className={!zero(c.owed) ? 'error' : ''}>{c.owed ? money(c.owed) : ''}</strong></div>
           <div className="row between"><span className="muted">{t('ar.creditLimit')}</span><span dir="ltr">{money(c.creditLimit)}</span></div>
@@ -127,7 +128,7 @@ function CompanySheet({ id, onChanged, onClose }: { id: string; onChanged: () =>
           {can('company.manage') && <button onClick={() => setDialog('status')}>{t('co.status')}</button>}
         </div>
         <h3>{t('ar.openItems')}</h3>
-        {!items.data ? <Spinner /> : items.data.items.length === 0 ? <p className="muted small">{t('common.none')}</p> : (
+        {!items.data ? <Waiting on={items} /> : items.data.items.length === 0 ? <p className="muted small">{t('common.none')}</p> : (
           <ul className="plain small">{items.data.items.map((i) => (
             <li key={i.id} className="card inner stack">
               <div className="row between"><span>{i.confirmationNo} · {i.guest}</span><strong>{money(i.open)}</strong></div>

@@ -7,11 +7,12 @@ import { useAuth, useLive } from '../state.js';
 import { NewBooking } from '../desk/NewBooking.js';
 import { WalkIn } from '../desk/WalkIn.js';
 import type { ListItem } from '../desk/types.js';
-import { ResStatus, Skeleton, StatusBadge } from '../ui/ds.js';
+import { ResStatus, StatusBadge } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
 import { Chip, Empty } from '../ui/kit.js';
 import { Link, navigate, useRoute, useSetQuery } from '../shell/router.js';
 import { bookingLink } from '../lib/booking-link.js';
+import { Waiting } from '../ui/Waiting.js';
 
 const VIEWS = ['upcoming', 'arrivals', 'inhouse', 'departures', 'atrisk', 'cancelled'] as const;
 type View = (typeof VIEWS)[number];
@@ -54,7 +55,7 @@ export function ReservationsList() {
       </div>
       <p className="muted small" role="status">{searching ? t('bk.results') : t(`rl.h.${view}` as Key)}{list.data ? ` · ${t('rl.count', { n: items.length })}` : ''}</p>
       {list.offline && <p className="warnbox small">{t('state.staleTitle')}</p>}
-      {!list.data ? <Skeleton rows={5} /> : items.length === 0 ? <Empty text={t('d.nothing')} /> : (
+      {!list.data ? <Waiting on={list} rows={5} /> : items.length === 0 ? <Empty text={t('d.nothing')} /> : (
         <ul className="plain queue" aria-label={t('nav.bookings')}>{items.map((i) => (
           <li key={i.lineId}>
             <Link to={bookingLink(i.reservationId, i.lineId)} className="qrow">

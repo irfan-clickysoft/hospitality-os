@@ -12,6 +12,7 @@ import { CashSafe } from './CashSafe.js';
 import { OnlinePaymentsHeld } from './OnlineDeposit.js';
 import type { Amount } from './types.js';
 import { TransferList } from '../finance/Transfers.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface WaitingVoid { no: string; guest: string | null; confirmationNo: string | null; amount: Amount }
 interface Desk { name: string; left: Amount; closedAt: string }
@@ -114,7 +115,7 @@ function SessionSheet({ id, onReview, onClose }: { id: string; onReview?: () => 
   const s = useLive<Session>(`/v1/properties/${property!.id}/cashier/sessions/${id}`, 60_000);
   const d = s.data;
   return (<Sheet title={d?.registerName ?? t('common.loading')} onClose={onClose}>
-    {!d ? <Spinner /> : (<>
+    {!d ? <Waiting on={s} /> : (<>
       <div className="row"><Badge tone={d.status === 'OPEN' ? 'clean' : d.status === 'CLOSED' ? 'warn' : 'neutral'}>{t(`cash.s.${d.status}` as Key)}</Badge></div>
       <div className="card inner stack small">
         <div className="row between"><span>{t('cash.float')}</span><span>{money(d.openingFloat)}</span></div>

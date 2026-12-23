@@ -4,8 +4,9 @@ import { ApiError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAuth, useLive, useWork } from '../state.js';
-import { Badge, Empty, ErrorLine, HkBadge, PriorityBadge, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Empty, ErrorLine, HkBadge, PriorityBadge, Sheet } from '../ui/kit.js';
 import { ReportIssueSheet } from './Issues.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Task { id: string; roomId: string; roomNumber: string; floor: string | null; dnd: boolean; type: string; priority: number; status: string; notes: string | null; inspection: string | null; inspectionNote: string | null; reworkCount: number }
 
@@ -43,7 +44,7 @@ export function MyRooms() {
       <div className="row between"><h2>{t('my.title')}</h2><button className="link" onClick={live.reload}>{t('common.refresh')}</button></div>
       <label className="check"><input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} /> {t('my.showDone')}</label>
       <ErrorLine code={err} />
-      {live.loading && !live.data ? <Spinner /> : items.length === 0 ? <Empty text={t('my.empty')} /> : (
+      {live.loading && !live.data ? <Waiting on={live} /> : items.length === 0 ? <Empty text={t('my.empty')} /> : (
         <ul className="cards">
           {items.map((i) => (
             <li key={i.id} className={`card task p${i.priority}${i.status === 'IN_PROGRESS' ? ' active' : ''}`}>

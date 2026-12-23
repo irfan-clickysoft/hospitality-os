@@ -132,7 +132,8 @@ export const businessDayChanged = (): void => { try { window.dispatchEvent(new E
 /** The branch an address is about, if it is about one. */
 const branchIn = (path: string | null): string | null => path?.match(/^\/v1\/properties\/([0-9a-f-]{36})/)?.[1] ?? null;
 
-export function useLive<T>(path: string | null, intervalMs = 30_000, cacheKey?: string): { data: T | null; error: ApiError | null; offline: boolean; reload: () => void; loading: boolean; updatedAt: number | null } {
+export interface Live<T> { data: T | null; error: ApiError | null; offline: boolean; reload: () => void; loading: boolean; updatedAt: number | null }
+export function useLive<T>(path: string | null, intervalMs = 30_000, cacheKey?: string): Live<T> {
   const cached = () => { try { return cacheKey ? JSON.parse(localStorage.getItem(`hos.cache.${cacheKey}`) ?? 'null') as T | null : null; } catch { return null; } };
   const [data, setData] = useState<T | null>(cached);
   // the same screen turned to another branch: what is held belongs to the branch just left, so it goes before anything is drawn (with no signal it would otherwise stay)

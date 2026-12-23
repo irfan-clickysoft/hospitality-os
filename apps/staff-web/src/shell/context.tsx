@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { ApiError } from '../api/client.js';
 import type { IconName } from '../ui/icons.js';
 
 /** Commands that the page currently on screen offers to the command palette ("Check in", "Move guest"…). */
@@ -34,6 +35,6 @@ export function useRegisterCommands(owner: string, list: Command[]) {
 /** The inbox is read once for the shell (bell, nav badge) and shared with the Inbox page. */
 export interface InboxItem { id: string; kind: string; level: 'BLOCKER' | 'ACTION' | 'INFO'; at: string | null; reservationId?: string; /** the room of the booking it is about */ lineId?: string; roomNumber?: string; guest?: string; amount?: { amount: string; currency: string }; count?: number; title?: string }
 export interface InboxData { businessDate: string; summary: { blockers: number; actions: number; total: number }; items: InboxItem[] }
-const I = createContext<{ data: InboxData | null; offline: boolean; reload: () => void }>({ data: null, offline: false, reload: () => undefined });
+const I = createContext<{ data: InboxData | null; error: ApiError | null; offline: boolean; reload: () => void }>({ data: null, error: null, offline: false, reload: () => undefined });
 export const InboxProvider = I.Provider;
 export const useInbox = () => useContext(I);

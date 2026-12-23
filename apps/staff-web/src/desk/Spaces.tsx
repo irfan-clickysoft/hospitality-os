@@ -5,10 +5,11 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { BillSheet } from './BillToCompany.js';
 import { PaymentSheet } from './PaymentSheet.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Space { id: string; name: string; nameUr: string | null; capacity: number | null; bufferMinutes: number; hourly: Amount | null; halfDay: Amount | null; fullDay: Amount | null; active: boolean; version: number }
 interface Hire {
@@ -35,7 +36,7 @@ export function Spaces() {
       <div className="chips">{(['calendar', ...(can('space.manage') ? ['spaces'] : [])] as const).map((v) => <Chip key={v} active={view === v} onClick={() => setView(v as typeof view)}>{t(`sp.v.${v}` as Key)}</Chip>)}</div>
       {book && view === 'calendar' && <div className="actions"><button className="primary" onClick={() => setBooking(true)}>{t('sp.newHire')}</button></div>}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
-      {view === 'spaces' ? <SpaceAdmin base={base} /> : !cal.data ? <Spinner /> : cal.data.items.length === 0 ? <Empty text={t('sp.nothing')} /> : days.map((d) => (
+      {view === 'spaces' ? <SpaceAdmin base={base} /> : !cal.data ? <Waiting on={cal} /> : cal.data.items.length === 0 ? <Empty text={t('sp.nothing')} /> : days.map((d) => (
         <div key={d} className="stack"><h3>{d}</h3>
           <ul className="plain">{cal.data!.items.filter((h) => h.date === d).map((h) => (
             <li key={h.id} className="card stack small">
@@ -100,7 +101,7 @@ function NewHire({ base, onDone, onClose }: { base: string; onDone: () => void; 
   const price = (p: string) => { const a = space && (p === 'HOURLY' ? space.hourly : p === 'HALF_DAY' ? space.halfDay : space.fullDay); return a ? money(a) : ''; };
   return (
     <Sheet title={t('sp.newHire')} onClose={onClose}>
-      {!spaces.data || !stays.data ? <Spinner /> : spaces.data.items.length === 0 ? <p className="muted">{t('sp.noSpaces')}</p> : (<>
+      {!spaces.data || !stays.data ? <Waiting on={[spaces, stays]} /> : spaces.data.items.length === 0 ? <p className="muted">{t('sp.noSpaces')}</p> : (<>
         <label>{t('sp.space')}<select value={space?.id ?? ''} onChange={(e) => setF({ ...f, spaceId: e.target.value })}>{spaces.data.items.map((s) => <option key={s.id} value={s.id}>{locale === 'ur' && s.nameUr ? s.nameUr : s.name}</option>)}</select></label>
         <label>{t('sp.event')}<input value={f.eventName} onChange={(e) => setF({ ...f, eventName: e.target.value })} /></label>
         <div className="grid2"><label>{t('sp.host')}<input value={f.hostName} onChange={(e) => setF({ ...f, hostName: e.target.value })} /></label><label>{t('sp.phone')}<input inputMode="tel" value={f.hostPhone} onChange={(e) => setF({ ...f, hostPhone: e.target.value })} dir="ltr" /></label></div>
@@ -135,7 +136,7 @@ function SpaceAdmin({ base }: { base: string }) {
         <button className="primary" disabled={busy || f.name.trim().length < 2} onClick={add}>{t('sp.addSpace')}</button>
         <ErrorLine code={problem?.code} detail={problem?.detail} />
       </div>
-      {!list.data ? <Spinner /> : <ul className="plain">{list.data.items.map((s) => (
+      {!list.data ? <Waiting on={list} /> : <ul className="plain">{list.data.items.map((s) => (
         <li key={s.id} className={`card stack small${s.active ? '' : ' struck'}`}>
           <div className="row between"><strong>{s.name}{s.nameUr ? ` · ${s.nameUr}` : ''}</strong><button className="link" disabled={busy} onClick={() => toggle(s)}>{s.active ? t('kt.off') : t('kt.on')}</button></div>
           <div className="row">{(['hourly', 'halfDay', 'fullDay'] as const).map((k) => <button key={k} className="link" onClick={() => reprice(s, k)}>{t(`sp.p.${k === 'hourly' ? 'HOURLY' : k === 'halfDay' ? 'HALF_DAY' : 'FULL_DAY'}` as Key)}: {s[k] ? money(s[k]!) : '—'}</button>)}</div>

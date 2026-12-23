@@ -27,7 +27,8 @@ export async function api<T = unknown>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' 
   let json: Record<string, unknown> = {};
   try { json = text ? JSON.parse(text) : {}; } catch { /* a proxy error page, not JSON */ }
   if (!res.ok) {
-    if (res.status === 401 && path !== '/v1/auth/login') unauth.forEach((f) => f());
+    // a mistyped 6-digit code is also answered with 401, but the person is still signed in: they may simply type it again
+    if (res.status === 401 && path !== '/v1/auth/login' && json.code !== 'INVALID_CODE') unauth.forEach((f) => f());
     throw new ApiError(res.status, String(json.code ?? (res.status >= 500 ? 'SERVER_ERROR' : 'ERROR')), String(json.detail ?? res.statusText), json);
   }
   return json as T;

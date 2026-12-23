@@ -6,8 +6,9 @@ import { useAction } from '../lib/action.js';
 import { addDays, money, shortDate } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { Banner, Tabs } from '../ui/ds.js';
-import { Chip, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Chip, ErrorLine, Sheet } from '../ui/kit.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Plan { id: string; code: string; name: string; kind: 'BASE' | 'DERIVED'; parentPlanId: string | null; audience?: string; status: string }
 interface RoomType { id: string; code: string; name: string; status: string }
@@ -37,7 +38,7 @@ export function Seasons() {
   const plan = bases.find((p) => p.id === pick) ?? bases[0];
   const waiting = (changes.data?.items ?? []).filter((c) => c.status === 'PENDING');
   const reloadAll = () => { changes.reload(); };
-  if (!plans.data || !types.data) return <Spinner />;
+  if (!plans.data || !types.data) return <Waiting on={[plans, types]} />;
   const activeTypes = types.data.items.filter((x) => x.status === 'ACTIVE');
   return (
     <section className="stack">
@@ -49,7 +50,7 @@ export function Seasons() {
       <Tabs label={t('sea.title')} value={tab} onChange={setTab} tabs={[{ id: 'seasons', label: t('sea.tabSeasons') }, { id: 'calendar', label: t('sea.tabCalendar') }, { id: 'waiting', label: t('sea.tabWaiting'), badge: waiting.length }]} />
       {tab === 'seasons' && plan && <SeasonList key={plan.id} base={base} plan={plan} types={activeTypes} canEdit={can('rate.manage')} onProposed={reloadAll} />}
       {tab === 'calendar' && plan && <RateCalendar key={plan.id} base={base} plan={plan} types={activeTypes} canEdit={can('rate.manage')} onProposed={reloadAll} />}
-      {tab === 'waiting' && <Waiting base={base} changes={changes.data?.items ?? []} meId={me!.user.id} canApprove={can('rate.approve')} canEdit={can('rate.manage')} onDone={reloadAll} />}
+      {tab === 'waiting' && <WaitingChanges base={base} changes={changes.data?.items ?? []} meId={me!.user.id} canApprove={can('rate.approve')} canEdit={can('rate.manage')} onDone={reloadAll} />}
     </section>
   );
 }
@@ -68,7 +69,7 @@ function SeasonList({ base, plan, types, canEdit, onProposed }: { base: string; 
   const [adding, setAdding] = useState(false); const [sent, setSent] = useState(false);
   const { busy, problem, run } = useAction();
   const typeName = (id: string) => types.find((x) => x.id === id)?.name ?? '';
-  if (!detail.data) return <Spinner />;
+  if (!detail.data) return <Waiting on={detail} />;
   const remove = async (s: Season) => { if (await run(() => api('DELETE', `${base}/rate-plans/${plan.id}/seasons/${s.id}`))) { setSent(true); onProposed(); } };
   const seasons = [...detail.data.seasons].sort((a, b) => a.startDate.localeCompare(b.startDate));
   return (
@@ -157,7 +158,7 @@ function RateCalendar({ base, plan, types, canEdit, onProposed }: { base: string
   return (
     <div className="stack">
       <div className="row between"><button onClick={() => setMonth(prevMonth(month))} aria-label={t('sea.prev')}>‹</button><strong>{monthLabel}</strong><button onClick={() => setMonth(nextMonth(month))} aria-label={t('sea.next')}>›</button></div>
-      {!cal.data ? <Spinner /> : (
+      {!cal.data ? <Waiting on={cal} /> : (
         <div style={{ overflowX: 'auto' }}>
           <table className="table" aria-label={t('sea.tabCalendar')}>
             <thead><tr><th>{t('sea.roomType')}</th>{cal.data.roomTypes[0]?.nights.map((n) => <th key={n.date} dir="ltr">{Number(n.date.slice(8))}</th>)}</tr></thead>
@@ -183,7 +184,7 @@ function RateCalendar({ base, plan, types, canEdit, onProposed }: { base: string
   );
 }
 
-function Waiting({ base, changes, meId, canApprove, canEdit, onDone }: { base: string; changes: Change[]; meId: string; canApprove: boolean; canEdit: boolean; onDone: () => void }) {
+function WaitingChanges({ base, changes, meId, canApprove, canEdit, onDone }: { base: string; changes: Change[]; meId: string; canApprove: boolean; canEdit: boolean; onDone: () => void }) {
   const { t, locale } = useT();
   const { busy, problem, run } = useAction();
   const [note, setNote] = useState<Record<string, string>>({});

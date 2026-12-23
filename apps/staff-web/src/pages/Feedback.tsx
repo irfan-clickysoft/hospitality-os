@@ -5,8 +5,9 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
 import { Link, useRoute, useSetQuery } from '../shell/router.js';
-import { Skeleton, StatusBadge, Tabs, type Tone } from '../ui/ds.js';
+import { StatusBadge, Tabs, type Tone } from '../ui/ds.js';
 import { Empty, ErrorLine, Sheet } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 const KINDS = ['BUG', 'ISSUE', 'QUESTION', 'IDEA'] as const;
 const SEVS = ['LOW', 'NORMAL', 'HIGH', 'BLOCKING'] as const;
@@ -61,7 +62,7 @@ export function Feedback() {
       <p className="muted">{t('fbk.flow')}</p>
       {manager && <Tabs label={t('fbk.title.page')} value={tab} onChange={(v) => setQuery({ tab: v === 'mine' ? null : v, id: null })} tabs={[{ id: 'mine', label: t('fbk.mine') }, { id: 'queue', label: `${t('fbk.queue')}${queue.data?.counts?.NEW ? ` (${queue.data.counts.NEW})` : ''}` }]} />}
       {tab === 'queue' && <label className="check"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> {t('fbk.showAll')}</label>}
-      {!list.data ? <Skeleton rows={3} /> : items.length === 0 ? <Empty text={tab === 'queue' ? t('fbk.queueNone') : t('fbk.none')} /> : (
+      {!list.data ? <Waiting on={list} rows={3} /> : items.length === 0 ? <Empty text={tab === 'queue' ? t('fbk.queueNone') : t('fbk.none')} /> : (
         <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('fbk.no')}</th><th scope="col">{t('fbk.title')}</th><th scope="col">{t('fbk.kind')}</th><th scope="col">{t('fbk.sev')}</th><th scope="col">{t('fbk.step')}</th>{tab === 'queue' && <th scope="col">{t('fbk.from')}</th>}<th scope="col">{t('fbk.updated')}</th></tr></thead>
           <tbody>{items.map((r) => <tr key={r.id}><th scope="row" dir="ltr"><button className="link" onClick={() => setQuery({ id: r.id })}>{r.number}</button></th><td>{r.title}{r.assignee && <><br /><span className="muted small">{t('fbk.assignedTo', { name: r.assignee })}</span></>}</td><td>{t(`fbk.kind.${r.kind}` as Key)}</td><td>{t(`fbk.sev.${r.severity}` as Key)}</td><td><FbStatus s={r.status} /></td>{tab === 'queue' && <td>{r.reporter}</td>}<td dir="ltr">{when(r.updatedAt, locale)}</td></tr>)}</tbody></table></div>)}
       {open && <TicketSheet id={open} onClose={() => setQuery({ id: null })} onChanged={reload} />}
@@ -79,7 +80,7 @@ function TicketSheet({ id, onClose, onChanged }: { id: string; onClose: () => vo
   const x = d.data;
   return (
     <Sheet title={x ? `${x.number} · ${x.title}` : t('common.loading')} onClose={onClose} wide>
-      {!x ? <Skeleton rows={3} /> : (
+      {!x ? <Waiting on={d} rows={3} /> : (
         <div className="stack">
           <p><FbStatus s={x.status} /> <span className="muted small">{t(`fbk.kind.${x.kind}` as Key)} · {t(`fbk.sev.${x.severity}` as Key)} · {x.reporter}{x.property ? ` · ${x.property}` : ''}</span></p>
           <p style={{ whiteSpace: 'pre-wrap' }}>{x.details}</p>

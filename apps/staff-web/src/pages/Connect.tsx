@@ -5,7 +5,8 @@ import { useAction } from '../lib/action.js';
 import { StepUpSlot, useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
 import { Banner } from '../ui/ds.js';
-import { ErrorLine, Spinner } from '../ui/kit.js';
+import { ErrorLine } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
 
 interface Ask { clientName: string; redirectHost: string; scopes: string[]; expiresAt: string }
 
@@ -26,7 +27,7 @@ export function Connect() {
   return (
     <main className="stack" style={{ maxWidth: 560, margin: '3rem auto', padding: '0 16px' }}>
       <h1>{t('oc.title')}</h1>
-      {!id || ask.error ? <Banner level="BLOCKER" title={t('oc.expired')}>{t('oc.expiredText')}</Banner> : !ask.data ? <Spinner /> : (<>
+      {!id || ask.error ? <Banner level="BLOCKER" title={t('oc.expired')}>{t('oc.expiredText')}</Banner> : !ask.data ? <Waiting on={ask} /> : (<>
         <p><strong>{ask.data.clientName}</strong> {t('oc.wants')}</p>
         <ul>{ask.data.scopes.map((s) => <li key={s}>{t(s === 'callback.write' ? 'va.sc.callback' : 'va.sc.read')}</li>)}</ul>
         <p className="muted small">{t('oc.never')}</p>

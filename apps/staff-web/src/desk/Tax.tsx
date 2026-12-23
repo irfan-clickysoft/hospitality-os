@@ -6,8 +6,9 @@ import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
 import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, ErrorLine, Sheet } from '../ui/kit.js';
 import type { Amount } from './types.js';
+import { Waiting } from '../ui/Waiting.js';
 
 const TXN = ['ROOM', 'ROOM_EXTRAS', 'FNB', 'FNB_DIGITAL', 'HALL', 'LAUNDRY', 'TRANSPORT_OWNED', 'TRANSPORT_THIRDPARTY', 'MINIBAR', 'MISC', 'CANCEL_FEE', 'NOSHOW_FEE'] as const;
 interface Version { id: string; versionNo: number; status: string; rateBp: number; ratePercent: number; appliesTo: string[]; residency: string | null; effectiveFrom: string; effectiveTo: string | null; legalBasis: string | null; advisorRef: string | null; createdBy: string; approvedBy: string | null; note: string | null }
@@ -24,7 +25,7 @@ export function Tax() {
   const codes = useLive<Codes>('/v1/tax/codes', 60_000);
   const [dialog, setDialog] = useState<{ kind: 'new' } | { kind: 'version'; code: Code } | { kind: 'decide'; v: Version; mode: 'approve' | 'reject' } | null>(null);
   const d = codes.data;
-  if (!d) return <Spinner />;
+  if (!d) return <Waiting on={codes} />;
   const done = () => { codes.reload(); setDialog(null); };
   return (
     <section className="stack">
@@ -154,6 +155,7 @@ function Entities() {
   return (
     <div className="card stack">
       <h3>{t('tax.entities')}</h3>
+      {!ents.data && <Waiting on={ents} />}
       {ents.data?.items.map((e) => <div key={e.id} className="row between small"><span>{e.name}<br /><span className="muted" dir="ltr">NTN {e.ntn ?? '—'} · STRN {e.strn ?? '—'}</span></span><button className="link" onClick={() => open(e)}>{t('common.edit')}</button></div>)}
       {edit && (
         <Sheet title={edit.name} onClose={() => setEdit(null)}>
