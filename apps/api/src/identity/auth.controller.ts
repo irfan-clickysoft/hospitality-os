@@ -34,7 +34,8 @@ export class AuthController {
   @Public() @Post('login') @HttpCode(200)
   async login(@Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     const b = parse(Login, body);
-    if (!this.limiter.allow(`login:ip:${req.ip}`, 60, 600_000) || !this.limiter.allow(`login:acct:${b.tenant}:${b.email.toLowerCase()}`, 15, 600_000)) {
+    // the workspace name is matched without regard to case, so the account's key is too: "Sunset" and "sunset" share one allowance
+    if (!this.limiter.allow(`login:ip:${req.ip}`, 60, 600_000) || !this.limiter.allow(`login:acct:${b.tenant.trim().toLowerCase()}:${b.email.trim().toLowerCase()}`, 15, 600_000)) {
       throw new HttpException({ code: 'RATE_LIMITED', message: 'Too many attempts. Try again later.' }, 429);
     }
     const r = await this.identity.login({ tenant: b.tenant, email: b.email, password: b.password }, this.meta(req, reply));
