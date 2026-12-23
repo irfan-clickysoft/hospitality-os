@@ -21,7 +21,9 @@ export function SectionPage({ section, missing }: { section: Section; missing?: 
   const { can } = useAuth();
   const route = useRoute(); const setQuery = useSetQuery();
   const tabs = (section.tabs ?? []).filter((x) => x.show(can));
-  const wanted = route.query.get('tab');
+  // the reports, and the links in e-mailed copies, name their screen in the path (/reports/center?r=…); a tab picked on the page goes in the query and wins
+  const named = route.seg[1]; const wanted = route.query.get('tab') ?? named;
+  const pick = (id: string) => setQuery({ tab: id === tabs[0]!.id && !named ? null : id });
   const active = tabs.find((x) => x.id === wanted) ?? tabs[0];
   // on a phone a long row of tabs (Finance has nineteen) hides most of them off the screen: offer them as one list to pick from instead
   const picker = useMedia(PHONE) && tabs.length > 4;
@@ -32,8 +34,8 @@ export function SectionPage({ section, missing }: { section: Section; missing?: 
     <section aria-labelledby="h-section">
       <div className="page-head"><h1 id="h-section">{t(section.label)}</h1><Link style={{ fontSize: '.9rem' }} to={`/help?topic=${helpTopicFor(section.id, active.id)}`}>{t('help.here')}</Link></div>
       {tabs.length > 1 && (picker
-        ? <label className="tabpick"><span>{t('shell.screen')}</span><select value={active.id} onChange={(e) => setQuery({ tab: e.target.value === tabs[0]!.id ? null : e.target.value })}>{tabs.map((x) => <option key={x.id} value={x.id}>{t(x.label)}</option>)}</select></label>
-        : <Tabs label={t(section.label)} value={active.id} onChange={(id) => setQuery({ tab: id === tabs[0]!.id ? null : id })} tabs={tabs.map((x) => ({ id: x.id, label: t(x.label) }))} />)}
+        ? <label className="tabpick"><span>{t('shell.screen')}</span><select value={active.id} onChange={(e) => pick(e.target.value)}>{tabs.map((x) => <option key={x.id} value={x.id}>{t(x.label)}</option>)}</select></label>
+        : <Tabs label={t(section.label)} value={active.id} onChange={pick} tabs={tabs.map((x) => ({ id: x.id, label: t(x.label) }))} />)}
       {picker
         ? <div role="region" id={`panel-${active.id}`} aria-label={t(active.label)} className="legacy"><Page key={active.id} /></div>
         : <div role="tabpanel" id={`panel-${active.id}`} aria-labelledby={`tab-${active.id}`} className="legacy"><Page key={active.id} /></div>}
