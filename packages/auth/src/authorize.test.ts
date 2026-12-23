@@ -109,7 +109,10 @@ describe('role templates', () => {
   });
   it('the kitchen has its orders, menu and recipes, and can say that something is broken; nothing of the bookings, bills, reports or repairs', () => {
     const of = (k: string) => [...ROLE_TEMPLATES.find((x) => x.key === k)!.permissions].sort();
-    expect(of('kitchen_cook')).toEqual(['fnb.manage', 'fnb.order', 'maintenance.request']); expect(of('head_chef')).toEqual(['fnb.manage', 'fnb.order', 'maintenance.request', 'recipe.approve']); expect(of('kitchen_support')).toEqual(['fnb.order']);
+    expect(of('kitchen_cook')).toEqual(['fnb.manage', 'fnb.order', 'maintenance.request']); expect(of('head_chef')).toEqual(['fnb.manage', 'fnb.order', 'maintenance.request', 'menu.manage', 'recipe.approve']); expect(of('kitchen_support')).toEqual(['fnb.order']);
+  });
+  it('whoever runs a kitchen can change its menu and prices, except the cook', () => {
+    for (const r of ROLE_TEMPLATES) expect(r.permissions.includes('menu.manage'), r.key).toBe(r.permissions.includes('fnb.manage') && r.key !== 'kitchen_cook');
   });
   it('gate security cannot see guest financials or full reservation data', () => {
     const r = ROLE_TEMPLATES.find((x) => x.key === 'gate_security')!;

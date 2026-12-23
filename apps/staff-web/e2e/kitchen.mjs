@@ -1,6 +1,6 @@
 // Browser test: someone who works in the kitchen has three places (Orders, Menu, Recipes & stock) and nothing else. They accept an order, say it is ready and hand it over (only then is it on the bill), see every order,
-// sell something that is not on the menu, add a charge, mark a dish sold out, and tell maintenance that something is broken. A helper has the orders only; a manager keeps the kitchen where it was. Also in Urdu, on a phone, and accessibility.
-// Run after scripts/reset-dev.sh. Needs DATABASE_URL_ADMIN: it adds a cook and a helper for the run.
+// sell something that is not on the menu, add a charge, mark a dish sold out or say how many are left, and tell maintenance that something is broken. They cannot change a dish or its price; the head chef can. A helper has the orders only; a manager keeps the kitchen where it was. Also in Urdu, on a phone, and accessibility.
+// Run after scripts/reset-dev.sh. Needs DATABASE_URL_ADMIN: it adds a cook, a head chef and a helper for the run.
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -15,7 +15,7 @@ const stamp = String(Date.now()).slice(-6); const hira = await session('hira@sun
 const pid = (await hira.get('/v1/me/properties')).items.find((p) => p.name.endsWith('Boulevard')).id; const P = `/v1/properties/${pid}`; const bd = (await hira.get(`${P}/today`)).businessDate;
 const person = (key, email, name) => psql(`WITH a AS (SELECT * FROM staff_user WHERE email = 'hira@sunset.local' LIMIT 1), u AS (INSERT INTO staff_user (tenant_id, email, full_name, password_hash, status, preferred_locale) SELECT tenant_id, '${email}', '${name}', password_hash, 'ACTIVE', 'en' FROM a RETURNING id, tenant_id)
   INSERT INTO role_assignment (tenant_id, user_id, role_id, scope_type, scope_id) SELECT u.tenant_id, u.id, r.id, 'PROPERTY', '${pid}' FROM u JOIN role r ON r.tenant_id = u.tenant_id AND r.key = '${key}'`);
-const COOK = `cook${stamp}@sunset.local`, HELPER = `helper${stamp}@sunset.local`; person('kitchen_cook', COOK, 'Rashid Mehmood'); person('kitchen_support', HELPER, 'Imran Ali');
+const COOK = `cook${stamp}@sunset.local`, HELPER = `helper${stamp}@sunset.local`, CHEF = `chef${stamp}@sunset.local`; person('kitchen_cook', COOK, 'Rashid Mehmood'); person('head_chef', CHEF, 'Nadia Aslam'); person('kitchen_support', HELPER, 'Imran Ali');
 
 // a menu, a guest in the house, and an order that the desk took
 const outlet = (await mgr.post(`${P}/outlets`, { name: `Kitchen ${stamp}`, kind: 'ROOM_SERVICE' })).id; const menuId = (await mgr.post(`${P}/outlets/${outlet}/menus`, { name: 'All day' })).id; const cat = (await mgr.post(`${P}/menus/${menuId}/categories`, { name: 'Mains' })).id;
@@ -82,6 +82,10 @@ try {
   await mainNav(cook).getByRole('link', { name: 'Menu' }).click(); await cook.getByRole('button', { name: `Kitchen ${stamp}` }).click(); const naan = cook.locator('.card', { hasText: `Naan ${stamp}` }).last();
   await naan.getByRole('button', { name: 'Mark sold out' }).click(); check('a dish is marked sold out in one press', await seen(naan.getByText('Sold out', { exact: true })) && await seen(naan.getByRole('button', { name: 'Available again' }))); await shot(cook, 'menu');
   await naan.getByRole('button', { name: 'Available again' }).click(); check('and is back in one more', await seen(naan.getByRole('button', { name: 'Mark sold out' })));
+  await naan.getByRole('button', { name: 'How many are left' }).click(); const left = cook.getByRole('dialog').last(); await left.getByLabel('How many are left').fill('4'); await axe(cook, 'how many are left'); await left.getByRole('button', { name: 'Save' }).click();
+  check('a cook says how many are left', await gone(cook.getByRole('dialog')) && await seen(naan.getByText('4 left'))); await naan.getByRole('button', { name: 'How many are left' }).click(); await cook.getByRole('dialog').last().getByRole('button', { name: 'No limit' }).click(); check('and takes the count off again', await gone(naan.getByText('4 left')));
+  const onMenu = await cook.locator('main').getByRole('button').allInnerTexts(); check('a cook cannot change a dish, its price, the menus or the outlet', !onMenu.some((x) => /\b(Edit|Add|Turn|Close|Open|options?|extras?)\b/i.test(x)) && (await cook.locator('main').getByRole('checkbox').count()) === 0 && (await cook.locator('main').getByRole('textbox').count()) === 0, onMenu.join(', '));
+  check('and is told who can', await seen(cook.getByText('The Head Chef or a manager changes the dishes and prices.', { exact: false }))); await axe(cook, 'the menu of a cook');
   await mainNav(cook).getByRole('link', { name: /Recipes/ }).click(); check('the recipes open', await seen(cook.getByRole('heading', { name: 'Recipes & stock', level: 1 })));
   await go(cook, '/help'); check('the help is about the kitchen', await seen(cook.getByText('Accept the new orders')) && (await cook.getByText(/Look at Today|Take a payment|^Repairs$|^Today$|^Bell and Inbox$|cannot be checked in|mistake in a booking/).count()) === 0);
   await cook.keyboard.press('Control+k'); const box = cook.getByRole('dialog').last(); await box.waitFor(); const hits = await box.getByRole('option').allInnerTexts(); check('the search offers only the kitchen’s screens', !hits.some((x) => /Tasks|Administration|Inbox|Today|Maintenance|Reservations|Reports/.test(x)), hits.join(', ')); await cook.keyboard.press('Escape');
@@ -92,6 +96,11 @@ try {
   check('the orders fit a phone', await cook.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)); await shot(cook, 'phone'); await setLang(cook, 'ur'); await go(cook, '/orders'); check('and in Urdu', await cook.evaluate(() => document.documentElement.dir === 'rtl' && document.documentElement.scrollWidth <= window.innerWidth)); await shot(cook, 'phone-ur'); await axe(cook, 'Urdu on a phone');
   await cook.context().close();
 
+  // the head chef: the same three places, and the prices
+  const chef = await open(CHEF); const cm = await menu(chef); check('the head chef has the same three places', cm.join('|') === 'Orders|Menu|Recipes & stock', cm.join(', ')); await go(chef, '/menu'); await chef.getByRole('button', { name: `Kitchen ${stamp}` }).click();
+  const theirs = chef.locator('.card', { hasText: `Naan ${stamp}` }).last(); await theirs.getByRole('button', { name: 'Edit' }).click(); const ed = chef.getByRole('dialog').last(); await ed.getByLabel('Price', { exact: false }).first().fill('120'); await ed.getByRole('button', { name: 'Save', exact: true }).first().click();
+  let price; for (let i = 0; i < 20 && price !== '120.00'; i++) { await chef.waitForTimeout(300); price = (await mgr.get(`${P}/fnb/menu`)).items.find((x) => x.name === `Naan ${stamp}`)?.price.amount; } check('the head chef changes a price', price === '120.00', price); check('nothing was refused to the head chef', chef.refused.length === 0, [...new Set(chef.refused)].join(', ')); await chef.context().close();
+
   // a helper: carries the food, does not accept, price or change the menu
   const second = await hira.post(`${P}/fnb/orders`, { reservationRoomId: stay, lines: [{ menuItemId: dish, quantity: 1 }] });
   const helper = await open(HELPER); const hm = await menu(helper); check('a helper has the orders only', hm.join('|') === 'Orders', hm.join(', ')); const t2 = helper.locator('li.card', { hasText: second.number }); await seen(t2);
@@ -101,7 +110,7 @@ try {
   // everyone else keeps the kitchen where it was
   const boss = await open('manager@sunset.local'); const bm = await menu(boss); check('a manager’s menu has not changed', bm.includes('Today') && bm.includes('Inbox') && bm.includes('Administration') && !bm.includes('Orders'), bm.join(', ')); await go(boss, '/tasks?tab=kitchen'); check('the kitchen is still under Tasks for a manager', await seen(boss.getByRole('button', { name: 'New order' }))); await go(boss, '/admin?tab=menus'); check('and the menu under Administration', await seen(boss.getByRole('heading', { name: 'Menu & outlets' })));
 } finally {
-  await browser.close(); psql(`UPDATE staff_user SET status = 'DISABLED' WHERE email IN ('${COOK}', '${HELPER}')`);
+  await browser.close(); psql(`UPDATE staff_user SET status = 'DISABLED' WHERE email IN ('${COOK}', '${CHEF}', '${HELPER}')`);
   await mgr.patch(`${P}/outlets/${outlet}`, { status: 'INACTIVE' }).catch(() => undefined);
 }
 if (fail.length) { console.log('\nFAILED:', fail.join('; ')); process.exit(1); } else console.log('\nAll checks passed');

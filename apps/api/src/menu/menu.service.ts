@@ -1,8 +1,9 @@
-import { HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { sql } from 'kysely';
 import type { z } from 'zod';
 import { Money } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
+import { AuthorizationService } from '../authz/authorization.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { fmt, type Trx } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -11,6 +12,8 @@ import { currentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
 
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
+/** What a cook may change about a dish: whether there is any, and how many are left. */
+const STOCK_FIELDS = new Set(['availability', 'limitedQuantity', 'version']);
 const DOW: Record<string, number> = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
 /** Day of week (1 Monday … 7 Sunday) and the time of day at the property right now. */
 export function nowAt(ms: number, tz: string): { dow: number; hhmm: string } {
@@ -43,7 +46,7 @@ type ItemFull = Awaited<ReturnType<MenuService['itemRow']>>;
 /** Outlets, menus, categories and the items on them — everything about a dish a guest or the kitchen needs to know. */
 @Injectable()
 export class MenuService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(MediaService) private readonly media: MediaService, @Inject(CLOCK) private readonly clock: ClockLike) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(MediaService) private readonly media: MediaService, @Inject(AuthorizationService) private readonly authz: AuthorizationService, @Inject(CLOCK) private readonly clock: ClockLike) {}
 
   private async prop(trx: Trx, id: string) {
     const p = await trx.selectFrom('property').select(['id', 'code', 'currency', 'timezone']).where('id', '=', id).executeTakeFirst();
@@ -288,6 +291,8 @@ export class MenuService {
     });
   }
   async updateItem(propertyId: string, id: string, userId: string, i: z.infer<typeof S.UpdateItem>) {
+    const more = Object.entries(i).some(([k, v]) => v !== undefined && !STOCK_FIELDS.has(k));
+    if (more && (await this.authz.check(userId, { permission: 'menu.manage', scope: { propertyId } })).effect !== 'ALLOW') throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Only the Head Chef or a manager changes a dish or its price. You can say that it is sold out, or how many are left.' });
     return this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId);
       const cur = await this.itemRow(trx, propertyId, id, true);
