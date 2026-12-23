@@ -36,7 +36,8 @@ await page.getByRole('button', { name: 'Log a case' }).first().click();
 const cs = page.getByRole('dialog', { name: 'Log a case' }); await cs.waitFor();
 await cs.getByLabel('Type').selectOption('SECURITY'); await cs.getByLabel('What happened').fill('Side door found unlocked at 2 am');
 await cs.getByRole('button', { name: 'Log it' }).click();
-await page.getByText('Restricted cases are not shown to you.').waitFor();
+await cs.waitFor({ state: 'detached' });   // the words are in the form until it closes
+await page.getByText('Restricted cases are not shown to you.').waitFor(); await page.waitForTimeout(800);
 check('a security case the front desk logged is not visible to the front desk', (await page.getByText('Side door found unlocked').count()) === 0);
 await page.getByRole('button', { name: 'Log a case' }).first().click();
 const c2 = page.getByRole('dialog', { name: 'Log a case' }); await c2.waitFor();

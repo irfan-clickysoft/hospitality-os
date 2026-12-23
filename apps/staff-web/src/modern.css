@@ -133,7 +133,8 @@ hr { border: 0; border-top: 1px solid var(--line); }
 .tab.on { background: var(--card); color: var(--ink); box-shadow: var(--shadow-1), 0 0 0 1px var(--line); font-weight: 700; }
 .chips { padding-block: 8px; gap: 8px; }
 .chip { background: var(--card); border: 1px solid var(--line); color: var(--ink); border-radius: 999px; min-height: 38px; padding: 0 16px; font-weight: 600; box-shadow: var(--shadow-1); }
-.chip:hover:not(.on) { background: var(--tonal); } .chip.on { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); box-shadow: 0 2px 8px color-mix(in srgb, var(--brand) 32%, transparent); }
+.chip:hover:not(.on) { background: var(--tonal); } .chip.on, .chip.on:hover:not(:disabled) {   /* also under the mouse: the general button:hover would make it white on pale blue */
+  background: var(--brand); color: var(--brand-ink); border-color: var(--brand); box-shadow: 0 2px 8px color-mix(in srgb, var(--brand) 32%, transparent); }
 .row > .chip { margin-block: 2px; }
 
 /* ── lists, rows ── */

@@ -71,7 +71,8 @@ try {
   check('the kitchen is told that it is on the bill', await seen(cook.getByRole('status').filter({ hasText: `on the bill of room ${room.number}` }))); const now = await owes(); check('and it is', now - food >= 900, `${food} → ${now}`);
 
   // every order
-  await cook.getByRole('button', { name: 'All orders' }).click(); check('all orders shows the delivered one, the charge and the one still to do', await seen(ticket(first.number)) && await seen(ticket('Extra plate of fruit')) && await seen(ticket('Plain khichdi'))); await shot(cook, 'all');
+  await cook.getByRole('button', { name: 'All orders' }).click(); check('all orders shows the delivered one, the charge and the one still to do', await seen(ticket(first.number)) && await seen(ticket('Extra plate of fruit')) && await seen(ticket('Plain khichdi')));
+  await cook.waitForTimeout(300); const pressed = await cook.getByRole('button', { name: 'All orders' }).evaluate((e) => { const probe = document.createElement('i'); probe.style.color = 'var(--brand)'; e.append(probe); const brand = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(e).backgroundColor === brand; }); check('the pressed button can be read with the mouse still on it', pressed); await shot(cook, 'all');
 
   // something is broken
   await cook.getByRole('button', { name: 'Report something broken' }).click(); const rep = cook.getByRole('dialog').last(); await rep.getByLabel('What is wrong').fill(`Freezer not cooling ${stamp}`); await rep.getByLabel('Urgent').check(); await rep.getByRole('button', { name: 'Send request' }).click();
