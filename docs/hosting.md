@@ -133,6 +133,47 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 
 Database changes are applied automatically when the system starts.
 
+## Background work
+
+Some work is done by the clock, not by a person: rooms on hold go back on sale when their time is up, events are handed on, online payments that were not heard of are asked about, the owners get their daily email, and once an hour the room counts are compared with the bookings.
+
+- With the Compose files above this runs in its own container, `worker`. It uses the same image as `api` and starts after it. If it stops, staff can keep working; the jobs wait.
+- `ROLE` decides what a server does: `api` answers people only, `worker` runs the jobs only, and **not set means both**. So an installation with one server needs no change. If you set `ROLE=api` anywhere, make sure a `worker` runs too: nothing else runs the jobs.
+- Several workers may run at once. Each job still runs once per turn; if a worker dies, another takes over within two minutes.
+
+| Job | How often | What it does |
+|---|---|---|
+| `event-relay` | 5 seconds | hands events to the parts of the system that asked for them, in order for each booking; a failure is tried again after 10 seconds, then 20, 40 … and after eight failures the event is parked for a person |
+| `expire-holds` | 30 seconds | gives the rooms of holds that ran out back to sale. A hold with money on it is never let go: the night audit lists it for a person to confirm or cancel |
+| `online-payments` | 5 minutes | as described in `docs/payfast.md`; off with `ONLINE_PAYMENT_SCHEDULER=0` |
+| `owner-digest` | 10 minutes | the owners' daily email, when it is due; off with `DIGEST_SCHEDULER=0` |
+| `inventory-check` | 1 hour | compares the room counts with the bookings of every live hotel. It reports differences and never repairs them by itself |
+| `event-cleanup` | 1 hour | deletes delivered events older than 14 days. Bookings, payments and the audit log are not touched |
+| `watch` | 1 minute | writes the alarms below |
+
+### Alarms
+
+When something needs a person, the worker writes a line with the word `ALARM` to its log, at once and then every hour while it lasts. Set your log monitoring to notify you on ` ALARM `; nothing sends these to you by itself.
+
+| Alarm | What it means | What to do |
+|---|---|---|
+| `EVENTS_LATE` | events have waited longer than 5 minutes | see whether the worker runs. Normal for a few minutes the first time this version starts, while old events are cleared |
+| `EVENTS_PARKED` | events failed eight times | list them, fix the cause, send them again (below) |
+| `HOLDS_LATE` | a hold ran out more than 2 minutes ago and still keeps its rooms | the log line above it names the business and the reason |
+| `JOB_FAILING`, `JOB_SILENT` | a job failed three times in a row, or has not finished for a long time | read the reason in the same line |
+| `COUNTS_DIFFER` | the room counts disagree with the bookings | the log names the hotel and nights; `GET /v1/properties/{id}/inventory-movements?roomTypeId=…&date=…` shows every change to one night. Do not correct the numbers by hand before the cause is known |
+| `COUNTS_BYPASSED` | something changed the room counts without the system's own bookkeeping, for example a script on the database, or the previous version still running for a moment during an update | the same |
+
+```bash
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec worker node apps/api/dist/cli/events.js parked
+```
+
+```bash
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec worker node apps/api/dist/cli/events.js retry all
+```
+
+For a monitoring system: set `METRICS_TOKEN`, and both containers answer `GET /metrics` on port 3000 (Prometheus format) to whoever sends `Authorization: Bearer <token>`. The address is not passed on by the web server, so it cannot be reached from the internet. It holds numbers only: no hotel, guest or booking.
+
 ## Backups
 
 ```bash
@@ -147,11 +188,11 @@ Stop the system, make an empty database, load the dump, start again:
 
 ```bash
 C="docker compose -f deploy/docker-compose.yml --env-file deploy/.env"
-$C stop api
+$C stop api worker
 $C exec -T db psql -U postgres -c "DROP DATABASE hos" -c "CREATE DATABASE hos OWNER hos_owner"
 for e in btree_gist pgcrypto pg_trgm citext; do $C exec -T db psql -U postgres -d hos -c "CREATE EXTENSION IF NOT EXISTS $e"; done
 $C exec -T db pg_restore -U postgres -d hos --exit-on-error < backups/hos-YYYYMMDD-HHMMSS.dump
-$C start api
+$C start api worker
 # the uploaded files (only if you are restoring them too):
 $C exec -T api tar -C /data -xzf - < backups/hos-files-YYYYMMDD-HHMMSS.tar.gz
 ```

@@ -34,8 +34,9 @@ services:
     depends_on:
       db-init: { condition: service_completed_successfully }
     volumes: ["hos_files:/data/files"]         # uploaded papers and pictures (invoice copies, room photos, documents): they must survive a rebuild
-    environment:
+    environment: &server-env
       NODE_ENV: production
+      ROLE: api                                     # answers people; the background jobs run in `worker` below
       PORT: "3000"
       DATABASE_URL_OWNER: postgres://hos_owner:${HOS_OWNER_PASSWORD}@db:5432/hos
       DATABASE_URL_APP: postgres://hos_app:${HOS_APP_PASSWORD}@db:5432/hos
@@ -56,6 +57,20 @@ services:
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
       MCP_ENABLED: ${MCP_ENABLED:-0}                # the voice agent's MCP server at /v1/mcp (see deploy/.env.example)
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}             # for a monitoring system (see docs/hosting.md)
+
+  worker:                                    # the background jobs: holds that run out, event delivery, online payment checks, the owners' daily email, hourly checks of the room counts
+    build: { context: .., target: api }
+    init: true
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }    # the api brings the database up to date first
+    volumes: ["hos_files:/data/files"]
+    environment:
+      <<: *server-env
+      ROLE: worker
+      RUN_MIGRATIONS: "0"
+      HOS_TEST_COPY: "0"
 
   web:
     build: { context: .., target: web }
