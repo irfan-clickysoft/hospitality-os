@@ -7,7 +7,7 @@
 ## A.1 The recommendation
 
 1. **Build the channel manager inside Stay360, and use a certified provider to reach the OTAs.** Booking.com has paused new software partners "until further notice", and Airbnb takes none by application. A direct connection to either cannot be had today, whatever is built. A provider that sells to PMS companies can reach both.
-2. **Start with Channex**, if it confirms in writing that it serves Pakistan and allows use under Stay360's name. Public price: USD 130 a month plus USD 7 a hotel, so **USD 151 a month for your three hotels**.
+2. **Start with Channex**, if it confirms in writing that it serves Pakistan and allows use under Stay360's name. Public price: USD 130 a month plus USD 7 a hotel, so **USD 151 a month for your three hotels**. **Agoda is connected first, then Airbnb and Expedia, and Booking.com last** (decided 23 December 2026, N-08).
 3. **Fix the core first.** Stay360's booking core is strong, but five defects would send wrong availability to every channel. The work on them also helps the front desk at once.
 4. **Launch your own booking page before the first OTA.** It brings bookings without commission and is required for Google.
 5. **It will be a product to sell** (decided 23 December 2026, N-02). For three hotels alone, an existing channel manager would be cheaper; about 12 paying hotels cover the running costs.
@@ -78,7 +78,7 @@ Hybrid scored 4.40 of 5, against 3.60 for "each hotel buys its own" and 2.40 for
 | Phase 0, decisions and provider trial | 197 | weeks 1–4 |
 | Phase 1, core and booking page | 1,416 | page live about week 17 |
 | Phase 2, channel foundation | 2,642 | overlaps with Phase 1 |
-| Phase 3, four OTAs | 1,289 | **first OTA about week 36**, all four 8–11 weeks later |
+| Phase 3, four OTAs | 1,289 | **Agoda about week 36**, all four 8–11 weeks later |
 | **To four live OTAs** | **5,544** | |
 | For the first hotel with 50–100 rooms (N-19) | 614 | about week 51–54 |
 
@@ -93,7 +93,7 @@ Hybrid scored 4.40 of 5, against 3.60 for "each hotel buys its own" and 2.40 for
 | Risk | What we do |
 |---|---|
 | Channex will not serve Pakistan | Ask before anything is built. Su and NextPax are next; only one adapter changes. |
-| A change disturbs a running hotel | Old and new counts side by side for 14 days; one hotel first |
+| A change disturbs a running hotel | Counts compared with bookings every hour; the previous version can be put back; one hotel first |
 | Two guests buy the last room | Cannot be ruled out with any channel manager. Fast updates, one room held back on busy nights, and a written procedure for staff (H §H.8). |
 | Tax on stays collected by an OTA is handled wrongly | The adviser answers six questions first (I §I.9) |
 | Deposit links to Booking.com guests break its terms | Switched off until the contract is read |
@@ -104,7 +104,7 @@ Hybrid scored 4.40 of 5, against 3.60 for "each hotel buys its own" and 2.40 for
 
 | Week | Work | From you |
 |---|---|---|
-| 1 | Confirm where the data is hosted (N-15). Answer the decision form (N §N.4). Write to Channex, Su, NextPax. Apply to Agoda and Expedia. | One hour; permission to contact them |
+| 1 | Confirm where the data is hosted (N-15). Answer the decision form (N §N.4). Write to Channex, Su, NextPax. Apply to Agoda and Expedia. Ask PKWORLD and the other local sites. | One hour; permission to contact them |
 | 1–2 | Open the OTA pages marked ◆ and update C | – |
 | 1–4 | Meet Avari and 5 to 7 independent hotels with 50–200 rooms (M §M.9) | Introductions; your presence at Avari |
 | 2–3 | Technical trial on Channex's free test system | – |

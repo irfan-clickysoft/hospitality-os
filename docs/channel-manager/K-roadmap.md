@@ -11,12 +11,12 @@ Six phases, as the brief defines them. **Nothing in Phases 1–5 starts before t
 | **0** Research and decisions | A signed provider and a proven technical route | 164 | 197 |
 | **1** Core and direct bookings | Guests book on the hotel's own page; holds expire on time | 1,180 | 1,416 |
 | **2** Channel foundation | Everything needed to connect an OTA, tested against a simulator | 2,202 | 2,642 |
-| **3** Priority OTAs | Booking.com, Agoda, Airbnb, Expedia live | 1,074 | 1,289 |
+| **3** Priority OTAs | Agoda, Airbnb, Expedia live, then Booking.com | 1,074 | 1,289 |
 | **4** Advanced distribution | Google, allotments, more channels, packages, second provider | 1,172 | 1,406 |
 | **5** Enterprise | Direct Agoda and Expedia, price suggestions, self-service | 1,776 | 2,131 |
 | **Total** | | **7,568** | **9,081** |
 
-**To four live OTAs (Phases 0–3): 4,620 hours, or 5,544 with reserve.**
+**To four live OTAs (Phases 0–3): 4,620 hours, or 5,544 with reserve.** Without Booking.com it is 4,556, or 5,467 with reserve: leaving it out saves only its own 64 hours (P3-05), because all four OTAs use the same foundation and the same provider.
 
 **Hotels with 50–200 rooms (N-19) come on top, in a separate track (§K.11):** 614 hours with reserve before the first such hotel, and up to 739 more on request. They are not in the table above.
 
@@ -57,11 +57,12 @@ flowchart LR
   G --> E[Channel engine<br/>Phase 2]
   D -.shared: holds, prices.-> E
   E --> C{Provider<br/>certification}
-  C --> B[Booking.com<br/>one hotel]
-  B --> B3[three hotels] --> A[Agoda] --> X[Airbnb, Expedia]
-  X --> P4[Phase 4] --> P5[Phase 5]
+  C --> A[Agoda<br/>one hotel]
+  A --> A3[three hotels] --> X[Airbnb, Expedia] --> B[Booking.com<br/>through the provider]
+  B --> P4[Phase 4] --> P5[Phase 5]
   D --> GO[Google free links]
   P0 --> AP[Agoda and Expedia<br/>applications] -.no promised date.-> P5
+  P0 --> L[Local sites:<br/>one conversation each] -.only if one agrees.-> P4
 ```
 
 **Hard gates.** No channel goes live before the five core fixes (P1-01 to P1-05: 272 hours) are in production and stable for two weeks. They also improve the hotel's daily work without any channel.
@@ -78,7 +79,7 @@ flowchart LR
 | **P0-04** Each Sunset property: extranet access, payment and payout settings, existing channel manager, contract terms (C Q6–Q8) | – | – | – | – | – | 16 | 16 |
 | **P0-05** Open and re-read every ◆ source in C; update C | – | – | – | – | – | 8 | 8 |
 | **P0-06** Baseline: OTA bookings, duplicates, oversells, cancellations and minutes of manual work per week | 8 | – | – | – | – | 12 | 20 |
-| **P0-07** Send partner applications to Agoda and Expedia | – | – | – | – | – | 8 | 8 |
+| **P0-07** Send partner applications to Agoda and Expedia; ask PKWORLD, Bookme, Sastaticket and Trips.pk whether a hotel system can connect | – | – | – | – | – | 8 | 8 |
 | **Total** | **48** | **0** | **8** | **0** | **8** | **100** | **164** |
 
 | | |
@@ -173,13 +174,15 @@ flowchart LR
 
 ## K.6 Phase 3 — Priority OTAs
 
+**Order decided by the founder on 23 December 2026: Agoda first, Booking.com last** (N-08). Before that, Booking.com was first. The hours of the phase do not change: the first channel carries the extra work of watching and close support (P3-01, P3-02), whichever it is.
+
 | Task | Backend | Frontend | QA | Design | DevOps, security | Product, finance | Total |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **P3-01** Booking.com at one property: watch-only, then live, two weeks of close support | 24 | 8 | 16 | – | 8 | 40 | 96 |
-| **P3-02** Booking.com at the other two properties | 8 | – | 8 | – | – | 24 | 40 |
-| **P3-03** Agoda at all three | 24 | – | 16 | – | – | 24 | 64 |
-| **P3-04** Airbnb: sign-in flow, single-unit rooms, listings | 48 | 16 | 20 | 4 | – | 12 | 100 |
-| **P3-05** Expedia and Hotels.com | 24 | – | 16 | – | – | 16 | 56 |
+| **P3-01** Agoda at one property: watch-only, then live, two weeks of close support | 24 | 8 | 16 | – | 8 | 40 | 96 |
+| **P3-02** Agoda at the other two properties | 8 | – | 8 | – | – | 24 | 40 |
+| **P3-03** Airbnb: sign-in flow, single-unit rooms, listings | 48 | 16 | 20 | 4 | – | 12 | 100 |
+| **P3-04** Expedia and Hotels.com | 24 | – | 16 | – | – | 16 | 56 |
+| **P3-05** Booking.com at all three, through the provider | 24 | – | 16 | – | – | 24 | 64 |
 | **P3-06** Other currencies and stored exchange rates | 32 | 8 | 12 | – | – | 4 | 56 |
 | **P3-07** Virtual cards: record, remind, reconcile (charged outside Stay360) | 24 | 16 | 12 | – | 8 | 4 | 64 |
 | **P3-08** Statement layouts per OTA; payouts expected and received | 56 | 20 | 20 | – | – | 16 | 112 |
@@ -190,6 +193,13 @@ flowchart LR
 | **P3-13** Daily check of rooms and rates on the channel | 16 | – | 6 | – | – | – | 22 |
 | **P3-14** Product management, training, on-call | – | – | – | – | 24 | 100 | 124 |
 | **Total** | **424** | **152** | **186** | **20** | **40** | **252** | **1,074** |
+
+**What this order means for the front desk.** Until Booking.com is connected, staff close and open rooms there by hand, as today, while Agoda is updated by Stay360. Two rules follow:
+
+- **Every booking from Agoda, Airbnb or Expedia that takes the last room creates a task: "close this night on Booking.com".** This reminder is new and **not in the hours above**; estimate it at the start of Phase 2. The hotel can also hold back one room on busy nights (N-09).
+- **The baseline (P0-06) decides whether the order stays.** If Booking.com brings most of Sunset's OTA bookings, connecting it saves staff the most typing and removes the largest risk of a double booking. Then P3-05 should move up; that changes no hours.
+
+**Local sites.** None publishes a way to connect a hotel system (C §C.5), so nothing is planned for them yet beyond the conversations in P0-07. There are two ways forward: a site already works with the provider, or it agrees in writing to connect to Stay360. In the second case the partner API (P5-06, 188 hours) comes forward from Phase 5 to Phase 4; the total stays the same.
 
 **How each channel starts**
 

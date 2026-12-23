@@ -136,7 +136,7 @@ If 1, 2 or 5 fails, repeat the trial with Su, then NextPax. The architecture doe
 |---|---|---|
 | 1 | Now | Provider quotes and trial. **At the same time, send the Agoda and Expedia partner applications.** They cost little, and Agoda gives no response time. |
 | 2 | Phases 1–2 | Fix the five gating defects; build the channel layer and the Channex adapter |
-| 3 | Phase 3 | Booking.com at **one** property, then all three; then Agoda; then Airbnb and Expedia |
+| 3 | Phase 3 | Agoda at **one** property, then all three; then Airbnb and Expedia; Booking.com last (founder's decision of 23 December 2026, N-08). All through the provider |
 | 4 | Phase 4 | Google free booking links, Trip.com, wholesaler allotments, second provider adapter |
 | 5 | Phase 5 | Direct Agoda, then direct Expedia, if the test below is met |
 
@@ -146,6 +146,8 @@ If 1, 2 or 5 fails, repeat the trial with Su, then NextPax. The architecture doe
 - the provider lacks a feature hotels ask for, such as content, promotions or messaging;
 - the OTA offers partner benefits only to direct partners;
 - the provider's reliability misses the target in L for two months in a quarter.
+
+**Could Stay360 skip the provider, now that Booking.com comes last?** No. Airbnb takes no applications either, so without a provider only Agoda and Expedia remain. Their two direct connections are estimated at 704 hours (K, P5-01 and P5-02) and wait for approvals without a date. The provider's adapter takes 140 hours (P2-06) and reaches all four.
 
 **Booking.com direct** is reviewed every six months by checking the portal notice. Nothing is built for it before the notice is lifted *and* Stay360 is told it meets the minimum number of properties.
 

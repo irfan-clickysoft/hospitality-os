@@ -15,7 +15,7 @@ Each decision has a recommended default. **If you simply agree, answer "defaults
 | **N-05** | Payment on the booking page at launch | Pay at hotel and bank transfer; online when PayFast is ready | Phase 1 |
 | **N-06** | Virtual cards | Never inside Stay360; staff charge them in the terminal | Phase 1 (principle), Phase 3 (detail) |
 | **N-07** | Queue technology | PostgreSQL; replaces BullMQ in the Phase 0 plan | Phase 1 |
-| **N-08** | First hotel and first channel | Creek; Booking.com | Phase 2 |
+| **N-08** | First hotel and first channel | Creek. **Channel decided 23 December 2026: Agoda first, Booking.com last** | Phase 2 (hotel) |
 | **N-09** | Last room: who may sell it | Every channel; hold back 1 on busy nights | Phase 3 |
 | **N-10** | Planned overbooking | None | Phase 3 |
 | **N-11** | Who may move a guest to another hotel, and spend what | GM; a fixed limit per case | Phase 3 |
@@ -84,8 +84,10 @@ Each decision has a recommended default. **If you simply agree, answer "defaults
 ## N.2 Decisions before Phase 2 or 3
 
 ### N-08 First hotel and first channel
-**Default:** Creek with Booking.com, then Boulevard and Ramna, then Agoda, Airbnb, Expedia. Creek is the largest (10 rooms), and Boulevard in the same city can take a guest if something fails.
-**Check first:** does Creek already have a channel manager linked? (C Q7)
+**Decision of the founder on the order, 23 December 2026: Agoda first, then Airbnb and Expedia, then Booking.com.** All of them run through the provider, so Booking.com's pause for new partners does not matter for this order. It saves no hours either way (K §K.6).
+**Still open, default for the hotel:** Creek first, then Boulevard and Ramna. Creek is the largest (10 rooms), and Boulevard in the same city can take a guest if something fails.
+**Consequences:** staff keep updating Booking.com by hand until it is connected, about 8 to 11 weeks after Agoda.
+**Check first:** is Creek listed on Agoda, and does it already have a channel manager linked? (C Q7) · Which OTA brings most bookings? (P0-06) If it is Booking.com by far, reconsider the order.
 
 ### N-09 Who may sell the last room
 **Options:** every channel (buffer 0) · always hold one back · **buffer 0, and 1 on nights marked busy (recommended)**.
@@ -141,6 +143,6 @@ They follow from the brief: one inventory · no scraping, no shared passwords ·
 
 > Defaults accepted except: ________
 > N-02: **product** (answered) · N-19: **Avari and independent hotels, 50–200 rooms** (answered) · N-20: after the OTAs / before · N-04: team ________, average hourly cost ________ · N-11: limit ________ · N-12: lowest/highest prices by ________
-> May we contact Channex, Su, NextPax, Agoda and Expedia? yes / no
+> May we contact Channex, Su, NextPax, Agoda, Expedia and the local sites (PKWORLD, Bookme, Sastaticket, Trips.pk)? yes / no
 > Architecture (F) approved: yes / with changes ________
 > Name, date: ________
