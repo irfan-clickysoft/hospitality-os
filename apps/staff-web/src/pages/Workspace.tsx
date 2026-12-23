@@ -1,5 +1,5 @@
 import { RegSign } from '../desk/RegExtras.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, NetworkError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
@@ -11,6 +11,7 @@ import { useAuth, useLive, useWork } from '../state.js';
 import { ChargeSheet } from '../desk/ChargeSheet.js';
 import { ComplianceNotes, type Hit } from '../desk/ComplianceBits.js';
 import { InvoicePanel } from '../desk/Invoices.js';
+import { AskOnlinePanel, DepositButtons, useOnline, type OnlineRequest } from '../desk/OnlineDeposit.js';
 import { PaymentSheet } from '../desk/PaymentSheet.js';
 import { CancelSheet, FolioPanel, PaymentFixSheet, PostingFixSheet } from '../desk/ReservationParts.js';
 import { StayDiscountSheet } from '../desk/StayDiscount.js';
@@ -31,13 +32,14 @@ import { useStay, type Changed, type Stay } from './useStay.js';
 import { bookingLink } from '../lib/booking-link.js';
 
 const minorOf = (a: { amount: string }) => Math.round(parseFloat(a.amount) * 100);
-type Dialog = null | { kind: 'pay' | 'deposit' | 'charge' | 'void' | 'refund' | 'cancel' | 'noshow' | 'staydiscount' | 'extend' | 'stayon' | 'changeover' | 'edit' | 'pdiscount' | 'reverse'; paymentId?: string; postingId?: string; lineId?: string };
+type Dialog = null | { kind: 'pay' | 'deposit' | 'charge' | 'void' | 'refund' | 'cancel' | 'noshow' | 'staydiscount' | 'extend' | 'stayon' | 'changeover' | 'edit' | 'pdiscount' | 'reverse' | 'askonline'; request?: OnlineRequest; paymentId?: string; postingId?: string; lineId?: string };
 
 /** "Hira checked this guest in at 23:41" in words, for the conflict banner. */
 export function ConflictBanner({ stay }: { stay: Stay }) {
   const { t, locale } = useT();
   if (!stay.changes.length) return null;
   const c: Changed = stay.changes[0]!;
+  if (c.kind === 'money') return <Banner level="INFO" title={t('conflict.money')} action={<button onClick={stay.acknowledge}>{t('conflict.moneyOk')}</button>}>{t('conflict.moneyText', { amount: money(stay.r!.guarantee.depositPaid) })}</Banner>;
   const last = stay.r?.history[stay.r.history.length - 1];
   const when = last ? new Date(last.at).toLocaleTimeString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
   const what = c.kind === 'status' ? t('conflict.status', { status: t(`rs.${c.status}` as Key) }) : c.kind === 'room' ? t('conflict.room', { room: c.room ?? t('d.noRoom') }) : t('conflict.other');
@@ -57,7 +59,7 @@ function RejectedPayments({ stay, onPay }: { stay: Stay; onPay: () => void }) {
     </div>}>{t('rj.text', { reason: p.note ?? '—' })}</Banner>))}<ErrorLine code={problem?.code} detail={problem?.detail} /></>;
 }
 
-function BlockerBanners({ stay, openPanel, onPay }: { stay: Stay; openPanel: (p: string) => void; onPay: () => void }) {
+function BlockerBanners({ stay, openPanel, deposit }: { stay: Stay; openPanel: (p: string) => void; deposit: ReactNode }) {
   const { t } = useT();
   const { can } = useAuth();
   const { line, room } = stay;
@@ -65,7 +67,7 @@ function BlockerBanners({ stay, openPanel, onPay }: { stay: Stay; openPanel: (p:
   const act = (b: Blocker) => {
     if (b.code === 'NO_ROOM') return can('reservation.modify') ? <button onClick={() => openPanel('move')}>{t('d.assignRoom')}</button> : null;
     if (b.code === 'ROOM_NOT_READY' || b.code === 'ROOM_OUT_OF_SERVICE') return can('reservation.modify') || can('frontdesk.check_in') ? <button onClick={() => openPanel('move')}>{t('d.moveRoom')}</button> : null;
-    if (b.code === 'AT_RISK') return can('payment.take') ? <button onClick={onPay}>{t('pay.k.DEPOSIT')}</button> : null;
+    if (b.code === 'AT_RISK') return deposit;
     if (b.code === 'BALANCE_DUE' || b.code === 'OVERDUE_DEPARTURE') return <Link className="button" to={`/reservations/${stay.r!.id}/check-out?line=${line.id}`}>{t('co.title')}</Link>;
     return null;
   };
@@ -249,6 +251,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
   const route = useRoute(); const setQuery = useSetQuery();
   const stay = useStay(id, route.query.get('line'), flow);
   const { r, line } = stay;
+  const online = useOnline(id);
   const [dialog, setDialog] = useState<Dialog>(null);
   const tab = (['overview', 'bill', 'timeline'] as const).find((x) => x === route.query.get('tab')) ?? 'overview';
   const panel = route.query.get('panel'); const done = route.query.get('done');
@@ -276,6 +279,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
 
   if (!r && stay.res.error) return <section><Banner level="BLOCKER" title={t('state.errorTitle')} action={<Link className="button" to="/today">{t('ws.backToday')}</Link>}>{stay.res.error.status === 404 ? t('ws.notFound') : stay.res.error.status === 403 ? t('err.PERMISSION_DENIED') : t('err.generic')}</Banner></section>;
   const inFlow = flow === 'check-in' || flow === 'check-out';
+  const deposit = can('payment.take') ? <DepositButtons online={online.data} onPay={() => setDialog({ kind: 'deposit' })} onAsk={() => setDialog({ kind: 'askonline' })} onSee={() => setQuery({ tab: 'bill' })} /> : undefined;
   const wa = r ? whatsappNumber(r.guest.phone) : null;
 
   return (
@@ -298,13 +302,13 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
             {flow === 'check-in' && line ? <CheckIn stay={stay} /> : flow === 'check-out' && line ? <CheckOut stay={stay} /> : (<>
               {done && <Done stay={stay} kind={done} dismiss={() => setQuery({ done: null })} />}
               <RejectedPayments stay={stay} onPay={() => setDialog({ kind: 'pay' })} />
-              <BlockerBanners stay={stay} openPanel={(p) => openPanel(p)} onPay={() => setDialog({ kind: 'deposit' })} />
+              <BlockerBanners stay={stay} openPanel={(p) => openPanel(p)} deposit={deposit} />
               <Tabs label={t('ws.sections')} value={tab} onChange={(x) => setQuery({ tab: x === 'overview' ? null : x })} tabs={[{ id: 'overview', label: t('ws.overview') }, ...(can('folio.view') ? [{ id: 'bill' as const, label: t('rs.tab.folio') }] : []), { id: 'timeline', label: t('ws.timeline') }]} />
               <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
                 {tab === 'overview' && (<>
                   <section className="block" aria-labelledby="h-stay"><h2 id="h-stay">{t('ws.stayRooms')}</h2>
                     <ul className="plain">{r.lines.map((l) => <LineCard key={l.id} stay={stay} l={l} openPanel={openPanel} openDialog={setDialog} />)}</ul></section>
-                  {r.guarantee.atRisk && !stay.blockers.some((b) => b.code === 'AT_RISK') && <Banner level="ACTION" title={t('rs.atRisk')} action={can('payment.take') ? <button onClick={() => setDialog({ kind: 'deposit' })}>{t('pay.k.DEPOSIT')}</button> : undefined}>{t('rs.depositNeeded')}: {money(r.guarantee.depositRequired)}</Banner>}
+                  {r.guarantee.atRisk && !stay.blockers.some((b) => b.code === 'AT_RISK') && <Banner level="ACTION" title={t('rs.atRisk')} action={deposit}>{t('rs.depositNeeded')}: {money(r.guarantee.depositRequired)}</Banner>}
                   {r.penalty.amount.amount !== '0.00' && <Banner level="INFO" title={`${t('rs.penalty')}: ${money(r.penalty.amount)}${r.penalty.waived ? ` (${t('rs.waived')})` : ''}`} />}
                   <Notes r={r} onSaved={stay.refresh} />
                   <section className="block" aria-labelledby="h-msg"><h2 id="h-msg">{t('ws.messages')}</h2>
@@ -317,7 +321,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
                     {(!comp.data || (comp.data.hits.length === 0 && comp.data.tasks.every((x) => x.status !== 'OPEN'))) && <p className="muted small">{t('ws.noTasks')}</p>}
                   </section>
                 </>)}
-                {tab === 'bill' && <FolioPanel f={stay.folio.data} r={r} open={(kind, paymentId, postingId) => setDialog({ kind, paymentId, postingId })} onChanged={stay.refresh} />}
+                {tab === 'bill' && <FolioPanel f={stay.folio.data} r={r} online={online.data} onAskAgain={(request) => setDialog({ kind: 'askonline', request })} open={(kind, paymentId, postingId) => setDialog({ kind, paymentId, postingId })} onChanged={() => { stay.refresh(); online.reload(); }} />}
                 {tab === 'timeline' && <Timeline r={r} />}
               </div>
             </>)}
@@ -327,6 +331,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
 
       {panel === 'move' && r && line && <MovePanel stay={stay} onClose={() => setQuery({ panel: null })} onDone={(kind) => { stay.settle(); setQuery({ panel: null, done: flow ? null : kind }); }} />}
       {r && (dialog?.kind === 'pay' || dialog?.kind === 'deposit') && <PaymentSheet asPanel offerReceipt reservationId={r.id} balance={stay.folio.data?.folio?.balance ?? null} defaultKind={dialog.kind === 'deposit' ? 'DEPOSIT' : 'PAYMENT'} onDone={stay.refresh} onClose={() => setDialog(null)} />}
+      {r && dialog?.kind === 'askonline' && online.data && <AskOnlinePanel reservationId={r.id} online={online.data} request={dialog.request} onDone={() => { online.reload(); stay.refresh(); }} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'charge' && stay.folio.data?.folio && <ChargeSheet folioId={stay.folio.data.folio.id} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {r && (dialog?.kind === 'cancel' || dialog?.kind === 'noshow') && <CancelSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId) ?? line ?? undefined} noShow={dialog.kind === 'noshow'} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'edit' && r.lines.find((l) => l.id === dialog.lineId) && <EditBookingSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId)!} businessDate={stay.businessDate} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}

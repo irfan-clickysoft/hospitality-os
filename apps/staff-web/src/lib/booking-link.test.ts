@@ -14,5 +14,6 @@ describe('links to one room of a booking', () => {
     expect(inboxTarget(item('NO_ROOM', 'l3'))).toBe('/reservations/r1?line=l3');
     expect(inboxTarget(item('BALANCE_DUE'))).toBe('/reservations/r1/check-out');
     expect(inboxTarget(item('REFUND_TO_PAY'))).toBe('/reservations/r1?tab=bill');
+    expect(inboxTarget(item('ONLINE_PAYMENT_REVIEW'))).toBe('/reservations/r1?tab=bill');
   });
 });

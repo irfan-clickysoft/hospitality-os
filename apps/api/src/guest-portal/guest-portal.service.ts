@@ -15,6 +15,7 @@ import { GuestRoomService } from './room-service.js';
 import { GuestProblemService } from './problems.js';
 import type { GuestInstall } from './install.js';
 import { requestNeeded } from './request-needed.js';
+import { OnlinePaymentsService } from '../online-payments/online-payments.service.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { usableAt } from '../payment-accounts/payment-accounts.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
@@ -30,7 +31,7 @@ const OPEN = ['CONFIRMED', 'OPTION', 'CHECKED_IN'];
 export class GuestPortalService {
   constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(OutboxService) private readonly outbox: OutboxService,
     @Inject(MediaService) private readonly media: MediaService, @Inject(GuestPricing) private readonly pricing: GuestPricing, @Inject(GuestChangesService) private readonly changes: GuestChangesService, @Inject(PreCheckinService) private readonly pre: PreCheckinService,
-    @Inject(GuestRoomService) private readonly roomService: GuestRoomService, @Inject(GuestProblemService) private readonly problems: GuestProblemService) {}
+    @Inject(GuestRoomService) private readonly roomService: GuestRoomService, @Inject(GuestProblemService) private readonly problems: GuestProblemService, @Inject(OnlinePaymentsService) private readonly online: OnlinePaymentsService) {}
 
   /** The private link's secret for staff to put in the message. Made on first use for bookings that pre-date the page. */
   async tokenFor(propertyId: string, reservationId: string) {
@@ -106,7 +107,7 @@ export class GuestPortalService {
         booking: { confirmationNo: r.confirmation_no, status: r.status, guestName: g.full_name, arrival: shown.map((l) => l.arrival).sort()[0] ?? null, departure: shown.map((l) => l.departure).sort().slice(-1)[0] ?? null,
           canRequest: OPEN.includes(r.status), specialRequests: r.special_requests },
         feedback: { canGive: lines.some((l) => l.status === 'CHECKED_OUT'), given: !!fb },
-        pricing: await this.pricing.of(trx, r, live), payments: await this.pricing.payments(trx, r), closed: live.length ? null : await this.pricing.closed(trx, r),
+        pricing: await this.pricing.of(trx, r, live), payments: await this.pricing.payments(trx, r), closed: live.length ? null : await this.pricing.closed(trx, r), onlinePayment: await this.online.forGuest(trx, reservationId),
         rooms: shown.map((l) => {
           const t = types.find((x) => x.id === l.room_type_id)!; const a = assigns.find((x) => x.assignment_ref === l.id); const own = a ? branch.ofRoom(a.room_id) : [];     // the very room, once it is given; until then, what its type is like
           return {

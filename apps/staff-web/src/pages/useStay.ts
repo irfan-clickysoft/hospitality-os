@@ -7,10 +7,10 @@ interface TodayRow { reservationId: string; lineId: string; blockers: Blocker[] 
 interface TodayData { businessDate: string; arrivals: TodayRow[]; departures: TodayRow[] }
 
 /** What was true when the person started this piece of work. If the live record stops matching it, someone else changed it. */
-interface Baseline { version: number; lines: Record<string, { status: string; roomId: string | null; version: number }> }
-const snap = (r: ReservationDetail): Baseline => ({ version: r.version, lines: Object.fromEntries(r.lines.map((l) => [l.id, { status: l.status, roomId: l.assignedRoom?.id ?? null, version: l.version }])) });
+interface Baseline { version: number; paid: number; lines: Record<string, { status: string; roomId: string | null; version: number }> }
+const snap = (r: ReservationDetail): Baseline => ({ version: r.version, paid: Number(r.guarantee.depositPaid.amount), lines: Object.fromEntries(r.lines.map((l) => [l.id, { status: l.status, roomId: l.assignedRoom?.id ?? null, version: l.version }])) });
 
-export interface Changed { kind: 'status' | 'room' | 'other'; lineId?: string; status?: string; room?: string | null }
+export interface Changed { kind: 'status' | 'room' | 'other' | 'money'; lineId?: string; status?: string; room?: string | null }
 
 /**
  * Everything the reservation workspace and its workflows share: the live record, its bill, the room's housekeeping state and the blockers the server worked out.
@@ -49,6 +49,8 @@ export function useStay(reservationId: string, lineParam: string | null, flow?: 
       else if (was.roomId !== (l.assignedRoom?.id ?? null)) out.push({ kind: 'room', lineId: l.id, room: l.assignedRoom?.number ?? null });
       else if (was.version !== l.version || b.version !== r.version) out.push({ kind: 'other', lineId: l.id });
     }
+    // the only thing that happened is that money came in (a guest paid online, a colleague took it): still something to look at, but nothing about the stay itself was changed
+    if (out.length && out.every((c) => c.kind === 'other') && r.version === b.version + 1 && Number(r.guarantee.depositPaid.amount) > b.paid && r.lines.every((l) => b.lines[l.id]?.version === l.version)) return [{ kind: 'money' }];
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r, tick]);

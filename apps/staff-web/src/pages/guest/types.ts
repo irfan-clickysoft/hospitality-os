@@ -21,6 +21,8 @@ export interface PayItem {
   id: string; type: 'PAYMENT' | 'SLIP'; state: PayState; amount: Amt | null; on: string; method: string; reference: string | null; receiptNo: string | null;
   bank: { name: string; last4: string | null } | null; fromBank: string | null; reason: string | null; slips: Array<{ id: string; pdf: boolean }>;
 }
+/** The advance the hotel asked for online; or money of the guest's that has arrived and is being looked at. */
+export type OnlinePay = { state: 'CHECKING' } | { state: 'DUE'; amount: Amt; payBy: string; zone: string; via: string; started: boolean; lastTryFailed: boolean };
 export interface Payments { items: PayItem[]; checking: Amt | null; left: Amt }
 export interface Closed { fee: Amt | null; paid: Amt; owed: Amt | null; refund: Amt | null }
 
@@ -47,6 +49,6 @@ export interface Page {
   property: { name: string; city: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; terms: string | null; color: string | null; logoUrl: string | null; footer: string | null; photos: Media[] }; features: Feature[];
   rules: { list: HouseRule[]; text: string | null; file: { pdf: boolean } | null }; change: CanChange;
   booking: { confirmationNo: string; status: string; guestName: string; arrival: string | null; departure: string | null; canRequest: boolean; specialRequests: string | null };
-  feedback: { canGive: boolean; given: boolean }; pricing: Pricing | null; payments: Payments | null; closed: Closed | null; rooms: Room[]; requests: Req[];
+  feedback: { canGive: boolean; given: boolean }; pricing: Pricing | null; payments: Payments | null; onlinePayment: OnlinePay | null; closed: Closed | null; rooms: Room[]; requests: Req[];
   payInto: Array<{ id: string; bankName: string; title: string | null; last4: string | null }>; slips: Slip[];
 }

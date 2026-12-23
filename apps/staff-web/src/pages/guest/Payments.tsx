@@ -5,6 +5,7 @@ import type { Key } from '../../i18n/en.js';
 import { isNegative, isZero, money, shortDate } from '../../lib/format.js';
 import { GIcon, type GuestIcon } from './icons.js';
 import { Dialog, fullDate, moment, Section, Tag } from './kit.js';
+import { arrivedSince, PayOnline } from './PayOnline.js';
 import type { Amt, Page, PayItem, Pricing, Room } from './types.js';
 
 const neg = (a: Amt): Amt => ({ ...a, amount: a.amount.startsWith('-') ? a.amount.slice(1) : `-${a.amount}` });
@@ -37,21 +38,23 @@ export function MoneySummary({ page, children }: { page: Page; children?: ReactN
 }
 
 const STATE: Record<PayItem['state'], 'ok' | 'warn' | 'bad' | 'plain'> = { RECEIVED: 'ok', CHECKING: 'warn', NOT_RECEIVED: 'bad', PAID_BACK: 'plain', PAYING_BACK: 'warn', NOT_ACCEPTED: 'bad' };
-const icon = (x: PayItem): GuestIcon => (x.type === 'SLIP' ? 'slip' : x.method === 'CASH' ? 'cash' : x.method.startsWith('CARD') ? 'card' : 'bank');
+const icon = (x: PayItem): GuestIcon => (x.type === 'SLIP' ? 'slip' : x.method === 'CASH' ? 'cash' : x.method.startsWith('CARD') || x.method === 'ONLINE' ? 'card' : 'bank');
 export const methodName = (t: (k: Key) => string, m: string) => { const k = `gk.m.${m}` as Key; return t(k) === k ? t('gk.m.OTHER') : t(k); };
 
 /** Price and payment: where the money stands, each payment (press one to see its slip, reference and receipt), sending a slip, and how the price is made up. */
-export function PaymentSection({ page, token, onSent }: { page: Page; token: string; onSent: () => void }) {
+export function PaymentSection({ page, token, had, onSent }: { page: Page; token: string; had: number | null; onSent: () => void }) {
   const { t, locale } = useT(); const [open, setOpen] = useState<PayItem | null>(null); const [sending, setSending] = useState(false); const [thanks, setThanks] = useState(false);
-  const pr = page.pricing; const m = useMoney(page); const items = page.payments?.items ?? []; const dep = m?.deposit;
-  if (!pr && !items.length && !page.closed) return null;
+  const pr = page.pricing; const m = useMoney(page); const items = page.payments?.items ?? []; const dep = m?.deposit; const online = page.onlinePayment;
+  if (!pr && !items.length && !page.closed && !online) return null;
   if (pr?.billedTo === 'COMPANY') return <Section id="bk-pay" icon="wallet" title={t('gp.price')}><p>{pr.company ? t('gp.billedTo', { company: pr.company }) : t('gp.billedToCompany')}</p></Section>;
   return (
     <Section id="bk-pay" icon="wallet" title={t('gp.price')} className="gb-price">
       {page.closed && <ClosedMoney page={page} />}
       {pr && <MoneySummary page={page} />}
-      {dep?.outstanding && !m?.checking && <p className="bk-note warn"><GIcon name="hourglass" /><span>{dep.dueBy ? t('gp.depositDueBy', { amount: money(dep.outstanding), when: moment(dep.dueBy, locale) }) : t('gp.depositDue', { amount: money(dep.outstanding) })}</span></p>}
-      {dep?.received && <p className="bk-note ok"><GIcon name="tick" /><span>{t('gp.depositPaid', { amount: money(dep.required) })}</span></p>}
+      {arrivedSince(page, had) && <p className="bk-note ok" role="status"><GIcon name="tick" /><span>{t('gk.on.thanks')}</span></p>}
+      {online && <PayOnline page={page} pay={online} token={token} reload={onSent} />}
+      {dep?.outstanding && !m?.checking && !online && <p className="bk-note warn"><GIcon name="hourglass" /><span>{dep.dueBy ? t('gp.depositDueBy', { amount: money(dep.outstanding), when: moment(dep.dueBy, locale) }) : t('gp.depositDue', { amount: money(dep.outstanding) })}</span></p>}
+      {dep?.received && !arrivedSince(page, had) && <p className="bk-note ok"><GIcon name="tick" /><span>{t('gp.depositPaid', { amount: money(dep.required) })}</span></p>}
       {thanks && <p className="bk-note ok" role="status"><GIcon name="tick" /><span>{t('doc.guestSent')}</span></p>}
       {items.length > 0 && (
         <div><h3>{t('gk.payments')}</h3>
@@ -66,7 +69,7 @@ export function PaymentSection({ page, token, onSent }: { page: Page; token: str
       {page.booking.canRequest && (
         <div className="bk-sendslip noprint">
           <div><h3>{t('doc.guestTitle')}</h3><p className="muted small">{t('gk.slipHint')}</p></div>
-          <button type="button" className={m && !isZero(m.left) && !isNegative(m.left) ? 'primary' : ''} onClick={() => setSending(true)}><GIcon name="slip" size={20} />{t('gk.sendSlip')}</button>
+          <button type="button" className={m && !online && !isZero(m.left) && !isNegative(m.left) ? 'primary' : ''} onClick={() => setSending(true)}><GIcon name="slip" size={20} />{t('gk.sendSlip')}</button>
         </div>)}
       {pr && <PriceTable pr={pr} rooms={page.rooms} />}
       {open && <PaymentDialog x={open} token={token} onClose={() => setOpen(null)} />}
