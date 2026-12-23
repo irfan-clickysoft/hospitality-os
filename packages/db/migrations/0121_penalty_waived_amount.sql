@@ -1,4 +1,4 @@
--- 0118 How much of a booking's cancellation and no-show fees was waived, as an amount. One yes/no for the whole booking was overwritten by each
+-- 0121 How much of a booking's cancellation and no-show fees was waived, as an amount. One yes/no for the whole booking was overwritten by each
 -- cancellation, so a party with one room's fee charged and another's waived read "waived" for both, while the bill showed the charge.
 -- penalty_minor stays the fees assessed; penalty_minor - penalty_waived_minor is what was charged; penalty_waived now means all of it was waived.
 ALTER TABLE reservation ADD COLUMN penalty_waived_minor bigint NOT NULL DEFAULT 0;
