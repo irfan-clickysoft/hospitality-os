@@ -171,6 +171,8 @@ function MenuBlock({ b, m, locale, onChange, onEdit }: { b: string; m: MenuT; lo
   const [cat, setCat] = useState('');
   const addCat = async () => { if (await run(() => api('POST', `${b}/menus/${m.id}/categories`, { name: cat.trim() }))) { setCat(''); onChange(); } };
   const toggle = async () => { if (await run(() => api('PATCH', `${b}/menus/${m.id}`, { status: m.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' }))) onChange(); };
+  // a dish that has run out, or is back, in one press
+  const stock = async (i: Card) => { if (await run(() => api('PATCH', `${b}/menu-items/${i.id}`, { availability: i.availability === 'SOLD_OUT' ? 'AVAILABLE' : 'SOLD_OUT', limitedQuantity: null, version: i.version }))) onChange(); };
   const when = `${m.days.length === 7 ? t('mn.everyDay') : m.days.map((d) => t(`mn.day.${d}` as Key)).join(' ')}${m.availableFrom ? ` · ${m.availableFrom}–${m.availableTo}` : ''}`;
   return (
     <div className="stack">
@@ -178,7 +180,7 @@ function MenuBlock({ b, m, locale, onChange, onEdit }: { b: string; m: MenuT; lo
       {m.categories.map((c) => (
         <div key={c.id} className="stack">
           <div className="row between"><strong>{locale === 'ur' && c.nameUr ? c.nameUr : c.name}</strong><button className="link" onClick={() => onEdit(null, c.id)}>+ {t('mn.addItem')}</button></div>
-          {c.items.length === 0 ? <span className="muted small">{t('common.none')}</span> : c.items.map((i) => <ItemCard key={i.id} c={i} locale={locale} action={<div className="row"><button onClick={() => onEdit(i.id, c.id)}>{t('mn.edit')}</button></div>} />)}
+          {c.items.length === 0 ? <span className="muted small">{t('common.none')}</span> : c.items.map((i) => <ItemCard key={i.id} c={i} locale={locale} action={<div className="row"><button onClick={() => onEdit(i.id, c.id)}>{t('mn.edit')}</button>{i.active && <button className="link" disabled={busy} onClick={() => stock(i)}>{i.availability === 'SOLD_OUT' ? t('mn.backOn') : t('mn.markSoldOut')}</button>}</div>} />)}
         </div>))}
       <div className="row"><input aria-label={t('mn.newCategory')} placeholder={t('mn.newCategory')} value={cat} onChange={(e) => setCat(e.target.value)} /><button disabled={busy || cat.trim().length < 2} onClick={addCat}>{t('mn.addCategory')}</button></div>
       <ErrorLine code={problem?.code} detail={problem?.detail} />

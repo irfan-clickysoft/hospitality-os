@@ -12,7 +12,7 @@ const save = (key: string, v: Record<string, boolean>) => { try { localStorage.s
 
 /** Which guide belongs to the screen a person is on (used by the "Help with this screen" link). */
 export function helpTopicFor(section: string, tab: string | undefined): string {
-  const m: Record<string, string> = { 'reservations/bookings': 'bookings', 'reservations/groups': 'groups', 'reservations/cashier': 'cashier', 'reservations/deposits': 'deposits', 'reservations/requests': 'requests', 'reservations/quotes': 'quotes', 'housekeeping/mine': 'hk-mine', 'housekeeping/board': 'hk-board', 'tasks/maintenance': 'repairs', 'tasks/gate': 'gate', 'reports/nightaudit': 'nightaudit', 'admin/staff': 'staff', 'admin/rates': 'rates', 'admin/tax': 'tax', 'finance/transfers': 'transfers', 'finance/bankbook': 'bankbook', 'finance/cashbook': 'cashbook', 'reports/bankbook': 'bankbook', 'reports/cashbook': 'cashbook', 'finance/petty': 'pettycash', 'reports/pettyreport': 'pettycash' };
+  const m: Record<string, string> = { 'reservations/bookings': 'bookings', 'reservations/groups': 'groups', 'reservations/cashier': 'cashier', 'reservations/deposits': 'deposits', 'reservations/requests': 'requests', 'reservations/quotes': 'quotes', 'housekeeping/mine': 'hk-mine', 'housekeeping/board': 'hk-board', 'tasks/maintenance': 'repairs', 'tasks/kitchen': 'kitchen', 'orders/orders': 'kitchen', 'menu/menus': 'menus', 'admin/menus': 'menus', 'tasks/gate': 'gate', 'reports/nightaudit': 'nightaudit', 'admin/staff': 'staff', 'admin/rates': 'rates', 'admin/tax': 'tax', 'finance/transfers': 'transfers', 'finance/bankbook': 'bankbook', 'finance/cashbook': 'cashbook', 'reports/bankbook': 'bankbook', 'reports/cashbook': 'cashbook', 'finance/petty': 'pettycash', 'reports/pettyreport': 'pettycash' };
   const one: Record<string, string> = { calendar: 'rack', guests: 'guests', reports: 'reports', finance: 'finance', inbox: 'inbox', today: 'today' };
   return m[`${section}/${tab ?? ''}`] ?? one[section] ?? 'today';
 }
@@ -26,7 +26,7 @@ export function Help() {
   const persona: Persona = personaOf(can); const uid = me?.user.id ?? 'x'; const key = `hos.help.${uid}`;
   const [done, setDone] = useState<Record<string, boolean>>(() => store(key)); const [q, setQ] = useState('');
   const steps = useMemo(() => START.filter((s: StartStep) => s.personas.includes(persona) && allowed(s.needs, can)), [persona, can]);
-  const topics = useMemo(() => TOPICS.filter((x) => allowed(x.needs, can)), [can]);
+  const topics = useMemo(() => TOPICS.filter((x) => allowed(x.needs, can) && !x.not?.includes(persona)), [persona, can]);
   const shown = topics.filter((x) => !q.trim() || `${x.title.en} ${x.title.ur} ${x.what.en} ${x.what.ur} ${x.steps.map((s) => s.en + s.ur).join(' ')}`.toLowerCase().includes(q.trim().toLowerCase()));
   const open = route.query.get('topic');
   const tick = (id: string, v: boolean) => { const n = { ...done, [id]: v }; setDone(n); save(key, n); };
@@ -66,7 +66,7 @@ export function Help() {
 
       <section className="stack" aria-labelledby="h-stuck">
         <h2 id="h-stuck">{t('help.stuck')}</h2>
-        {FAQ.map((f, i) => <details key={i} className="card inner"><summary><strong>{pick(f.q, locale)}</strong></summary><p>{pick(f.a, locale)}</p></details>)}
+        {FAQ.filter((f) => !f.not?.includes(persona)).map((f, i) => <details key={i} className="card inner"><summary><strong>{pick(f.q, locale)}</strong></summary><p>{pick(f.a, locale)}</p></details>)}
         <div className="card inner stack"><strong>{t('help.stillStuck')}</strong><p>{t('help.stillStuckText')}</p><div className="actions"><Link className="button primary" to="/feedback?new=1">{t('shell.feedback')}</Link><Link className="button" to="/feedback">{t('fbk.mine')}</Link></div></div>
       </section>
     </div>

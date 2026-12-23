@@ -16,7 +16,7 @@ import { promptInstall, useInstall } from '../lib/install.js';
 import { useNewVersion } from '../lib/update.js';
 import { CommandsProvider, InboxProvider, type InboxData } from './context.js';
 import { Link, lastIn, navigate, useRememberPlace, useRoute, useScrollMemory } from './router.js';
-import { personaOf, SECTIONS, sectionFor } from './sections.js';
+import { kitchenOnly, kitchenPlace, personaOf, SECTIONS, sectionFor } from './sections.js';
 import { Inbox } from '../pages/Inbox.js';
 import { Feedback, ReportSheet } from '../pages/Feedback.js';
 import { Help } from '../pages/Help.js';
@@ -64,6 +64,10 @@ function Frame() {
   const shortNames = useMemo(() => branchNames(properties.map((p) => p.name)), [properties]);
   const section = sectionFor(route.path);
   const persona = personaOf(can);
+  // someone who works only in the kitchen has no Today, Tasks or Administration: those places, and links to them, open their own screens
+  const inKitchen = kitchenOnly(can); const moved = inKitchen ? kitchenPlace(route.seg[0], route.query.get('tab')) : null;
+  useEffect(() => { if (moved) navigate(moved, { replace: true }); }, [moved]);
+  const home = inKitchen ? 'orders' : 'inbox';                                    // where the number of waiting items shows
   const base = property ? `/v1/properties/${property.id}` : null;
   const inbox = useLive<InboxData>(base ? `${base}/inbox` : null, 45_000, base ? `inbox-${property!.id}` : undefined);
   // closing or reopening the day changes the business date: show it at once rather than at the next refresh
@@ -98,14 +102,15 @@ function Frame() {
 
   const page = (() => {
     const [first, id, flow] = route.seg;
+    if (moved) return <Skeleton rows={4} />;
     if (!first || first === 'today') return <Today />;
     if (first === 'reservations' && id) return <Workspace key={id} id={id} flow={flow} />;
     if (first === 'inbox') return <Inbox />;
     if (first === 'feedback') return <Feedback />;
     if (first === 'help') return <Help />;
-    if (first === 'guests') return <Guests />;
-    if (first === 'rooms') return <RoomsLive />;
     const s = SECTIONS.find((x) => x.id === first);
+    if (first === 'guests' && s?.show(can)) return <Guests />;
+    if (first === 'rooms' && s?.show(can)) return <RoomsLive />;
     return s ? <SectionPage section={s} /> : <SectionPage section={SECTIONS[0]!} missing />;
   })();
 
@@ -132,7 +137,7 @@ function Frame() {
                 {!inbox.data ? <Waiting on={inbox} rows={2} /> : inbox.data.items.length === 0 ? <p className="muted">{t('inbox.clear')}</p> : (
                   <ul className="plain">{inbox.data.items.filter((i) => i.level !== 'INFO').slice(0, 5).map((i) => (
                     <li key={i.id}><Link to={i.kind.startsWith('PETTY_') ? pettyTarget(i) : i.kind === 'PAYMENT_TO_VERIFY' ? '/reservations?tab=cashier' : i.kind === 'REFUND_TO_APPROVE' || i.kind === 'REFUND_TO_SEND' ? '/finance?tab=refunds' : i.kind.startsWith('RATE_') ? '/admin?tab=seasons' : i.kind === 'CALLBACK_REQUEST' ? '/reservations?tab=callbacks' : i.kind === 'ROOM_SERVICE_ORDER' ? '/tasks?tab=kitchen' : i.kind.startsWith('GUEST_PROBLEM') || i.kind === 'CASE_WORK_DONE' ? `/tasks?tab=cases&id=${i.id.split(':')[1]}` : i.kind === 'ROOM_CLOSING' || i.kind === 'ROOM_REOPENING' ? '/housekeeping' : i.kind.startsWith('AUDIT_') ? '/reports?tab=nightaudit' : i.kind === 'ONLINE_PAYMENT_REVIEW' || i.kind.startsWith('DEPOSIT_TO_') ? `/reservations/${i.reservationId}?tab=bill` : i.reservationId ? bookingLink(i.reservationId, i.lineId) : i.kind.startsWith('FEEDBACK_') ? `/feedback?id=${i.id.split(':')[1]}${i.kind === 'FEEDBACK_NEW' ? '&tab=queue' : ''}` : '/inbox'} onClick={close} className="alert-row"><Icon name={i.level === 'BLOCKER' ? 'stop' : 'alert'} size={16} /><span>{t(`ib.${i.kind}` as Key, { guest: i.guest ?? '', room: i.roomNumber ?? '', n: i.count ?? 0, title: i.title ?? '' })}</span></Link></li>))}</ul>)}
-                <Link to="/inbox" className="button" onClick={close}>{t('shell.openInbox')}</Link>
+                {inKitchen ? <Link to="/orders" className="button" onClick={close}>{t('kt.openOrders')}</Link> : <Link to="/inbox" className="button" onClick={close}>{t('shell.openInbox')}</Link>}
               </div>)}
           </Popover>
           {/* on a phone these two live in the profile menu (Help, Display), to leave room for the branch and the date */}
@@ -169,15 +174,15 @@ function Frame() {
       <nav className="rail" aria-label={t('shell.mainNav')}>
         <ul className="plain">{sections.map((s) => (
           <li key={s.id}><Link to={hrefFor(s.id, s.path)} className={`navitem${section?.id === s.id ? ' on' : ''}`} aria-current={section?.id === s.id ? 'page' : undefined} title={collapsed ? t(s.label) : undefined}>
-            <Icon name={s.icon} /><span className="nav-label">{t(s.label)}</span>{s.id === 'inbox' && attention > 0 && <span className="count" aria-label={t('shell.alertsN', { n: attention })}>{attention}</span>}
+            <Icon name={s.icon} /><span className="nav-label">{t(s.label)}</span>{s.id === home && attention > 0 && <span className="count" aria-label={t('shell.alertsN', { n: attention })}>{attention}</span>}
           </Link></li>))}</ul>
       </nav>
       <nav className="bottomnav" aria-label={t('shell.mainNav')}>
         {sections.filter((s) => s.primary).slice(0, 4).map((s) => (
           <Link key={s.id} to={hrefFor(s.id, s.path)} className={`navitem${section?.id === s.id ? ' on' : ''}`} aria-current={section?.id === s.id ? 'page' : undefined}>
-            <Icon name={s.icon} /><span>{t(s.label)}</span>{s.id === 'inbox' && attention > 0 && <span className="count" aria-label={t('shell.alertsN', { n: attention })}>{attention}</span>}
+            <Icon name={s.icon} /><span>{t(s.label)}</span>{s.id === home && attention > 0 && <span className="count" aria-label={t('shell.alertsN', { n: attention })}>{attention}</span>}
           </Link>))}
-        <button className={`navitem${more ? ' on' : ''}`} aria-expanded={more} onClick={() => setMore((m) => !m)}><Icon name="menu" /><span>{t('shell.more')}</span></button>
+        {sections.some((s) => !s.primary) && <button className={`navitem${more ? ' on' : ''}`} aria-expanded={more} onClick={() => setMore((m) => !m)}><Icon name="menu" /><span>{t('shell.more')}</span></button>}
       </nav>
       {more && (
         <div className="morenav" role="navigation" aria-label={t('shell.more')}>

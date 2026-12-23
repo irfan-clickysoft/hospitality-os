@@ -38,6 +38,9 @@ const P = {
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3',
   print: 'M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z',
   panel: 'M3 4h18v16H3zM9 4v16',
+  orders: 'M3 18h18M5 18a7 7 0 0114 0M12 11V8M10 8h4M3 21h18',
+  dish: 'M7 3v7a2.500 2.500 0 01-5 0V3M4.500 3v18M20 21V3c-3 1-4.500 4-4.500 8v3H20',
+  book: 'M5 4h13v16H6.500A1.500 1.500 0 015 18.500zM5 18.500A1.500 1.500 0 016.500 17H18M9 8h5',
 } as const;
 export type IconName = keyof typeof P;
 export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {

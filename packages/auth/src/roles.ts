@@ -53,8 +53,9 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
   { key: 'housekeeping_supervisor', name: 'Housekeeping Supervisor', permissions: ['report.center', 'property.view', 'housekeeping.view', 'housekeeping.update', 'housekeeping.assign', 'maintenance.view', 'maintenance.request', 'damage.report', 'damage.view', 'damage.manage', 'case.report', 'case.view'] },
   { key: 'housekeeper', name: 'Housekeeper', permissions: ['report.center', 'housekeeping.view', 'housekeeping.update', 'maintenance.request', 'maintenance.view', 'damage.report', 'case.report'] },
   { key: 'maintenance_technician', name: 'Maintenance Technician', permissions: ['report.center', 'property.view', 'maintenance.view', 'maintenance.work', 'housekeeping.view', 'maintenance.request', 'case.report'] },
-  { key: 'kitchen_cook', name: 'Cook', permissions: ['fnb.order', 'fnb.manage', 'maintenance.request', 'maintenance.view'] },
-  { key: 'head_chef', name: 'Head Chef', permissions: ['fnb.order', 'fnb.manage', 'recipe.approve', 'maintenance.request', 'maintenance.view'] },
+  // The kitchen has its orders, its menu and its recipes. It can tell maintenance that something is broken, but does not see the hotel's repairs, contractors and their bills, on purpose.
+  { key: 'kitchen_cook', name: 'Cook', permissions: ['fnb.order', 'fnb.manage', 'maintenance.request'] },
+  { key: 'head_chef', name: 'Head Chef', permissions: ['fnb.order', 'fnb.manage', 'recipe.approve', 'maintenance.request'] },
   { key: 'kitchen_support', name: 'Kitchen Support', permissions: ['fnb.order'] },
   { key: 'gate_security', name: 'Gate Security', permissions: ['arrivals.view_masked', 'visitor.log', 'compliance.view', 'compliance.task'] },
 ];

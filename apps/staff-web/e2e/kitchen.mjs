@@ -1,0 +1,106 @@
+// Browser test: someone who works in the kitchen has three places (Orders, Menu, Recipes & stock) and nothing else. They accept an order, say it is ready and hand it over (only then is it on the bill), see every order,
+// sell something that is not on the menu, add a charge, mark a dish sold out, and tell maintenance that something is broken. A helper has the orders only; a manager keeps the kitchen where it was. Also in Urdu, on a phone, and accessibility.
+// Run after scripts/reset-dev.sh. Needs DATABASE_URL_ADMIN: it adds a cook and a helper for the run.
+import { chromium } from 'playwright';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { book, cnic, mainNav, session, setLang, BASE, PASSWORD } from './lib.mjs';
+const AXE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+const psql = (q) => execFileSync('psql', [process.env.DATABASE_URL_ADMIN, '-Atc', q], { encoding: 'utf8' }).trim();
+const fail = []; const check = (name, cond, more = '') => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond || !more ? '' : `  [${more}]`)); if (!cond) fail.push(name); };
+const seen = (l, ms = 10000) => l.first().waitFor({ timeout: ms }).then(() => true, () => false);
+const gone = (l, ms = 10000) => l.first().waitFor({ state: 'detached', timeout: ms }).then(() => true, () => false);
+const stamp = String(Date.now()).slice(-6); const hira = await session('hira@sunset.local'); const mgr = await session('manager@sunset.local'); const sana = await session('sana@sunset.local');
+const pid = (await hira.get('/v1/me/properties')).items.find((p) => p.name.endsWith('Boulevard')).id; const P = `/v1/properties/${pid}`; const bd = (await hira.get(`${P}/today`)).businessDate;
+const person = (key, email, name) => psql(`WITH a AS (SELECT * FROM staff_user WHERE email = 'hira@sunset.local' LIMIT 1), u AS (INSERT INTO staff_user (tenant_id, email, full_name, password_hash, status, preferred_locale) SELECT tenant_id, '${email}', '${name}', password_hash, 'ACTIVE', 'en' FROM a RETURNING id, tenant_id)
+  INSERT INTO role_assignment (tenant_id, user_id, role_id, scope_type, scope_id) SELECT u.tenant_id, u.id, r.id, 'PROPERTY', '${pid}' FROM u JOIN role r ON r.tenant_id = u.tenant_id AND r.key = '${key}'`);
+const COOK = `cook${stamp}@sunset.local`, HELPER = `helper${stamp}@sunset.local`; person('kitchen_cook', COOK, 'Rashid Mehmood'); person('kitchen_support', HELPER, 'Imran Ali');
+
+// a menu, a guest in the house, and an order that the desk took
+const outlet = (await mgr.post(`${P}/outlets`, { name: `Kitchen ${stamp}`, kind: 'ROOM_SERVICE' })).id; const menuId = (await mgr.post(`${P}/outlets/${outlet}/menus`, { name: 'All day' })).id; const cat = (await mgr.post(`${P}/menus/${menuId}/categories`, { name: 'Mains' })).id;
+const dish = (await mgr.post(`${P}/menu-items`, { categoryId: cat, name: `Chicken Karahi ${stamp}`, price: '1800' })).id; await mgr.post(`${P}/menu-items`, { categoryId: cat, name: `Naan ${stamp}`, price: '100' });
+const board = (await mgr.get(`${P}/rooms`)).items; const guest = `Dinner Guest ${stamp}`; const b = await book(hira, pid, { name: guest, phone: `0300${stamp}3`, arrival: bd, nights: 1 });
+let room; for (const r of board) { try { await sana.put(`${P}/housekeeping/rooms/${r.id}/status`, { status: 'CLEAN' }).catch(() => undefined); await hira.post(`${P}/reservations/${b.id}/rooms/${b.line}/check-in`, { roomId: r.id, occupants: [{ fullName: guest, isPrimary: true, ageGroup: 'ADULT', idType: 'CNIC', idNumber: cnic(Number(stamp)), nationality: 'PK' }] }); room = r; break; } catch { /* the next room */ } }
+check('a guest is in the house', !!room, 'no free room: reset the local demo');
+const owes = async () => Number((await mgr.get(`${P}/reservations/${b.id}/folio`)).folio?.balance.amount ?? 0);
+const stay = (await hira.get(`${P}/fnb/in-house`)).items.find((x) => x.reservationId === b.id).reservationRoomId;
+const first = await hira.post(`${P}/fnb/orders`, { reservationRoomId: stay, note: 'No chillies', lines: [{ menuItemId: dish, quantity: 1 }] });
+
+const browser = await chromium.launch({ ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}), args: ['--no-sandbox'] });
+const open = async (email, viewport = { width: 1280, height: 800 }) => {
+  const page = await (await browser.newContext({ viewport, deviceScaleFactor: 2 })).newPage(); page.on('pageerror', (e) => { console.log('PAGEERROR', e.message); fail.push('pageerror ' + e.message); });
+  page.refused = []; page.on('response', (r) => { if (r.status() === 403) page.refused.push(new URL(r.url()).pathname); });
+  await page.goto(BASE); await page.getByLabel(/Company code/).fill('sunset'); await page.getByLabel(/^Email/).fill(email); await page.getByLabel(/^Password/).fill(PASSWORD); await page.locator('form button.primary').click(); await page.getByRole('navigation').first().waitFor({ timeout: 15000 }); return page;
+};
+const go = async (page, hash) => { await page.evaluate((h) => { window.location.hash = h; }, hash); await page.waitForTimeout(700); };
+const at = (page) => page.evaluate(() => window.location.hash.slice(1));
+const shot = (page, n) => (process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/kitchen-${n}.png` }) : null);
+const axe = async (page, n) => { await page.evaluate(AXE); const v = await page.evaluate(() => window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa'] }).then((r) => r.violations.map((x) => `${x.id}: ${x.nodes[0].html.slice(0, 120)}`))); check(`accessible: ${n}`, v.length === 0, v.join(' | ')); };
+const menu = async (page) => (await mainNav(page).getByRole('link').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').replace(/ \d+$/, '').trim());
+
+try {
+  const cook = await open(COOK); const ticket = (n) => cook.locator('li.card', { hasText: n });
+  const later = cook.getByRole('button', { name: /Later|Not now/i }); if (await later.count()) await later.first().click();
+  const m = await menu(cook); console.log(`  cook: ${m.join(' · ')}`);
+  check('a cook has the orders, the menu and the recipes, and nothing else', m.join('|') === 'Orders|Menu|Recipes & stock', m.join(', '));
+  check('the first screen is the orders', (await at(cook)) === '/orders' && await seen(cook.getByRole('heading', { name: 'Orders', level: 1 })), await at(cook));
+  check('the order the desk took waits to be accepted, and is counted', await seen(cook.getByRole('region', { name: 'To accept' }).getByText(first.number)) && await seen(mainNav(cook).getByRole('link', { name: /Orders/ }).locator('.count')));
+  await shot(cook, 'orders'); await axe(cook, 'the orders');
+  for (const [from, to] of [['/today', '/orders'], ['/tasks?tab=maintenance', '/orders'], ['/tasks?tab=kitchen', '/orders'], ['/admin?tab=menus', '/menu'], ['/admin?tab=recipes', '/recipes'], ['/admin?tab=staff', '/orders']]) { await go(cook, from); check(`${from} opens ${to}`, (await at(cook)) === to, await at(cook)); }
+  for (const h of ['/reservations', '/reports/center', '/finance', '/guests', '/housekeeping']) { await go(cook, h); check(`nothing at ${h}`, await seen(cook.getByText('Your role does not include this area.'))); }
+
+  // the order, step by step
+  await go(cook, '/orders'); const buttons = async () => (await ticket(first.number).getByRole('button').allInnerTexts()).map((x) => x.trim());
+  const b1 = await buttons(); check('a new order offers "Accept", and not yet "Ready" or "Delivered"', b1.includes('Accept') && !b1.includes('Ready') && !b1.includes('Delivered to guest'), b1.join(', '));
+  await ticket(first.number).getByRole('button', { name: 'Accept' }).click(); check('accepted, it is cooking', await seen(cook.getByRole('region', { name: 'Cooking' }).getByText(first.number)));
+  await ticket(first.number).getByRole('button', { name: 'Ready', exact: true }).click(); check('then ready to take up', await seen(cook.getByRole('region', { name: 'Ready to take up' }).getByText(first.number)));
+  check('nothing is on the bill before it is delivered', (await owes()) === 0, String(await owes()));
+  await ticket(first.number).getByRole('button', { name: 'Delivered to guest' }).click(); check('delivered, it leaves the board', await gone(ticket(first.number)));
+  const food = await owes(); check('and is on the bill', food >= 1800, String(food));
+
+  // something that is not on the menu, in an order
+  await cook.getByRole('button', { name: 'New order' }).click(); const sheet = cook.getByRole('dialog').last(); await sheet.getByLabel('Room').selectOption(stay); await sheet.getByText('Something that is not on the menu').click();
+  await sheet.getByLabel('What is it?').fill('Plain khichdi'); await sheet.getByLabel('Price of one, before tax').fill('350'); await sheet.getByLabel('How many').fill('2'); await sheet.getByRole('button', { name: 'Add to order' }).last().click();
+  check('it joins the order with its price', await seen(sheet.getByText('2 × Plain khichdi')) && await seen(sheet.getByText(/PKR\s?700/))); await axe(cook, 'a new order'); await sheet.getByRole('button', { name: 'Send to kitchen' }).click();
+  check('the order is on the board, marked as not on the menu', await seen(ticket('Plain khichdi').getByText('not on the menu'))); check('and is not on the bill yet', (await owes()) === food);
+
+  // a charge
+  await cook.getByRole('button', { name: 'Add a charge' }).click(); const ch = cook.getByRole('dialog').last(); await ch.getByLabel('Room').selectOption(stay); await ch.getByLabel('What is it for?').fill('Extra plate of fruit'); await ch.getByLabel('Price of one, before tax').fill('450'); await ch.getByLabel('How many').fill('2');
+  const add = ch.getByRole('button', { name: new RegExp(`Add PKR\\s?900.* to the bill of room ${room.number}`) }); check('the button says how much goes on which bill', await seen(add)); await shot(cook, 'charge'); await axe(cook, 'add a charge'); await add.click();
+  check('the kitchen is told that it is on the bill', await seen(cook.getByRole('status').filter({ hasText: `on the bill of room ${room.number}` }))); const now = await owes(); check('and it is', now - food >= 900, `${food} → ${now}`);
+
+  // every order
+  await cook.getByRole('button', { name: 'All orders' }).click(); check('all orders shows the delivered one, the charge and the one still to do', await seen(ticket(first.number)) && await seen(ticket('Extra plate of fruit')) && await seen(ticket('Plain khichdi'))); await shot(cook, 'all');
+
+  // something is broken
+  await cook.getByRole('button', { name: 'Report something broken' }).click(); const rep = cook.getByRole('dialog').last(); await rep.getByLabel('What is wrong').fill(`Freezer not cooling ${stamp}`); await rep.getByLabel('Urgent').check(); await rep.getByRole('button', { name: 'Send request' }).click();
+  check('maintenance is told', await seen(cook.getByText('Maintenance has been told.')) && (await mgr.get(`${P}/work-orders?status=REQUESTED`)).items.some((x) => x.title === `Freezer not cooling ${stamp}` && x.priority === 1 && x.area === 'Kitchen'));
+
+  // the menu: sold out, and back
+  await mainNav(cook).getByRole('link', { name: 'Menu' }).click(); await cook.getByRole('button', { name: `Kitchen ${stamp}` }).click(); const naan = cook.locator('.card', { hasText: `Naan ${stamp}` }).last();
+  await naan.getByRole('button', { name: 'Mark sold out' }).click(); check('a dish is marked sold out in one press', await seen(naan.getByText('Sold out', { exact: true })) && await seen(naan.getByRole('button', { name: 'Available again' }))); await shot(cook, 'menu');
+  await naan.getByRole('button', { name: 'Available again' }).click(); check('and is back in one more', await seen(naan.getByRole('button', { name: 'Mark sold out' })));
+  await mainNav(cook).getByRole('link', { name: /Recipes/ }).click(); check('the recipes open', await seen(cook.getByRole('heading', { name: 'Recipes & stock', level: 1 })));
+  await go(cook, '/help'); check('the help is about the kitchen', await seen(cook.getByText('Accept the new orders')) && (await cook.getByText(/Look at Today|Take a payment|^Repairs$|^Today$|^Bell and Inbox$|cannot be checked in|mistake in a booking/).count()) === 0);
+  await cook.keyboard.press('Control+k'); const box = cook.getByRole('dialog').last(); await box.waitFor(); const hits = await box.getByRole('option').allInnerTexts(); check('the search offers only the kitchen’s screens', !hits.some((x) => /Tasks|Administration|Inbox|Today|Maintenance|Reservations|Reports/.test(x)), hits.join(', ')); await cook.keyboard.press('Escape');
+  check('no screen asked for something they may not have', cook.refused.length === 0, [...new Set(cook.refused)].join(', '));
+
+  // on a phone, in both languages
+  await cook.setViewportSize({ width: 390, height: 844 }); await go(cook, '/orders'); const bar = cook.locator('nav.bottomnav'); check('on a phone the three places are along the bottom, with no empty "More"', (await bar.getByRole('link').count()) === 3 && (await bar.getByRole('button').count()) === 0); const badge = await bar.locator('.count').first().boundingBox(); check('with a small round number on the orders', !!badge && badge.width < 32, String(badge?.width));
+  check('the orders fit a phone', await cook.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)); await shot(cook, 'phone'); await setLang(cook, 'ur'); await go(cook, '/orders'); check('and in Urdu', await cook.evaluate(() => document.documentElement.dir === 'rtl' && document.documentElement.scrollWidth <= window.innerWidth)); await shot(cook, 'phone-ur'); await axe(cook, 'Urdu on a phone');
+  await cook.context().close();
+
+  // a helper: carries the food, does not accept, price or change the menu
+  const second = await hira.post(`${P}/fnb/orders`, { reservationRoomId: stay, lines: [{ menuItemId: dish, quantity: 1 }] });
+  const helper = await open(HELPER); const hm = await menu(helper); check('a helper has the orders only', hm.join('|') === 'Orders', hm.join(', ')); const t2 = helper.locator('li.card', { hasText: second.number }); await seen(t2);
+  check('a helper cannot accept an order, add a charge or price a dish', (await t2.getByRole('button', { name: 'Accept' }).count()) === 0 && (await helper.getByRole('button', { name: 'Add a charge' }).count()) === 0 && await seen(t2.getByText('Waiting for the kitchen to accept it')));
+  await mgr.post(`${P}/fnb/orders/${second.id}/prepare`); await mgr.post(`${P}/fnb/orders/${second.id}/ready`); check('but hands it over when it is ready', await seen(t2.getByRole('button', { name: 'Delivered to guest' }), 15000)); check('nothing was refused to the helper', helper.refused.length === 0, [...new Set(helper.refused)].join(', ')); await helper.context().close();
+
+  // everyone else keeps the kitchen where it was
+  const boss = await open('manager@sunset.local'); const bm = await menu(boss); check('a manager’s menu has not changed', bm.includes('Today') && bm.includes('Inbox') && bm.includes('Administration') && !bm.includes('Orders'), bm.join(', ')); await go(boss, '/tasks?tab=kitchen'); check('the kitchen is still under Tasks for a manager', await seen(boss.getByRole('button', { name: 'New order' }))); await go(boss, '/admin?tab=menus'); check('and the menu under Administration', await seen(boss.getByRole('heading', { name: 'Menu & outlets' })));
+} finally {
+  await browser.close(); psql(`UPDATE staff_user SET status = 'DISABLED' WHERE email IN ('${COOK}', '${HELPER}')`);
+  await mgr.patch(`${P}/outlets/${outlet}`, { status: 'INACTIVE' }).catch(() => undefined);
+}
+if (fail.length) { console.log('\nFAILED:', fail.join('; ')); process.exit(1); } else console.log('\nAll checks passed');

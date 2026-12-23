@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { zonedToUtcMs } from '@hos/domain-types';
@@ -129,5 +130,74 @@ describe('kitchen and room service', () => {
     await code(call('POST', F(w, 'orders'), O, { reservationRoomId: stay.reservationRoomId, lines: [{ menuItemId: dish.id }] }), 409, 'FOLIO_NOT_OPEN');
     const clerk = await staff(w, 'cashier');
     await code(call('GET', F(w, 'orders'), clerk.h), 403, 'PERMISSION_DENIED');
+  });
+
+  it('something that is not on the menu: the kitchen names and prices it in an order; the desk, a helper and a half-filled line cannot', async () => {
+    const w = await sunset(); const { b, stay } = await inHouse(w); const naan = await item(w, { category: 'Bread', name: 'Naan', price: '60' });
+    const chef = await staff(w, 'kitchen_cook'); const helper = await staff(w, 'kitchen_support'); const desk = await staff(w, 'front_desk_agent');
+    const lines = [{ menuItemId: naan.id, quantity: 2 }, { name: 'Khichdi for a sick child', price: '350', quantity: 1, note: 'very soft' }];
+    for (const h of [helper.h, desk.h]) await code(call('POST', F(w, 'orders'), h, { reservationRoomId: stay.reservationRoomId, lines }), 403, 'PERMISSION_DENIED');
+    for (const bad of [{ name: 'No price' }, { price: '100' }, { menuItemId: naan.id, name: 'Both', price: '100' }, { name: 'Below zero', price: '-5' }]) expect((await call('POST', F(w, 'orders'), chef.h, { reservationRoomId: stay.reservationRoomId, lines: [bad] })).statusCode, JSON.stringify(bad)).toBe(400);
+    const o = await ok(call('POST', F(w, 'orders'), chef.h, { reservationRoomId: stay.reservationRoomId, lines }), 201);
+    expect(o).toMatchObject({ status: 'NEW', total: { amount: '470.00' } });
+    expect(o.lines.find((l: any) => !l.menuItemId)).toMatchObject({ name: 'Khichdi for a sick child', quantity: 1, total: { amount: '350.00' }, note: 'very soft' });
+    // it goes the same way as any order: accepted, ready, delivered, and only then on the bill
+    for (const step of ['prepare', 'ready', 'deliver']) { expect(await bal(w, b)).toBe('0.00'); await ok(call('POST', F(w, `orders/${o.id}/${step}`), chef.h, {})); }
+    expect(await bal(w, b)).toBe('470.00');
+    // an order of only that also works
+    await ok(call('POST', F(w, 'orders'), chef.h, { reservationRoomId: stay.reservationRoomId, lines: [lines[1]] }), 201);
+  });
+
+  it('the kitchen adds a charge for something already given: on the bill at once, as food, with a number of its own; not for a guest who is not here, a closed bill, or a price of nothing', async () => {
+    const w = await sunset(); const { b, stay } = await inHouse(w);
+    const chef = await staff(w, 'kitchen_cook'); const helper = await staff(w, 'kitchen_support'); const desk = await staff(w, 'front_desk_agent');
+    const charge = (x: any, h: Record<string, string>, body: unknown, key = randomUUID()) => call('POST', F(x, 'charges'), { ...h, 'idempotency-key': key }, body);
+    const body = { reservationRoomId: stay.reservationRoomId, name: 'Extra plate of fruit', price: '450.50', quantity: 2 };
+    for (const h of [helper.h, desk.h]) await code(call('POST', F(w, 'charges'), h, body), 403, 'PERMISSION_DENIED');
+    expect((await charge(w, chef.h, { ...body, price: '0' })).statusCode).toBe(400);
+    await code(call('POST', F(w, 'charges'), chef.h, body), 400, 'IDEMPOTENCY_KEY_REQUIRED');
+    const key = randomUUID(); const o = await ok(charge(w, chef.h, body, key), 201);
+    // pressed again after a lost answer: the same charge comes back, and the guest is not billed twice; the same key for something else is refused
+    expect((await ok(charge(w, chef.h, body, key))).id).toBe(o.id); await code(charge(w, chef.h, { ...body, quantity: 3 }, key), 422, 'IDEMPOTENCY_KEY_REUSED');
+    expect(o).toMatchObject({ status: 'DELIVERED', room: '101', total: { amount: '901.00' }, businessDate: '2026-11-05', number: expect.stringMatching(/-FB00001$/) });
+    expect(o.lines).toEqual([expect.objectContaining({ menuItemId: null, name: 'Extra plate of fruit', quantity: 2, posted: true })]);
+    expect(await bal(w, b)).toBe('901.00');
+    const bill = await folioOf(w, b); const posted = bill.postings.filter((x: any) => x.txnCode === 'FNB');
+    expect(posted).toHaveLength(1); expect(posted[0]).toMatchObject({ amount: { amount: '901.00' }, description: expect.stringContaining('Extra plate of fruit') });
+    // paid digitally, it is taxed at the digital rate like other food
+    await ok(charge(w, chef.h, { ...body, name: 'Ice bucket', price: '100', quantity: 1, payDigitally: true }), 201);
+    expect((await folioOf(w, b)).postings.filter((x: any) => x.txnCode === 'FNB_DIGITAL')).toHaveLength(1);
+    // it is on the list of all orders, not in what is still to do, and cannot be cancelled from the kitchen
+    expect((await ok(call('GET', F(w, 'orders'), chef.h))).items).toHaveLength(0);
+    expect((await ok(call('GET', F(w, 'orders?status=ALL'), chef.h))).items).toHaveLength(2);
+    await code(call('POST', F(w, `orders/${o.id}/cancel`), chef.h, { reason: 'wrong room' }), 409, 'ALREADY_DELIVERED');
+    // a room of another branch, and a guest who has left
+    const other = await sunset(); const chef2 = await staff(other, 'kitchen_cook');
+    await code(charge(other, chef2.h, body), 422, 'NOT_IN_HOUSE');
+    await code(charge(w, chef2.h, body), 403, 'PERMISSION_DENIED');
+    at('2026-11-07', '10:00'); await setBd(w, '2026-11-07'); await checkOut(w, b); await code(charge(w, chef.h, body), 422, 'NOT_IN_HOUSE');
+    expect((await adminDb.selectFrom('audit_log').select('action').where('resource_id', '=', o.id).execute()).map((x) => x.action)).toContain('fnb.charge');
+  });
+
+  it('a cook has the kitchen’s work and nothing else: no repairs list, contractors, reports, bookings, bills or guests; they can still say that something is broken', async () => {
+    const w = await sunset(); const { b } = await inHouse(w); await item(w, { name: 'Daal', price: '500' });
+    for (const role of ['kitchen_cook', 'head_chef']) {
+      const c = await staff(w, role);
+      for (const tail of ['work-orders', 'work-orders/summary?by=vendor', 'maintenance-bills', 'maintenance-schedules', 'reservations', `reservations/${b.id}/folio`, 'today', 'cashier/shifts/current', 'companies']) expect([403, 404], `${role} ${tail}`).toContain((await call('GET', u(w, tail), c.h)).statusCode);
+      expect((await call('GET', '/v1/maintenance/vendors', c.h)).statusCode).toBe(403);
+      expect((await ok(call('GET', u(w, 'insights'), c.h))).items).toEqual([]);
+      await ok(call('POST', u(w, 'work-orders'), c.h, { title: 'The freezer is not cooling', category: 'APPLIANCE', priority: 1, area: 'Kitchen' }), 201);
+      for (const tail of ['orders', 'orders?status=ALL', 'in-house', 'menu?all=true']) await ok(call('GET', F(w, tail), c.h));
+      for (const tail of ['outlets', 'recipes', 'stock-items', 'inbox']) await ok(call('GET', u(w, tail), c.h));
+    }
+  });
+
+  it('the bell of the kitchen counts every order still to accept, also those the desk took; the desk hears only of the guests’ own', async () => {
+    const w = await sunset(); const { stay } = await inHouse(w); const daal = await item(w, { name: 'Daal', price: '500' });
+    const chef = await staff(w, 'kitchen_cook'); const desk = await staff(w, 'front_desk_agent');
+    const o = await ok(call('POST', F(w, 'orders'), desk.h, { reservationRoomId: stay.reservationRoomId, lines: [{ menuItemId: daal.id }] }), 201);
+    const bell = async (h: Record<string, string>) => (await ok(call('GET', u(w, 'inbox'), h))).items.filter((x: any) => x.kind === 'ROOM_SERVICE_ORDER');
+    expect(await bell(chef.h)).toEqual([expect.objectContaining({ title: o.number, roomNumber: '101' })]); expect(await bell(desk.h)).toEqual([]);
+    await ok(call('POST', F(w, `orders/${o.id}/prepare`), chef.h, {})); expect(await bell(chef.h)).toEqual([]);
   });
 });
