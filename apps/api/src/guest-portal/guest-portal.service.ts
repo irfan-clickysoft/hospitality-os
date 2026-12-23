@@ -6,7 +6,8 @@ import { AuditService } from '../audit/audit.service.js';
 import { fmt, type Trx } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { MediaService, mediaUrl } from '../media/media.service.js';
-import { readGuestInfo } from '../property-setup/guest-info.js';
+import { forGuests } from '../property-setup/features.js';
+import { readGuestInfo, rulesForGuests } from '../property-setup/guest-info.js';
 import { GuestChangesService, isChange, type SendBody } from './changes.js';
 import { PreCheckinService } from './pre-checkin.js';
 import { GuestPricing } from './pricing.js';
@@ -73,7 +74,7 @@ export class GuestPortalService {
     return this.tdb.tx(async (trx) => {
       const r = await trx.selectFrom('reservation').selectAll().where('id', '=', reservationId).executeTakeFirstOrThrow();
       const [p, g, lines, reqs] = await Promise.all([
-        trx.selectFrom('property').select(['name', 'city', 'maps_url', 'check_in_time', 'check_out_time', 'terms_text', 'registration_rules', 'phone', 'landline', 'address', 'guest_info', 'house_rules_file', 'brand_color', 'logo_file', 'receipt_footer']).where('id', '=', r.property_id).executeTakeFirstOrThrow(),
+        trx.selectFrom('property').select(['name', 'city', 'maps_url', 'check_in_time', 'check_out_time', 'terms_text', 'registration_rules', 'phone', 'landline', 'address', 'guest_info', 'house_rules', 'house_rules_file', 'brand_color', 'logo_file', 'receipt_footer']).where('id', '=', r.property_id).executeTakeFirstOrThrow(),
         trx.selectFrom('guest').select('full_name').where('id', '=', r.guest_id).executeTakeFirstOrThrow(),
         trx.selectFrom('reservation_room').selectAll().where('reservation_id', '=', reservationId).orderBy('line_no').execute(),
         trx.selectFrom('guest_request').selectAll().where('reservation_id', '=', reservationId).orderBy('created_at').execute(),
@@ -83,8 +84,9 @@ export class GuestPortalService {
         typeIds.length ? trx.selectFrom('room_type').selectAll().where('id', 'in', typeIds).execute() : [],
         typeIds.length ? trx.selectFrom('room_type_media').selectAll().where('room_type_id', 'in', typeIds).orderBy('sort_order').orderBy('created_at').execute() : [],
         typeIds.length ? trx.selectFrom('room_type_amenity as x').innerJoin('amenity as a', 'a.id', 'x.amenity_id').select(['x.room_type_id', 'a.name_en', 'a.name_ur', 'a.category']).where('x.room_type_id', 'in', typeIds).execute() : [],
-        trx.selectFrom('room_assignment as a').innerJoin('room as rm', 'rm.id', 'a.room_id').leftJoin('floor as f', 'f.id', 'rm.floor_id').select(['a.assignment_ref', 'rm.number', 'f.name as floor']).where('a.assignment_ref', 'in', lines.map((l) => l.id)).where('a.status', 'in', ['ASSIGNED', 'IN_HOUSE']).execute(),
+        trx.selectFrom('room_assignment as a').innerJoin('room as rm', 'rm.id', 'a.room_id').leftJoin('floor as f', 'f.id', 'rm.floor_id').select(['a.assignment_ref', 'a.room_id', 'rm.number', 'rm.bed_config', 'rm.size_sqm', 'rm.description', 'f.name as floor']).where('a.assignment_ref', 'in', lines.map((l) => l.id)).where('a.status', 'in', ['ASSIGNED', 'IN_HOUSE']).execute(),
       ]);
+      const branch = await forGuests(trx, r.property_id, [...new Set(assigns.map((a) => a.room_id))]);        // the branch's own pictures and common areas, and what is special to the rooms given
       const fb = await trx.selectFrom('guest_feedback').select('id').where('reservation_id', '=', reservationId).executeTakeFirst();
       const live = lines.filter((l) => !['CANCELLED', 'NO_SHOW'].includes(l.status));
       const shown = live.length ? live : lines;
@@ -97,22 +99,23 @@ export class GuestPortalService {
         account: business ? { code: String(business.slug), business: business.name } : null,
         stay, preCheckin: await this.pre.forGuest(trx, reservationId), roomService: await this.roomService.forPage(trx, reservationId), problems: await this.problems.forPage(trx, reservationId),
         property: { name: p.name, city: p.city, mapsUrl: p.maps_url, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5), terms: p.terms_text,
-          color: p.brand_color, logoUrl: p.logo_file ? mediaUrl(tenantId, p.logo_file, '') : null, footer: p.receipt_footer },
+          color: p.brand_color, logoUrl: p.logo_file ? mediaUrl(tenantId, p.logo_file, '') : null, footer: p.receipt_footer, photos: branch.photos },
+        features: branch.features,
         // the branch's own list for guests, or the rules it prints on its registration card where it has written none; and the document, where it has uploaded one
-        rules: { text: info.houseRules ?? p.registration_rules, file: p.house_rules_file ? { pdf: p.house_rules_file.endsWith('.pdf') } : null },
+        rules: rulesForGuests(p),
         change: this.changes.can(r, lines),
         booking: { confirmationNo: r.confirmation_no, status: r.status, guestName: g.full_name, arrival: shown.map((l) => l.arrival).sort()[0] ?? null, departure: shown.map((l) => l.departure).sort().slice(-1)[0] ?? null,
           canRequest: OPEN.includes(r.status), specialRequests: r.special_requests },
         feedback: { canGive: lines.some((l) => l.status === 'CHECKED_OUT'), given: !!fb },
         pricing: await this.pricing.of(trx, r, live), payments: await this.pricing.payments(trx, r), closed: live.length ? null : await this.pricing.closed(trx, r), onlinePayment: await this.online.forGuest(trx, reservationId),
         rooms: shown.map((l) => {
-          const t = types.find((x) => x.id === l.room_type_id)!; const a = assigns.find((x) => x.assignment_ref === l.id);
+          const t = types.find((x) => x.id === l.room_type_id)!; const a = assigns.find((x) => x.assignment_ref === l.id); const own = a ? branch.ofRoom(a.room_id) : [];     // the very room, once it is given; until then, what its type is like
           return {
-            id: l.id, roomType: { name: t.name, description: t.description, bedConfig: t.bed_config, sizeSqm: t.size_sqm, maxOccupancy: t.max_occupancy },
+            id: l.id, roomType: { name: t.name, description: t.description, bedConfig: a?.bed_config || t.bed_config, sizeSqm: a?.size_sqm ?? t.size_sqm, maxOccupancy: t.max_occupancy }, about: a?.description ?? null,
             adults: l.adults, children: l.children, arrival: l.arrival, departure: l.departure, status: l.status, policy: l.policy,
             roomNumber: a?.number ?? null, floor: a?.floor ?? null,
             amenities: ams.filter((x) => x.room_type_id === t.id).map((x) => ({ en: x.name_en, ur: x.name_ur, category: x.category })),
-            media: media.filter((m) => m.room_type_id === t.id).map((m) => ({ kind: m.kind, url: mediaUrl(tenantId, m.file_name, ''), caption: m.caption })),
+            media: own.length ? own : media.filter((m) => m.room_type_id === t.id).map((m) => ({ kind: m.kind, url: mediaUrl(tenantId, m.file_name, ''), caption: m.caption })),
           };
         }),
         slips: (await trx.selectFrom('payment_slip').select(['id', 'status', 'claimed_amount_minor', 'reference', 'reject_reason', 'submitted_at']).where('reservation_id', '=', reservationId).where('source', '=', 'GUEST').orderBy('submitted_at').execute())

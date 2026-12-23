@@ -3,7 +3,7 @@ import { ConflictException, ForbiddenException, HttpException, Inject, Injectabl
 import { sql, type Selectable, type Transaction } from 'kysely';
 import type { z } from 'zod';
 import type { DB } from '@hos/db';
-import { Money, addDays } from '@hos/domain-types';
+import { Money, addDays, diffDays } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
@@ -17,6 +17,7 @@ import type * as S from './schemas.js';
 import { SYSTEM_CODES } from './txn-codes.js';
 import { loadRefundRequests } from './refund-request-view.js';
 import { openRejections } from './open-rejections.js';
+import { chargedUntil, leavingChoices, leavingDates } from './leaving-date.js';
 
 export type Trx = Transaction<DB>;
 export const fmt = (m: bigint | string | number, cur: string) => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
@@ -147,8 +148,8 @@ export class FolioService {
     for (const n of nights) {
       const ref = `${line.id}:${n.business_date}`;
       if (done.has(ref)) continue;
-      const date = n.business_date < p.business_date ? p.business_date : n.business_date;       // a night that was never audited lands on today, never on a closed date
-      const base = { folioId: folio.id, propertyId, currency: folio.currency, businessDate: date, sourceType: 'ROOM_NIGHT', sourceRef: ref, lineId: line.id, userId, note: n.business_date < p.business_date ? `Night of ${n.business_date}` : undefined };
+      const date = p.business_date;                                                             // always the open day: a night that was never audited never lands on a closed date, nor one the audit has not reached on a date still to come
+      const base = { folioId: folio.id, propertyId, currency: folio.currency, businessDate: date, sourceType: 'ROOM_NIGHT', sourceRef: ref, lineId: line.id, userId, note: n.business_date !== p.business_date ? `Night of ${n.business_date}` : undefined };
       const room = BigInt(n.room_minor), extras = BigInt(n.extras_minor), disc = BigInt(n.discount_minor);
       if (room > 0n) await this.post(trx, { ...base, type: 'CHARGE', txnCode: 'ROOM', amount: room, description: `Room ${n.business_date}` });
       if (extras > 0n) await this.post(trx, { ...base, type: 'CHARGE', txnCode: 'ROOM_EXTRAS', amount: extras, description: `Room extras ${n.business_date}` });
@@ -175,13 +176,18 @@ export class FolioService {
       const accts = new Map((accIds.length ? await trx.selectFrom('payment_account').select(['id', 'name', 'bank_name', sql<string | null>`coalesce(last4, right(account_number, 4), right(iban, 4))`.as('last4')]).where('id', 'in', accIds).execute() : []).map((x) => [x.id, x]));
       // the rejected payments somebody still has to act on, by the same rule as the bell
       const rejOpen = new Set(folio && payments.some((x) => x.status === 'REJECTED') ? (await openRejections(trx, this, propertyId, sql`p.folio_id = ${folio.id}`)).map((x) => x.id) : []);
+      // who cancelled a payment entered by mistake, by name: the bill keeps showing it
+      const voiders = [...new Set(payments.map((x) => x.voided_by).filter((x): x is string => !!x))];
+      const voiderName = new Map((voiders.length ? await trx.selectFrom('staff_user').select(['id', 'full_name']).where('id', 'in', voiders).execute() : []).map((x) => [x.id, x.full_name]));
       const posted = new Set(postings.filter((x) => x.source_type === 'ROOM_NIGHT').map((x) => x.source_ref));
       const nights = live.length ? await trx.selectFrom('stay_night').select(['reservation_room_id', 'business_date', 'total_minor']).where('reservation_room_id', 'in', live.map((l) => l.id)).orderBy('business_date').execute() : [];
       const unposted = nights.filter((n) => !posted.has(`${n.reservation_room_id}:${n.business_date}`));
       const due = unposted.filter((n) => n.business_date <= p.business_date);
-      // what check-out today would charge: a guest leaving before the booked date pays only the nights before today (the night of the day they leave is not stayed), and never less than one night
-      const leaveBy = new Map(live.map((l) => [l.id, p.business_date > l.arrival ? p.business_date : addDays(l.arrival, 1)]));
-      const leavingToday = unposted.filter((n) => n.business_date < leaveBy.get(n.reservation_room_id)!);
+      // what check-out today would charge: a guest leaving before the booked date pays only the nights before today (the night of the day they leave is not stayed), and never less than one night.
+      // "Today" is the day the guest leaves, not the business date: with the night audit still to be run, last night is charged all the same
+      const leaves = await leavingDates(trx, propertyId, live.map((l) => l.id), this.clock.now());
+      const before = (l: { id: string; arrival: string; departure: string }, date: string) => unposted.filter((n) => n.reservation_room_id === l.id && n.business_date < chargedUntil(date, l));
+      const leavingToday = live.flatMap((l) => before(l, leaves.get(l.id)!));
       const sum = (xs: Array<{ total_minor: string }>) => xs.reduce((a, x) => a + BigInt(x.total_minor), 0n);
       const reversed = new Set(postings.filter((x) => x.reverses_posting_id).map((x) => x.reverses_posting_id));
       const balance = BigInt(folio?.balance_minor ?? '0');
@@ -192,15 +198,16 @@ export class FolioService {
       const of = (xs: typeof nights, lineId: string) => fmt(sum(xs.filter((n) => n.reservation_room_id === lineId)), cur);
       return {
         reservationId, confirmationNo: res.confirmation_no,
-        folio: folio ? { id: folio.id, folioNo: folio.folio_no, status: folio.status, currency: cur, balance: fmt(balance, cur), version: folio.version } : null,
+        folio: folio ? { id: folio.id, folioNo: folio.folio_no, status: folio.status, closedAt: folio.closed_at, currency: cur, balance: fmt(balance, cur), version: folio.version } : null,
         projection: { unpostedDue: fmt(sum(due), cur), unpostedRemainingStay: fmt(sum(unposted), cur), balanceAfterDue: fmt(balance + sum(due), cur), balanceAtEndOfStay: fmt(balance + sum(unposted), cur), unpostedNights: unposted.length,
           leavingTodayDue: fmt(sum(leavingToday), cur), balanceLeavingToday: fmt(balance + sum(leavingToday), cur),
-          rooms: live.map((l) => ({ lineId: l.id, charged: fmt(charged(l.id), cur), unpostedRemainingStay: of(unposted, l.id), leavingTodayDue: of(leavingToday, l.id) })) },
+          rooms: live.map((l) => ({ lineId: l.id, charged: fmt(charged(l.id), cur), unpostedRemainingStay: of(unposted, l.id), leavingTodayDue: of(leavingToday, l.id),
+            leavesOn: leaves.get(l.id)!, leaveChoices: leavingChoices(leaves.get(l.id)!, p.business_date, l).map((d) => ({ date: d, nights: diffDays(d, l.arrival), due: fmt(sum(before(l, d)), cur) })) })) },
         // refunds and voids asked for on this bill: open ones first is the order they were asked in, newest first
         requests: folio ? await loadRefundRequests(trx, sql`AND q.folio_id = ${folio.id}`, currentTenant().actorId ?? null, 50) : [],
         postings: postings.map((x) => ({ id: x.id, lineId: roomOf(x), type: x.posting_type, txnCode: x.txn_code, description: x.description, amount: fmt(x.amount_minor, cur), quantity: Number(x.quantity), businessDate: x.business_date, postedAt: x.posted_at,
           sourceType: x.source_type, parentId: x.parent_posting_id, reversesId: x.reverses_posting_id, reversed: reversed.has(x.id), paymentId: x.payment_id, reason: x.note, createdBy: x.created_by })),
-        payments: payments.map((x) => { const a = x.payment_account_id ? accts.get(x.payment_account_id) : undefined; return { ...this.paymentView(x, cur), needsAction: rejOpen.has(x.id), account: a ? { name: a.name, bankName: a.bank_name, last4: a.last4 } : null }; }),
+        payments: payments.map((x) => { const a = x.payment_account_id ? accts.get(x.payment_account_id) : undefined; return { ...this.paymentView(x, cur), needsAction: rejOpen.has(x.id), voidedByName: x.voided_by ? voiderName.get(x.voided_by) ?? null : null, account: a ? { name: a.name, bankName: a.bank_name, last4: a.last4 } : null }; }),
       };
     });
   }

@@ -1,0 +1,13 @@
+/* House rules as wall signs. Used on the guest's page and, as a preview, on the staff screen where they are written.
+   The signs keep their colours at night, as painted signs do. */
+.sign { position: relative; flex: 0 0 auto; display: inline-grid; place-items: center; inline-size: var(--sign, 48px); block-size: var(--sign, 48px); border-radius: 50%; }
+.sign .gi { display: block; } .sign-do { background: var(--bk, var(--brand)); color: var(--on-bk, var(--brand-ink, #fff)); }
+.sign-no { background: #fff; color: #171a1f; } .sign-no > svg:last-child { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; fill: none; stroke: #c81e1e; stroke-width: 5; }
+.hr { display: grid; gap: 28px; } .hr h3 { margin: 0 0 14px; font-size: 1.12rem; } .hr h4 { margin: 0; font: inherit; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; } .hr ul { margin: 0; padding: 0; list-style: none; }
+.hr-board { background: var(--bk-softer, var(--tonal)); border-radius: 20px; padding: 18px 14px 20px; } .hr-board h3 { padding-inline: 4px; }
+.hr-signs { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 20px 10px; } .hr-signs li { display: grid; justify-items: center; align-content: start; gap: 10px; text-align: center; } .hr-signs h4 { font-size: .92rem; font-weight: 650; }
+.hr-rows { display: grid; gap: 22px 36px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); } .hr-row { display: flex; gap: 14px; align-items: flex-start; } .hr-row > div { min-inline-size: 0; padding-block-start: 11px; }
+.hr-text { margin: 2px 0 0; white-space: pre-line; max-inline-size: 62ch; overflow-wrap: anywhere; } html[dir="rtl"] .hr-text { text-align: right; } .hr h4 + .hr-text { color: var(--muted); } .hr-text.cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.hr .hr-more { min-block-size: 44px; padding: 0; margin-block-end: -10px; }
+.hr-poster { display: block; min-block-size: 220px; border-radius: 18px; overflow: hidden; background: var(--tonal); max-inline-size: 720px; } .hr-poster img { display: block; inline-size: 100%; block-size: auto; }
+@media print { .hr-words::details-content { display: block; content-visibility: visible; } .hr-poster { min-block-size: 0; } .hr-text.cut { display: block; } .hr-row, .hr-signs li { break-inside: avoid; } .sign { -webkit-print-color-adjust: exact; print-color-adjust: exact; } .hr-board { background: none; padding: 0; } }

@@ -12,7 +12,9 @@ import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { PaymentAccountsService } from '../payment-accounts/payment-accounts.service.js';
 import { FolioService, fmt, type Trx } from './folio.service.js';
+import { openRefundTotal } from './refund-request-view.js';
 import type * as S from './schemas.js';
+import { loadVoidFacts } from './void-facts.js';
 
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
 type PaymentRow = Awaited<ReturnType<PaymentsService['row']>>;
@@ -92,7 +94,7 @@ export class PaymentsService {
     const pay = await trx.insertInto('payment').values({ receipt_no: receiptNo, payment_account_id: accountId, tenant_id: currentTenant().tenantId, property_id: propertyId, folio_id: folio.id, kind: i.kind, method: i.method, status, amount_minor: amount.toString(),
       currency: folio.currency, reference: i.reference ?? null, card_last4: i.cardLast4 ?? null, approval_code: i.approvalCode ?? null, counterparty: i.counterparty ?? null, note: i.note ?? null,
       cashier_session_id: session?.id ?? null, business_date: p.business_date, created_by: userId } as never).returningAll().executeTakeFirstOrThrow();
-    if (status === 'CAPTURED') await this.capture(trx, propertyId, pay, folio.currency, userId);
+    if (status === 'CAPTURED') { await this.capture(trx, propertyId, pay, folio.currency, userId); await this.closeSettledBill(trx, propertyId, folio.id, userId); }
     else await this.outbox.publish(trx, { aggregateType: 'payment', aggregateId: pay.id, eventType: 'PaymentPendingVerification', propertyId, payload: { paymentId: pay.id, folioId: folio.id, amountMinor: amount.toString(), method: i.method } });
     await this.audit.record(trx, { action: 'payment.record', resourceType: 'payment', resourceId: pay.id, propertyId, after: { kind: i.kind, method: i.method, amount: amount.toString(), status, folioId: folio.id } });
     return { payment: this.folios.paymentView(pay, folio.currency), balance: fmt((await this.folios.folioRow(trx, propertyId, folio.id)).balance_minor, folio.currency), folioId: folio.id };
@@ -165,6 +167,7 @@ export class PaymentsService {
         const upd = await trx.updateTable('payment').set({ status: 'CAPTURED', verified_by: userId, verified_at: new Date(this.clock.now()), note: i.note ?? pay.note })
           .where('id', '=', paymentId).where('status', '=', 'PENDING_VERIFICATION').returningAll().executeTakeFirstOrThrow();
         await this.capture(trx, propertyId, upd, folio.currency, userId);
+        await this.closeSettledBill(trx, propertyId, pay.folio_id, userId);
       } else {
         await trx.updateTable('payment').set({ status: 'REJECTED', verified_by: userId, verified_at: new Date(this.clock.now()), note, ...(duplicate ? { reject_cleared_at: new Date(this.clock.now()), reject_cleared_by: userId } : {}) }).where('id', '=', paymentId).execute();
         await this.outbox.publish(trx, { aggregateType: 'payment', aggregateId: paymentId, eventType: 'PaymentRejected', propertyId, payload: { paymentId, folioId: pay.folio_id, reason: note } });
@@ -201,36 +204,66 @@ export class PaymentsService {
     });
   }
 
-  // ───────────── void ─────────────
+  // ───────────── cancel a payment entered by mistake (void) ─────────────
   async void(propertyId: string, paymentId: string, userId: string, reason: string) {
-    return this.tdb.tx((trx) => this.voidIn(trx, propertyId, paymentId, userId, reason));
+    return this.tdb.tx(async (trx) => {
+      const requests = () => trx.selectFrom('refund_request').select(['id', 'kind']).where('payment_id', '=', paymentId).where('status', 'in', ['REQUESTED', 'APPROVED']).forUpdate().execute();
+      await requests();                                                                    // locked before the payment, as an approval does, so the two cannot wait for each other
+      const r = await this.voidIn(trx, propertyId, paymentId, userId, reason);
+      // the desk may already have asked for this: its request is answered by the cancellation, and a refund asked for from this payment has nothing left to come from
+      const open = await requests();
+      const now = new Date(this.clock.now());
+      for (const q of open) await trx.updateTable('refund_request').set(q.kind === 'VOID' ? { status: 'DONE', decided_by: userId, decided_at: now, decision_note: reason, done_by: userId, done_at: now }
+        : { status: 'REJECTED', decided_by: userId, decided_at: now, decision_note: `The payment itself was cancelled: ${reason}`.slice(0, 500) }).where('id', '=', q.id).execute();
+      if (open.length) await this.closeSettledBill(trx, propertyId, r.folioId, userId);         // a refund that was waiting kept the bill open
+      return { payment: r.payment, balance: r.balance };
+    });
   }
-  /** Checks a void could be made now, without making it: a cash payment only while the drawer it went into is still open, and never once part of it was refunded. */
-  async assertVoidable(trx: Trx, propertyId: string, pay: PaymentRow) {
-    if (pay.status !== 'CAPTURED' || pay.kind === 'REFUND') throw fail(409, 'NOT_VOIDABLE', 'Only a captured payment or deposit can be voided');
-    if (pay.method === 'CASH') {
-      const s = pay.cashier_session_id ? await trx.selectFrom('cashier_session').select('status').where('id', '=', pay.cashier_session_id).executeTakeFirst() : null;
-      if (!s || s.status !== 'OPEN') throw fail(409, 'USE_REFUND', 'The cashier session for this cash payment is closed. Refund it instead.');
-    }
-    const refunds = await trx.selectFrom('payment').select('id').where('refund_of_payment_id', '=', pay.id).where('status', 'in', ['CAPTURED', 'PENDING_VERIFICATION']).executeTakeFirst();
-    if (refunds) throw fail(409, 'HAS_REFUNDS', 'This payment already has a refund against it');
+  /** What cancelling this payment would do now: whether it can be, what happens to the drawer its cash was counted in, and what the bill comes to. For those who may cancel it. */
+  async voidCheck(propertyId: string, paymentId: string, userId: string) {
+    if ((await this.authz.check(userId, { permission: 'payment.void', scope: { propertyId } })).effect !== 'ALLOW') throw fail(403, 'PERMISSION_DENIED', 'You do not have permission to perform this action');
+    return this.tdb.tx(async (trx) => { const pay = await this.row(trx, propertyId, paymentId); return (await loadVoidFacts(trx, [pay.id], userId)).get(pay.id)!; });
+  }
+  /** Checks a payment could be cancelled now, without doing it: never once part of it was refunded, and cash only until the night run closes the day it was taken on. `decider`: see loadVoidFacts. */
+  async assertVoidable(trx: Trx, pay: Pick<PaymentRow, 'id'>, decider: string | null) {
+    const f = (await loadVoidFacts(trx, [pay.id], decider)).get(pay.id)!;
+    if (f.why === 'NOT_VOIDABLE') throw fail(409, 'NOT_VOIDABLE', 'Only a captured payment or deposit can be voided');
+    if (f.why === 'HAS_REFUNDS') throw fail(409, 'HAS_REFUNDS', 'This payment already has a refund against it');
+    if (f.why === 'USE_REFUND') throw fail(409, 'USE_REFUND', 'The day this cash was taken on is closed. Refund it instead.');
+    if (f.why === 'OWN_DRAWER') throw fail(403, 'OWN_DRAWER', 'This cash was counted in your own drawer, so someone else must cancel it');
   }
   async voidIn(trx: Trx, propertyId: string, paymentId: string, userId: string, reason: string) {
-    {
-      const p = await this.folios.property(trx, propertyId);
-      const pay = await this.row(trx, propertyId, paymentId, true);
-      const folio = await this.folios.folioRow(trx, propertyId, pay.folio_id, true);
-      await this.assertVoidable(trx, propertyId, pay);
-      if (folio.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed');
-      const posting = await trx.selectFrom('folio_posting').selectAll().where('payment_id', '=', paymentId).where('posting_type', 'in', ['PAYMENT', 'DEPOSIT_RECEIVED']).executeTakeFirstOrThrow();
-      await this.folios.post(trx, { folioId: pay.folio_id, propertyId, currency: folio.currency, type: 'REVERSAL', txnCode: posting.txn_code, amount: -BigInt(posting.amount_minor), businessDate: p.business_date, sourceType: 'REVERSAL',
-        reversesId: posting.id, paymentId, sessionId: pay.cashier_session_id, description: `Void: ${posting.description ?? posting.txn_code}`, reasonCode: 'PAYMENT_VOID', note: reason, userId });
-      await trx.updateTable('payment').set({ status: 'VOIDED', void_reason: reason }).where('id', '=', paymentId).execute();
-      if (folio.reservation_id) await this.syncGuarantee(trx, propertyId, folio.reservation_id);
-      await this.audit.record(trx, { action: 'payment.void', resourceType: 'payment', resourceId: paymentId, propertyId, before: { amount: pay.amount_minor, method: pay.method }, reasonCode: 'PAYMENT_VOID', note: reason });
-      await this.outbox.publish(trx, { aggregateType: 'payment', aggregateId: paymentId, eventType: 'PaymentVoided', propertyId, payload: { paymentId, folioId: pay.folio_id, amountMinor: pay.amount_minor, reason } });
-      return { payment: this.folios.paymentView(await this.row(trx, propertyId, paymentId), folio.currency), balance: fmt((await this.folios.folioRow(trx, propertyId, pay.folio_id)).balance_minor, folio.currency) };
+    const p = await this.folios.property(trx, propertyId);
+    const pay = await this.row(trx, propertyId, paymentId, true);
+    const folio = await this.folios.folioRow(trx, propertyId, pay.folio_id, true);
+    // the drawer is locked, so it cannot be closed (and its expected cash fixed) while this payment is on its way out of it
+    const drawer = pay.method === 'CASH' && pay.cashier_session_id ? await trx.selectFrom('cashier_session').selectAll().where('id', '=', pay.cashier_session_id).forUpdate().executeTakeFirst() : null;
+    await this.assertVoidable(trx, pay, userId);
+    if (folio.status === 'VOID') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed');
+    if (folio.status === 'CLOSED') {                                                       // the guest had settled: with this payment gone they owe it again, so the bill opens (as it does when a company or OTA settlement is taken back)
+      await trx.updateTable('folio').set({ status: 'OPEN', closed_at: null, version: sql`version + 1` as never }).where('id', '=', folio.id).execute();
+      await this.audit.record(trx, { action: 'folio.reopen', resourceType: 'folio', resourceId: folio.id, propertyId, reasonCode: 'PAYMENT_VOID', note: reason });
     }
+    const posting = await trx.selectFrom('folio_posting').selectAll().where('payment_id', '=', paymentId).where('posting_type', 'in', ['PAYMENT', 'DEPOSIT_RECEIVED']).executeTakeFirstOrThrow();
+    await this.folios.post(trx, { folioId: pay.folio_id, propertyId, currency: folio.currency, type: 'REVERSAL', txnCode: posting.txn_code, amount: -BigInt(posting.amount_minor), businessDate: p.business_date, sourceType: 'REVERSAL',
+      reversesId: posting.id, paymentId, sessionId: pay.cashier_session_id, description: `Void: ${posting.description ?? posting.txn_code}`, reasonCode: 'PAYMENT_VOID', note: reason, userId });
+    await trx.updateTable('payment').set({ status: 'VOIDED', void_reason: reason, voided_at: new Date(this.clock.now()), voided_by: userId }).where('id', '=', paymentId).execute();
+    if (drawer && drawer.status !== 'OPEN') await this.correctDrawer(trx, propertyId, drawer, pay, reason);
+    if (folio.reservation_id) await this.syncGuarantee(trx, propertyId, folio.reservation_id);
+    await this.audit.record(trx, { action: 'payment.void', resourceType: 'payment', resourceId: paymentId, propertyId, before: { amount: pay.amount_minor, method: pay.method }, reasonCode: 'PAYMENT_VOID', note: reason });
+    await this.outbox.publish(trx, { aggregateType: 'payment', aggregateId: paymentId, eventType: 'PaymentVoided', propertyId, payload: { paymentId, folioId: pay.folio_id, amountMinor: pay.amount_minor, reason } });
+    await this.closeSettledBill(trx, propertyId, pay.folio_id, userId);
+    return { folioId: pay.folio_id, payment: this.folios.paymentView(await this.row(trx, propertyId, paymentId), folio.currency), balance: fmt((await this.folios.folioRow(trx, propertyId, pay.folio_id)).balance_minor, folio.currency) };
+  }
+  /**
+   * Cash cancelled after its drawer was closed: what was counted stays, what should have been there goes down by the payment, so the difference moves with it.
+   * A drawer a manager had already checked goes back to them, because its figures are no longer the ones they saw.
+   */
+  private async correctDrawer(trx: Trx, propertyId: string, s: { id: string; status: string; expected_minor: string | null; counted_minor: string | null; variance_minor: string | null }, pay: PaymentRow, reason: string) {
+    const expected = BigInt(s.expected_minor ?? '0') - BigInt(pay.amount_minor); const variance = BigInt(s.counted_minor ?? '0') - expected;
+    await trx.updateTable('cashier_session').set({ expected_minor: expected.toString(), variance_minor: variance.toString(), ...(s.status === 'REVIEWED' ? { status: 'CLOSED' as const, reviewed_by: null, reviewed_at: null } : {}) }).where('id', '=', s.id).execute();
+    await this.audit.record(trx, { action: 'cashier.correct', resourceType: 'cashier_session', resourceId: s.id, propertyId, before: { expected: s.expected_minor, variance: s.variance_minor, status: s.status },
+      after: { expected: expected.toString(), variance: variance.toString(), status: 'CLOSED', paymentId: pay.id }, reasonCode: 'PAYMENT_VOID', note: reason });
   }
 
   // ───────────── refund ─────────────
@@ -269,6 +302,16 @@ export class PaymentsService {
     await this.audit.record(trx, { action: 'payment.refund', resourceType: 'payment', resourceId: pay.id, propertyId, before: { originalPayment: orig.id }, after: { amount: amount.toString(), method: r.method, status: 'CAPTURED', request: r.seq }, reasonCode: 'REFUND', note: r.reason });
     await this.closeIfSettled(trx, propertyId, orig.folio_id, userId);
     return pay;
+  }
+  /** The same after a payment is put right on a bill that was reopened. It stays open while a refund is still to be paid from it. */
+  private async closeSettledBill(trx: Trx, propertyId: string, folioId: string, userId: string) {
+    if ((await openRefundTotal(trx, folioId)) === 0n) await this.closeIfSettled(trx, propertyId, folioId, userId);
+  }
+  /** Closes a settled bill by hand: whoever may add to a bill, or may correct one (finance, after reopening it). */
+  async closeBill(propertyId: string, folioId: string, userId: string) {
+    const may = async (permission: string) => (await this.authz.check(userId, { permission, scope: { propertyId } })).effect === 'ALLOW';
+    if (!(await may('folio.post')) && !(await may('folio.adjust'))) throw fail(403, 'PERMISSION_DENIED', 'You do not have permission to perform this action');
+    return this.folios.close(propertyId, folioId, userId);
   }
   /** A guest's bill that is back to zero after everyone has left (a refund paid after check-out) closes, as it would have at check-out. */
   async closeIfSettled(trx: Trx, propertyId: string, folioId: string, userId: string) {

@@ -1,4 +1,4 @@
--- 0107 Online payments (first gateway: PayFast Pakistan). A deposit is asked for on a booking, the guest pays it from their private booking page, and the gateway tells us.
+-- 0110 Online payments (first gateway: PayFast Pakistan). A deposit is asked for on a booking, the guest pays it from their private booking page, and the gateway tells us.
 -- The money goes to the hotel's own merchant account. Nothing here moves money by itself: a confirmed payment is entered on the bill through the same path as every other payment.
 
 -- The hotel's merchant account with the gateway, attached to the payment account (kind GATEWAY) its money lands in.

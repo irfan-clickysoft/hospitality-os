@@ -77,6 +77,29 @@ describe('what a branch tells its guests', () => {
     expect((await ok(call('GET', u(w2, 'guest-info'), O))).wifi).toEqual([]);
   });
 
+  it('house rules as a list: fifteen long ones, their signs, the rules typed before, and a tab opened before the list', async () => {
+    const w = await sunset(); at('2026-11-05', '10:00'); const b = await book(w);
+    // what was typed in the one box before stays, and is what guests see until the list is saved
+    await adminDb.updateTable('property').set({ guest_info: JSON.stringify({ ...INFO, wifi: [] }) } as never).where('id', '=', w.pid).execute();
+    expect(await ok(call('GET', u(w, 'guest-info'), O))).toMatchObject({ rules: [], houseRules: INFO.houseRules, terms: null });
+    expect((await page(w, b)).rules).toEqual({ list: [], text: INFO.houseRules, file: null });
+    const long = 'Guests are asked to follow this at all times. '.repeat(20).trim(); expect(long.length).toBeGreaterThan(900);
+    const rules = Array.from({ length: 15 }, (_, k) => ({ sign: k === 0 ? 'smoke' : null, no: k === 0 ? true : null, title: `Rule ${k + 1}`, text: long }));
+    const { houseRules: _old, ...rest } = INFO; const saved = await ok(call('PUT', u(w, 'guest-info'), O, { ...rest, rules }));
+    expect(saved.rules).toEqual(rules); expect(saved.houseRules.split('\n')).toHaveLength(15); expect(saved.houseRules).toContain(`Rule 15: ${long}`);
+    const shown = await page(w, b); expect(shown.rules.list).toEqual(rules); expect(shown.rules.file).toBeNull();
+    // a screen left open from before sends one text: the same text leaves the list alone, another takes its place
+    const stale = await ok(call('PUT', u(w, 'guest-info'), O, { ...rest, houseRules: saved.houseRules, parking: 'In the basement' })); expect(stale.rules).toEqual(rules); expect(stale.parking).toBe('In the basement');
+    expect(await ok(call('PUT', u(w, 'guest-info'), O, { ...rest, houseRules: 'Only this' }))).toMatchObject({ rules: [], houseRules: 'Only this' });
+    expect((await page(w, b)).rules).toEqual({ list: [], text: 'Only this', file: null });
+    expect(await ok(call('PUT', u(w, 'guest-info'), O, { ...rest, rules: [] }))).toMatchObject({ rules: [], houseRules: null });
+    for (const bad of [[{ title: '', text: '  ' }], [{ title: 'x'.repeat(121) }], [{ title: 'A', text: 'x'.repeat(1201) }], [{ title: 'A', sign: '<svg>' }], Array.from({ length: 61 }, () => ({ title: 'A' }))]) await code(call('PUT', u(w, 'guest-info'), O, { ...rest, rules: bad }), 400, 'VALIDATION_FAILED');
+    // full terms fit, and the screen is told what the guest page still lacks
+    const g = await ok(call('GET', u(w, 'guest-info'), O)); expect(g.page).toMatchObject({ photos: false, areas: false }); expect(g.page.roomTypesWithoutPhotos.length).toBeGreaterThan(0);
+    const terms = '1. Payment\nThe balance is due at check-in.\n'.repeat(400).trim(); expect(terms.length).toBeGreaterThan(15000);
+    await ok(call('PATCH', `/v1/properties/${w.pid}`, O, { terms, version: g.version })); expect((await page(w, b)).property.terms).toBe(terms); expect((await ok(call('GET', u(w, 'guest-info'), O))).terms).toBe(terms);
+  });
+
   it('the guest’s booking page shows it, with the Wi-Fi only while they are checked in; the check-in message carries the Wi-Fi', async () => {
     const w = await sunset();
     await adminDb.updateTable('property').set({ phone: '021 3456 7890' }).where('id', '=', w.pid).execute();
@@ -86,7 +109,7 @@ describe('what a branch tells its guests', () => {
 
     const before = await page(w, b);
     expect(before.stay).toMatchObject({ callNumber: '021 3456 7890', whatsapp: '0300 1112223', mealTimes: INFO.mealTimes, parking: INFO.parking, goodToKnow: null, wifi: null, wifiAtCheckIn: true });
-    expect(before.rules).toEqual({ text: INFO.houseRules, file: null });                                              // beside the terms, with the document when the branch uploads one
+    expect(before.rules).toEqual({ list: [], text: INFO.houseRules, file: null });                                              // beside the terms, with the document when the branch uploads one
     expect(JSON.stringify(before)).not.toContain('sunset2026');
     expect(await compose(w, b, 'CHECK_IN')).not.toContain('Wi-Fi');                                   // not in the house yet
     expect(await compose(w, b, 'RESERVATION_CONFIRMED')).not.toContain('sunset2026');
