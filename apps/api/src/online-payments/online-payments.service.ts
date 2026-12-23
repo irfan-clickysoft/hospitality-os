@@ -19,12 +19,16 @@ import type * as S from './schemas.js';
 const fail = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
 const OPEN = ['CONFIRMED', 'OPTION', 'CHECKED_IN'];
 const HOUR = 3_600_000;
+/** A guest who went to pay is left in peace this long: no reminder, and the request is not changed under their hands. */
+export const PAYING_MS = HOUR;
 const MAX_MESSAGE = 16 * 1024;
 type Row = Awaited<ReturnType<OnlinePaymentsService['row']>>;
 type Review = NonNullable<Row['review_reason']>;
 interface ReviewItem { reason: Review; providerRef: string; amountMinor: string; currency: string; at: string }
 /** What a gateway's answer led to. SEEN: this very payment was already dealt with. */
 export type Outcome = 'RECORDED' | 'SEEN' | 'REVIEW' | 'FAILED' | 'PENDING' | 'UNKNOWN';
+export type How = 'EMAIL' | 'WHATSAPP' | 'OTHER';
+interface NewRequest { userId: string; amount?: string; expiresAt?: Date; /** Made by the branch's rule, not by a person. */ automatic?: { remindHours: number | null } }
 
 /**
  * Deposits paid online. Staff ask for the deposit; the guest pays it from their private booking page; the gateway confirms it to our server; the deposit goes on the bill and the booking is guaranteed.
@@ -60,6 +64,7 @@ export class OnlinePaymentsService {
   private view(r: Row) {
     return { id: r.id, reservationId: r.reservation_id, ref: r.ref, amount: fmt(r.amount_minor, r.currency), status: this.statusOf(r), expiresAt: r.expires_at, startedAt: r.started_at, lastCheckedAt: r.last_checked_at, lastResult: r.last_result, providerRef: r.provider_ref, paymentId: r.payment_id,
       review: r.review_reason ? { reason: r.review_reason, items: (r.review_detail as ReviewItem[]).map((x) => ({ reason: x.reason, providerRef: x.providerRef, amount: fmt(x.amountMinor, x.currency), at: x.at })), done: !!r.reviewed_at, note: r.review_note } : null,
+      automatic: r.automatic, waitingFor: this.statusOf(r) === 'OPEN' ? r.waiting_for : null, toldAt: r.told_at, toldHow: r.told_how, remindAt: r.remind_at, remindedAt: r.reminded_at, remindedHow: r.reminded_how,
       createdBy: r.created_by, createdAt: r.created_at };
   }
 
@@ -70,7 +75,7 @@ export class OnlinePaymentsService {
       if (!res) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' });
       const gw = await this.merchants.forProperty(trx, propertyId, res.currency);
       const rows = await trx.selectFrom('online_payment_request').selectAll().where('reservation_id', '=', reservationId).orderBy('created_at', 'desc').execute();
-      const ids = [...new Set(rows.flatMap((r) => [r.created_by, r.reviewed_by]).filter((x): x is string => !!x))];
+      const ids = [...new Set(rows.flatMap((r) => [r.created_by, r.reviewed_by, r.told_by, r.reminded_by]).filter((x): x is string => !!x))];
       const staff = ids.length ? await trx.selectFrom('staff_user').select(['id', 'full_name']).where('id', 'in', ids).execute() : [];
       const name = (id: string | null) => staff.find((x) => x.id === id)?.full_name ?? null;
       const usual = await this.usual(trx, propertyId, reservationId, res);
@@ -78,7 +83,7 @@ export class OnlinePaymentsService {
         available: !gw.why, why: gw.why, via: gw.via, canAsk: !gw.why && OPEN.includes(res.status) && !rows.some((r) => this.statusOf(r) === 'OPEN' || (r.review_reason && !r.reviewed_at)),
         /** What is asked for unless staff say otherwise. */
         usual: { amount: usual.amount > 0n ? fmt(usual.amount, res.currency) : null, owed: fmt(usual.owed, res.currency), deadline: usual.deadline },
-        items: rows.map((r) => ({ ...this.view(r), askedBy: name(r.created_by), reviewedBy: name(r.reviewed_by) })),
+        items: rows.map((r) => ({ ...this.view(r), askedBy: r.automatic ? null : name(r.created_by), reviewedBy: name(r.reviewed_by), toldBy: name(r.told_by), remindedBy: name(r.reminded_by) })),
       };
     });
   }
@@ -95,35 +100,71 @@ export class OnlinePaymentsService {
     return r && this.statusOf(r) === 'OPEN' && !(r.review_reason && !r.reviewed_at) ? r : null;
   }
   async create(propertyId: string, reservationId: string, userId: string, i: z.infer<typeof S.CreateRequest>) {
-    return this.tdb.tx(async (trx) => {
-      const res = await this.booking(trx, reservationId, propertyId);
-      if (!OPEN.includes(res.status)) throw fail(409, 'BOOKING_CLOSED', 'This booking is no longer open');
-      const gw = await this.merchants.forProperty(trx, propertyId, res.currency);
-      if (gw.why) throw new HttpException({ code: 'ONLINE_PAYMENT_UNAVAILABLE', message: 'Online payment is not switched on for this branch', why: gw.why }, 409);
-      const mine = await trx.selectFrom('online_payment_request').selectAll().where('reservation_id', '=', reservationId).where((e) => e.or([e('status', '=', 'OPEN'), e.and([e('review_reason', 'is not', null), e('reviewed_at', 'is', null)])])).forUpdate().execute();
-      if (mine.some((r) => r.review_reason && !r.reviewed_at)) throw fail(409, 'REVIEW_FIRST', 'Money already arrived for this booking and is waiting to be looked at. Settle that first.');
-      for (const r of mine) {
-        if (this.statusOf(r) === 'OPEN') throw fail(409, 'ALREADY_OPEN', 'The guest has already been asked for a deposit. Cancel that request to change it.');
-        await trx.updateTable('online_payment_request').set({ status: 'EXPIRED', closed_at: this.now() }).where('id', '=', r.id).execute();
-      }
-      const { owed, amount: usual, deadline } = await this.usual(trx, propertyId, reservationId, res);
-      const amount = i.amount !== undefined ? Money.parse(i.amount, res.currency).minor : usual;
-      if (amount <= 0n) throw fail(422, 'NOTHING_DUE', i.amount !== undefined ? 'The amount must be more than zero' : 'This booking needs no deposit. Enter an amount to ask for one anyway.');
-      if (amount > owed) throw fail(422, 'AMOUNT_TOO_LARGE', `The guest only owes ${fmt(owed, res.currency).amount} on this booking`);
-      const expires = i.expiresInHours ? new Date(this.clock.now() + i.expiresInHours * HOUR) : deadline ?? new Date(this.clock.now() + 24 * HOUR);
-      const r = await trx.insertInto('online_payment_request').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, reservation_id: reservationId, gateway_merchant_id: gw.id, ref: newRef(), amount_minor: amount.toString(), currency: res.currency, expires_at: expires, created_by: userId } as never).returningAll().executeTakeFirstOrThrow();
-      await this.audit.record(trx, { action: 'online_payment.request', resourceType: 'reservation', resourceId: reservationId, propertyId, after: { requestId: r.id, ref: r.ref, amount: r.amount_minor, expiresAt: expires } });
-      await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: reservationId, eventType: 'OnlinePaymentRequested', propertyId, payload: { requestId: r.id, confirmationNo: res.confirmation_no, amountMinor: r.amount_minor, currency: r.currency, expiresAt: expires } });
-      return this.view(r);
-    });
+    return this.tdb.tx((trx) => this.createIn(trx, propertyId, reservationId, { userId, amount: i.amount, ...(i.expiresInHours ? { expiresAt: new Date(this.clock.now() + i.expiresInHours * HOUR) } : {}) }));
+  }
+  /** The branch's rule asks: exactly as a person would, for what the booking still needs and until its own deadline. */
+  async createAutomatic(propertyId: string, reservationId: string, userId: string, remindHours: number | null) {
+    return this.tdb.tx((trx) => this.createIn(trx, propertyId, reservationId, { userId, automatic: { remindHours } }));
+  }
+  private async createIn(trx: Trx, propertyId: string, reservationId: string, i: NewRequest) {
+    const res = await this.booking(trx, reservationId, propertyId);
+    if (!(i.automatic ? ['CONFIRMED'] : OPEN).includes(res.status)) throw fail(409, 'BOOKING_CLOSED', 'This booking is no longer open');
+    const gw = await this.merchants.forProperty(trx, propertyId, res.currency);
+    if (gw.why) throw new HttpException({ code: 'ONLINE_PAYMENT_UNAVAILABLE', message: 'Online payment is not switched on for this branch', why: gw.why }, 409);
+    const mine = await trx.selectFrom('online_payment_request').selectAll().where('reservation_id', '=', reservationId).where((e) => e.or([e('status', '=', 'OPEN'), e.and([e('review_reason', 'is not', null), e('reviewed_at', 'is', null)])])).forUpdate().execute();
+    if (mine.some((r) => r.review_reason && !r.reviewed_at)) throw fail(409, 'REVIEW_FIRST', 'Money already arrived for this booking and is waiting to be looked at. Settle that first.');
+    for (const r of mine) {
+      if (this.statusOf(r) === 'OPEN') throw fail(409, 'ALREADY_OPEN', 'The guest has already been asked for a deposit. Cancel that request to change it.');
+      await trx.updateTable('online_payment_request').set({ status: 'EXPIRED', waiting_for: null, closed_at: this.now() }).where('id', '=', r.id).execute();
+    }
+    const { owed, amount: usual, deadline } = await this.usual(trx, propertyId, reservationId, res);
+    const amount = i.amount !== undefined ? Money.parse(i.amount, res.currency).minor : usual;
+    if (amount <= 0n) throw fail(422, 'NOTHING_DUE', i.amount !== undefined ? 'The amount must be more than zero' : 'This booking needs no deposit. Enter an amount to ask for one anyway.');
+    if (amount > owed) throw fail(422, 'AMOUNT_TOO_LARGE', `The guest only owes ${fmt(owed, res.currency).amount} on this booking`);
+    const expires = i.expiresAt ?? deadline ?? new Date(this.clock.now() + 24 * HOUR);
+    const remind = i.automatic?.remindHours ? new Date(expires.getTime() - i.automatic.remindHours * HOUR) : null;
+    const auto = i.automatic ? { automatic: true, waiting_for: 'SEND' as const, remind_at: remind && remind.getTime() > this.clock.now() + HOUR ? remind : null } : {};      // a reminder within the hour of asking would only be a nuisance
+    const r = await trx.insertInto('online_payment_request').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, reservation_id: reservationId, gateway_merchant_id: gw.id, ref: newRef(), amount_minor: amount.toString(), currency: res.currency, expires_at: expires, created_by: i.userId, ...auto } as never).returningAll().executeTakeFirstOrThrow();
+    await this.audit.record(trx, { action: 'online_payment.request', resourceType: 'reservation', resourceId: reservationId, propertyId, after: { requestId: r.id, ref: r.ref, amount: r.amount_minor, expiresAt: expires, ...(i.automatic ? { automatic: true } : {}) } });
+    await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: reservationId, eventType: 'OnlinePaymentRequested', propertyId, payload: { requestId: r.id, confirmationNo: res.confirmation_no, amountMinor: r.amount_minor, currency: r.currency, expiresAt: expires, automatic: r.automatic } });
+    return this.view(r);
   }
   /** Stops the guest from starting to pay. A payment they had already begun can still arrive, and is then entered on the bill like any other. */
   async cancel(propertyId: string, id: string, userId: string) {
     return this.tdb.tx(async (trx) => {
       const r = await this.lockIn(trx, id, propertyId);
       if (r.status !== 'OPEN') throw fail(409, 'NOT_OPEN', 'This request is no longer open');
-      await trx.updateTable('online_payment_request').set({ status: 'CANCELLED', closed_by: userId, closed_at: this.now() }).where('id', '=', id).execute();
+      await trx.updateTable('online_payment_request').set({ status: 'CANCELLED', waiting_for: null, closed_by: userId, closed_at: this.now() }).where('id', '=', id).execute();
       await this.audit.record(trx, { action: 'online_payment.cancel', resourceType: 'reservation', resourceId: r.reservation_id, propertyId, before: { requestId: id, amount: r.amount_minor, started: !!r.started_at } });
+      return this.view(await this.row(trx, id));
+    });
+  }
+  private paying(r: Pick<Row, 'started_at' | 'last_result'>) { return !!r.started_at && r.last_result !== 'FAILED' && new Date(r.started_at).getTime() > this.clock.now() - PAYING_MS; }
+  /**
+   * A request the rule made follows its booking: closed when the deposit is no longer needed (paid at the desk, arrived, cancelled), and made anew when another amount is needed. One a person made is theirs to change.
+   */
+  async follow(id: string, again: { userId: string; remindHours: number | null } | null): Promise<'KEPT' | 'CLOSED' | 'REPLACED'> {
+    return this.tdb.tx(async (trx) => {
+      const r = await this.lockIn(trx, id);
+      if (!r.automatic || this.statusOf(r) !== 'OPEN' || r.review_reason || this.paying(r)) return 'KEPT';
+      const res = await this.booking(trx, r.reservation_id); const { amount } = await this.usual(trx, r.property_id, r.reservation_id, res);
+      const over = res.status !== 'CONFIRMED' || amount <= 0n;
+      if (!over && (amount === BigInt(r.amount_minor) || !again)) return 'KEPT';
+      await trx.updateTable('online_payment_request').set({ status: 'CANCELLED', waiting_for: null, closed_at: this.now() }).where('id', '=', id).execute();
+      await this.audit.record(trx, { action: 'online_payment.cancel', resourceType: 'reservation', resourceId: r.reservation_id, propertyId: r.property_id, before: { requestId: id, amount: r.amount_minor, started: !!r.started_at }, note: over ? 'The deposit is no longer needed' : 'Another amount is needed' });
+      if (over) return 'CLOSED';
+      await this.createIn(trx, r.property_id, r.reservation_id, { userId: again!.userId, expiresAt: new Date(r.expires_at), automatic: { remindHours: again!.remindHours } });
+      return 'REPLACED';
+    });
+  }
+  /** The guest was sent the request, or the reminder. Said twice, the first one counts. */
+  async told(propertyId: string, id: string, userId: string | null, how: How, reminder: boolean) {
+    return this.tdb.tx(async (trx) => {
+      const r = await this.lockIn(trx, id, propertyId); const again = reminder && !!r.told_at;
+      if (this.statusOf(r) !== 'OPEN') throw fail(409, 'NOT_OPEN', 'This request is no longer open');
+      if (again ? r.reminded_at : r.told_at) return this.view(r);
+      await trx.updateTable('online_payment_request').set({ ...(again ? { reminded_at: this.now(), reminded_how: how, reminded_by: userId } : { told_at: this.now(), told_how: how, told_by: userId }), waiting_for: null }).where('id', '=', id).execute();
+      await this.audit.record(trx, { action: again ? 'online_payment.reminded' : 'online_payment.told', resourceType: 'reservation', resourceId: r.reservation_id, propertyId, after: { requestId: id, how } });
       return this.view(await this.row(trx, id));
     });
   }
@@ -261,7 +302,7 @@ export class OnlinePaymentsService {
       }
       const gw = await this.merchants.open(trx, q.gateway_merchant_id);
       const paymentId = await this.payments.recordOnlineIn(trx, q.property_id, folio.id, { amountMinor: r.amountMinor, currency: r.currency, method: r.instrument === 'CARD' ? 'CARD_SLIP' : 'WALLET', accountId: gw.accountId, reference: r.providerRef, gateway: gw.provider.name, ref: q.ref, requestedBy: q.created_by });
-      await trx.updateTable('online_payment_request').set({ status: 'PAID', last_result: 'PAID', provider_ref: r.providerRef, payment_id: paymentId, closed_at: this.now() }).where('id', '=', id).execute();
+      await trx.updateTable('online_payment_request').set({ status: 'PAID', waiting_for: null, last_result: 'PAID', provider_ref: r.providerRef, payment_id: paymentId, closed_at: this.now() }).where('id', '=', id).execute();
       return 'RECORDED';
     });
   }
@@ -271,7 +312,10 @@ export class OnlinePaymentsService {
   async round(): Promise<{ expired: number; checked: number }> {
     const now = this.now();
     const { expired, due } = await this.tdb.tx(async (trx) => {
-      const e = await trx.updateTable('online_payment_request').set({ status: 'EXPIRED', closed_at: now }).where('status', '=', 'OPEN').where('expires_at', '<=', now).returning('id').execute();
+      // a booking that was cancelled, or whose guest never came, has nothing left to pay online: whoever asked, the request goes with it
+      await sql`UPDATE online_payment_request q SET status = 'CANCELLED', waiting_for = NULL, closed_at = ${now} FROM reservation r
+        WHERE q.tenant_id = ${currentTenant().tenantId} AND q.status = 'OPEN' AND r.tenant_id = q.tenant_id AND r.id = q.reservation_id AND r.status <> ALL (${OPEN}::text[])`.execute(trx);
+      const e = await trx.updateTable('online_payment_request').set({ status: 'EXPIRED', waiting_for: null, closed_at: now }).where('status', '=', 'OPEN').where('expires_at', '<=', now).returning('id').execute();
       // for three days after the guest went to pay: every ten minutes at first, then less and less often. Taking the row marks it, so two servers never ask about the same one.
       const d = await sql<{ id: string }>`UPDATE online_payment_request SET last_checked_at = ${now} WHERE tenant_id = ${currentTenant().tenantId} AND id IN (
         SELECT id FROM online_payment_request WHERE tenant_id = ${currentTenant().tenantId} AND status <> 'PAID' AND started_at BETWEEN ${now}::timestamptz - interval '3 days' AND ${now}::timestamptz - interval '2 minutes'

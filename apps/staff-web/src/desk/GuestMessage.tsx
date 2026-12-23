@@ -6,11 +6,11 @@ import { whatsappNumber } from '../lib/format.js';
 import { useAuth } from '../state.js';
 import { EmailSend } from './EmailSend.js';
 
-export const EVENTS = ['RESERVATION_CONFIRMED', 'DEPOSIT_REQUEST', 'CHECK_IN', 'PAYMENT_RECEIVED', 'SERVICE_ORDER', 'CHECK_OUT', 'REFUND', 'DOCUMENT'] as const;
+export const EVENTS = ['RESERVATION_CONFIRMED', 'DEPOSIT_REQUEST', 'DEPOSIT_REMINDER', 'CHECK_IN', 'PAYMENT_RECEIVED', 'SERVICE_ORDER', 'CHECK_OUT', 'REFUND', 'DOCUMENT'] as const;
 export type MessageEvent = (typeof EVENTS)[number];
 
-/** A message for the guest, written by the server from the booking (and payment) in the hotel's own wording. Staff can change any word before sending on WhatsApp. */
-export function GuestMessage({ reservationId, event, paymentId, extra }: { reservationId: string; event: MessageEvent; paymentId?: string; extra?: Record<string, string> }) {
+/** A message for the guest, written by the server from the booking (and payment) in the hotel's own wording. Staff can change any word before sending on WhatsApp. `onSent`: it was opened in WhatsApp, or emailed. */
+export function GuestMessage({ reservationId, event, paymentId, extra, onSent }: { reservationId: string; event: MessageEvent; paymentId?: string; extra?: Record<string, string>; onSent?: (how: 'WHATSAPP' | 'EMAIL') => void }) {
   const { t } = useT();
   const { property } = useAuth();
   const [salutation, setSalutation] = useState<'' | 'Mr.' | 'Mrs.'>('');
@@ -33,12 +33,12 @@ export function GuestMessage({ reservationId, event, paymentId, extra }: { reser
       <label>{t('wa.message')}<textarea dir="ltr" rows={14} value={text} onChange={(e) => { setText(e.target.value); setEdited(true); }} /></label>
       {event === 'RESERVATION_CONFIRMED' && !property?.mapsUrl && <p className="muted small">{t('wa.noMap')}</p>}
       <div className="actions">
-        {wa ? <a className="primary button" href={`https://wa.me/${wa}?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer">{t('wa.send')}</a> : <p className="warnbox small">{t('ws.noPhone')}</p>}
+        {wa ? <a className="primary button" href={`https://wa.me/${wa}?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer" onClick={() => onSent?.('WHATSAPP')}>{t('wa.send')}</a> : <p className="warnbox small">{t('ws.noPhone')}</p>}
         <button onClick={() => { void navigator.clipboard?.writeText(text); setCopied(true); }}>{copied ? t('wa.copied') : t('wa.copy')}</button>
       </div>
       <EmailSend
         compose={() => api<{ text: string; subject: string | null; email: string | null }>('POST', `/v1/properties/${property!.id}/messages/compose`, { event, channel: 'EMAIL', reservationId, ...(paymentId ? { paymentId } : {}), ...(salutation ? { salutation } : {}), origin: window.location.origin, extra: extra ?? {} })}
-        send={(v) => api('POST', `/v1/properties/${property!.id}/email/guest`, { reservationId, ...v })} />
+        send={async (v) => { const r = await api('POST', `/v1/properties/${property!.id}/email/guest`, { reservationId, ...v }); onSent?.('EMAIL'); return r; }} />
     </div>
   );
 }
@@ -49,7 +49,7 @@ export function GuestMessagePicker({ reservationId, paymentId }: { reservationId
   const [event, setEvent] = useState<MessageEvent>(paymentId ? 'PAYMENT_RECEIVED' : 'RESERVATION_CONFIRMED');
   return (
     <div className="stack">
-      <label>{t('gm.which')}<select value={event} onChange={(e) => setEvent(e.target.value as MessageEvent)}>{EVENTS.filter((x) => !['SERVICE_ORDER', 'DOCUMENT', 'DEPOSIT_REQUEST'].includes(x)).map((x) => <option key={x} value={x}>{t(`gmt.e.${x}` as Key)}</option>)}</select></label>
+      <label>{t('gm.which')}<select value={event} onChange={(e) => setEvent(e.target.value as MessageEvent)}>{EVENTS.filter((x) => !['SERVICE_ORDER', 'DOCUMENT', 'DEPOSIT_REQUEST', 'DEPOSIT_REMINDER'].includes(x)).map((x) => <option key={x} value={x}>{t(`gmt.e.${x}` as Key)}</option>)}</select></label>
       <GuestMessage key={event} reservationId={reservationId} event={event} paymentId={event === 'PAYMENT_RECEIVED' || event === 'REFUND' ? paymentId : undefined} />
     </div>
   );

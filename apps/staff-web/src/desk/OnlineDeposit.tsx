@@ -11,12 +11,14 @@ import { Badge, ErrorLine } from '../ui/kit.js';
 import { GuestMessage } from './GuestMessage.js';
 import type { Amount } from './types.js';
 
+type How = 'EMAIL' | 'WHATSAPP' | 'OTHER';
 interface Held { reason: string; providerRef: string; amount: Amount; at: string }
 export interface OnlineRequest {
   id: string; reservationId: string; ref: string; amount: Amount; status: 'OPEN' | 'PAID' | 'CANCELLED' | 'EXPIRED'; expiresAt: string; startedAt: string | null; lastResult: 'PAID' | 'FAILED' | 'PENDING' | null; providerRef: string | null;
   review: { reason: string; items: Held[]; done: boolean; note: string | null } | null; createdAt: string; askedBy?: string | null; reviewedBy?: string | null;
+  automatic: boolean; toldAt: string | null; toldHow: How | null; toldBy?: string | null; remindAt: string | null; remindedAt: string | null; remindedHow: How | null; remindedBy?: string | null; waitingFor: 'SEND' | 'REMIND' | null;
 }
-export interface Online { available: boolean; why: string | null; via: string | null; canAsk: boolean; usual: { amount: Amount | null; owed: Amount; deadline: string | null }; items: OnlineRequest[] }
+export interface Online { available: boolean; why: string | null; via: string | null; canAsk: boolean; soon?: boolean; usual: { amount: Amount | null; owed: Amount; deadline: string | null }; items: OnlineRequest[] }
 
 /** The booking's online deposit requests, kept fresh while it is open: a payment arrives without anyone at the desk doing anything. */
 export function useOnline(reservationId: string) {
@@ -30,26 +32,30 @@ export function DepositButtons({ online, onPay, onAsk, onSee }: { online: Online
   const { t } = useT();
   const pay = <button onClick={onPay}>{t('pay.k.DEPOSIT')}</button>; const asked = openRequest(online);
   if (!online?.canAsk && !asked) return pay;
-  return <div className="actions">{pay}{asked ? <button onClick={onSee}>{t('op.see')}</button> : <button onClick={onAsk}>{t('op.ask')}</button>}</div>;
+  return <div className="stack"><div className="actions">{pay}{asked ? <button onClick={onSee}>{t('op.see')}</button> : <button onClick={onAsk}>{t('op.ask')}</button>}</div>{online?.soon && <span className="small">{t('op.soon')}</span>}</div>;
 }
 
 const HOURS = [2, 6, 24, 48, 72, 168];
 
-/** Asks for the deposit, then has the message with the guest's link ready to send: a request the guest never hears of is worth nothing. With `request`, only the message. */
+/** Asks for the deposit, then has the message with the guest's link ready to send: a request the guest never hears of is worth nothing. With `request`, only the message (or the reminder, once the guest was told). */
 export function AskOnlinePanel({ reservationId, online, request, onDone, onClose }: { reservationId: string; online: Online; request?: OnlineRequest; onDone: () => void; onClose: () => void }) {
   const { t, locale } = useT(); const { property } = useAuth(); const { busy, problem, run } = useAction();
   const [amount, setAmount] = useState(online.usual.amount?.amount ?? ''); const [by, setBy] = useState(online.usual.deadline ? 'deadline' : '24'); const [made, setMade] = useState(request ?? null);
+  const reminder = !!request?.toldAt; const [told, setTold] = useState(false);                                     // which of the two this is stays put while the panel is open, also once it is sent
+  const sent = async (how: How) => { if (await run(() => api('POST', `/v1/properties/${property!.id}/online-payments/${made!.id}/told`, { how, reminder }))) { setTold(true); onDone(); } };
   const ok = /^\d{1,10}(\.\d{1,2})?$/.test(amount.trim()) && Number(amount) > 0;
   const go = async () => {
     const r = await run(() => api<OnlineRequest>('POST', `/v1/properties/${property!.id}/reservations/${reservationId}/online-payments`, { amount: amount.trim(), ...(by === 'deadline' ? {} : { expiresInHours: Number(by) }) }));
     if (r) { setMade(r); onDone(); }
   };
   if (made) return (
-    <SidePanel title={t('op.send')} onClose={onClose}>
+    <SidePanel title={t(reminder ? 'op.remind' : 'op.send')} onClose={onClose}>
       {!request && <ConfirmCard title={t('op.asked', { amount: money(made.amount) })}>{t('op.until', { when: dateTime(made.expiresAt, locale, property!.timezone) })}</ConfirmCard>}
-      <p>{t('op.sendHelp')}</p>
-      <GuestMessage reservationId={reservationId} event="DEPOSIT_REQUEST" />
-      <div className="actions"><button onClick={onClose}>{t('common.close')}</button></div>
+      <p>{t(reminder ? 'op.remindHelp' : 'op.sendHelp')}</p>
+      <GuestMessage reservationId={reservationId} event={reminder ? 'DEPOSIT_REMINDER' : 'DEPOSIT_REQUEST'} onSent={(how) => void sent(how)} />
+      {told && <p className="ok" role="status">✓ {t('op.noted')}</p>}
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+      <div className="actions">{!told && <button disabled={busy} onClick={() => void sent('OTHER')}>{t('op.otherWay')}</button>}<button onClick={onClose}>{t('common.close')}</button></div>
     </SidePanel>);
   return (
     <SidePanel title={t('op.askTitle')} onClose={onClose}>
@@ -86,19 +92,22 @@ const stand = (q: OnlineRequest): [Key, 'clean' | 'warn' | 'neutral' | 'dirty'] 
 
 function RequestRow({ q, via, onMessage, onChanged }: { q: OnlineRequest; via: string | null; onMessage: () => void; onChanged: () => void }) {
   const { t, locale } = useT(); const { can, property } = useAuth(); const { busy, problem, run } = useAction(); const [said, setSaid] = useState<string | null>(null);
+  const at = (d: string) => dateTime(d, locale, property!.timezone);
   const base = `/v1/properties/${property!.id}/online-payments/${q.id}`; const [words, tone] = stand(q); const take = can('payment.take'); const name = via ?? t('op.co');
   const check = async () => { setSaid(null); const r = await run(() => api<{ outcome: string }>('POST', `${base}/check`)); if (r) { setSaid(r.outcome); onChanged(); } };
   const cancel = async () => { if (await run(() => api('POST', `${base}/cancel`))) onChanged(); };
   return (
     <li className="card inner small stack op-row">
       <div className="row between"><Badge tone={tone}>{t(words)}</Badge><strong dir="ltr">{money(q.amount)}</strong></div>
-      <span className="muted">{t('op.askedBy', { who: q.askedBy ?? '—', when: dateTime(q.createdAt, locale, property!.timezone) })}{q.status === 'OPEN' && <> · {t('op.until', { when: dateTime(q.expiresAt, locale, property!.timezone) })}</>}</span>
+      <span className="muted">{q.automatic ? t('op.askedAuto', { when: at(q.createdAt) }) : t('op.askedBy', { who: q.askedBy ?? '—', when: at(q.createdAt) })}{q.status === 'OPEN' && <> · {t('op.until', { when: at(q.expiresAt) })}</>}</span>
+      {q.toldAt ? <span className="muted">{t(`op.told.${q.toldHow}` as Key, { who: q.toldBy ?? '—', when: at(q.toldAt) })}</span> : q.status === 'OPEN' && !q.startedAt && <strong>{t('op.notTold')}</strong>}
+      {q.remindedAt ? <span className="muted">{t(`op.reminded.${q.remindedHow}` as Key, { who: q.remindedBy ?? '—', when: at(q.remindedAt) })}</span> : q.status === 'OPEN' && q.toldAt && q.remindAt && (q.waitingFor === 'REMIND' ? <strong>{t('op.remindNow')}</strong> : <span className="muted">{t('op.remindAt', { when: at(q.remindAt) })}</span>)}
       {q.status === 'PAID' && q.providerRef && <span className="muted">{t('op.ref', { via: name })} <bdi dir="ltr">{q.providerRef}</bdi></span>}
       {q.review && <HeldMoney q={q} via={name} onChanged={onChanged} />}
       {said && (q.status === 'PAID') === ['RECORDED', 'SEEN'].includes(said) && <p className={said === 'RECORDED' ? 'ok' : ''} role="status">{t(`op.out.${said}` as Key, { via: name })}</p>}
       {take && q.status !== 'PAID' && (q.status === 'OPEN' || q.startedAt) && (
         <div className="actions">
-          {q.status === 'OPEN' && !(q.review && !q.review.done) && <button disabled={busy} onClick={onMessage}>{t('op.send')}</button>}
+          {q.status === 'OPEN' && !(q.review && !q.review.done) && <button className={q.waitingFor ? 'primary' : undefined} disabled={busy} onClick={onMessage}>{t(q.toldAt ? 'op.remind' : 'op.send')}</button>}
           {q.startedAt && <button disabled={busy} onClick={() => void check()}>{t('op.check', { via: name })}</button>}
           {q.status === 'OPEN' && <InlineConfirm trigger={t('op.cancel')} consequence={t(q.startedAt ? 'op.cancelStarted' : 'op.cancelText')} confirmLabel={t('op.cancelNow')} busy={busy} onConfirm={() => void cancel()} />}
         </div>)}

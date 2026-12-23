@@ -25,6 +25,8 @@ const clock = (hhmm: string) => { const [h, m] = hhmm.slice(0, 5).split(':').map
 const amt = (minor: bigint | string, cur: string) => { const s = Money.ofMinor(BigInt(minor), cur).toDecimalString(); const [i, f] = s.replace('-', '').split('.'); return `${s.startsWith('-') ? '-' : ''}${i!.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${f && !/^0+$/.test(f) ? `.${f}` : ''}`; };
 const moment = (d: Date, timeZone: string) => `${new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone }).format(d)} at ${clock(localHM(d.getTime(), timeZone))}`;
 const METHOD: Record<string, string> = { CASH: 'Cash', CARD_SLIP: 'Card', WALLET: 'Wallet', BANK_TRANSFER: 'Bank transfer' };
+/** The messages about a deposit to pay online: they only make sense while there is one to pay. */
+const ASKS = new Set<MessageEvent>(['DEPOSIT_REQUEST', 'DEPOSIT_REMINDER']);
 
 @Injectable()
 export class MessagesService {
@@ -78,8 +80,8 @@ export class MessagesService {
         trx.selectFrom('message_template').selectAll().where('event', '=', i.event).where('channel', '=', i.channel).executeTakeFirst(),
       ]);
       const pay = i.paymentId ? await trx.selectFrom('payment').selectAll().where('id', '=', i.paymentId).executeTakeFirst() : undefined;
-      const ask = i.event === 'DEPOSIT_REQUEST' ? await this.online.openFor(trx, i.reservationId) : null;
-      if (i.event === 'DEPOSIT_REQUEST' && !ask) throw new ConflictException({ code: 'NOT_OPEN', message: 'The guest has not been asked for a deposit, or it is no longer open' });
+      const ask = ASKS.has(i.event) ? await this.online.openFor(trx, i.reservationId) : null;
+      if (ASKS.has(i.event) && !ask) throw new ConflictException({ code: 'NOT_OPEN', message: 'The guest has not been asked for a deposit, or it is no longer open' });
       const rooms = await sql<{ number: string }>`SELECT DISTINCT rm.number FROM reservation_room l JOIN room_assignment a ON a.assignment_ref = l.id JOIN room rm ON rm.id = a.room_id WHERE l.tenant_id = ${tenantId} AND l.reservation_id = ${i.reservationId} ORDER BY rm.number`.execute(trx);
       const payFolio = pay ? await trx.selectFrom('folio as f').leftJoin('company as c', 'c.id', 'f.company_id').select(['c.name as company']).where('f.id', '=', pay.folio_id).executeTakeFirst() : undefined;
       return { rooms: rooms.rows.map((x) => x.number), company: payFolio?.company ?? null, r, p, g, lines, folio, actor, stored, pay, ask, owed: (pay ? await this.folios.balanceAfterPayment(trx, propertyId, pay) : null) ?? await this.owed(trx, propertyId, i.reservationId, p.business_date, r.residency) };
@@ -103,7 +105,7 @@ export class MessagesService {
       vars.payment_description = `${pay.kind === 'DEPOSIT' ? 'Advance deposit' : pay.kind === 'REFUND' ? 'Refund' : 'Payment toward your stay'}${pay.note ? ` — ${pay.note}` : ''}`;
       vars.paid_by = `${company ?? g.full_name}${pay.counterparty ? ` (${pay.counterparty})` : ''}`;
     }
-    if (i.event === 'DEPOSIT_REQUEST') { vars.currency = ask!.currency; vars.amount = amt(ask!.amount_minor, ask!.currency); vars.pay_by = moment(new Date(ask!.expires_at), p.timezone); }
+    if (ask) { vars.currency = ask.currency; vars.amount = amt(ask.amount_minor, ask.currency); vars.pay_by = moment(new Date(ask.expires_at), p.timezone); }
     if ((i.event === 'PAYMENT_RECEIVED' || i.event === 'REFUND') && pay) vars.document_link = (await this.docs.linkFor(propertyId, { kind: 'PAYMENT', refId: pay.id }, actorId ?? null, i.origin)).url;
     else if (i.event === 'CHECK_OUT') vars.document_link = (await this.docs.linkFor(propertyId, { kind: 'STATEMENT', refId: i.reservationId }, actorId ?? null, i.origin).catch(() => null))?.url ?? null;
     const d = defaultTemplate(i.event, i.channel);
