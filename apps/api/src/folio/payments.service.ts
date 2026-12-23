@@ -224,10 +224,11 @@ export class PaymentsService {
     if ((await this.authz.check(userId, { permission: 'payment.void', scope: { propertyId } })).effect !== 'ALLOW') throw fail(403, 'PERMISSION_DENIED', 'You do not have permission to perform this action');
     return this.tdb.tx(async (trx) => { const pay = await this.row(trx, propertyId, paymentId); return (await loadVoidFacts(trx, [pay.id], userId)).get(pay.id)!; });
   }
-  /** Checks a payment could be cancelled now, without doing it: never once part of it was refunded, and cash only until the night run closes the day it was taken on. `decider`: see loadVoidFacts. */
+  /** Checks a payment could be cancelled now, without doing it: never one the guest paid online, never once part of it was refunded, and cash only until the night run closes the day it was taken on. `decider`: see loadVoidFacts. */
   async assertVoidable(trx: Trx, pay: Pick<PaymentRow, 'id'>, decider: string | null) {
     const f = (await loadVoidFacts(trx, [pay.id], decider)).get(pay.id)!;
     if (f.why === 'NOT_VOIDABLE') throw fail(409, 'NOT_VOIDABLE', 'Only a captured payment or deposit can be voided');
+    if (f.why === 'PAID_ONLINE') throw fail(409, 'PAID_ONLINE', 'The guest paid this online, so it can only be refunded');
     if (f.why === 'HAS_REFUNDS') throw fail(409, 'HAS_REFUNDS', 'This payment already has a refund against it');
     if (f.why === 'USE_REFUND') throw fail(409, 'USE_REFUND', 'The day this cash was taken on is closed. Refund it instead.');
     if (f.why === 'OWN_DRAWER') throw fail(403, 'OWN_DRAWER', 'This cash was counted in your own drawer, so someone else must cancel it');

@@ -61,7 +61,7 @@ export function FolioPanel({ f, r, online, open, onAskAgain, onChanged }: { f: F
   const requests = f.requests ?? [];
   const asked = (paymentId: string) => requests.some((q) => q.payment.id === paymentId && isOpenRequest(q));
   // a payment on a closed bill can still be cancelled (the bill opens again); a refund needs the bill open first
-  const canAsk = (p: FolioView['payments'][number], kind: 'REFUND' | 'VOID') => p.status === 'CAPTURED' && p.kind !== 'REFUND' && (f.folio?.status === 'OPEN' || (kind === 'VOID' && f.folio?.status === 'CLOSED')) && can('refund.request') && !asked(p.id);
+  const canAsk = (p: FolioView['payments'][number], kind: 'REFUND' | 'VOID') => p.status === 'CAPTURED' && p.kind !== 'REFUND' && !(kind === 'VOID' && p.online) && (f.folio?.status === 'OPEN' || (kind === 'VOID' && f.folio?.status === 'CLOSED')) && can('refund.request') && !asked(p.id);
   return (
     <div className="stack">
       <div className="card inner">
@@ -84,10 +84,11 @@ export function FolioPanel({ f, r, online, open, onAskAgain, onChanged }: { f: F
           <li key={p.id} className="card inner small"><div className="row between"><span>{t(`pay.k.${p.kind === 'REFUND' ? 'REFUND' : p.kind}` as Key)} · {t(`pay.m.${p.method}` as Key)}{p.reference ? ` · ${p.reference}` : ''}</span><strong>{money(p.amount)}</strong></div>
             {p.account && <span className="muted">{t('pay.paidInto')}: <AccountName a={p.account} /></span>}
             <div className="row between"><Badge tone={p.status === 'CAPTURED' ? 'clean' : p.status === 'PENDING_VERIFICATION' ? 'warn' : 'neutral'}>{t(`pay.s.${p.status}` as Key)}</Badge>
-              <span className="row">{p.status === 'CAPTURED' && p.kind !== 'REFUND' && can('payment.void') && <button className="link" onClick={() => open('void', p.id)}>{t('fo.void')}</button>}
+              <span className="row">{p.status === 'CAPTURED' && p.kind !== 'REFUND' && !p.online && can('payment.void') && <button className="link" onClick={() => open('void', p.id)}>{t('fo.void')}</button>}
                 {p.status === 'CAPTURED' && p.kind !== 'REFUND' && can('payment.refund') && <button className="link" onClick={() => open('refund', p.id)}>{t('fo.refund')}</button>}
                 {canAsk(p, 'VOID') && !can('payment.void') && <button className="link" onClick={() => setAsk({ kind: 'VOID', p })}>{t('rq.askVoid')}</button>}
                 {canAsk(p, 'REFUND') && !can('payment.refund') && <button className="link" onClick={() => setAsk({ kind: 'REFUND', p })}>{t('rq.askRefund')}</button>}</span></div>
+            {p.online && p.status === 'CAPTURED' && (can('payment.void') || can('refund.request')) && <span className="muted">{t('op.onlyRefund')}</span>}
             {p.status === 'VOIDED' && p.voidReason && <span className="muted">{p.voidedByName ? t('vp.by', { by: p.voidedByName, reason: p.voidReason }) : p.voidReason}</span>}
             {['CAPTURED', 'PENDING_VERIFICATION'].includes(p.status) && <DocButtons kind="payment" refId={p.id} />}</li>))}</ul></>}
       {requests.length > 0 && <section className="stack" aria-labelledby="h-rq"><h3 id="h-rq">{t('rq.onBill')}</h3><RefundRequestList items={requests} onChanged={onChanged} /></section>}

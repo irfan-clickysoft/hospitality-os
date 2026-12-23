@@ -14,6 +14,7 @@ PayFast **Pakistan** (gopayfast.com, run by APPS). Not PayFast South Africa: mos
 - **A returning browser proves nothing.** Only PayFast's signed message counts, or asking PayFast ourselves.
 - **Lost messages:** every five minutes the server looks for payments that were begun and not heard of, and asks PayFast about them, for up to three days (`ONLINE_PAYMENT_SCHEDULER=0` switches this off). Staff can also ask at once.
 - **Money that does not fit** (wrong amount or currency, paid twice, booking cancelled, bill closed) is never dropped and never put on the bill by itself. It waits on the booking's Bill tab, the Cashier screen and the inbox until someone who verifies payments says what was done. The guest is told that money has arrived and not to pay again.
+- **A deposit paid online can be refunded, never cancelled.** "Cancel entry" is for payments typed by mistake. Here the guest's money is with PayFast, and cancelling would only take it off the bill.
 - **Test and live keys cannot be mixed up.** A real business accepts only live keys. A test copy (`HOS_TEST_COPY=1`), a developer's machine, or a staging server with `ONLINE_PAYMENT_SANDBOX=1` accepts only sandbox keys. Never set `ONLINE_PAYMENT_SANDBOX` on the real system: test cards would then guarantee real bookings.
 
 ## What people see

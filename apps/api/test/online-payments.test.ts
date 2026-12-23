@@ -162,6 +162,22 @@ describe('the guest pays', () => {
     const ev = (await adminDb.selectFrom('outbox_event').select('event_type').where('aggregate_id', 'in', [b.id, f.payments[0].id]).execute()).map((e) => e.event_type);
     expect(ev).toEqual(expect.arrayContaining(['OnlinePaymentRequested', 'PaymentCaptured', 'GuaranteeSecured']));
   });
+  it('what was paid online is refunded, never cancelled: not by a manager, not by asking finance, not once it is partly refunded', async () => {
+    const b = await booking(); const r = await ok(ask(b.id), 201); await pay(b.token); await tell(message(r.ref));
+    const p = (await bill(b.id)).payments[0]; expect(p).toMatchObject({ online: true, status: 'CAPTURED' });
+    const at = (path: string) => `/v1/properties/${pid}/payments/${p.id}/${path}`;
+    const refused = async (x: ReturnType<typeof call>) => { const y = await x; expect([y.statusCode, y.json().code], y.body).toEqual([409, 'PAID_ONLINE']); };
+    expect(await ok(call('GET', at('void-check'), O))).toMatchObject({ can: false, why: 'PAID_ONLINE', reopensBill: false });
+    await refused(call('POST', at('void'), OM, { reason: 'Entered by mistake' }));
+    await refused(call('POST', at('requests'), O, { kind: 'VOID', reason: 'Entered by mistake' }));
+    expect(await guarantee(b.id)).toMatchObject({ atRisk: false, depositPaid: { amount: '10000.00' } });              // still on the bill, still holding the room
+    await ok(call('POST', at('refund'), { ...OM, 'idempotency-key': `online-refund-${n}` }, { amount: '4000', reason: 'Shorter stay', counterparty: 'Card of Ali Raza', paymentAccountId: acct }), 201);
+    await refused(call('POST', at('void'), OM, { reason: 'Entered by mistake' }));
+    // one typed in by the desk against the same gateway account is an ordinary entry, and can be a mistake
+    const typed = (await ok(call('POST', `/v1/properties/${pid}/reservations/${b.id}/payments`, { ...O, 'idempotency-key': `online-typed-${n}` }, { kind: 'PAYMENT', method: 'CARD_SLIP', amount: '500', reference: 'RRN900100', approvalCode: 'AB12', paymentAccountId: acct }), 201)).payment;
+    expect((await bill(b.id)).payments.find((x: { id: string }) => x.id === typed.id)).toMatchObject({ online: false });
+    await ok(call('POST', `/v1/properties/${pid}/payments/${typed.id}/void`, OM, { reason: 'Entered by mistake' }));
+  });
   it('a message sent again, or many at the same moment with the gateway asked too, puts the money on the bill once', async () => {
     const b = await booking(); const r = await ok(ask(b.id), 201); await ok(pay(b.token)); const m = message(r.ref);
     gw.status.set(r.ref, { ref: r.ref, state: 'PAID', providerRef: m.txn, amountMinor: 1000000n, currency: 'PKR', instrument: null });
