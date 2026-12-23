@@ -30,6 +30,6 @@ await sheet.getByLabel(/Reason for discount/).selectOption('NEGOTIATED');
 await sheet.getByRole('button', { name: /check in|book|walk/i }).last().click();
 await sheet.getByText(/BLVD-/).first().waitFor({ timeout: 20000 }); check('the walk-in is booked', true);
 const s = await session('hira@sunset.local'); const pid = (await s.get('/v1/me/properties')).items.find((p) => p.name.endsWith('Boulevard')).id;
-const list = (await s.get(`/v1/properties/${pid}/reservations?limit=3`)).items; const res = await s.get(`/v1/properties/${pid}/reservations/${list[0].reservationId}`);
+const list = (await s.get(`/v1/properties/${pid}/reservations?limit=50`)).items; const mine = list.find((x) => JSON.stringify(x).includes(`Negotiator ${stamp}`)); const res = await s.get(`/v1/properties/${pid}/reservations/${mine.reservationId}`);          // by name: the list is not in the order of booking
 check('the booking is at the agreed price', res.lines[0].total.amount === '20000.00');
 await browser.close(); if (fail.length) { console.log('FAILED', fail); process.exit(1); } console.log('all passed');
