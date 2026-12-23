@@ -49,7 +49,7 @@ export interface RefundRequest {
 }
 /** What cancelling a payment would do now: whether it can be, whether the bill opens again, and the closed drawer its cash was counted in. */
 export interface CancelFacts {
-  can: boolean; why: 'NOT_VOIDABLE' | 'PAID_ONLINE' | 'HAS_REFUNDS' | 'USE_REFUND' | 'OWN_DRAWER' | null; reopensBill: boolean; balanceAfter: Amount;
+  can: boolean; why: 'NOT_VOIDABLE' | 'PAID_ONLINE' | 'HAS_REFUNDS' | 'REFUND_APPROVED' | 'USE_REFUND' | 'OWN_DRAWER' | null; reopensBill: boolean; balanceAfter: Amount;
   drawer: { register: string; cashier: string; closedAt: string; reviewed: boolean; counted: Amount; difference: Amount; differenceAfter: Amount } | null;
 }
 export interface RackRoom {

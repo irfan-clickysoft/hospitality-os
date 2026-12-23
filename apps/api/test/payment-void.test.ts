@@ -142,6 +142,19 @@ describe('cancelling a payment', () => {
     expect((await inbox(c, c.finance.h)).some((i) => i.kind === 'REFUND_TO_APPROVE')).toBe(false);
   });
 
+  it('a refund finance approved may already be on its way: the payment cannot be cancelled until it is recorded as sent or turned down', async () => {
+    const c = await branch(); const g = await guestPaidInFull(c, CARD());
+    const r = await ok(ask(c, g.paymentId, { kind: 'REFUND', amount: '1000', method: 'WALLET', counterparty: '0300 0000000', reason: 'Goodwill' }), 201);
+    await ok(call('POST', `/v1/refund-requests/${r.id}/approve`, c.finance.hm, {}));
+    await code(voidIt(c, g.paymentId, c.bfm.hm, 'Never went through'), 409, 'REFUND_APPROVED');
+    expect((await folio(c, g.id)).payments[0]).toMatchObject({ status: 'CAPTURED' });
+    expect((await folio(c, g.id)).requests.find((x: any) => x.id === r.id)).toMatchObject({ status: 'APPROVED' });
+    // turned down (finance had not sent it): the payment can go
+    await ok(call('POST', `/v1/refund-requests/${r.id}/reject`, c.bfm.hm, { note: 'Not sent: the card payment never went through' }));
+    await ok(voidIt(c, g.paymentId, c.bfm.hm, 'Never went through'));
+    expect((await folio(c, g.id)).payments[0]).toMatchObject({ status: 'VOIDED' });
+  });
+
   it('finance approves while a manager cancels the same payment: it comes off the bill once, and the drawer is corrected once', async () => {
     const b = await branch(); const s = await openDrawer(b); const g = await guestPaidInFull(b);
     const q = await ok(ask(b, g.paymentId, { kind: 'VOID', reason: 'Guest had no cash' }), 201);

@@ -198,6 +198,30 @@ describe('refund requests', () => {
     await code(call('POST', `/v1/refund-requests/${s.id}/pay-cash`, b.desk.h), 409, 'REFUND_EXCEEDS_CREDIT');
   });
 
+  it('once the guest has left on a refund, taking it back is a check-out with a balance: the desk cannot, a manager can with a reason', async () => {
+    const b = await branch();
+    await ok(call('POST', u(b, 'cashier/sessions'), b.desk.h, { openingFloat: '0' }), 201);
+    const g = await guestPaidInFull(b);
+    await setBd(b, '2026-11-07');
+    const r = await ok(ask(b, g.paymentId, { kind: 'REFUND', amount: '12000', reason: 'Left early' }), 201);
+    await ok(call('POST', u(b, `reservations/${g.id}/rooms/${g.line}/check-out`), b.desk.h, { reason: 'Left early' }));
+    await code(call('POST', `/v1/refund-requests/${r.id}/cancel`, b.desk.hm, { note: 'Changed my mind' }), 403, 'GUEST_LEFT');
+    expect((await folio(b, g.id)).requests.map((x: any) => x.status)).toEqual(['REQUESTED']);
+
+    // a manager's own request: the permission, a fresh second factor and a reason
+    const c = await branch();
+    await ok(call('POST', u(c, 'cashier/sessions'), c.desk.h, { openingFloat: '0' }), 201);
+    const g2 = await guestPaidInFull(c);
+    await setBd(c, '2026-11-07');
+    const m = await ok(ask(c, g2.paymentId, { kind: 'REFUND', amount: '12000', reason: 'Left early' }, c.gm.h), 201);
+    await ok(call('POST', u(c, `reservations/${g2.id}/rooms/${g2.line}/check-out`), c.gm.h, { reason: 'Left early' }));
+    await code(call('POST', `/v1/refund-requests/${m.id}/cancel`, c.gm.h, { note: 'Guest donates it' }), 403, 'MFA_REQUIRED');
+    await code(call('POST', `/v1/refund-requests/${m.id}/cancel`, c.gm.hm, {}), 422, 'NOTE_REQUIRED');
+    expect(await ok(call('POST', `/v1/refund-requests/${m.id}/cancel`, c.gm.hm, { note: 'Guest asked us to keep it for next stay' }))).toMatchObject({ status: 'CANCELLED' });
+    const flagged = await adminDb.selectFrom('audit_log').select(['action', 'reason_code', 'note']).where('actor_id', '=', c.gm.id).where('action', '=', 'frontdesk.checkout_with_balance').execute();
+    expect(flagged).toEqual([{ action: 'frontdesk.checkout_with_balance', reason_code: 'CHECKOUT_WITH_BALANCE', note: 'Guest asked us to keep it for next stay' }]);
+  });
+
   it('finance sees and decides only the branches it covers', async () => {
     const a = await branch(); const b = await branch();
     await ok(call('POST', u(b, 'cashier/sessions'), b.desk.h, { openingFloat: '0' }), 201);

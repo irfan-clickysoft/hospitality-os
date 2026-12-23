@@ -230,6 +230,7 @@ export class PaymentsService {
     if (f.why === 'NOT_VOIDABLE') throw fail(409, 'NOT_VOIDABLE', 'Only a captured payment or deposit can be voided');
     if (f.why === 'PAID_ONLINE') throw fail(409, 'PAID_ONLINE', 'The guest paid this online, so it can only be refunded');
     if (f.why === 'HAS_REFUNDS') throw fail(409, 'HAS_REFUNDS', 'This payment already has a refund against it');
+    if (f.why === 'REFUND_APPROVED') throw fail(409, 'REFUND_APPROVED', 'A refund from this payment is approved and may already have been sent. Finance records it as sent or turns it down first.');
     if (f.why === 'USE_REFUND') throw fail(409, 'USE_REFUND', 'The day this cash was taken on is closed. Refund it instead.');
     if (f.why === 'OWN_DRAWER') throw fail(403, 'OWN_DRAWER', 'This cash was counted in your own drawer, so someone else must cancel it');
   }

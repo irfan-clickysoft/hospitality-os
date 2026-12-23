@@ -3,8 +3,11 @@ import { Money } from '@hos/domain-types';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import type { Trx } from './folio.service.js';
 
-/** Why a payment cannot be cancelled: it was never received (or already cancelled), the guest paid it through a payment gateway, part of it was refunded, its cash belongs to a day that is closed, or it was counted in the asker's own drawer. */
-export type VoidBlock = 'NOT_VOIDABLE' | 'PAID_ONLINE' | 'HAS_REFUNDS' | 'USE_REFUND' | 'OWN_DRAWER';
+/**
+ * Why a payment cannot be cancelled: it was never received (or already cancelled), the guest paid it through a payment gateway, part of it was refunded,
+ * finance approved a refund from it that may already be on its way, its cash belongs to a day that is closed, or it was counted in the asker's own drawer.
+ */
+export type VoidBlock = 'NOT_VOIDABLE' | 'PAID_ONLINE' | 'HAS_REFUNDS' | 'REFUND_APPROVED' | 'USE_REFUND' | 'OWN_DRAWER';
 type Amount = { amount: string; currency: string };
 
 /** What cancelling a payment would do now, for whoever decides it. */
@@ -29,18 +32,20 @@ const fmt = (m: bigint | string, cur: string): Amount => ({ amount: Money.ofMino
 export async function loadVoidFacts(trx: Trx, paymentIds: string[], decider: string | null): Promise<Map<string, VoidFacts>> {
   const out = new Map<string, VoidFacts>();
   if (!paymentIds.length) return out;
-  const r = await sql<{ id: string; kind: string; status: string; method: string; amount: string; currency: string; bd: string; today: string; folio_status: string; balance: string; refunded: boolean; online: boolean;
+  const r = await sql<{ id: string; kind: string; status: string; method: string; amount: string; currency: string; bd: string; today: string; folio_status: string; balance: string; refunded: boolean; online: boolean; refund_approved: boolean;
     drawer: string | null; cashier_id: string | null; register_name: string | null; cashier: string | null; closed_at: Date | null; counted: string | null; variance: string | null }>`
     SELECT p.id, p.kind, p.status, p.method, p.amount_minor::text AS amount, p.currency, p.business_date::text AS bd, pr.business_date::text AS today, f.status AS folio_status, f.balance_minor::text AS balance,
       EXISTS (SELECT 1 FROM payment x WHERE x.tenant_id = p.tenant_id AND x.refund_of_payment_id = p.id AND x.status IN ('CAPTURED','PENDING_VERIFICATION')) AS refunded,
       EXISTS (SELECT 1 FROM online_payment_request o WHERE o.tenant_id = p.tenant_id AND o.payment_id = p.id) AS online,
+      -- an approved bank or wallet refund may already have been sent: finance records it as sent or turns it down before the payment can go (one only asked for is answered by the cancellation)
+      EXISTS (SELECT 1 FROM refund_request q WHERE q.tenant_id = p.tenant_id AND q.payment_id = p.id AND q.kind = 'REFUND' AND q.status = 'APPROVED') AS refund_approved,
       s.status AS drawer, s.user_id AS cashier_id, s.register_name, u.full_name AS cashier, s.closed_at, s.counted_minor::text AS counted, s.variance_minor::text AS variance
     FROM payment p JOIN property pr ON pr.tenant_id = p.tenant_id AND pr.id = p.property_id JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id
       LEFT JOIN cashier_session s ON s.tenant_id = p.tenant_id AND s.id = p.cashier_session_id LEFT JOIN staff_user u ON u.tenant_id = s.tenant_id AND u.id = s.user_id
     WHERE p.tenant_id = ${currentTenant().tenantId} AND p.id = ANY(${paymentIds}::uuid[])`.execute(trx);
   for (const x of r.rows) {
     const cash = x.method === 'CASH'; const amount = BigInt(x.amount);
-    const why: VoidBlock | null = x.status !== 'CAPTURED' || x.kind === 'REFUND' ? 'NOT_VOIDABLE' : x.online ? 'PAID_ONLINE' : x.refunded ? 'HAS_REFUNDS' : cash && (!x.drawer || (x.drawer !== 'OPEN' && x.bd !== x.today)) ? 'USE_REFUND'
+    const why: VoidBlock | null = x.status !== 'CAPTURED' || x.kind === 'REFUND' ? 'NOT_VOIDABLE' : x.online ? 'PAID_ONLINE' : x.refunded ? 'HAS_REFUNDS' : x.refund_approved ? 'REFUND_APPROVED' : cash && (!x.drawer || (x.drawer !== 'OPEN' && x.bd !== x.today)) ? 'USE_REFUND'
       : cash && x.drawer !== 'OPEN' && decider !== null && x.cashier_id === decider ? 'OWN_DRAWER' : null;
     out.set(x.id, {
       can: why === null, why, reopensBill: why === null && x.folio_status === 'CLOSED', balanceAfter: fmt(BigInt(x.balance) + (why === null ? amount : 0n), x.currency),
