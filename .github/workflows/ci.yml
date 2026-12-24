@@ -49,6 +49,7 @@ jobs:
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @hos/staff-web exec playwright install --with-deps chromium
+      - run: pnpm exec turbo run build --filter='@hos/api^...'   # the packages the API and the demo seed import
       - name: Settings and the demo business
         run: |
           cp .env.example .env
