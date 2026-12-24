@@ -21,7 +21,9 @@ button.danger { background: var(--danger-fg); color: var(--card); border-color: 
 button.is-disabled { opacity: .55; cursor: not-allowed; }
 
 /* frame */
-.app { min-height: 100dvh; display: grid; grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; grid-template-areas: "top" "banners" "main"; }
+/* minmax(0, 1fr): the column is the screen's width. A bare 1fr grows to the widest thing's smallest size, so on a phone the top bar with the
+   "Offline" status (the branch name does not get its "…") made the whole page wider than the screen, and the phone zoomed out. */
+.app { min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; grid-template-areas: "top" "banners" "main"; }
 .topbar { grid-area: top; position: sticky; top: 0; z-index: 30; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 16px; background: var(--top-bg); color: #fff; min-height: var(--top-h); }
 .topbar select { color: #fff; background: transparent; border: 1px solid rgba(255,255,255,.6); min-height: 40px; max-width: 60vw; } .topbar select option { color: #000; }
 .prop { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; flex: 1 1 auto; min-width: 0; }
@@ -52,7 +54,7 @@ button.is-disabled { opacity: .55; cursor: not-allowed; }
 .morenav { position: fixed; inset-inline: 0; bottom: 60px; z-index: 29; background: var(--nav-bg); padding: 8px; border-top: 1px solid rgba(255,255,255,.2); max-height: 60dvh; overflow: auto; }
 .wide-item { min-height: 52px; }
 @media (min-width: 900px) {
-  .app { grid-template-columns: var(--rail-w) 1fr; grid-template-areas: "top top" "banners banners" "rail main"; }
+  .app { grid-template-columns: var(--rail-w) minmax(0, 1fr); grid-template-areas: "top top" "banners banners" "rail main"; }
   .app.rail-collapsed { --rail-w: 72px; }
   .rail { grid-area: rail; display: block; position: sticky; top: var(--top-h); align-self: start; height: calc(100dvh - var(--top-h)); overflow: auto; background: var(--nav-bg); padding: 12px 8px; }
   .rail .plain { gap: 4px; }
