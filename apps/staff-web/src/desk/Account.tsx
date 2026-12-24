@@ -8,14 +8,14 @@ import { ErrorLine, Sheet } from '../ui/kit.js';
 /** My account: change my password, set up the second factor (needed for the sensitive actions), and see my recovery codes once. */
 export function Account({ onClose }: { onClose: () => void }) {
   const { t } = useT();
-  const { me } = useAuth();
+  const { me, refreshMe } = useAuth();
   const enrolled = !!(me?.user as { mfaEnabled?: boolean } | undefined)?.mfaEnabled;
   const [cur, setCur] = useState(''); const [next, setNext] = useState(''); const [saved, setSaved] = useState(false);
   const [mfa, setMfa] = useState<{ secret: string; otpauthUri: string } | null>(null); const [code, setCode] = useState(''); const [codes, setCodes] = useState<string[] | null>(null);
   const pw = useAction(); const en = useAction();
   const change = async () => { const r = await pw.run(() => api('POST', '/v1/auth/password/change', { currentPassword: cur, newPassword: next })); if (r === undefined && !pw.problem) { setSaved(true); setCur(''); setNext(''); } };
   const start = async () => { const r = await en.run(() => api<{ secret: string; otpauthUri: string }>('POST', '/v1/auth/mfa/enroll', {})); if (r) setMfa(r); };
-  const confirm = async () => { const r = await en.run(() => api<{ recoveryCodes: string[] }>('POST', '/v1/auth/mfa/confirm', { code: code.trim() })); if (r) { setCodes(r.recoveryCodes); setMfa(null); } };
+  const confirm = async () => { const r = await en.run(() => api<{ recoveryCodes: string[] }>('POST', '/v1/auth/mfa/confirm', { code: code.trim() })); if (r) { setCodes(r.recoveryCodes); setMfa(null); void refreshMe().catch(() => undefined); } };   // the app now knows the account has an authenticator: a later check asks for its code, not to set one up
   return (
     <Sheet title={me?.user.fullName ?? t('acct.title')} onClose={onClose}>
       <p className="muted small" dir="ltr">{me?.user.email}</p>
