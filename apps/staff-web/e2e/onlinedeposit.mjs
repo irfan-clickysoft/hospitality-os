@@ -118,4 +118,10 @@ await setLang(desk, 'en'); await row.getByRole('button', { name: 'Withdraw' }).c
 await hira.post(`${P}/reservations/${three.id}/online-payments`); await guest.reload(); const ur = guest.getByRole('group', { name: 'اپنا ایڈوانس آن لائن ادا کریں' });
 await guest.getByRole('button', { name: /اردو|Language/ }).first().click(); await ur.waitFor(); await ur.scrollIntoViewIfNeeded(); await shot(guest, 'online-14-guest-ur'); await audit(guest, 'the guest’s page in Urdu');
 
+// ---- a payment company that cannot be asked, as PayFast itself: the desk is not offered it, and is told which number to look up
+const canAsk = (can) => fetch(`${BASE}/v1/test/online-payments-can-ask/${can}`, { method: 'POST' }); await canAsk('no');
+const begun = await (await fetch(`${BASE}/v1/guest/booking/${three.token}/online-payment`, { method: 'POST', headers: { origin: BASE } })).json();
+await go(desk, `/reservations/${three.id}?tab=bill`); await desk.reload(); await row.getByText('Payment page opened').waitFor(); check('a company that cannot be asked: the order number to look up instead', await row.getByText('on PayFast’s own website').isVisible() && await row.getByText(begun.fields.order).isVisible() && await row.getByRole('button', { name: /^Ask PayFast/ }).count() === 0);
+await row.scrollIntoViewIfNeeded(); await shot(desk, 'online-18-look-up'); await audit(desk, 'the order number to look up'); await setLang(desk, 'ur'); await go(desk, `/reservations/${three.id}?tab=bill`); await row.getByText(begun.fields.order).waitFor(); await row.scrollIntoViewIfNeeded(); await shot(desk, 'online-19-look-up-ur'); await setLang(desk, 'en'); await canAsk('yes');
+
 await browser.close(); console.log(fail.length ? `\n${fail.length} failed: ${fail.join('; ')}` : '\nall passed'); process.exit(fail.length ? 1 : 0);

@@ -145,7 +145,7 @@ Some work is done by the clock, not by a person: rooms on hold go back on sale w
 |---|---|---|
 | `event-relay` | 5 seconds | hands events to the parts of the system that asked for them, in order for each booking; a failure is tried again after 10 seconds, then 20, 40 … and after eight failures the event is parked for a person |
 | `expire-holds` | 30 seconds | gives the rooms of holds that ran out back to sale. A hold with money on it is never let go: the night audit lists it for a person to confirm or cancel |
-| `online-payments` | 5 minutes | asks PayFast about payments not heard of, asks guests for unpaid deposits and reminds them where a branch has that switched on (see `docs/payfast.md`); all of it is off with `ONLINE_PAYMENT_SCHEDULER=0` |
+| `online-payments` | 5 minutes | closes online payment requests whose time is up, asks guests for unpaid deposits and reminds them where a branch has that switched on (see `docs/payfast.md`); all of it is off with `ONLINE_PAYMENT_SCHEDULER=0` |
 | `owner-digest` | 10 minutes | the owners' daily email, when it is due; off with `DIGEST_SCHEDULER=0` |
 | `inventory-check` | 1 hour | compares the room counts with the bookings of every live hotel. It reports differences and never repairs them by itself |
 | `event-cleanup` | 1 hour | deletes delivered events older than 14 days. Bookings, payments and the audit log are not touched |
@@ -214,4 +214,4 @@ Do not turn the test copy into the real thing. Make a new, empty copy with `HOS_
 
 Tested (on a build machine, not a real server): both images build from a clean checkout; the full stack starts; roles, migrations and the demo business are created; restarting does not reseed; you can sign in through the web server; **the full owner browser test (every screen, conference room, rates, rooms, safe, invoices) passes against the containers**; the backup dump restores into a fresh database with the right owners and permissions.
 
-**Not** tested: creating a real business with the command above (it is the same code the demo seed uses, but it has not been run inside a container); a real server and domain (so the automatic HTTPS certificate and your firewall), performance with real use, and anything that depends on PayFast calling the system back (the PayFast part is a stub waiting for its documents, see `docs/payfast.md`).
+**Not** tested: creating a real business with the command above (it is the same code the demo seed uses, but it has not been run inside a container); a real server and domain (so the automatic HTTPS certificate and your firewall), performance with real use, and anything that depends on PayFast calling the system back (`docs/payfast.md` says how to try it).

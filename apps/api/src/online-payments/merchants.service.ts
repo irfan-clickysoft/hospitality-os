@@ -54,17 +54,20 @@ export class GatewayMerchantsService {
   }
 
   /** Whether a guest of this property can pay online now, and if not, why. The account is never guessed: two that could both take the money is a setup to put right. */
-  async forProperty(trx: Trx, propertyId: string, currency: string): Promise<{ id: string; via: string; why: null } | { id: null; via: null; why: 'NOT_SET_UP' | 'SEVERAL_ACCOUNTS' | 'WRONG_ENVIRONMENT' | 'NOT_BUILT' | 'NO_PUBLIC_ADDRESS' }> {
+  async forProperty(trx: Trx, propertyId: string, currency: string): Promise<{ id: string; via: string; canCheck: boolean; why: null } | { id: null; via: null; canCheck: boolean; why: 'NOT_SET_UP' | 'SEVERAL_ACCOUNTS' | 'WRONG_ENVIRONMENT' | 'NOT_BUILT' | 'NO_PUBLIC_ADDRESS' }> {
     const rows = await trx.selectFrom('payment_account').innerJoin('gateway_merchant as m', 'm.payment_account_id', 'payment_account.id').select(['m.id', 'm.environment', 'm.provider'])
       .where('payment_account.kind', '=', 'GATEWAY').where('payment_account.status', '=', 'ACTIVE').where('payment_account.currency', '=', currency).where('m.status', '=', 'ACTIVE').where(usableAt(propertyId)).execute();
-    const no = (why: 'NOT_SET_UP' | 'SEVERAL_ACCOUNTS' | 'WRONG_ENVIRONMENT' | 'NOT_BUILT' | 'NO_PUBLIC_ADDRESS') => ({ id: null, via: null, why });
+    const no = (why: 'NOT_SET_UP' | 'SEVERAL_ACCOUNTS' | 'WRONG_ENVIRONMENT' | 'NOT_BUILT' | 'NO_PUBLIC_ADDRESS') => ({ id: null, via: null, canCheck: this.askable().length > 0, why });
     if (!rows.length) return no('NOT_SET_UP');
     if (rows.length > 1) return no('SEVERAL_ACCOUNTS');
     if (rows[0]!.environment !== expectedEnvironment()) return no('WRONG_ENVIRONMENT');       // e.g. a copy of the real database started as a test system
     if (!this.providers[rows[0]!.provider].ready) return no('NOT_BUILT');
     if (!publicBase()) return no('NO_PUBLIC_ADDRESS');
-    return { id: rows[0]!.id, via: this.providers[rows[0]!.provider].name, why: null };
+    const gw = this.providers[rows[0]!.provider];
+    return { id: rows[0]!.id, via: gw.name, canCheck: !!gw.fetchStatus, why: null };
   }
+  /** The gateways that can be asked what became of a payment. */
+  askable() { return (Object.keys(this.providers) as Array<keyof PaymentProviders>).filter((k) => this.providers[k].fetchStatus); }
   /** The gateway and the opened keys. Also for a merchant account that was switched off since: a payment already under way must still be checked. */
   async open(trx: Trx, id: string) {
     const m = await trx.selectFrom('gateway_merchant').selectAll().where('id', '=', id).executeTakeFirstOrThrow();

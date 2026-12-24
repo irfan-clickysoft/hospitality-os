@@ -4496,6 +4496,7 @@ export const uxEn = {
   'op.askedBy': "Asked by {who}, {when}",
   'op.ref': "{via} number",
   'op.check': "Ask {via} now",
+  'op.lookUp': "A payment shows here by itself, usually within a minute. If the guest says they have paid and nothing shows after ten minutes, look on {via}’s own website for this order number:",
   'op.out.RECORDED': "The payment has arrived and is on the bill.",
   'op.out.SEEN': "This payment was already dealt with.",
   'op.out.REVIEW': "Money has arrived, but someone must look at it.",
@@ -4508,7 +4509,7 @@ export const uxEn = {
   'op.cancelNow': "Withdraw the request",
   'op.held': "Money arrived but is not on the bill",
   'op.heldAsk': "Someone who verifies payments must look at this. The guest is told not to pay again.",
-  'op.heldHelp': "Either put it on the bill with “Take payment”, or send it back from {via}’s own website. Then write here what you did. This box moves no money.",
+  'op.heldHelp': "First find the payment on {via}’s own website. Then either put it on the bill with “Take payment”, or send it back from there. Then write here what you did. This box moves no money.",
   'op.whatDone': "What was done",
   'op.whatDoneHint': "Refunded at PayFast, reference 12345",
   'op.settle': "Mark as dealt with",
@@ -4607,6 +4608,7 @@ export const uxEn = {
   'err.NOTHING_DUE': "No deposit is missing. To ask for money anyway, enter an amount.",
   'err.NOT_OPEN': "This request is no longer open.",
   'err.GATEWAY_UNREACHABLE': "The payment company did not answer. Try again in a few minutes.",
+  'err.CANNOT_ASK': "The payment company cannot be asked from here. Look the order number up on its own website.",
   'err.NOTHING_TO_REVIEW': "This has already been dealt with.",
 } as const;
 
@@ -9089,6 +9091,7 @@ export const uxUr: Record<keyof typeof uxEn, string> = {
   'op.askedBy': "{who} نے مانگا، {when}",
   'op.ref': "{via} نمبر",
   'op.check': "ابھی {via} سے پوچھیں",
+  'op.lookUp': "ادائیگی یہاں خود نظر آ جاتی ہے، عموماً ایک منٹ میں۔ اگر مہمان کہے کہ ادائیگی کر دی ہے اور دس منٹ بعد بھی کچھ نظر نہ آئے تو {via} کی اپنی ویب سائٹ پر یہ آرڈر نمبر دیکھیں:",
   'op.out.RECORDED': "ادائیگی آ گئی ہے اور بل پر درج ہے۔",
   'op.out.SEEN': "یہ ادائیگی پہلے ہی نمٹائی جا چکی ہے۔",
   'op.out.REVIEW': "رقم آ گئی ہے، مگر کسی کو اسے دیکھنا ہو گا۔",
@@ -9101,7 +9104,7 @@ export const uxUr: Record<keyof typeof uxEn, string> = {
   'op.cancelNow': "ہاں، واپس لیں",
   'op.held': "رقم آ گئی ہے مگر بل پر نہیں",
   'op.heldAsk': "ادائیگیوں کی تصدیق کرنے والا کوئی شخص اسے دیکھے۔ مہمان کو دوبارہ ادا نہ کرنے کا بتا دیا گیا ہے۔",
-  'op.heldHelp': "یا تو اسے \"ادائیگی لیں\" سے بل پر درج کریں، یا {via} کی اپنی ویب سائٹ سے واپس بھیجیں۔ پھر یہاں لکھیں کہ کیا کیا۔ اس خانے سے کوئی رقم منتقل نہیں ہوتی۔",
+  'op.heldHelp': "پہلے یہ ادائیگی {via} کی اپنی ویب سائٹ پر تلاش کریں۔ پھر یا تو اسے \"ادائیگی لیں\" سے بل پر درج کریں، یا وہیں سے واپس بھیجیں۔ پھر یہاں لکھیں کہ کیا کیا۔ اس خانے سے کوئی رقم منتقل نہیں ہوتی۔",
   'op.whatDone': "کیا کیا گیا",
   'op.whatDoneHint': "PayFast سے واپس کر دیا، حوالہ 12345",
   'op.settle': "نمٹا دیا",
@@ -9200,5 +9203,6 @@ export const uxUr: Record<keyof typeof uxEn, string> = {
   'err.NOTHING_DUE': "کوئی ایڈوانس باقی نہیں۔ پھر بھی مانگنی ہو تو رقم لکھیں۔",
   'err.NOT_OPEN': "یہ درخواست اب کھلی نہیں۔",
   'err.GATEWAY_UNREACHABLE': "ادائیگی کمپنی نے جواب نہیں دیا۔ چند منٹ بعد دوبارہ کوشش کریں۔",
+  'err.CANNOT_ASK': "ادائیگی کمپنی سے یہاں سے نہیں پوچھا جا سکتا۔ آرڈر نمبر اس کی اپنی ویب سائٹ پر دیکھیں۔",
   'err.NOTHING_TO_REVIEW': "یہ پہلے ہی نمٹایا جا چکا ہے۔",
 };

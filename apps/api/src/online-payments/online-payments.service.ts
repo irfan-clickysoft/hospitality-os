@@ -80,7 +80,7 @@ export class OnlinePaymentsService {
       const name = (id: string | null) => staff.find((x) => x.id === id)?.full_name ?? null;
       const usual = await this.usual(trx, propertyId, reservationId, res);
       return {
-        available: !gw.why, why: gw.why, via: gw.via, canAsk: !gw.why && OPEN.includes(res.status) && !rows.some((r) => this.statusOf(r) === 'OPEN' || (r.review_reason && !r.reviewed_at)),
+        available: !gw.why, why: gw.why, via: gw.via, /** Whether the gateway can be asked what became of a payment. */ canCheck: gw.canCheck, canAsk: !gw.why && OPEN.includes(res.status) && !rows.some((r) => this.statusOf(r) === 'OPEN' || (r.review_reason && !r.reviewed_at)),
         /** What is asked for unless staff say otherwise. */
         usual: { amount: usual.amount > 0n ? fmt(usual.amount, res.currency) : null, owed: fmt(usual.owed, res.currency), deadline: usual.deadline },
         items: rows.map((r) => ({ ...this.view(r), askedBy: r.automatic ? null : name(r.created_by), reviewedBy: name(r.reviewed_by), toldBy: name(r.told_by), remindedBy: name(r.reminded_by) })),
@@ -179,6 +179,7 @@ export class OnlinePaymentsService {
   async checkNow(propertyId: string, id: string) {
     const r = await this.tdb.tx((trx) => this.row(trx, id));
     if (r.property_id !== propertyId) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Payment request not found' });
+    if (!(await this.tdb.tx((trx) => this.merchants.open(trx, r.gateway_merchant_id))).provider.fetchStatus) throw fail(409, 'CANNOT_ASK', 'The payment company cannot be asked from here. Look the order number up on its own website.');
     let outcome: Outcome = 'UNKNOWN';                                                  // the gateway has never heard of a payment the guest has not begun
     if (r.started_at) {
       try { outcome = await this.check(id); }
@@ -230,10 +231,10 @@ export class OnlinePaymentsService {
       const p = await trx.selectFrom('property').select('name').where('id', '=', r.property_id).executeTakeFirstOrThrow();
       const gw = await this.merchants.open(trx, r.gateway_merchant_id);
       await trx.updateTable('online_payment_request').set({ started_at: this.now(), last_result: null }).where('id', '=', r.id).execute();      // before the guest leaves, so the payment is asked about even if nothing is ever heard again
-      return { r, gw, guest: { name: g.full_name, phone: g.phone, email: g.email }, description: `Deposit for booking ${res.confirmation_no}, ${p.name}` };
+      return { r, gw, hotel: p.name, guest: { name: g.full_name, phone: g.phone, email: g.email }, description: `Deposit for booking ${res.confirmation_no}, ${p.name}` };
     });
     try {
-      const c = await s.gw.provider.startCheckout(s.gw.credentials, { ref: s.r.ref, amountMinor: BigInt(s.r.amount_minor), currency: s.r.currency, description: s.description, guest: s.guest, notifyUrl: callbackUrl()!, returnUrl: `${base}/v1/guest/pay-return` });
+      const c = await s.gw.provider.startCheckout(s.gw.credentials, { ref: s.r.ref, amountMinor: BigInt(s.r.amount_minor), currency: s.r.currency, description: s.description, hotel: s.hotel, guest: s.guest, notifyUrl: callbackUrl()!, returnUrl: `${base}/v1/guest/pay-return` });
       if (!c.url.startsWith('https://')) throw new Error('the gateway gave an address that is not https');
       return c;
     } catch (e) {
@@ -243,35 +244,42 @@ export class OnlinePaymentsService {
   }
 
   // ───────────── what the gateway says ─────────────
-  /** A message from the gateway. False: not to be believed (the caller answers 403). Nothing is done on the strength of a message until the gateway's own signature on it has been checked. */
-  async receive(body: unknown, headers: Record<string, string | string[] | undefined>): Promise<boolean> {
+  /**
+   * A message from the gateway, and what to answer it. Null: not to be believed (the caller answers 403). Nothing is done on the strength of a message until the gateway's own signature on it has been checked.
+   * A gateway sends a message again after a 5xx, but takes a 4xx for our last word: whatever may be better in a minute is a 503.
+   */
+  async receive(body: unknown, headers: Record<string, string | string[] | undefined>): Promise<Record<string, unknown> | null> {
     const ref = findRef(body);
-    if (!ref || JSON.stringify(body).length > MAX_MESSAGE) return false;
-    if (!this.limiter.allow(`gateway:${ref}`, 30, 600_000)) throw fail(429, 'RATE_LIMITED', 'Too many messages about this order');
+    if (!ref || JSON.stringify(body).length > MAX_MESSAGE) return null;
+    if (!this.limiter.allow(`gateway:${ref}`, 30, 600_000)) throw fail(503, 'RATE_LIMITED', 'Too many messages about this order');
     if (!this.admin) throw fail(503, 'UNAVAILABLE', 'Not available');
     // The message carries no tenant, so the platform connection finds whose order it is; everything after runs as that business, under row-level security.
     const own = await this.admin.selectFrom('online_payment_request').select(['tenant_id', 'id']).where('ref', '=', ref).executeTakeFirst();
-    if (!own) return false;
+    if (!own) return null;
     return runWithTenant({ tenantId: own.tenant_id, requestId: 'gateway-callback' }, async () => {
-      let result: PaymentResult | null = null, broken: Error | null = null;
-      try { const gw = await this.tdb.tx(async (trx) => this.merchants.open(trx, (await this.row(trx, own.id)).gateway_merchant_id)); result = await gw.provider.verifyCallback(gw.credentials, body, headers); }
+      let result: PaymentResult | null = null, broken: Error | null = null, answer: Record<string, unknown> = { ok: true };
+      try {
+        const gw = await this.tdb.tx(async (trx) => this.merchants.open(trx, (await this.row(trx, own.id)).gateway_merchant_id));
+        result = await gw.provider.verifyCallback(gw.credentials, body, headers);
+        if (result && gw.provider.acknowledge) answer = gw.provider.acknowledge(gw.credentials, body, this.now());
+      }
       catch (e) { broken = e as Error; }
       if (result && result.ref !== ref) result = null;                                    // proved genuine, but about another order
       await this.logEvent(own.id, 'CALLBACK', result, body);
       if (broken) { this.log.warn(`could not check a gateway message: ${broken.message}`); throw fail(503, 'UNAVAILABLE', 'Not available now'); }     // so that it is sent again
-      if (!result) return false;
+      if (!result) return null;
       await this.settle(own.id, result);
-      return true;
+      return answer;
     });
   }
-  /** Asks the gateway what became of an order. */
+  /** Asks the gateway what became of an order, where a gateway can be asked. */
   async check(id: string): Promise<Outcome> {
     const { r, gw } = await this.tdb.tx(async (trx) => {
       const r = await this.row(trx, id);
       await trx.updateTable('online_payment_request').set({ last_checked_at: this.now() }).where('id', '=', id).execute();
       return { r, gw: await this.merchants.open(trx, r.gateway_merchant_id) };
     });
-    const result = await gw.provider.fetchStatus(gw.credentials, r.ref);
+    const result = await gw.provider.fetchStatus?.(gw.credentials, r.ref);
     if (!result || result.ref !== r.ref) return 'UNKNOWN';
     if (result.state !== r.last_result) await this.logEvent(id, 'STATUS_CHECK', result, { ...result, amountMinor: result.state === 'PAID' ? result.amountMinor.toString() : null });
     return this.settle(id, result);
@@ -282,19 +290,24 @@ export class OnlinePaymentsService {
     await this.tdb.tx((trx) => trx.insertInto('online_payment_event').values({ tenant_id: currentTenant().tenantId, request_id: requestId, source, verified: !!r, state: r?.state ?? null, provider_ref: r?.providerRef ?? null, amount_minor: paid?.amountMinor.toString() ?? null, currency: paid?.currency ?? null, payload: JSON.stringify(payload) } as never).execute());
   }
 
-  /** Acts on what the gateway confirmed. Safe to repeat and safe at the same moment from two sides: each of the gateway's payments is dealt with once. */
+  /**
+   * Acts on what the gateway confirmed. Safe to repeat and safe at the same moment from two sides: each of the gateway's payments is dealt with once.
+   * A gateway's signature may leave the amount and its own number out (PayFast's does), so two messages about one order that contradict each other are never settled here: once a person has to look, nothing more goes on the bill by itself.
+   */
   private async settle(id: string, r: PaymentResult): Promise<Outcome> {
     return this.tdb.tx(async (trx) => {
       const q = await this.lockIn(trx, id);
       if (r.state !== 'PAID') { if (q.status !== 'PAID') await trx.updateTable('online_payment_request').set({ last_result: r.state }).where('id', '=', id).execute(); return r.state; }
       const known = (q.review_detail as ReviewItem[] | null) ?? [];
-      if (q.provider_ref === r.providerRef || known.some((x) => x.providerRef === r.providerRef)) return 'SEEN';
+      const amount = r.amountMinor.toString(); const recorded = q.status === 'PAID' && q.provider_ref === r.providerRef;
+      if ((recorded && amount === String(q.amount_minor) && r.currency === q.currency) || known.some((x) => x.providerRef === r.providerRef)) return 'SEEN';
       const res = await trx.selectFrom('reservation').select(['status', 'confirmation_no']).where('id', '=', q.reservation_id).executeTakeFirstOrThrow();
-      const folio = q.status === 'PAID' || !OPEN.includes(res.status) ? null : await this.folios.ensureGuestFolio(trx, q.property_id, q.reservation_id);
-      const why: Review | null = q.status === 'PAID' ? 'PAID_TWICE' : r.currency !== q.currency ? 'WRONG_CURRENCY' : r.amountMinor !== BigInt(q.amount_minor) ? 'WRONG_AMOUNT' : !folio ? 'BOOKING_CLOSED' : folio.status !== 'OPEN' ? 'BILL_CLOSED' : null;
+      const second = (q.status === 'PAID' && !recorded) || (!!q.review_reason && !q.reviewed_at);
+      const folio = q.status === 'PAID' || second || !OPEN.includes(res.status) ? null : await this.folios.ensureGuestFolio(trx, q.property_id, q.reservation_id);
+      const why: Review | null = second ? 'PAID_TWICE' : r.currency !== q.currency ? 'WRONG_CURRENCY' : r.amountMinor !== BigInt(q.amount_minor) ? 'WRONG_AMOUNT' : !folio ? 'BOOKING_CLOSED' : folio.status !== 'OPEN' ? 'BILL_CLOSED' : null;
       if (why || !folio) {
         const reason = why ?? 'BOOKING_CLOSED';
-        const item: ReviewItem = { reason, providerRef: r.providerRef, amountMinor: r.amountMinor.toString(), currency: r.currency, at: this.now().toISOString() };
+        const item: ReviewItem = { reason, providerRef: r.providerRef, amountMinor: amount, currency: r.currency, at: this.now().toISOString() };
         await trx.updateTable('online_payment_request').set({ last_result: 'PAID', review_reason: reason, review_detail: JSON.stringify([...known, item]), reviewed_by: null, reviewed_at: null, review_note: null }).where('id', '=', id).execute();
         await this.audit.record(trx, { action: 'online_payment.needs_review', resourceType: 'reservation', resourceId: q.reservation_id, propertyId: q.property_id, after: { requestId: id, asked: q.amount_minor, ...item } });
         await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: q.reservation_id, eventType: 'OnlinePaymentNeedsReview', propertyId: q.property_id, payload: { requestId: id, confirmationNo: res.confirmation_no, ...item } });
@@ -308,17 +321,18 @@ export class OnlinePaymentsService {
   }
 
   // ───────────── the regular round ─────────────
-  /** For the business in context: closes requests whose time is up, and asks the gateway about payments that were begun and never heard of again. */
+  /** For the business in context: closes requests whose time is up and, where the gateway can be asked, asks about payments that were begun and never heard of again. */
   async round(): Promise<{ expired: number; checked: number }> {
-    const now = this.now();
+    const now = this.now(); const askable = this.merchants.askable();
     const { expired, due } = await this.tdb.tx(async (trx) => {
       // a booking that was cancelled, or whose guest never came, has nothing left to pay online: whoever asked, the request goes with it
       await sql`UPDATE online_payment_request q SET status = 'CANCELLED', waiting_for = NULL, closed_at = ${now} FROM reservation r
         WHERE q.tenant_id = ${currentTenant().tenantId} AND q.status = 'OPEN' AND r.tenant_id = q.tenant_id AND r.id = q.reservation_id AND r.status <> ALL (${OPEN}::text[])`.execute(trx);
       const e = await trx.updateTable('online_payment_request').set({ status: 'EXPIRED', waiting_for: null, closed_at: now }).where('status', '=', 'OPEN').where('expires_at', '<=', now).returning('id').execute();
+      if (!askable.length) return { expired: e.length, due: [] };
       // for three days after the guest went to pay: every ten minutes at first, then less and less often. Taking the row marks it, so two servers never ask about the same one.
       const d = await sql<{ id: string }>`UPDATE online_payment_request SET last_checked_at = ${now} WHERE tenant_id = ${currentTenant().tenantId} AND id IN (
-        SELECT id FROM online_payment_request WHERE tenant_id = ${currentTenant().tenantId} AND status <> 'PAID' AND started_at BETWEEN ${now}::timestamptz - interval '3 days' AND ${now}::timestamptz - interval '2 minutes'
+        SELECT id FROM online_payment_request WHERE tenant_id = ${currentTenant().tenantId} AND status <> 'PAID' AND gateway_merchant_id IN (SELECT id FROM gateway_merchant WHERE tenant_id = ${currentTenant().tenantId} AND provider = ANY (${askable}::text[])) AND started_at BETWEEN ${now}::timestamptz - interval '3 days' AND ${now}::timestamptz - interval '2 minutes'
           AND (last_checked_at IS NULL OR last_checked_at < started_at OR last_checked_at < ${now}::timestamptz - greatest(interval '10 minutes', (${now}::timestamptz - started_at) / 6)) ORDER BY last_checked_at NULLS FIRST LIMIT 50 FOR UPDATE SKIP LOCKED) RETURNING id`.execute(trx);
       return { expired: e.length, due: d.rows };
     });
