@@ -217,16 +217,20 @@ function ItemEditor({ b, itemId, categoryId, cats, onChange, onClose }: { b: str
   const { t } = useT(); const { busy, problem, run, clear } = useAction();
   const [id, setId] = useState(itemId); const [cat, setCat] = useState(categoryId); const [f, setF] = useState(blank);
   const d = useLive<Detail>(id ? `${b}/menu-items/${id}` : null, 300_000);
-  const loaded = useRef<string | null>(null);
+  // The form holds the dish as it was loaded (`base`). Until the person changes something, a newer copy from the server replaces it. After that it is
+  // never replaced, so nothing typed is lost; saving sends the version the form was loaded from, and if someone else saved the dish meanwhile
+  // (a cook marking it sold out) the server refuses with VERSION_CONFLICT instead of one change silently undoing the other.
+  const loaded = useRef<string | null>(null); const base = useRef<number | null>(null); const touched = useRef(false);
   useEffect(() => {
-    const x = d.data; if (!x || loaded.current === `${x.id}:${x.version}`) return; loaded.current = `${x.id}:${x.version}`;
+    const x = d.data; if (!x || loaded.current === `${x.id}:${x.version}` || touched.current) return; loaded.current = `${x.id}:${x.version}`; base.current = x.version;
     setCat(x.categoryId ?? categoryId);
     setF({ name: x.name, nameUr: x.nameUr ?? '', shortDescription: x.shortDescription ?? '', description: x.description ?? '', price: x.price.amount, discountedPrice: x.discountedPrice?.amount ?? '', servingSize: x.servingSize ?? '', serves: x.serves?.toString() ?? '', portionAmount: x.portionAmount ?? '',
       prepMin: x.prepMinMinutes?.toString() ?? '', prepMax: x.prepMaxMinutes?.toString() ?? '', availability: x.availability, limitedQuantity: x.limitedQuantity?.toString() ?? '', days: x.days ?? [...DAYS], allDays: !x.days, from: x.availableFrom ?? '', to: x.availableTo ?? '',
       ingredients: x.ingredients.join(', '), removable: x.removableIngredients.join(', '), contain: x.allergensContain, may: x.allergensMay, dietary: x.dietary, calories: x.calories?.toString() ?? '', protein: x.proteinG?.toString() ?? '', carbs: x.carbsG?.toString() ?? '', fat: x.fatG?.toString() ?? '', sodium: x.sodiumMg?.toString() ?? '',
       spice: x.spiceLevel?.toString() ?? '', cuisine: x.cuisine ?? '', temperature: x.temperature ?? '', pairings: x.pairings ?? '', minQty: x.minQuantity.toString(), maxQty: x.maxQuantity.toString(), special: x.specialInstructions, active: x.active });
   }, [d.data, categoryId]);
-  const set = <K extends keyof typeof blank>(k: K, v: (typeof blank)[K]) => setF((p) => ({ ...p, [k]: v }));
+  const set = <K extends keyof typeof blank>(k: K, v: (typeof blank)[K]) => { touched.current = true; setF((p) => ({ ...p, [k]: v })); };
+  const pickCat = (c: string) => { touched.current = true; setCat(c); };
   const body = () => ({
     categoryId: cat, name: f.name.trim(), nameUr: f.nameUr.trim() || null, shortDescription: f.shortDescription.trim() || null, description: f.description.trim() || null, price: f.price.trim(), discountedPrice: f.discountedPrice.trim() || null,
     servingSize: f.servingSize.trim() || null, serves: num(f.serves), portionAmount: f.portionAmount.trim() || null, prepMinMinutes: num(f.prepMin), prepMaxMinutes: num(f.prepMax),
@@ -236,18 +240,20 @@ function ItemEditor({ b, itemId, categoryId, cats, onChange, onClose }: { b: str
     minQuantity: Number(f.minQty) || 1, maxQuantity: Number(f.maxQty) || 20, specialInstructions: f.special,
   });
   const save = async () => {
-    if (id) { if (await run(() => api('PATCH', `${b}/menu-items/${id}`, { ...body(), active: f.active, version: d.data!.version }))) { onChange(); d.reload(); } }
-    else { const r = await run(() => api<{ id: string }>('POST', `${b}/menu-items`, body())); if (r) { setId(r.id); onChange(); } }
+    if (id) { if (await run(() => api('PATCH', `${b}/menu-items/${id}`, { ...body(), active: f.active, version: base.current }))) { touched.current = false; onChange(); d.reload(); } }
+    else { const r = await run(() => api<{ id: string }>('POST', `${b}/menu-items`, body())); if (r) { touched.current = false; setId(r.id); onChange(); } }
   };
   const x = d.data;
   return (
     <Sheet title={id ? t('mn.editItem') : t('mn.addItem')} onClose={onClose}>
+      {/* an existing dish is shown only once it has loaded: typed into a blank form first, it would be replaced when the dish arrived */}
+      {id && base.current === null ? <Waiting on={d} rows={6} /> : (<>
       <fieldset className="stack"><legend>{t('mn.sec.identity')}</legend>
         <label>{t('mn.name')}<input value={f.name} onChange={(e) => set('name', e.target.value)} /></label>
         <label>{t('mn.nameUr')}<input value={f.nameUr} onChange={(e) => set('nameUr', e.target.value)} dir="rtl" /></label>
         <label>{t('mn.short')}<input value={f.shortDescription} maxLength={160} onChange={(e) => set('shortDescription', e.target.value)} /></label>
         <label>{t('mn.long')}<textarea value={f.description} rows={3} onChange={(e) => set('description', e.target.value)} /></label>
-        <label>{t('mn.category')}<select value={cat} onChange={(e) => setCat(e.target.value)}>{cats.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select></label>
+        <label>{t('mn.category')}<select value={cat} onChange={(e) => pickCat(e.target.value)}>{cats.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select></label>
       </fieldset>
       <fieldset className="stack"><legend>{t('mn.sec.pricing')}</legend>
         <div className="grid2"><label>{t('mn.price')}<input inputMode="decimal" value={f.price} onChange={(e) => set('price', e.target.value)} dir="ltr" /></label><label>{t('mn.discounted')}<input inputMode="decimal" value={f.discountedPrice} onChange={(e) => set('discountedPrice', e.target.value)} dir="ltr" /></label></div>
@@ -298,6 +304,7 @@ function ItemEditor({ b, itemId, categoryId, cats, onChange, onClose }: { b: str
         <Gallery b={b} item={x} onChange={() => { d.reload(); onChange(); }} />
       </>)}
       {!id && <p className="muted small">{t('mn.saveFirst')}</p>}
+      </>)}
     </Sheet>
   );
 }

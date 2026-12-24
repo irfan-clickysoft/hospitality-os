@@ -34,7 +34,7 @@ for t in "${tests[@]}"; do
   wait_for http://localhost:3000/readyz ready 'the API' || { failed+=("$t"); continue; }
   start=$(date +%s)
   (cd apps/staff-web && SHOTS="$OUT/shots" node "e2e/$t.mjs" "$OUT/shots") > "$OUT/$t.log" 2>&1; rc=$?
-  printf '%-16s %s  %3ss  passed %s, failed %s\n' "$t" "$([ $rc = 0 ] && echo ok || echo FAILED)" "$(( $(date +%s) - start ))" "$(grep -cE '^(PASS|ok) ' "$OUT/$t.log")" "$(grep -c '^FAIL' "$OUT/$t.log")"
+  printf '%-16s %s  %3ss  passed %s, failed %s\n' "$t" "$([ $rc = 0 ] && echo ok || echo FAILED)" "$(( $(date +%s) - start ))" "$(grep -cE '^(PASS|ok) ' "$OUT/$t.log")" "$(grep -c '^FAIL ' "$OUT/$t.log")"
   # on a failure, what the test printed last and what the API complained of, so the CI log alone tells what happened
   [ $rc = 0 ] || { failed+=("$t"); echo "    --- $t: last lines"; tail -n 25 "$OUT/$t.log" | sed 's/^/    /'; grep -E 'PAGEERROR' "$OUT/$t.log" | head -5 | sed 's/^/    /';
     echo "    --- API errors"; grep -iE '"level":(40|50)|error|warn' "$OUT/api-$t.log" | tail -n 10 | cut -c1-400 | sed 's/^/    /'; }
