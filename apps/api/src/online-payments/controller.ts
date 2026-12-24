@@ -85,9 +85,14 @@ export class GuestOnlinePaymentController {
 @Controller('v1/hooks')
 export class GatewayHooksController {
   constructor(@Inject(OnlinePaymentsService) private readonly svc: OnlinePaymentsService) {}
+  /** One of PayFast's guides says a form that is posted, the other and its support say the address's own parameters: either is read, and checked the same way. */
   @Public() @OwnOriginCheck() @Post('payfast') @HttpCode(200)
-  async payfast(@Body() body: unknown, @Req() req: FastifyRequest) {
-    if (!(await this.svc.receive(body, req.headers))) throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Not accepted' });
-    return { ok: true };
+  posted(@Body() body: unknown, @Req() req: FastifyRequest) { return this.take(body && typeof body === 'object' && Object.keys(body).length ? body : req.query, req); }
+  @Public() @Get('payfast')
+  asked(@Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) { reply.header('Cache-Control', 'no-store'); return this.take(req.query, req); }
+  private async take(message: unknown, req: FastifyRequest) {
+    const answer = await this.svc.receive(message, req.headers);
+    if (!answer) throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Not accepted' });
+    return answer;
   }
 }

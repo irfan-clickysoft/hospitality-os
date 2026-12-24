@@ -1,4 +1,4 @@
-// For the browser tests of online deposits (apps/staff-web/e2e/onlinedeposit.mjs and depositrule.mjs), and for showing the screens before PayFast is connected: the real API, with a made-up payment company in PayFast's place.
+// For the browser tests of online deposits (apps/staff-web/e2e/onlinedeposit.mjs and depositrule.mjs), and for showing the screens without PayFast: the real API, with a made-up payment company in PayFast's place.
 // It lives with the tests on purpose: nothing in the product can switch it on.
 //   cd apps/api && PUBLIC_BASE_URL=http://localhost:3001 npx tsx --env-file=../../.env test/serve-fake-gateway.ts
 import 'reflect-metadata';
@@ -15,5 +15,7 @@ const app = await NestFactory.create<NestFastifyApplication>(AppModule, new Fast
 app.get<PaymentProviders>(PAYMENT_PROVIDERS).PAYFAST = new FakeGateway();
 // a browser test does not wait five minutes for the background job
 app.getHttpAdapter().getInstance().post('/v1/test/online-payments-round', async () => app.get(OnlinePaymentScheduler).round());
+// PayFast itself cannot be asked what became of a payment: the screens for such a gateway
+app.getHttpAdapter().getInstance().post<{ Params: { can: string } }>('/v1/test/online-payments-can-ask/:can', async (req) => { const g = app.get<PaymentProviders>(PAYMENT_PROVIDERS).PAYFAST; if (req.params.can === 'no') g.fetchStatus = undefined; else delete g.fetchStatus; return { ok: true }; });
 app.enableShutdownHooks();
 await app.listen(loadConfig().port, '0.0.0.0');

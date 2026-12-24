@@ -16,12 +16,13 @@
 
 	handle {
 		root * /srv
+		# form-action: a guest who pays a deposit online leaves for PayFast by posting a form. Browsers hold the redirects after it to this rule too, so all of PayFast's addresses are named, and nothing else.
 		header {
 			Strict-Transport-Security "max-age=31536000"
 			X-Content-Type-Options nosniff
 			Referrer-Policy no-referrer
 			X-Frame-Options DENY
-			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
 		}
 		@shell path / /index.html /sw.js /manifest.webmanifest
 		header @shell Cache-Control "no-cache"
