@@ -11,6 +11,7 @@ const psql = (q) => execFileSync('psql', [process.env.DATABASE_URL_ADMIN, '-Atc'
 const fail = []; const check = (name, cond, more = '') => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond || !more ? '' : `  [${more}]`)); if (!cond) fail.push(name); };
 const seen = (l, ms = 10000) => l.first().waitFor({ timeout: ms }).then(() => true, () => false);
 const gone = (l, ms = 10000) => l.first().waitFor({ state: 'detached', timeout: ms }).then(() => true, () => false);
+const holds = async (l, value, ms = 10000) => { for (const end = Date.now() + ms; ; await new Promise((ok) => setTimeout(ok, 100))) { if ((await l.first().inputValue({ timeout: 1000 }).catch(() => null)) === value) return true; if (Date.now() > end) return false; } };
 const stamp = String(Date.now()).slice(-6); const hira = await session('hira@sunset.local'); const mgr = await session('manager@sunset.local'); const sana = await session('sana@sunset.local');
 const pid = (await hira.get('/v1/me/properties')).items.find((p) => p.name.endsWith('Boulevard')).id; const P = `/v1/properties/${pid}`; const bd = (await hira.get(`${P}/today`)).businessDate;
 const person = (key, email, name) => psql(`WITH a AS (SELECT * FROM staff_user WHERE email = 'hira@sunset.local' LIMIT 1), u AS (INSERT INTO staff_user (tenant_id, email, full_name, password_hash, status, preferred_locale) SELECT tenant_id, '${email}', '${name}', password_hash, 'ACTIVE', 'en' FROM a RETURNING id, tenant_id)
@@ -36,7 +37,9 @@ const open = async (email, viewport = { width: 1280, height: 800 }) => {
 const go = async (page, hash) => { await page.evaluate((h) => { window.location.hash = h; }, hash); await page.waitForTimeout(700); };
 const at = (page) => page.evaluate(() => window.location.hash.slice(1));
 const shot = (page, n) => (process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/kitchen-${n}.png` }) : null);
-const axe = async (page, n) => { await page.evaluate(AXE); const v = await page.evaluate(() => window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa'] }).then((r) => r.violations.map((x) => `${x.id}: ${x.nodes[0].html.slice(0, 120)}`))); check(`accessible: ${n}`, v.length === 0, v.join(' | ')); };
+// a sheet rises and fades in: until it has stopped, its text is part-transparent and axe would measure the colours of a moment, not of the sheet (looping animations are left to run)
+const still = (page) => page.evaluate(() => Promise.race([Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))), new Promise((ok) => setTimeout(ok, 3000))]));
+const axe = async (page, n) => { await still(page); await page.evaluate(AXE); const v = await page.evaluate(() => window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa'] }).then((r) => r.violations.map((x) => `${x.id}: ${x.nodes[0].html.slice(0, 120)}`))); check(`accessible: ${n}`, v.length === 0, v.join(' | ')); };
 const menu = async (page) => (await mainNav(page).getByRole('link').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').replace(/ \d+$/, '').trim());
 
 try {
@@ -98,7 +101,10 @@ try {
 
   // the head chef: the same three places, and the prices
   const chef = await open(CHEF); const cm = await menu(chef); check('the head chef has the same three places', cm.join('|') === 'Orders|Menu|Recipes & stock', cm.join(', ')); await go(chef, '/menu'); await chef.getByRole('button', { name: `Kitchen ${stamp}` }).click();
-  const theirs = chef.locator('.card', { hasText: `Naan ${stamp}` }).last(); await theirs.getByRole('button', { name: 'Edit' }).click(); const ed = chef.getByRole('dialog').last(); await ed.getByLabel('Price', { exact: false }).first().fill('120'); await ed.getByRole('button', { name: 'Save', exact: true }).first().click();
+  const theirs = chef.locator('.card', { hasText: `Naan ${stamp}` }).last(); await theirs.getByRole('button', { name: 'Edit' }).click(); const ed = chef.getByRole('dialog').last(); const newPrice = ed.getByLabel('Price', { exact: false }).first();
+  // typing goes in once the dish is there: before that the sheet says it is loading, so what is typed can never be replaced by the dish arriving late
+  check('the dish opens with its own name and price before anything is typed', await holds(ed.getByLabel('Name', { exact: true }), `Naan ${stamp}`) && await holds(newPrice, '100.00'), await newPrice.inputValue().catch(() => 'no price field'));
+  await newPrice.fill('120'); await ed.getByRole('button', { name: 'Save', exact: true }).first().click();
   let price; for (let i = 0; i < 20 && price !== '120.00'; i++) { await chef.waitForTimeout(300); price = (await mgr.get(`${P}/fnb/menu`)).items.find((x) => x.name === `Naan ${stamp}`)?.price.amount; } check('the head chef changes a price', price === '120.00', price); check('nothing was refused to the head chef', chef.refused.length === 0, [...new Set(chef.refused)].join(', ')); await chef.context().close();
 
   // a helper: carries the food, does not accept, price or change the menu
