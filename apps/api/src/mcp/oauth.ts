@@ -19,8 +19,9 @@ import { ConnectionsService, SCOPES } from './connections.service.js';
 import { mcpUrl } from './mcp.controller.js';
 import type { Scope } from './reach.js';
 
-/** The public address of this installation: the issuer, and the base of every address below. */
-export const baseUrl = () => (process.env.PUBLIC_BASE_URL ?? 'https://stay360.sunsetbb.com').replace(/\/$/, '');
+import { baseUrl } from './base-url.js';
+export { baseUrl };
+const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const S256 = (verifier: string) => createHash('sha256').update(verifier).digest('base64url');
 class OAuthError extends Error { constructor(readonly error: string, readonly description: string, readonly status = 400) { super(description); } }
 
@@ -79,12 +80,15 @@ export class OAuthService implements OnModuleInit {
     return { client_id, client_name: i.client_name, redirect_uris: i.redirect_uris, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none', client_id_issued_at: Math.floor(Date.now() / 1000) };
   }
 
-  /** Checks the request and parks it for the manager to approve; returns where to send the browser. Errors before the redirect address is trusted are shown, never redirected. */
-  async authorize(q: Record<string, string | undefined>): Promise<{ redirect?: string; error?: string }> {
+  /** Checks the request and parks it for the manager to approve; returns where to send the browser. Errors are shown here, never redirected. */
+  async authorize(q: Record<string, string | undefined>): Promise<{ redirect?: string; error?: string; back?: string }> {
     const client = q.client_id ? await this.db.selectFrom('oauth_client').selectAll().where('client_id', '=', q.client_id).executeTakeFirst() : undefined;
     if (!client) return { error: 'This app is not registered.' };
     if (!q.redirect_uri || !client.redirect_uris.includes(q.redirect_uri)) return { error: 'The return address does not match what the app registered.' };
-    const back = (error: string, description: string) => { const u = new URL(q.redirect_uri!); u.searchParams.set('error', error); u.searchParams.set('error_description', description); if (q.state) u.searchParams.set('state', q.state); u.searchParams.set('iss', baseUrl()); return { redirect: u.toString() }; };
+    // anyone may register an app with any https address, so a request that fails here is not sent there by itself: the page says what is
+    // wrong and offers the way back, for the person to follow if they meant to (an automatic redirect would let this server bounce
+    // anyone to any address)
+    const back = (error: string, description: string) => { const u = new URL(q.redirect_uri!); u.searchParams.set('error', error); u.searchParams.set('error_description', description); if (q.state) u.searchParams.set('state', q.state); u.searchParams.set('iss', baseUrl()); return { error: description, back: u.toString() }; };
     if (q.response_type !== 'code') return back('unsupported_response_type', 'Only response_type=code');
     if (q.code_challenge_method !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(q.code_challenge ?? '')) return back('invalid_request', 'PKCE with S256 is required');
     if (q.resource && q.resource.replace(/\/$/, '') !== mcpUrl()) return back('invalid_target', 'This server only issues tokens for its MCP address');
@@ -200,7 +204,8 @@ export class OAuthController {
     const r = await this.svc.authorize(q);
     if (r.redirect) return reply.redirect(r.redirect, 302);
     return reply.code(400).header('content-type', 'text/html; charset=utf-8').header('Cache-Control', 'no-store')
-      .send(`<!doctype html><meta charset="utf-8"><title>Stay360</title><body style="font-family:system-ui;max-width:32rem;margin:4rem auto;padding:0 1rem"><h1>This connection cannot continue</h1><p>${(r.error ?? '').replace(/[<>&"]/g, '')}</p><p>Start again from the app you were connecting.</p></body>`);
+      .send(`<!doctype html><meta charset="utf-8"><title>Stay360</title><body style="font-family:system-ui;max-width:32rem;margin:4rem auto;padding:0 1rem"><h1>This connection cannot continue</h1><p>${esc(r.error ?? '')}</p>${
+        r.back ? `<p>If you were connecting an app, you can tell it so: <a href="${esc(r.back)}" rel="noreferrer">go back to ${esc(new URL(r.back).host)}</a>.</p>` : '<p>Start again from the app you were connecting.</p>'}</body>`);
   }
 
   @Public() @Post('token')

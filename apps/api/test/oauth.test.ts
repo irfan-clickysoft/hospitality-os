@@ -34,7 +34,12 @@ describe('connecting an app by login (MCP authorization)', () => {
     const p = pkce();
     const q = (o: Record<string, string> = {}) => `/v1/oauth/authorize?${form({ response_type: 'code', client_id: clientId, redirect_uri: 'https://vapi.example/oauth/callback', state: 'xyz', code_challenge: p.challenge, code_challenge_method: 'S256', scope: 'guest_info.read callback.write', resource: 'https://stay360.example/v1/mcp', ...o })}`;
     const wrongBack = await app.inject({ method: 'GET', url: q({ redirect_uri: 'https://evil.example/cb' }) }); expect(wrongBack.statusCode).toBe(400); expect(wrongBack.headers.location).toBeUndefined();     // never redirected to an unregistered address
-    const noPkce = await app.inject({ method: 'GET', url: q({ code_challenge_method: 'plain' }) }); expect(noPkce.headers.location).toContain('error=invalid_request');
+    // a request that fails is not sent to the app's address by itself (anyone may register any https address): the page offers the way back
+    const noPkce = await app.inject({ method: 'GET', url: q({ code_challenge_method: 'plain' }) }); expect(noPkce.statusCode).toBe(400); expect(noPkce.headers.location).toBeUndefined();
+    expect(noPkce.body).toContain('href="https://vapi.example/oauth/callback?error=invalid_request&amp;error_description='); expect(noPkce.body).toContain('state=xyz');
+    const evil = (await app.inject({ method: 'POST', url: '/v1/oauth/register', payload: { client_name: 'Bounce', redirect_uris: ['https://evil.example/x'] } })).json().client_id;
+    const bounce = await app.inject({ method: 'GET', url: `/v1/oauth/authorize?${form({ response_type: 'token', client_id: evil, redirect_uri: 'https://evil.example/x', state: '"><script>' })}` });
+    expect(bounce.statusCode).toBe(400); expect(bounce.headers.location).toBeUndefined(); expect(bounce.body).not.toContain('<script>');
     const go = await app.inject({ method: 'GET', url: q() }); expect(go.statusCode).toBe(302);
     const reqId = new URL(go.headers.location!.replace('/#/', '/')).searchParams.get('request')!; expect(go.headers.location).toContain('https://stay360.example/#/connect?request=');
     // the consent screen; the front desk cannot approve, a manager can

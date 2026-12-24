@@ -27,5 +27,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (!databaseUrlApp) throw new Error('DATABASE_URL_APP is required');
   const role = env.ROLE?.trim() || 'all';
   if (role !== 'api' && role !== 'worker' && role !== 'all') throw new Error(`ROLE must be api, worker or all (or not set); it is "${role}"`);
+  // the sign-in issuer and the MCP address: without it, apps would be told a development address
+  if (env.MCP_ENABLED === '1' && env.NODE_ENV === 'production' && !env.PUBLIC_BASE_URL?.trim()) throw new Error('PUBLIC_BASE_URL is required when MCP_ENABLED=1 in production');
   return { databaseUrlApp, databaseUrlAdmin: env.DATABASE_URL_ADMIN, port: Number(env.PORT ?? 3000), role, trustProxy: trustProxyFrom(env.TRUST_PROXY) };
 }
