@@ -5,7 +5,7 @@
 // Both books are also under Reports, read in Urdu, and fit a phone.
 // Run against the running stack:  node e2e/books.mjs [shots-dir]   (from apps/staff-web; owner@ and hira@sunset.local)
 import { chromium } from 'playwright';
-import { BASE, PASSWORD, addDays, book, session, setLang } from './lib.mjs';
+import { BASE, PASSWORD, addDays, authenticator, book, removeAuthenticator, session, setLang } from './lib.mjs';
 
 const shots = process.argv[2];
 const fail = []; const ok = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m}`); if (!c) fail.push(m); };
@@ -40,7 +40,7 @@ const { token } = await hira.get(`/v1/properties/${blvd.id}/reservations/${b.id}
 const gctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
 const guest = await gctx.newPage(); guest.on('pageerror', (e) => errors.push(`guest: ${e.message}`));
 await guest.goto(`${BASE}/#/b/${token}`);
-await guest.getByRole('heading', { name: 'Paid by bank transfer?' }).waitFor();
+await guest.getByRole('heading', { name: 'Paid by bank transfer or mobile wallet?' }).waitFor();
 await guest.getByRole('button', { name: 'Send a payment slip' }).click();
 const choice = guest.getByLabel('Which of our accounts did you pay into?');
 const options = await choice.locator('option').allTextContents();
@@ -48,7 +48,7 @@ ok(options.length >= 2 && options[0] === 'Not sure', `the guest is offered the h
 ok(options.every((o) => !/\d{6,}/.test(o)), 'no full account number is shown to the guest');
 await choice.selectOption({ index: 1 });
 const pickedId = await choice.inputValue(); const bank = setup.banks.find((x) => x.id === pickedId);
-await guest.getByLabel('Amount sent').fill('7000'); await guest.getByLabel('Your bank').fill('HBL'); await guest.getByLabel('Transfer reference').fill(`E2E-${stamp}`);
+await guest.getByLabel('Amount sent').fill('7000'); await guest.getByLabel('Which bank or app did you pay from?').selectOption({ label: 'Habib Bank (HBL)' }); await guest.getByLabel('Transfer reference').fill(`E2E-${stamp}`);
 await guest.getByRole('dialog').locator('input[type=file]').setInputFiles(pdf('slip.pdf'));
 await guest.getByText(/Slip sent|We have your slip|received/i).first().waitFor({ timeout: 10000 }).catch(() => undefined);
 await shot(guest, 'guest-pay-into');
@@ -176,7 +176,9 @@ ok(/Cash · /.test(await page.locator('.books-table tbody tr').filter({ hasText:
   if (cs) await owner.post(`${P}/cashier/sessions/${cs.id}/close`, { counted: '1500', note: 'e2e: books test' }).catch((e) => console.log('     drawer close:', e.message)); }
 const safe = await owner.get(`/v1/properties/${blvd.id}/cash-safe`);
 const inSafe = Number(safe.balance.amount);
+if (inSafe >= 1) await authenticator(owner);                  // handing cash over asks for a fresh code
 if (inSafe >= 1) await owner.post(`/v1/properties/${blvd.id}/cash-safe/handovers`, { amount: String(Math.min(1000, Math.floor(inSafe))), safeBefore: safe.balance.amount, receivedByName: `CFO ${stamp}`, note: inSafe > 1000 ? 'The rest stays for change' : undefined });
+removeAuthenticator(owner.email);                                   // the owner signs in on a phone below, as the reset left them
 await go(page, '/finance?tab=cashbook'); await page.getByRole('heading', { name: 'Cash Book', level: 2 }).waitFor();
 const cashChoices = await page.getByLabel('Branch').first().locator('option').allTextContents();
 ok(cashChoices[0] === 'Head office', `head office has a Cash Book of its own (${cashChoices.join(' | ')})`);
