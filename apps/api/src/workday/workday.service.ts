@@ -175,7 +175,7 @@ export class WorkdayService {
 
   /** What is waiting on someone, drawn from the records themselves and limited to what this user may act on. Most urgent first. */
   async inbox(propertyId: string, userId: string) {
-    const [seeRes, seeFolio, verify, take, compliance, maint, rateApprove, takeBookings, hkLead, blocks, runAudit, manage, kitchen, seeCases, manageCases, seeRestricted] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'payment.take', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block', 'nightaudit.run', 'management.view', 'fnb.order', 'case.view', 'case.manage', 'case.restricted'].map((x) => this.can(userId, x, propertyId)));
+    const [seeRes, seeFolio, verify, take, compliance, maint, rateApprove, takeBookings, hkLead, blocks, runAudit, manage, kitchen, seeCases, manageCases, seeRestricted, setPrices] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'payment.take', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block', 'nightaudit.run', 'management.view', 'fnb.order', 'case.view', 'case.manage', 'case.restricted', 'menu.manage'].map((x) => this.can(userId, x, propertyId)));
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const items: InboxItem[] = [];
@@ -272,6 +272,13 @@ export class WorkdayService {
         const rs = await sql<{ id: string; number: string; room_number: string; guest_name: string; reservation_id: string; created_at: Date }>`SELECT id, number, room_number, guest_name, reservation_id, created_at FROM fnb_order
           WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'NEW' ${seeRes ? sql`AND source = 'GUEST'` : sql``} ORDER BY created_at LIMIT 20`.execute(trx);
         for (const o of rs.rows) items.push({ id: `ROOM_SERVICE_ORDER:${o.id}`, kind: 'ROOM_SERVICE_ORDER', level: 'ACTION', at: o.created_at.toISOString(), roomNumber: o.room_number, guest: o.guest_name, title: o.number });
+      }
+      // what a cook wants to sell that is not on the menu: nobody cooks it and it is on no bill until someone who sets the menu's prices has said yes or no
+      if (kitchen && setPrices) {
+        const fa = await sql<{ id: string; room_number: string; guest_name: string; created_at: Date; total: string; currency: string; what: string }>`
+          SELECT o.id, o.room_number, o.guest_name, o.created_at, o.total_minor::text AS total, o.currency, (SELECT string_agg(l.quantity || ' × ' || l.name, ', ' ORDER BY l.name) FROM fnb_order_line l WHERE l.tenant_id = o.tenant_id AND l.order_id = o.id AND l.menu_item_id IS NULL) AS what
+          FROM fnb_order o WHERE o.tenant_id = ${t} AND o.property_id = ${propertyId} AND o.status = 'TO_APPROVE' ORDER BY o.created_at LIMIT 20`.execute(trx);
+        for (const o of fa.rows) items.push({ id: `FOOD_TO_APPROVE:${o.id}`, kind: 'FOOD_TO_APPROVE', level: 'ACTION', at: o.created_at.toISOString(), roomNumber: o.room_number, guest: o.guest_name, title: o.what.slice(0, 160), amount: fmt(o.total, o.currency) });
       }
       // guests who asked the voice agent to call them back, until someone has called
       if (takeBookings) {
