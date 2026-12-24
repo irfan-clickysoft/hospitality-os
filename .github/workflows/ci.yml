@@ -23,3 +23,39 @@ jobs:
       - run: bash scripts/bootstrap-db.sh
       - run: pnpm typecheck
       - run: pnpm test
+
+  # The staff app in a real browser against the API, on a freshly seeded demo: the smoke test, the front desk's main workflows, and an
+  # accessibility audit (axe, light and dark, English and Urdu, phone). The other browser tests are run by hand (apps/staff-web/README.md):
+  # most need the demo rebuilt before each one, and some need a production build or a stand-in payment server.
+  # Pull requests only: "Deploy to AWS staging" waits for every job here, and whether a browser run should hold a deploy is left to decide.
+  browser:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGSUPERUSER_URL: postgres://postgres:postgres@localhost:5432/postgres
+      HOS_DATABASES: hos_dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @hos/staff-web exec playwright install --with-deps chromium
+      - name: Settings and the demo business
+        run: |
+          cp .env.example .env
+          sed -i "s#^APP_ENCRYPTION_KEY=.*#APP_ENCRYPTION_KEY=$(openssl rand -base64 32)#" .env
+          bash scripts/bootstrap-db.sh
+          bash scripts/reset-dev.sh --yes
+      - run: bash scripts/e2e-browser.sh smoke flows a11y
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: browser-tests, path: e2e-output/, retention-days: 7 }
