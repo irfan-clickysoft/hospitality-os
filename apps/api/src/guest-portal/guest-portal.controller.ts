@@ -94,6 +94,8 @@ export class GuestRequestsController {
 
   @Get('properties/:propertyId/reservations/:reservationId/guest-link') @RequirePermission('reservation.view', P)
   link(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string) { return this.svc.tokenFor(p, r); }
+  @Post('properties/:propertyId/reservations/:reservationId/guest-link/renew') @HttpCode(200) @RequirePermission('reservation.modify', P)
+  renew(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string) { return this.svc.renewToken(p, r); }
 
   @Get('properties/:propertyId/guest-requests') @RequirePermission('reservation.view', P)
   list(@Param('propertyId', uuid()) p: string, @Query() q: unknown) { return this.svc.list(p, parse(S.ListRequests, q)); }

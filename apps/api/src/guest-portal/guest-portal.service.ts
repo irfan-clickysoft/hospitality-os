@@ -19,10 +19,13 @@ import { OnlinePaymentsService } from '../online-payments/online-payments.servic
 import { OutboxService } from '../outbox/outbox.service.js';
 import { usableAt } from '../payment-accounts/payment-accounts.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
+import { CLOCK, type ClockLike } from '../common/clock.js';
 import type * as S from './schemas.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;           // a made-up link need not start with a real id
 const TOKEN = /^[0-9a-f]{32}-[0-9a-f]{32}$/;
+/** How long a guest's link keeps working after the stay ends, and after it was made. */
+export const LINK_DAYS = 30;
 const toUuid = (h: string) => `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 const MAX_REQUESTS = 20, MAX_PER_HOUR = 6;
 const OPEN = ['CONFIRMED', 'OPTION', 'CHECKED_IN'];
@@ -31,19 +34,51 @@ const OPEN = ['CONFIRMED', 'OPTION', 'CHECKED_IN'];
 export class GuestPortalService {
   constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(OutboxService) private readonly outbox: OutboxService,
     @Inject(MediaService) private readonly media: MediaService, @Inject(GuestPricing) private readonly pricing: GuestPricing, @Inject(GuestChangesService) private readonly changes: GuestChangesService, @Inject(PreCheckinService) private readonly pre: PreCheckinService,
-    @Inject(GuestRoomService) private readonly roomService: GuestRoomService, @Inject(GuestProblemService) private readonly problems: GuestProblemService, @Inject(OnlinePaymentsService) private readonly online: OnlinePaymentsService) {}
+    @Inject(GuestRoomService) private readonly roomService: GuestRoomService, @Inject(GuestProblemService) private readonly problems: GuestProblemService, @Inject(OnlinePaymentsService) private readonly online: OnlinePaymentsService, @Inject(CLOCK) private readonly clock: ClockLike) {}
 
-  /** The private link's secret for staff to put in the message. Made on first use for bookings that pre-date the page. */
+  /** The private link's secret for staff to put in the message. Made on first use for bookings that pre-date the page, and made afresh
+   *  once the old one has stopped working, so a message sent long after the stay still carries a link that opens. */
   async tokenFor(propertyId: string, reservationId: string) {
-    const tenantId = currentTenant().tenantId;
     return this.tdb.tx(async (trx) => {
-      const r = await trx.selectFrom('reservation').select(['id', 'guest_token']).where('id', '=', reservationId).where('property_id', '=', propertyId).executeTakeFirst();
+      const r = await this.link(trx, sql<boolean>`r.id = ${reservationId}::uuid AND r.property_id = ${propertyId}::uuid`, true);
       if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' });
-      if (r.guest_token) return { token: r.guest_token };
-      const token = `${tenantId.replace(/-/g, '')}-${randomBytes(16).toString('hex')}`;
-      await trx.updateTable('reservation').set({ guest_token: token }).where('id', '=', reservationId).execute();
+      if (r.token && r.live) return { token: r.token };
+      return { token: await this.newToken(trx, reservationId) };
+    });
+  }
+
+  /** Staff cut the link off (sent to the wrong person, or forwarded) and make a new one: the old link stops working at once. */
+  async renewToken(propertyId: string, reservationId: string) {
+    return this.tdb.tx(async (trx) => {
+      const r = await this.link(trx, sql<boolean>`r.id = ${reservationId}::uuid AND r.property_id = ${propertyId}::uuid`, true);
+      if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' });
+      const token = await this.newToken(trx, reservationId);
+      await this.audit.record(trx, { action: 'reservation.guest_link_renew', resourceType: 'reservation', resourceId: reservationId, propertyId, before: { had: !!r.token, working: !!r.token && r.live } });
       return { token };
     });
+  }
+
+  private async newToken(trx: Trx, reservationId: string) {
+    const token = `${currentTenant().tenantId.replace(/-/g, '')}-${randomBytes(16).toString('hex')}`;
+    await trx.updateTable('reservation').set({ guest_token: token, guest_token_issued_at: new Date(this.clock.now()) } as never).where('id', '=', reservationId).execute();
+    return token;
+  }
+
+  /** A link works while the stay is on and for LINK_DAYS after it ends (for a cancelled booking, after the business day its rooms were
+   *  cancelled; for a no-show, after the night they did not come), while the guest's bill is still open with something owed either way,
+   *  and for LINK_DAYS after it was made. */
+  private async link(trx: Trx, where: ReturnType<typeof sql<boolean>>, lock = false) {
+    const now = new Date(this.clock.now());
+    return (await sql<{ id: string; token: string | null; live: boolean }>`
+      SELECT r.id::text AS id, r.guest_token AS token, (
+          coalesce(r.guest_token_issued_at > ${now}::timestamptz - make_interval(days => ${LINK_DAYS}), false)
+          OR p.business_date <= coalesce(CASE WHEN r.status IN ('CANCELLED', 'NO_SHOW') THEN (SELECT max(coalesce(l.cancelled_business_date, CASE WHEN l.status = 'NO_SHOW' THEN l.arrival END))
+                 FROM reservation_room l WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id) END,
+               (SELECT max(l.departure) FROM reservation_room l WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id), p.business_date) + ${LINK_DAYS}::int
+          OR EXISTS (SELECT 1 FROM folio f WHERE f.tenant_id = r.tenant_id AND f.reservation_id = r.id AND f.folio_type = 'GUEST' AND f.status = 'OPEN' AND f.balance_minor <> 0)
+        ) AS live
+      FROM reservation r JOIN property p ON p.tenant_id = r.tenant_id AND p.id = r.property_id
+      WHERE ${where}${lock ? sql` FOR UPDATE OF r` : sql``}`.execute(trx)).rows[0];
   }
 
   /** Runs `fn` as the hotel the link belongs to. The tenant comes from the token itself and is then enforced by row-level security like any other request. */
@@ -52,8 +87,9 @@ export class GuestPortalService {
     const tenantId = toUuid(token.slice(0, 32));
     if (!UUID.test(tenantId)) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid' });
     return runWithTenant({ tenantId }, async () => {
-      const found = await this.tdb.tx((trx) => trx.selectFrom('reservation').select('id').where('guest_token', '=', token).executeTakeFirst());
+      const found = await this.tdb.tx((trx) => this.link(trx, sql<boolean>`r.guest_token = ${token}`));
       if (!found) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid' });
+      if (!found.live) throw new HttpException({ code: 'LINK_EXPIRED', message: 'This link has expired. Ask the hotel to send you a new one.' }, 410);
       return fn(found.id);
     });
   }

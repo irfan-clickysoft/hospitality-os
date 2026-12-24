@@ -31,9 +31,9 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 
 /** The guest's own booking page, opened from the link in the WhatsApp message. No sign-in; everything on it belongs to this one booking. */
 export function GuestBooking({ token }: { token: string }) {
-  const { t } = useT(); const [page, setPage] = useState<Page | null>(null); const [failed, setFailed] = useState<'gone' | 'offline' | null>(null);
+  const { t } = useT(); const [page, setPage] = useState<Page | null>(null); const [failed, setFailed] = useState<'gone' | 'expired' | 'offline' | null>(null);
   const load = useCallback(() => {
-    api<Page>('GET', `/v1/guest/booking/${token}`).then((p) => { setPage(p); setFailed(null); }).catch((e) => setFailed((f) => f ?? (e instanceof ApiError && e.status === 404 ? 'gone' : 'offline')));
+    api<Page>('GET', `/v1/guest/booking/${token}`).then((p) => { setPage(p); setFailed(null); }).catch((e) => setFailed((f) => f ?? (e instanceof ApiError && e.status === 404 ? 'gone' : e instanceof ApiError && e.status === 410 ? 'expired' : 'offline')));
   }, [token]);
   useEffect(load, [load]);
   // the hotel answers while the guest is elsewhere: look again when they come back, and every half minute while they wait for an answer
@@ -44,7 +44,7 @@ export function GuestBooking({ token }: { token: string }) {
   const business = page?.account?.business ?? page?.property.name ?? null;                                    // "Add to Home Screen" on an iPhone suggests the hotel's name for the icon
   useEffect(() => { if (business) setHomeScreenName(business); }, [business]);
   if (!page) return (
-    <main className="bk bk-empty">{failed === 'gone' ? <p className="warnbox">{t('gp.notFound')}</p> : failed ? <><p className="warnbox">{t('gk.offline')}</p><button className="primary" onClick={() => { setFailed(null); load(); }}>{t('gk.tryAgain')}</button></> : <p className="muted" role="status">{t('common.loading')}</p>}</main>);
+    <main className="bk bk-empty">{failed === 'gone' ? <p className="warnbox">{t('gp.notFound')}</p> : failed === 'expired' ? <p className="warnbox">{t('gp.expired')}</p> : failed ? <><p className="warnbox">{t('gk.offline')}</p><button className="primary" onClick={() => { setFailed(null); load(); }}>{t('gk.tryAgain')}</button></> : <p className="muted" role="status">{t('common.loading')}</p>}</main>);
   return <Booking page={page} token={token} had={had} setPage={setPage} load={load} />;
 }
 
