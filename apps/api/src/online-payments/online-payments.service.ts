@@ -13,7 +13,7 @@ import { RateLimiter } from '../identity/rate-limiter.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { callbackUrl, GatewayMerchantsService, publicBase } from './merchants.service.js';
-import { findRef, newRef, type Checkout, type PaymentResult } from './provider.js';
+import { findRef, newRef, type Checkout, type Contact, type PaymentResult } from './provider.js';
 import type * as S from './schemas.js';
 
 const fail = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
@@ -179,7 +179,7 @@ export class OnlinePaymentsService {
   async checkNow(propertyId: string, id: string) {
     const r = await this.tdb.tx((trx) => this.row(trx, id));
     if (r.property_id !== propertyId) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Payment request not found' });
-    if (!(await this.tdb.tx((trx) => this.merchants.open(trx, r.gateway_merchant_id))).provider.fetchStatus) throw fail(409, 'CANNOT_ASK', 'The payment company cannot be asked from here. Look the order number up on its own website.');
+    if (!this.merchants.canAsk((await this.tdb.tx((trx) => this.merchants.open(trx, r.gateway_merchant_id))).provider)) throw fail(409, 'CANNOT_ASK', 'The payment company cannot be asked from here. Look the order number up on its own website.');
     let outcome: Outcome = 'UNKNOWN';                                                  // the gateway has never heard of a payment the guest has not begun
     if (r.started_at) {
       try { outcome = await this.check(id); }
@@ -215,23 +215,34 @@ export class OnlinePaymentsService {
     const r = await this.openFor(trx, reservationId); if (!r) return null;
     const gw = await this.merchants.forProperty(trx, r.property_id, r.currency); if (gw.why) return null;
     const { timezone } = await trx.selectFrom('property').select('timezone').where('id', '=', r.property_id).executeTakeFirstOrThrow();
-    return { state: 'DUE' as const, amount: fmt(r.amount_minor, r.currency), payBy: r.expires_at, zone: timezone, via: gw.via, started: !!r.started_at, lastTryFailed: r.last_result === 'FAILED' };
+    return { state: 'DUE' as const, amount: fmt(r.amount_minor, r.currency), payBy: r.expires_at, zone: timezone, via: gw.via, started: !!r.started_at, lastTryFailed: r.last_result === 'FAILED', missing: await this.missing(trx, reservationId, gw.needs) };
   }
-  /** The guest pressed Pay: opens the payment at the gateway and says where to send their browser. */
-  async start(reservationId: string): Promise<Checkout> {
+  /** What the gateway insists on and the booking does not have. Only which of them: the page never shows a guest's own details. */
+  private async missing(trx: Trx, reservationId: string, needs: readonly Contact[], given: Partial<Record<Contact, string>> = {}): Promise<Contact[]> {
+    if (!needs.length) return [];
+    const g = await trx.selectFrom('reservation as r').innerJoin('guest as g', 'g.id', 'r.guest_id').select(['g.phone', 'g.email']).where('r.id', '=', reservationId).executeTakeFirstOrThrow();
+    return needs.filter((k) => !g[k]?.trim() && !given[k]);
+  }
+  /**
+   * The guest pressed Pay: opens the payment at the gateway and says where to send their browser.
+   * `given`: an email address or phone number the booking lacks. It goes to the gateway and is not kept: whoever holds the link could have typed it, and the hotel would later write to it.
+   */
+  async start(reservationId: string, given: Partial<Record<Contact, string>> = {}): Promise<Checkout> {
     const base = publicBase();
     const s = await this.tdb.tx(async (trx) => {
       const res = await this.booking(trx, reservationId);
       const r = await trx.selectFrom('online_payment_request').selectAll().where('reservation_id', '=', reservationId).where('status', '=', 'OPEN').forUpdate().executeTakeFirst();
       if (!r || this.statusOf(r) !== 'OPEN' || !OPEN.includes(res.status)) throw fail(409, 'NOT_OPEN', 'There is nothing to pay online now. Please ask the hotel.');
       if (r.review_reason && !r.reviewed_at) throw fail(409, 'BEING_CHECKED', 'We have received a payment from you and are checking it. Please do not pay again.');
-      if (!base || (await this.merchants.forProperty(trx, r.property_id, r.currency)).why) throw fail(409, 'ONLINE_PAYMENT_UNAVAILABLE', 'Online payment is not available now. Please ask the hotel.');
+      const now = await this.merchants.forProperty(trx, r.property_id, r.currency);
+      if (!base || now.why) throw fail(409, 'ONLINE_PAYMENT_UNAVAILABLE', 'Online payment is not available now. Please ask the hotel.');
       if (BigInt(r.amount_minor) > (await this.folios.bookingOwedIn(trx, r.property_id, reservationId, res.residency))) throw fail(409, 'NOTHING_DUE', 'This has already been paid. Please ask the hotel if you are not sure.');
+      if ((await this.missing(trx, reservationId, now.needs, given)).length) throw fail(422, 'CONTACT_NEEDED', 'An email address and a mobile number are needed to pay online.');
       const g = await trx.selectFrom('guest').select(['full_name', 'phone', 'email']).where('id', '=', res.guest_id).executeTakeFirstOrThrow();
       const p = await trx.selectFrom('property').select('name').where('id', '=', r.property_id).executeTakeFirstOrThrow();
       const gw = await this.merchants.open(trx, r.gateway_merchant_id);
       await trx.updateTable('online_payment_request').set({ started_at: this.now(), last_result: null }).where('id', '=', r.id).execute();      // before the guest leaves, so the payment is asked about even if nothing is ever heard again
-      return { r, gw, hotel: p.name, guest: { name: g.full_name, phone: g.phone, email: g.email }, description: `Deposit for booking ${res.confirmation_no}, ${p.name}` };
+      return { r, gw, hotel: p.name, guest: { name: g.full_name, phone: g.phone?.trim() || given.phone || null, email: g.email?.trim() || given.email || null }, description: `Deposit for booking ${res.confirmation_no}, ${p.name}` };
     });
     try {
       const c = await s.gw.provider.startCheckout(s.gw.credentials, { ref: s.r.ref, amountMinor: BigInt(s.r.amount_minor), currency: s.r.currency, description: s.description, hotel: s.hotel, guest: s.guest, notifyUrl: callbackUrl()!, returnUrl: `${base}/v1/guest/pay-return` });

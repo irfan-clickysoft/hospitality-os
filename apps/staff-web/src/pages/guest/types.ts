@@ -22,7 +22,7 @@ export interface PayItem {
   bank: { name: string; last4: string | null } | null; fromBank: string | null; reason: string | null; slips: Array<{ id: string; pdf: boolean }>;
 }
 /** The advance the hotel asked for online; or money of the guest's that has arrived and is being looked at. */
-export type OnlinePay = { state: 'CHECKING' } | { state: 'DUE'; amount: Amt; payBy: string; zone: string; via: string; started: boolean; lastTryFailed: boolean };
+export type OnlinePay = { state: 'CHECKING' } | { state: 'DUE'; amount: Amt; payBy: string; zone: string; via: string; started: boolean; lastTryFailed: boolean; /** What the payment company insists on and the booking does not have. */ missing?: Array<'email' | 'phone'> };
 export interface Payments { items: PayItem[]; checking: Amt | null; left: Amt }
 export interface Closed { fee: Amt | null; paid: Amt; owed: Amt | null; refund: Amt | null }
 

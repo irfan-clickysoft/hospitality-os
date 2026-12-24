@@ -26,16 +26,21 @@ function leaveFor(c: { url: string; method: 'GET' | 'POST'; fields: Record<strin
   document.body.append(f); f.submit();
 }
 
+const GOOD = { email: (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim()), phone: (v: string) => { const n = v.replace(/\D/g, '').length; return n >= 10 && n <= 15; } };
+
 /** Paying the advance online. What it says never goes beyond what the hotel's own records say: coming back from the payment company proves nothing. */
 export function PayOnline({ page, pay, token, reload }: { page: Page; pay: OnlinePay; token: string; reload: () => void }) {
-  const { t, locale } = useT(); const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
+  const { t, locale } = useT(); const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null); const [given, setGiven] = useState({ email: '', phone: '' });
   // "Back" from the payment company can bring this page back exactly as it was left, with the button still switched off
   useEffect(() => { const f = (e: PageTransitionEvent) => { if (e.persisted) { setBusy(false); reload(); } }; window.addEventListener('pageshow', f); return () => window.removeEventListener('pageshow', f); }, [reload]);
   if (pay.state === 'CHECKING') return <p className="bk-note warn" role="status"><GIcon name="hourglass" /><span><strong>{t('gk.on.checking')}</strong> {t('gk.on.checkingText')}</span></p>;
+  const missing = pay.missing ?? [];
   const go = async () => {
-    setBusy(true); setErr(null);
+    const wrong = missing.find((k) => !GOOD[k](given[k])); setErr(wrong ? t(`gk.on.bad.${wrong}`) : null);
+    if (wrong) { document.getElementById(`bk-online-${wrong}`)?.focus(); return; }
+    setBusy(true);
     try {
-      const c = await api<Parameters<typeof leaveFor>[0]>('POST', `/v1/guest/booking/${token}/online-payment`);
+      const c = await api<Parameters<typeof leaveFor>[0]>('POST', `/v1/guest/booking/${token}/online-payment`, Object.fromEntries(missing.map((k) => [k, given[k].trim()])));
       try { sessionStorage.setItem(STORE, JSON.stringify({ token, had: received(page) })); } catch { /* private mode: they are not taken to the answer, that is all */ }
       leaveFor(c);
     } catch (e) { setErr(errText(t, e)); setBusy(false); reload(); }
@@ -48,6 +53,8 @@ export function PayOnline({ page, pay, token, reload }: { page: Page; pay: Onlin
         <p>{t('gk.on.by', { when: deadlineText(pay.payBy, locale, pay.zone) })}</p></div>
       {waiting && <p className="bk-note" role="status"><GIcon name="hourglass" /><span><strong>{t('gk.on.waiting')}</strong> {t('gk.on.waitingText', { via: pay.via })}</span></p>}
       {pay.lastTryFailed && <p className="bk-note warn" role="status"><GIcon name="ask" /><span>{t('gk.on.failed', { via: pay.via })}</span></p>}
+      {missing.length > 0 && <div className="bk-online-need"><p className="muted small">{t('gk.on.need', { via: pay.via })}</p>
+        {missing.map((k) => <label key={k}>{t(`gk.on.${k}`)}<input id={`bk-online-${k}`} type={k === 'email' ? 'email' : 'tel'} autoComplete={k === 'email' ? 'email' : 'tel'} dir="ltr" maxLength={k === 'email' ? 254 : 30} required value={given[k]} onChange={(e) => setGiven({ ...given, [k]: e.target.value })} /></label>)}</div>}
       {err && <p className="bk-note warn" role="alert"><GIcon name="ask" /><span>{err}</span></p>}
       <button type="button" className={waiting ? '' : 'primary'} disabled={busy} aria-busy={busy} onClick={() => void go()}><GIcon name="card" size={20} />{busy ? t('gk.on.opening') : waiting ? t('gk.on.again') : t('gk.on.pay', { amount })}</button>
       {!waiting && <p className="muted small">{t('gk.on.where', { via: pay.via })}</p>}

@@ -62,9 +62,10 @@ export class GuestOnlinePaymentController {
    * The booking link is the key to the guest's page, so the gateway is never given it: the guest's own browser keeps it for the way back.
    */
   @Public() @Post('booking/:token/online-payment') @HttpCode(200)
-  async start(@Param('token') token: string, @Res({ passthrough: true }) reply: FastifyReply) {
+  async start(@Param('token') token: string, @Body() b: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
     if (!this.limiter.allow(`guestpay:${token}`, 10, 600_000)) throw new HttpException({ code: 'TOO_MANY_TRIES', message: 'Too many tries. Wait a few minutes and try again.' }, 429);
-    const c = await this.portal.withToken(token, (id) => this.svc.start(id));
+    const given = parse(S.PayContact, b ?? {});
+    const c = await this.portal.withToken(token, (id) => this.svc.start(id, given));
     reply.header('Cache-Control', 'no-store').header('set-cookie', `${this.cookie}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${this.secure ? '; Secure' : ''}; Max-Age=7200`);
     return c;
   }
@@ -85,7 +86,7 @@ export class GuestOnlinePaymentController {
 @Controller('v1/hooks')
 export class GatewayHooksController {
   constructor(@Inject(OnlinePaymentsService) private readonly svc: OnlinePaymentsService) {}
-  /** One of PayFast's guides says a form that is posted, the other and its support say the address's own parameters: either is read, and checked the same way. */
+  /** PayFast's support says it posts a form, while one of its guides still says the address's own parameters: either is read, and checked the same way. */
   @Public() @OwnOriginCheck() @Post('payfast') @HttpCode(200)
   posted(@Body() body: unknown, @Req() req: FastifyRequest) { return this.take(body && typeof body === 'object' && Object.keys(body).length ? body : req.query, req); }
   @Public() @Get('payfast')

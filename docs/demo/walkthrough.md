@@ -34,7 +34,7 @@ For showing the system (to PayFast, to staff, to partners). About 20–25 minute
 
 - **Payment accounts** already have a *Gateway* kind: money received through PayFast is recorded against it, with the owner of the account shown.
 - Bookings from Booking.com that are *unpaid* are held **at risk** until a deposit is received (the guarantee rule); the deposit link from PayFast is what will turn that into automatic confirmation.
-- **Built:** asking for a deposit, paying it on PayFast's page, receiving PayFast's confirmation (the instant notification), matching it to the booking and guaranteeing it. A test-card payment went through PayFast's sandbox; a confirmation sent by PayFast's own server is still to be tried on a public test copy. Refunds through the gateway are not built. The screens can also be shown with a stand-in payment company. What was tried and what we still ask PayFast is in [`docs/payfast.md`](../payfast.md).
+- **Built:** asking for a deposit, paying it on PayFast's page, receiving PayFast's confirmation (the instant notification), matching it to the booking and guaranteeing it. A test-card payment went through PayFast's sandbox; a confirmation sent by PayFast's own server is still to be tried on a public test copy. Refunds are made in PayFast's portal: it has no API for them. The screens can also be shown with a stand-in payment company. What was tried and what we still ask PayFast is in [`docs/payfast.md`](../payfast.md).
 - A gateway can only call back to a **public address**. Locally that does not exist; see "Showing it to PayFast" below.
 
 ## Showing it to PayFast

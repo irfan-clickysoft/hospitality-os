@@ -145,7 +145,7 @@ Some work is done by the clock, not by a person: rooms on hold go back on sale w
 |---|---|---|
 | `event-relay` | 5 seconds | hands events to the parts of the system that asked for them, in order for each booking; a failure is tried again after 10 seconds, then 20, 40 … and after eight failures the event is parked for a person |
 | `expire-holds` | 30 seconds | gives the rooms of holds that ran out back to sale. A hold with money on it is never let go: the night audit lists it for a person to confirm or cancel |
-| `online-payments` | 5 minutes | closes online payment requests whose time is up, asks guests for unpaid deposits and reminds them where a branch has that switched on (see `docs/payfast.md`); all of it is off with `ONLINE_PAYMENT_SCHEDULER=0` |
+| `online-payments` | 5 minutes | closes online payment requests whose time is up, asks PayFast about payments not heard of (live system only), asks guests for unpaid deposits and reminds them where a branch has that switched on (see `docs/payfast.md`); all of it is off with `ONLINE_PAYMENT_SCHEDULER=0` |
 | `owner-digest` | 10 minutes | the owners' daily email, when it is due; off with `DIGEST_SCHEDULER=0` |
 | `inventory-check` | 1 hour | compares the room counts with the bookings of every live hotel. It reports differences and never repairs them by itself |
 | `event-cleanup` | 1 hour | deletes delivered events older than 14 days. Bookings, payments and the audit log are not touched |

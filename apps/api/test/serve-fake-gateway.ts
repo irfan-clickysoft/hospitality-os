@@ -15,7 +15,9 @@ const app = await NestFactory.create<NestFastifyApplication>(AppModule, new Fast
 app.get<PaymentProviders>(PAYMENT_PROVIDERS).PAYFAST = new FakeGateway();
 // a browser test does not wait five minutes for the background job
 app.getHttpAdapter().getInstance().post('/v1/test/online-payments-round', async () => app.get(OnlinePaymentScheduler).round());
-// PayFast itself cannot be asked what became of a payment: the screens for such a gateway
-app.getHttpAdapter().getInstance().post<{ Params: { can: string } }>('/v1/test/online-payments-can-ask/:can', async (req) => { const g = app.get<PaymentProviders>(PAYMENT_PROVIDERS).PAYFAST; if (req.params.can === 'no') g.fetchStatus = undefined; else delete g.fetchStatus; return { ok: true }; });
+// PayFast's sandbox cannot be asked what became of a payment ("no"), and any company can fail to answer ("down"): the screens for both
+app.getHttpAdapter().getInstance().post<{ Params: { can: string } }>('/v1/test/online-payments-can-ask/:can', async (req) => { const g = app.get<PaymentProviders>(PAYMENT_PROVIDERS).PAYFAST; if (req.params.can === 'no') g.fetchStatus = undefined; else delete g.fetchStatus; Object.assign(g, { down: req.params.can === 'down' }); return { ok: true }; });
+// PayFast takes no payment without an email address and a phone number: "email", "phone", "email,phone", or "none"
+app.getHttpAdapter().getInstance().post<{ Params: { what: string } }>('/v1/test/online-payments-needs/:what', async (req) => { Object.assign(app.get<PaymentProviders>(PAYMENT_PROVIDERS).PAYFAST, { needs: req.params.what === 'none' ? undefined : req.params.what.split(',') }); return { ok: true }; });
 app.enableShutdownHooks();
 await app.listen(loadConfig().port, '0.0.0.0');
