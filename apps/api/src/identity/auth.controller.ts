@@ -15,6 +15,16 @@ const Code = z.object({ code: z.string().min(6).max(20) });
 const ChangePassword = z.object({ currentPassword: z.string().min(1).max(256), newPassword: z.string().min(1).max(256) });
 const Locale = z.object({ locale: z.enum(['en', 'ur']) });
 
+/**
+ * Signing in sets the session cookie, so these take JSON only. A page on another site can make the browser send a plain form here without
+ * asking first, and an old browser or a privacy add-on may leave out the Origin header that would show where it came from; JSON from
+ * another site needs the browser to ask first, and this API answers no such question, so it never arrives.
+ */
+const jsonOnly = (req: FastifyRequest) => {
+  const type = String(req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
+  if (type !== 'application/json') throw new HttpException({ code: 'JSON_REQUIRED', message: 'Send this as application/json' }, 415);
+};
+
 @Controller('v1/auth')
 export class AuthController {
   private readonly cfg = loadIdentityConfig();
@@ -33,6 +43,7 @@ export class AuthController {
 
   @Public() @Post('login') @HttpCode(200)
   async login(@Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    jsonOnly(req);
     const b = parse(Login, body);
     // the workspace name is matched without regard to case, so the account's key is too: "Sunset" and "sunset" share one allowance
     if (!this.limiter.allow(`login:ip:${req.ip}`, 60, 600_000) || !this.limiter.allow(`login:acct:${b.tenant.trim().toLowerCase()}:${b.email.trim().toLowerCase()}`, 15, 600_000)) {
@@ -45,6 +56,7 @@ export class AuthController {
 
   @Public() @Post('accept-invite') @HttpCode(204)
   async acceptInvite(@Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    jsonOnly(req);
     const b = parse(AcceptInvite, body);
     if (!this.limiter.allow(`invite:ip:${req.ip}`, 20, 600_000)) throw new HttpException({ code: 'RATE_LIMITED', message: 'Too many attempts. Try again later.' }, 429);
     await this.identity.acceptInvite(b, this.meta(req, reply));

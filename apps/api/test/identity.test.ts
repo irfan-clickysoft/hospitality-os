@@ -146,6 +146,18 @@ describe('sessions, CSRF and origin', () => {
     const good = await req('POST', '/v1/auth/login', { origin: ORIGIN, body: { tenant: T.slug, email: u.email, password: PW } });
     expect(good.statusCode).toBe(200);
   });
+  it('signs in only from JSON: a plain form post, which another site can send without an Origin header, gets no session', async () => {
+    const u = await makeUser();
+    const form = new URLSearchParams({ tenant: T.slug, email: u.email, password: PW }).toString();
+    for (const url of ['/v1/auth/login', '/v1/auth/accept-invite']) {
+      const r = await app.inject({ method: 'POST', url, headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: form });
+      expect(r.statusCode, url).toBe(415); expect(r.json().code).toBe('JSON_REQUIRED'); expect(r.headers['set-cookie']).toBeUndefined();
+    }
+    const text = await app.inject({ method: 'POST', url: '/v1/auth/login', headers: { 'content-type': 'text/plain' }, payload: JSON.stringify({ tenant: T.slug, email: u.email, password: PW }) });
+    expect(text.statusCode).toBe(415);
+    const json = await app.inject({ method: 'POST', url: '/v1/auth/login', headers: { 'content-type': 'application/json; charset=utf-8' }, payload: JSON.stringify({ tenant: T.slug, email: u.email, password: PW }) });
+    expect(json.statusCode).toBe(200);
+  });
   it('idle and absolute expiry end the session', async () => {
     const u = await makeUser();
     const a = await login(u.email), b = await login(u.email);
