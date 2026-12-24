@@ -2,7 +2,10 @@
 
 PayFast **Pakistan** (gopayfast.com, run by APPS). Not PayFast South Africa: most SDKs and search results are about that one, and its signing rules are different.
 
-**Where it stands:** the connection is written (`apps/api/src/online-payments/payfast.ts`) from PayFast's *Merchant Integration Guide* and *IPN Integration Guide v1.2*, and was tried in PayFast's sandbox on 24 December 2026 (see *What the sandbox showed*). **Not tried yet:** a message PayFast itself sends to our server. That needs a public test copy with the sandbox keys (see *Trying it*). Do that before entering live keys.
+**Where it stands:** the connection is written (`apps/api/src/online-payments/payfast.ts`) from PayFast's *Merchant Integration Guide*, *IPN Integration Guide v1.2*, *Status Check via Basket_ID 1.3* and its support's answers, and was tried in PayFast's sandbox on 24 December 2026 (see *What the sandbox showed*). **Not tried yet:**
+
+- A message PayFast itself sends to our server. That needs a public test copy with the sandbox keys (see *Trying it*). Do it before entering live keys.
+- Asking PayFast about an order. PayFast has this for the live system only (see *The first live payment*).
 
 A branch sees nothing of this until its PayFast keys are entered.
 
@@ -27,8 +30,9 @@ A manager can have a branch ask for deposits without anyone at the desk doing it
 ## Rules that always hold
 
 - **A returning browser proves nothing.** Only PayFast's signed message to our server counts.
-- **Lost messages:** PayFast sends a message up to ten times in ten minutes. After that it is lost: neither guide has a way to ask PayFast what became of an order. So if a guest says they have paid and nothing shows after ten minutes, staff look the order number up on PayFast's website. The Bill tab says so and shows the number. (A gateway that can be asked is asked by itself every five minutes, and staff get a button. All of that is built and tested, and starts working for PayFast once `fetchStatus` is written in the adapter.)
+- **Lost messages:** PayFast sends a message up to ten times in ten minutes. For what is lost after that, the live system asks PayFast itself: every five minutes the server looks for payments that were begun and not heard of, for up to three days (`ONLINE_PAYMENT_SCHEDULER=0` switches this off), and staff can press **Ask PayFast now** on the Bill tab. On a test system, or when PayFast does not answer, the Bill tab shows the order number to look up in [PayFast's portal](https://partner-business.apps.net.pk/) instead.
 - **Money that does not fit** (wrong amount or currency, paid twice, booking cancelled, bill closed) is never dropped and never put on the bill by itself. It waits on the booking's Bill tab, the Cashier screen and the inbox until someone who verifies payments says what was done. The guest is told that money has arrived and not to pay again.
+- **PayFast's live system takes no payment without an email address and a mobile number.** Where the booking lacks one, the guest is asked for it before paying. It is passed to PayFast and not kept: anyone holding the link could have typed it, and the hotel would later write to it.
 - **A deposit paid online can be refunded, never cancelled.** "Cancel entry" is for payments typed by mistake. Here the guest's money is with PayFast, and cancelling would only take it off the bill.
 - **Test and live keys cannot be mixed up.** A real business accepts only live keys. A test copy (`HOS_TEST_COPY=1`), a developer's machine, or a staging server with `ONLINE_PAYMENT_SANDBOX=1` accepts only sandbox keys. Never set `ONLINE_PAYMENT_SANDBOX` on the real system: test cards would then guarantee real bookings.
 
@@ -49,14 +53,16 @@ To see the screens without PayFast, run the API with the stand-in gateway the te
 
 1. **Token.** Our server posts the merchant ID, secured key, order number, amount and currency to `/Ecommerce/api/Transaction/GetAccessToken`. A refusal also comes as HTTP 200, with an `errorCode` and no token.
 2. **Payment page.** The guest's browser posts a form with that token to `/Ecommerce/api/Transaction/PostTransaction`, and PayFast sends it on to its other addresses under `apps.net.pk`. Browsers allow this only because `form-action` in `deploy/Caddyfile` names `https://*.apps.net.pk`. A test copy on another web server needs the same rule.
-3. **Message (IPN).** PayFast calls our address, which is sent with every payment as `CHECKOUT_URL`. One guide says a posted form, the other and PayFast's support say parameters in the address. Both are read, and checked in the same way.
+3. **Message (IPN).** PayFast posts a form to our address, which is sent with every payment as `CHECKOUT_URL` and needs no registration. Paid and refused payments are both announced. One guide says parameters in the address instead; those are read too, and checked in the same way.
    - 2xx and most 4xx answers mean *do not send again*; 5xx means *try again*. So whatever may be better in a minute is answered 503, and only a message we do not believe gets 403.
    - `err_code` `000` or `00` is paid. `002` and `801`, `803`, `804`, `805` are not final. Everything else is a failure.
+   - The messages come from `119.160.105.10`, `119.160.105.101` and `119.160.124.14`. Our server is open to everyone and trusts only the signature, so nothing has to be set. If a firewall is ever put in front of it, let these three through.
 4. **The signature** (`validation_hash`) is SHA-256 of `order number|secured key|merchant ID|err_code`. Payments by a fixed Raast QR code also carry `validation_data`, which covers PayFast's number and the amount.
+5. **Asking about an order** (live only): `GET https://partner-api.apps.net.pk:8445/api/transaction/view/basket/id/?basket_id=…`. The server must be able to reach port **8445**. PayFast's guide does not say how to sign in. We use the merchant ID and the secured key, because the example PayFast sent has a merchant ID and a password of the same form. A payment that PayFast says was refunded never goes on the bill: a person looks at it.
 
 **What the signature leaves out.** `validation_hash` does not cover the amount or PayFast's transaction number, and the guest's own browser sees it on the way back. Three things make up for that:
 
-- The token is given for one order and one amount. PayFast refuses a form in which either was changed.
+- The token is given for one order and one amount. PayFast refuses a form in which either was changed. We saw this in the sandbox, and PayFast confirms it for the live system.
 - A message whose amount or currency differs from what was asked goes to a person, not on the bill.
 - A second message about the same order with another number or amount also goes to a person, who must find the payment on PayFast's website first.
 
@@ -68,26 +74,24 @@ Tried on 24 December 2026 with PayFast's test merchant and test card, through th
 |---|---|
 | Token with the right key; a wrong key; an unknown merchant | Given; refused (`003`); refused (`004`) |
 | Amount or order number changed in the browser after the token was given | Refused: *Token could not be verified* |
-| No email, no phone, neither, a foreign phone, an amount with paisa | The payment page opens |
+| No email, no phone, neither, a foreign phone, an amount with paisa | The payment page opens. The live system needs both email and phone |
 | A card payment, from the guest's booking page and back | Paid. The answer in the return address has a genuine `validation_hash`, the amount (`transaction_amount`) and the currency |
 | That same answer handed to our `/v1/hooks/payfast` | The deposit went on the bill with a receipt, and the guest's page said so |
 | A payment the bank refused | The browser comes back **without any parameters**. Our return address does not need them |
 | The same order number again after a refusal | Works |
-| The same order number again after it was **paid** | PayFast takes the money a second time. Our page no longer offers payment then, and a second payment waits for a person |
+| The same order number again after it was **paid** | PayFast takes the money a second time. Our page no longer offers payment then, and a second payment waits for a person. PayFast says the live system accepts only one successful payment for an order |
 
-**Not tried:** a message sent by PayFast's own server, whether a refused payment is announced at all, Raast, wallets and bank accounts.
+**Not tried:** a message sent by PayFast's own server, asking about an order, Raast, wallets and bank accounts.
 
 ## Still to ask PayFast
 
 | Question | Why it matters here |
 |---|---|
-| Is there a call to ask for the status of an order by our own order number? | The most important one. Without it a message lost for ten minutes has to be looked up by hand |
-| Is the message a posted form or parameters in the address? Is a refused payment announced too? | We read both forms. An unannounced refusal leaves the guest's page at *Have you paid?*, from where they can pay again |
-| Can an order number be closed once it is paid? | PayFast took a second payment for the same one |
-| Which addresses do the messages come from? | For an allow-list, on top of the signature |
-| Is the email or phone ever required on the live system? What is `discounted_amount`, and who bears the discount? | The guide calls email and phone mandatory, but the sandbox takes them empty. A discount counts as less money received, so it goes to a person |
-| Can refunds and voids be made by API? | Today a refund is made in PayFast's portal and recorded here like any wallet or card refund |
-| Settlement report, fees, payout days | For reconciling the gateway account |
+| Is the login for the status check the merchant ID with the secured key, or something else? | We assume so. If not, *Ask PayFast now* says that PayFast did not answer, and the server's log says *no status (HTTP 401)* |
+| Which `status_code` and `response_code` does it give for a refused, unfinished and unknown order? With several tries for one order, which one does it show? | The guide shows only a success. We call a payment paid only when both say so |
+| Fees and payout days | For reconciling the gateway account. The settlement report itself is in the portal |
+
+Settled: discounts exist only for merchants who switch them on. Refunds, voids and chargebacks are made in PayFast's portal; there is no API for them. A refund made there is recorded here like any wallet or card refund.
 
 One merchant account for all branches or one each: either works. A gateway account can belong to one branch or serve several.
 
@@ -101,6 +105,13 @@ One merchant account for all branches or one each: either works. A gateway accou
 
 The contract every gateway follows is in `provider.ts`, beside the adapter.
 
+## The first live payment
+
+1. Enter the live merchant ID and secured key, and ask for a small deposit on a booking of your own.
+2. Pay it. It should be on the bill within a minute.
+3. Ask for another, open the payment page but do not pay, and press **Ask PayFast now**. *PayFast has no payment for this request* means that asking works. *The payment company did not answer* means that it does not: look for `no status` in the server's log.
+4. Refund the payment in PayFast's portal, and record the refund here.
+
 ## Setting it up for a hotel
 
 1. Administration → Accounts: add an account of kind **Gateway**. One added on that screen serves every branch; one branch's own account is made with `propertyId` through `POST /v1/payment-accounts`.
@@ -112,15 +123,15 @@ The contract every gateway follows is in `provider.ts`, beside the adapter.
 | | |
 |---|---|
 | `GET` / `PUT /v1/payment-accounts/:id/gateway` | The merchant keys (the secured key is never returned), which kind this system takes, and the address for PayFast's messages |
-| `GET` / `POST /v1/properties/:p/reservations/:r/online-payments` | Whether it is available (and why not), whether the gateway can be asked (`canCheck`), the requests so far; ask for a deposit (`amount`, `expiresInHours`, both optional) |
-| `POST /v1/properties/:p/online-payments/:id/cancel`, `.../check` | Withdraw a request; ask the gateway now (409 `CANNOT_ASK` for PayFast) |
+| `GET` / `POST /v1/properties/:p/reservations/:r/online-payments` | Whether it is available (and why not), whether the gateway can be asked from this system (`canCheck`), the requests so far; ask for a deposit (`amount`, `expiresInHours`, both optional) |
+| `POST /v1/properties/:p/online-payments/:id/cancel`, `.../check` | Withdraw a request; ask the gateway now (409 `CANNOT_ASK` on a test system) |
 | `POST /v1/properties/:p/online-payments/:id/told` | The guest was sent the message, or the reminder: how (`EMAIL`, `WHATSAPP`, `OTHER`) |
 | `GET` / `PUT /v1/properties/:p/online-payments/rule` | The branch's rule for asking automatically |
 | `GET /v1/properties/:p/online-payments/review`, `POST .../:id/reviewed` | Money waiting for a person; say what was done |
 | `POST` / `GET /v1/hooks/payfast` | PayFast's messages. Public; nothing is believed unless the signature holds |
-| `POST /v1/guest/booking/:token/online-payment` | The guest pays: where to send the browser. The booking page's own answer has `onlinePayment`: `DUE` with what to pay, `CHECKING` when money has arrived and is being looked at, or nothing |
+| `POST /v1/guest/booking/:token/online-payment` | The guest pays: where to send the browser. Takes `email` and `phone` where the booking has none (422 `CONTACT_NEEDED` without them). The booking page's own answer has `onlinePayment`: `DUE` with what to pay and what is `missing`, `CHECKING` when money has arrived and is being looked at, or nothing |
 | `POST /v1/properties/:p/messages/compose` with `DEPOSIT_REQUEST` or `DEPOSIT_REMINDER` | The message for the guest, while a request is open |
 
 ## Not built yet
 
-- Refunds through PayFast, and matching its settlement report.
+- Matching PayFast's settlement report. Refunds cannot be built: PayFast has no API for them.

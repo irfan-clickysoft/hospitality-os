@@ -1,11 +1,11 @@
 import { createHmac } from 'node:crypto';
-import type { CheckoutRequest, GatewayCredentials, PaymentProvider, PaymentResult } from '../src/online-payments/provider.js';
+import type { CheckoutRequest, Contact, GatewayCredentials, PaymentProvider, PaymentResult } from '../src/online-payments/provider.js';
 
 /** A gateway for tests: signs its messages with the merchant's key, and remembers what it was asked. Its field names are its own on purpose. */
 export const KEY = 'the-secured-key';
 export const sign = (b: Record<string, string>, key = KEY) => createHmac('sha256', key).update(['order', 'txn', 'result', 'amount', 'cur'].map((k) => b[k] ?? '').join('|')).digest('hex');
 export class FakeGateway implements PaymentProvider {
-  name = 'PayFast'; ready = true; opened: Array<{ c: GatewayCredentials; r: CheckoutRequest }> = []; status = new Map<string, PaymentResult>(); asked: string[] = []; down = false;
+  name = 'PayFast'; ready = true; opened: Array<{ c: GatewayCredentials; r: CheckoutRequest }> = []; status = new Map<string, PaymentResult>(); asked: string[] = []; down = false; needs?: readonly Contact[];
   async startCheckout(c: GatewayCredentials, r: CheckoutRequest) { if (this.down) throw new Error('down'); this.opened.push({ c, r }); return { url: 'https://gateway.test/pay', method: 'POST' as const, fields: { order: r.ref } }; }
   async verifyCallback(c: GatewayCredentials, body: unknown): Promise<PaymentResult | null> {
     if (this.down) throw new Error('down');

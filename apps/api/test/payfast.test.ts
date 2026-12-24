@@ -57,9 +57,9 @@ describe('PayFast’s messages', () => {
 
 const R: CheckoutRequest = { ref: 'HOS0123456789ABCDEFG', amountMinor: 1000000n, currency: 'PKR', description: 'Deposit for booking SBB-1, Sunset & Sons', hotel: 'Sunset & Sons', guest: { name: 'Ali Raza', phone: '923001234567', email: 'ali@example.com' }, notifyUrl: 'https://stay.test/v1/hooks/payfast', returnUrl: 'https://stay.test/v1/guest/pay-return' };
 /** PayFast's token service, for the length of a test. */
-const tokenService = (answer: () => Response | Promise<Response> = () => Response.json({ MERCHANT_ID: '102', ACCESS_TOKEN: 'tok-1', NAME: 'x', GENERATED_DATE_TIME: 'x' })) => {
+const tokenService = (answer: (url: string) => Response | Promise<Response> = () => Response.json({ MERCHANT_ID: '102', ACCESS_TOKEN: 'tok-1', NAME: 'x', GENERATED_DATE_TIME: 'x' })) => {
   const calls: Array<{ url: string; init: RequestInit; sent: Record<string, string> }> = [];
-  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => { calls.push({ url, init, sent: Object.fromEntries(init.body as URLSearchParams) }); return answer(); });
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => { calls.push({ url, init, sent: Object.fromEntries((init.body as URLSearchParams | undefined) ?? []) }); return answer(url); });
   return calls;
 };
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -88,18 +88,50 @@ describe('opening a payment at PayFast', () => {
   });
 });
 
+describe('asking PayFast about an order', () => {
+  const L: GatewayCredentials = { ...C, environment: 'LIVE' };
+  /** The answer printed in PayFast's "Status Check via Basket_ID" 1.3, for our order; not refunded, unless a test says so. */
+  const sample = (o: Record<string, unknown> = {}) => ({ code: 200, message: 'Request has been completed successfully.', data: {
+    transaction_id: TXN, basket_id: R.ref, transaction_time: '2025-12-10 17:02:33', transaction_amount: 5, forex_rate: null, merchant_amount: 5, merchant_id: 102, status_code: 'S', status: 'Success', response_code: '00', response_message: 'SUCCESS',
+    currency_code: 'PKR', merchant_currency_code: 'PKR', outlet_id: null, merchant: 'Prod Merchant', aggregator_id: null, settled: false, settlement_date: null, pan: '478278XXXXXX2838', issuer: 'NayaPay Private Limited', instrument: 'Card', international_card: false,
+    is_refunded: false, customer_cnic: null, discounted_amount: null, is_recurring: 'false', save_instrument: 'false', authorization_code: '612454', ...o } });
+  const asked = async (answer: () => Response) => { const calls = tokenService(answer); return { calls, r: await pf.fetchStatus(L, R.ref) }; };
+
+  it('signs in with the hotel’s own keys and reads the answer in PayFast’s guide', async () => {
+    const { calls, r } = await asked(() => Response.json(sample()));
+    expect(r).toEqual({ ref: R.ref, state: 'PAID', providerRef: TXN, amountMinor: 500n, currency: 'PKR', instrument: 'CARD' });
+    expect(calls.map((x) => x.url)).toEqual([`https://partner-api.apps.net.pk:8445/api/transaction/view/basket/id/?basket_id=${R.ref}`]);
+    expect(calls[0]!.init).toMatchObject({ redirect: 'error', headers: { authorization: `Basic ${Buffer.from('102:jdnkaabcks').toString('base64')}` } }); expect(calls[0]!.init.signal).toBeInstanceOf(AbortSignal);
+  });
+  it('reads paisa, a refusal, and what is not over yet', async () => {
+    const r = async (o: object) => (await asked(() => Response.json(sample(o as never)))).r;
+    expect(await r({ transaction_amount: 10000.05 })).toMatchObject({ amountMinor: 1000005n }); expect(await r({ currency_code: 'USD' })).toMatchObject({ currency: 'USD' });
+    expect(await r({ status_code: 'F', status: 'Failed', response_code: '97' })).toMatchObject({ state: 'FAILED' });
+    for (const o of [{ status_code: 'P', response_code: '002' }, { status_code: 'P', response_code: null }, { status_code: 'P' }]) expect(await r(o)).toMatchObject({ state: 'PENDING' });       // "00" without a success is no payment, and no failure either
+  });
+  it('money that was sent back again is not money for the bill: it fits no request, so a person looks', async () => {
+    expect((await asked(() => Response.json(sample({ is_refunded: true })))).r).toMatchObject({ state: 'PAID', providerRef: TXN, amountMinor: 0n });
+  });
+  it('knows an order PayFast has never heard of from an answer it cannot use, and logs neither the key nor the guest’s card', async () => {
+    for (const a of [() => Response.json({ code: 404, message: 'Not found' }), () => Response.json({ message: 'No record' }, { status: 404 }), () => Response.json({ code: 200, message: 'ok', data: null })]) expect((await asked(a)).r).toBeNull();
+    for (const a of [() => Response.json({ message: `Bad credentials ${C.securedKey}` }, { status: 401 }), () => new Response('<html>'), () => new Response('<html>', { status: 404 }), () => Response.json(null), () => Response.json({ ...sample(), code: 500 }), () => Response.json(sample({ basket_id: 'HOSOTHERORDER0000000' }))]) {
+      tokenService(a); const e = await pf.fetchStatus(L, R.ref).then(() => null, (x: Error) => x); expect(e?.message).toMatch(/^no status \(HTTP \d+\)/); expect(e?.message).not.toContain(C.securedKey); expect(e?.message).not.toContain('478278');
+    }
+  });
+});
+
 describe('PayFast in the whole system', () => {
-  let app: NestFastifyApplication, O: Record<string, string>, pid: string, guestId: string, n = 0;
+  let app: NestFastifyApplication, O: Record<string, string>, OM: Record<string, string>, pid: string, guestId: string, acct: string, n = 0; const mode = process.env.NODE_ENV;
   const call = (method: 'GET' | 'POST' | 'PUT', url: string, headers: Record<string, string> = {}, body?: unknown) => app.inject({ method, url, headers, payload: body as object | undefined });
   const ok = async (r: ReturnType<typeof call>, status = 200) => { const x = await r; expect(x.statusCode, x.body).toBe(status); return x.json(); };
   /** A booking whose 10,000 deposit was asked for, and whose guest has gone to PayFast to pay it. */
-  async function paying() {
+  async function paying(guest = guestId, go = true) {
     const q = await ok(call('POST', `/v1/properties/${pid}/quotes`, O, { arrival: '2026-11-05', departure: '2026-11-07', adults: 2 }));
-    const r = await ok(call('POST', `/v1/properties/${pid}/reservations`, { ...O, 'idempotency-key': `payfast-${++n}-${Date.now()}` }, { guestId, source: 'PHONE', lines: [{ quoteToken: q.options[0].quoteToken }] }), 201);
+    const r = await ok(call('POST', `/v1/properties/${pid}/reservations`, { ...O, 'idempotency-key': `payfast-${++n}-${Date.now()}` }, { guestId: guest, source: 'PHONE', lines: [{ quoteToken: q.options[0].quoteToken }] }), 201);
     await adminDb.updateTable('reservation').set({ deposit_required_minor: '1000000', at_risk: true, guarantee_deadline: new Date(testClock.now() + 24 * 3_600_000) } as never).where('id', '=', r.id).execute();
     const token = (await ok(call('GET', `/v1/properties/${pid}/reservations/${r.id}/guest-link`, O))).token as string;
     const asked = await ok(call('POST', `/v1/properties/${pid}/reservations/${r.id}/online-payments`, O, {}), 201);
-    const sent = await ok(call('POST', `/v1/guest/booking/${token}/online-payment`));
+    const sent = go ? await ok(call('POST', `/v1/guest/booking/${token}/online-payment`)) : null;
     return { id: r.id as string, token, ref: asked.ref as string, request: asked.id as string, sent };
   }
   const tell = (m: Record<string, string>) => app.inject({ method: 'POST', url: '/v1/hooks/payfast', headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-request-id': m.x_request_id ?? '' }, payload: new URLSearchParams(m).toString() });
@@ -109,18 +141,19 @@ describe('PayFast in the whole system', () => {
 
   beforeAll(async () => {
     process.env.PUBLIC_BASE_URL = 'https://stay.test';
-    app = await createTestApp(); const T = await provision(app, 'payfast'); O = as(T.tenantId, T.ownerUserId); const OM = as(T.tenantId, T.ownerUserId, { mfa: true }); pid = T.propertyIds[0];
+    app = await createTestApp(); const T = await provision(app, 'payfast'); O = as(T.tenantId, T.ownerUserId); OM = as(T.tenantId, T.ownerUserId, { mfa: true }); pid = T.propertyIds[0];
     const rt = (await ok(call('POST', `/v1/properties/${pid}/room-types`, O, { code: 'DLX', name: 'Deluxe', maxAdults: 2, maxChildren: 1, maxOccupancy: 3, baseOccupancy: 2 }), 201)).id;
     const fl = (await ok(call('POST', `/v1/properties/${pid}/floors`, O, { name: 'Ground' }), 201)).id;
     await ok(call('POST', `/v1/properties/${pid}/rooms/bulk`, O, { roomTypeId: rt, floorId: fl, from: 101, to: 120 }), 201);
     await ok(call('POST', `/v1/properties/${pid}/go-live`, O, { openingBusinessDate: '2026-11-01' }));
     const plan = (await ok(call('POST', `/v1/properties/${pid}/rate-plans`, O, { code: 'BAR', name: 'Best Available', residency: 'RESIDENT' }), 201)).id;
     await ok(call('PUT', `/v1/properties/${pid}/rate-plans/${plan}/base-rates`, O, { items: [{ roomTypeId: rt, amount: '10000', extraAdult: '3000', extraChild: '1500' }] }));
-    guestId = (await ok(call('POST', '/v1/guests', O, { fullName: 'Ali Raza', phone: '03001234567', nationality: 'PK' }), 201)).id;
-    const acct = (await ok(call('POST', '/v1/payment-accounts', OM, { kind: 'GATEWAY', name: 'PayFast', propertyId: pid }), 201)).id;
+    guestId = (await ok(call('POST', '/v1/guests', O, { fullName: 'Ali Raza', phone: '03001234567', email: 'ali@example.com', nationality: 'PK' }), 201)).id;
+    acct = (await ok(call('POST', '/v1/payment-accounts', OM, { kind: 'GATEWAY', name: 'PayFast', propertyId: pid }), 201)).id;
     await ok(call('PUT', `/v1/payment-accounts/${acct}/gateway`, OM, { environment: 'SANDBOX', merchantId: C.merchantId, securedKey: C.securedKey }));
   });
   beforeEach(() => { testClock.reset(); tokenService(); });
+  afterEach(() => { process.env.NODE_ENV = mode; });
   afterAll(async () => { testClock.reset(); process.env.PUBLIC_BASE_URL = ''; await app.close(); });
 
   it('is what a real system uses, and a hotel with keys can ask its guests at once', () => { expect(app.get<PaymentProviders>(PAYMENT_PROVIDERS).PAYFAST).toBeInstanceOf(PayFastProvider); });
@@ -164,7 +197,34 @@ describe('PayFast in the whole system', () => {
     const b = await paying(); expect((await tell(ipn(b.ref, { amount: '' }))).statusCode).toBe(200);
     expect(await payments(b.id)).toHaveLength(0); expect((await list(b.id)).items[0].review).toMatchObject({ reason: 'WRONG_AMOUNT', items: [{ providerRef: TXN, amount: { amount: '0.00' } }] });
   });
-  it('PayFast cannot be asked about a payment, so nobody is offered it and the regular round does not try', async () => {
+  it('a guest without an email address or phone is asked for it before paying, because the live system takes no payment without; it goes to PayFast and nowhere else', async () => {
+    const someone = async (o: object) => (await ok(call('POST', '/v1/guests', O, { fullName: 'Sana Khan', nationality: 'PK', ...o }), 201)).id as string;
+    const page = async (t: string) => (await ok(call('GET', `/v1/guest/booking/${t}`))).onlinePayment; const pay = (t: string, body?: object) => call('POST', `/v1/guest/booking/${t}/online-payment`, {}, body);
+    const g = await someone({ phone: '03007654321' }); const b = await paying(g, false); expect(await page(b.token)).toMatchObject({ missing: ['email'], started: false });
+    for (const body of [undefined, {}, { phone: '03001112233' }]) { const r = await pay(b.token, body); expect([r.statusCode, r.json().code]).toEqual([422, 'CONTACT_NEEDED']); }
+    for (const body of [{ email: 'not an address' }, { email: '' }, { phone: 'abc' }, { email: 'a@b.pk', name: 'x' }]) expect((await pay(b.token, body)).statusCode).toBe(400);
+    expect(await page(b.token)).toMatchObject({ started: false });                                                          // nobody left, so nothing is waited for
+    expect((await ok(pay(b.token, { email: ' sana@example.com ', phone: '03001112233' }))).fields).toMatchObject({ CUSTOMER_EMAIL_ADDRESS: 'sana@example.com', CUSTOMER_MOBILE_NO: '03007654321' });       // what the hotel has is not replaced
+    expect(await adminDb.selectFrom('guest').select(['email', 'phone']).where('id', '=', g).executeTakeFirstOrThrow()).toMatchObject({ email: null });
+    expect(JSON.stringify(await adminDb.selectFrom('audit_log').selectAll().where('resource_id', '=', b.id).execute())).not.toContain('sana@example.com');
+    const c = await paying(await someone({}), false); expect(await page(c.token)).toMatchObject({ missing: ['email', 'phone'] });
+    expect((await ok(pay(c.token, { email: 'sana@example.com', phone: '+92 300 111-2233' }))).fields).toMatchObject({ CUSTOMER_MOBILE_NO: '03001112233' });
+    const d = await paying(guestId, false); expect(await page(d.token)).toMatchObject({ missing: [] });
+  });
+  it('on the live system a message that never came is made up for: the regular round asks PayFast, and a late message changes nothing', async () => {
+    process.env.NODE_ENV = 'production'; await ok(call('PUT', `/v1/payment-accounts/${acct}/gateway`, OM, { environment: 'LIVE', merchantId: C.merchantId, securedKey: C.securedKey }));
+    let status: () => Response = () => Response.json({ message: 'Unauthorized' }, { status: 401 }); const service = () => tokenService((u) => (u.includes('/basket/id/') ? status() : Response.json({ ACCESS_TOKEN: 'tok-1' })));
+    try {
+      service(); const b = await paying(); expect(await list(b.id)).toMatchObject({ available: true, canCheck: true });
+      const check = () => call('POST', `/v1/properties/${pid}/online-payments/${b.request}/check`, O); const no = await check(); expect([no.statusCode, no.json().code]).toEqual([502, 'GATEWAY_UNREACHABLE']);      // e.g. PayFast wants another login: said as it is
+      status = () => Response.json({ code: 404, message: 'Not found' }); expect((await ok(check())).outcome).toBe('UNKNOWN'); expect(await payments(b.id)).toHaveLength(0);
+      status = () => Response.json({ code: 200, data: { transaction_id: TXN, basket_id: b.ref, transaction_amount: 10000, status_code: 'S', response_code: '00', currency_code: 'PKR', instrument: 'Card', is_refunded: false } });
+      testClock.set(testClock.now() + 15 * 60_000); expect((await app.get(OnlinePaymentScheduler).round()).checked).toBeGreaterThan(0);
+      expect(await payments(b.id)).toMatchObject([{ kind: 'DEPOSIT', method: 'CARD_SLIP', amount: { amount: '10000.00' }, reference: TXN }]);
+      expect((await tell(ipn(b.ref, full))).statusCode).toBe(200); expect(await payments(b.id)).toHaveLength(1); expect((await list(b.id)).items[0]).toMatchObject({ status: 'PAID', review: null });
+    } finally { process.env.NODE_ENV = mode; await ok(call('PUT', `/v1/payment-accounts/${acct}/gateway`, OM, { environment: 'SANDBOX', merchantId: C.merchantId, securedKey: C.securedKey })); }
+  });
+  it('PayFast’s sandbox cannot be asked about a payment, so on a test system nobody is offered it and the regular round does not try', async () => {
     const b = await paying(); expect(await list(b.id)).toMatchObject({ available: true, canCheck: false });
     expect((await call('POST', `/v1/properties/${pid}/online-payments/${b.request}/check`, O)).json().code).toBe('CANNOT_ASK');
     testClock.set(testClock.now() + 5 * 60_000); expect(await app.get(OnlinePaymentScheduler).round()).toMatchObject({ checked: 0 });
