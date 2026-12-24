@@ -1,4 +1,5 @@
-// Browser test: the audit trail (Reports) opens for an owner with a second factor, and says clearly why when it cannot. Run after scripts/reset-dev.sh (it enrols the owner's second factor).
+// Browser test: the audit trail (Reports) opens for an owner with a second factor, and says clearly why when it cannot, on the page: opening it never pops up a code prompt,
+// and nothing from it follows the person to the next screen. Run after scripts/reset-dev.sh (it enrols the owner's second factor).
 import { chromium } from 'playwright';
 import { createHmac } from 'node:crypto';
 import { session, BASE } from './lib.mjs';
@@ -22,13 +23,15 @@ const login = async (page, code) => {
   if (code) { await page.getByLabel('Enter your 6-digit code').waitFor({ timeout: 8000 }); await page.getByLabel('Enter your 6-digit code').fill(code()); await page.locator('form button.primary').click(); }
   await page.getByRole('navigation').first().waitFor({ timeout: 8000 });
 };
-// 1. no second factor set up yet: the page must say so, not load for ever
+// 1. no second factor set up yet: the page must say so, not load for ever, and not ask for a code the person cannot give
 const p1 = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
 p1.on('pageerror', (e) => { console.log('PAGEERROR', e.message); fail.push('pageerror ' + e.message); });
 await login(p1); await p1.evaluate(() => { window.location.hash = '/reports?tab=trail'; });
-check('the page asks for the code instead of loading for ever', await p1.getByText('Confirm it is you').first().waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
-await p1.getByRole('button', { name: 'Cancel' }).last().click();
-check('if the person cancels, the page says so and offers to try again', await p1.getByRole('button', { name: 'Try again' }).waitFor({ timeout: 8000 }).then(() => true).catch(() => false));
+check('the page says an authenticator app is needed instead of loading for ever', await p1.getByText('An authenticator app is needed').first().waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
+check('opening the screen pops nothing up', (await p1.getByRole('dialog').count()) === 0);
+check('it offers to set the app up, or to try again', await p1.getByRole('button', { name: 'Set up the authenticator app' }).isVisible() && await p1.getByRole('button', { name: 'Try again' }).isVisible());
+await p1.evaluate(() => { window.location.hash = '/today'; }); await sleep(1000);
+check('nothing from the audit trail follows the person to the next screen', (await p1.getByRole('dialog').count()) === 0);
 // 2. with a second factor
 const { secret } = await owner.post('/v1/auth/mfa/enroll');
 const s0 = stepNow(); await owner.post('/v1/auth/mfa/confirm', { code: totp(secret, s0) });
