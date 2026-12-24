@@ -18,7 +18,7 @@ export interface OnlineRequest {
   review: { reason: string; items: Held[]; done: boolean; note: string | null } | null; createdAt: string; askedBy?: string | null; reviewedBy?: string | null;
   automatic: boolean; toldAt: string | null; toldHow: How | null; toldBy?: string | null; remindAt: string | null; remindedAt: string | null; remindedHow: How | null; remindedBy?: string | null; waitingFor: 'SEND' | 'REMIND' | null;
 }
-export interface Online { available: boolean; why: string | null; via: string | null; canAsk: boolean; soon?: boolean; usual: { amount: Amount | null; owed: Amount; deadline: string | null }; items: OnlineRequest[] }
+export interface Online { available: boolean; why: string | null; via: string | null; canAsk: boolean; /** The payment company can be asked what became of a payment. */ canCheck: boolean; soon?: boolean; usual: { amount: Amount | null; owed: Amount; deadline: string | null }; items: OnlineRequest[] }
 
 /** The booking's online deposit requests, kept fresh while it is open: a payment arrives without anyone at the desk doing anything. */
 export function useOnline(reservationId: string) {
@@ -83,14 +83,14 @@ export function OnlineDeposits({ online, onMessage, onChanged }: { online: Onlin
   return (
     <section className="stack" aria-labelledby="h-op"><h3 id="h-op">{t('op.title')}</h3>
       {wrong && <p className="warnbox small">{t(`op.why.${wrong}` as Key)}</p>}
-      <ul className="plain stack">{online.items.map((x) => <RequestRow key={x.id} q={x} via={online.via} onMessage={() => onMessage(x)} onChanged={onChanged} />)}</ul>
+      <ul className="plain stack">{online.items.map((x) => <RequestRow key={x.id} q={x} via={online.via} canCheck={online.canCheck} onMessage={() => onMessage(x)} onChanged={onChanged} />)}</ul>
     </section>
   );
 }
 
 const stand = (q: OnlineRequest): [Key, 'clean' | 'warn' | 'neutral' | 'dirty'] => (q.status === 'PAID' ? ['op.s.PAID', 'clean'] : q.status !== 'OPEN' ? [`op.s.${q.status}` as Key, 'neutral'] : q.lastResult === 'FAILED' ? ['op.s.failed', 'dirty'] : q.startedAt ? ['op.s.started', 'warn'] : ['op.s.OPEN', 'warn']);
 
-function RequestRow({ q, via, onMessage, onChanged }: { q: OnlineRequest; via: string | null; onMessage: () => void; onChanged: () => void }) {
+function RequestRow({ q, via, canCheck, onMessage, onChanged }: { q: OnlineRequest; via: string | null; canCheck: boolean; onMessage: () => void; onChanged: () => void }) {
   const { t, locale } = useT(); const { can, property } = useAuth(); const { busy, problem, run } = useAction(); const [said, setSaid] = useState<string | null>(null);
   const at = (d: string) => dateTime(d, locale, property!.timezone);
   const base = `/v1/properties/${property!.id}/online-payments/${q.id}`; const [words, tone] = stand(q); const take = can('payment.take'); const name = via ?? t('op.co');
@@ -104,11 +104,12 @@ function RequestRow({ q, via, onMessage, onChanged }: { q: OnlineRequest; via: s
       {q.remindedAt ? <span className="muted">{t(`op.reminded.${q.remindedHow}` as Key, { who: q.remindedBy ?? '—', when: at(q.remindedAt) })}</span> : q.status === 'OPEN' && q.toldAt && q.remindAt && (q.waitingFor === 'REMIND' ? <strong>{t('op.remindNow')}</strong> : <span className="muted">{t('op.remindAt', { when: at(q.remindAt) })}</span>)}
       {q.status === 'PAID' && q.providerRef && <span className="muted">{t('op.ref', { via: name })} <bdi dir="ltr">{q.providerRef}</bdi></span>}
       {q.review && <HeldMoney q={q} via={name} onChanged={onChanged} />}
+      {q.startedAt && !canCheck && q.status !== 'PAID' && !q.review && <span className="muted">{t('op.lookUp', { via: name })} <bdi dir="ltr">{q.ref}</bdi></span>}
       {said && (q.status === 'PAID') === ['RECORDED', 'SEEN'].includes(said) && <p className={said === 'RECORDED' ? 'ok' : ''} role="status">{t(`op.out.${said}` as Key, { via: name })}</p>}
-      {take && q.status !== 'PAID' && (q.status === 'OPEN' || q.startedAt) && (
+      {take && q.status !== 'PAID' && (q.status === 'OPEN' || (q.startedAt && canCheck)) && (
         <div className="actions">
           {q.status === 'OPEN' && !(q.review && !q.review.done) && <button className={q.waitingFor ? 'primary' : undefined} disabled={busy} onClick={onMessage}>{t(q.toldAt ? 'op.remind' : 'op.send')}</button>}
-          {q.startedAt && <button disabled={busy} onClick={() => void check()}>{t('op.check', { via: name })}</button>}
+          {q.startedAt && canCheck && <button disabled={busy} onClick={() => void check()}>{t('op.check', { via: name })}</button>}
           {q.status === 'OPEN' && <InlineConfirm trigger={t('op.cancel')} consequence={t(q.startedAt ? 'op.cancelStarted' : 'op.cancelText')} confirmLabel={t('op.cancelNow')} busy={busy} onConfirm={() => void cancel()} />}
         </div>)}
       <ErrorLine code={problem?.code} detail={problem?.detail} />

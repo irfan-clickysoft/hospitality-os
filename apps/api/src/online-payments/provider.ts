@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { HttpException } from '@nestjs/common';
 
 /** The hotel's keys at the gateway, opened only for the moment they are used. */
 export interface GatewayCredentials { environment: Environment; merchantId: string; securedKey: string }
@@ -8,6 +7,8 @@ export type Environment = 'SANDBOX' | 'LIVE';
 export interface CheckoutRequest {
   /** Our order number. The gateway must send it back with every answer. */
   ref: string; amountMinor: bigint; currency: string; description: string;
+  /** The branch's name, as the guest knows it. */
+  hotel: string;
   guest: { name: string; phone: string | null; email: string | null };
   /** Where the gateway tells our server what happened. */
   notifyUrl: string;
@@ -31,16 +32,14 @@ export interface PaymentProvider {
   startCheckout(c: GatewayCredentials, r: CheckoutRequest): Promise<Checkout>;
   /** Reads what the gateway sent us. Null when it cannot be proved to come from the gateway: nothing in it is then believed. */
   verifyCallback(c: GatewayCredentials, body: unknown, headers: Record<string, string | string[] | undefined>): Promise<PaymentResult | null>;
-  /** Asks the gateway what became of an order, for when its message never arrives. Null when it does not know the order. */
-  fetchStatus(c: GatewayCredentials, ref: string): Promise<PaymentResult | null>;
+  /** The answer the gateway likes to get to a message that was believed. Left out: a plain one. */
+  acknowledge?(c: GatewayCredentials, body: unknown, at: Date): Record<string, unknown>;
+  /** Asks the gateway what became of an order, for when its message never arrives. Null when it does not know the order. Left out where a gateway has no such thing: nobody is then offered to ask it. */
+  fetchStatus?(c: GatewayCredentials, ref: string): Promise<PaymentResult | null>;
 }
 
 export const PAYMENT_PROVIDERS = Symbol('PAYMENT_PROVIDERS');
 export type PaymentProviders = Record<'PAYFAST', PaymentProvider>;
-
-export class GatewayNotReady extends HttpException {
-  constructor(what: string) { super({ code: 'GATEWAY_NOT_READY', message: `Online payment is not switched on yet: ${what}` }, 503); }
-}
 
 /** The gateway's system this installation may use. A real business takes real money only; a test copy, a staging server (ONLINE_PAYMENT_SANDBOX=1) or a developer's machine never does. */
 export const expectedEnvironment = (env: NodeJS.ProcessEnv = process.env): Environment => (env.NODE_ENV === 'production' && env.HOS_TEST_COPY !== '1' && env.ONLINE_PAYMENT_SANDBOX !== '1' ? 'LIVE' : 'SANDBOX');

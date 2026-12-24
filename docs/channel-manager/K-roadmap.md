@@ -128,7 +128,7 @@ flowchart LR
 | Task | Already there (seen in the code on 23 December 2026) | Still missing |
 |---|---|---|
 | **P1-08** | A guest page for a booking that **already exists**: payments, map, house rules, changes the guest can ask for (#220) | The page where a **new** guest searches, chooses and books |
-| **P1-10** | Asking for an online deposit, by hand or automatically, with a reminder; the message from the gateway is checked; the money goes on the bill (#222, #223, #226) | The connection to PayFast itself (`payfast.ts` is a stub until PayFast sends its guide and test keys); refunds through PayFast's API |
+| **P1-10** | Asking for an online deposit, by hand or automatically, with a reminder; the message from the gateway is checked; the money goes on the bill (#222, #223, #226) | The connection to PayFast is written and was tried in its sandbox; a message sent by PayFast's own server is still to be tried on a public test copy. Refunds through PayFast's API are not built |
 | **P1-12** | Limits on how often the public guest pages can be called | Load test and security review of search and booking |
 | **P1-06, P1-07, P1-09, P1-11, P1-13** | Not checked in detail again. There is still **no** public search or booking address, which P1-07 needs | As planned |
 

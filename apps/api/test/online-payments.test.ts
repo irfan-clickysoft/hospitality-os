@@ -1,7 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { expectedEnvironment, findRef, newRef, PAYMENT_PROVIDERS, type PaymentProviders } from '../src/online-payments/provider.js';
-import { PayFastProvider } from '../src/online-payments/payfast.js';
 import { OnlinePaymentScheduler } from '../src/online-payments/scheduler.js';
 import { FakeGateway, KEY, message } from './fake-gateway.js';
 import { addUser, adminDb, appDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
@@ -80,11 +79,10 @@ describe('the merchant keys', () => {
   });
 });
 
-describe('PayFast itself, until its guide has arrived', () => {
-  it('is a stub that refuses everything, so no request can be made and no guest is sent to it', async () => {
-    const real = new PayFastProvider(); expect(real.ready).toBe(false);
+describe('a gateway whose connection is not finished', () => {
+  it('refuses everything, so no request can be made and no guest is sent to it', async () => {
     const b = await booking(); const r = await ok(ask(b.id), 201);
-    app.get<PaymentProviders>(PAYMENT_PROVIDERS).PAYFAST = real;
+    gw.ready = false; gw.down = true;
     expect(await list(b.id)).toMatchObject({ available: false, why: 'NOT_BUILT' });
     expect((await ask((await booking()).id)).statusCode).toBe(409);
     expect((await ok(call('GET', `/v1/guest/booking/${b.token}`))).onlinePayment).toBeNull();
@@ -109,7 +107,7 @@ describe('asking for the deposit', () => {
   });
   it('tells the desk what would be asked for before it asks, and who asked', async () => {
     const b = await booking(); const before = await list(b.id);
-    expect(before).toMatchObject({ available: true, via: 'PayFast', canAsk: true, usual: { amount: { amount: '10000.00' }, owed: { amount: '20000.00' } }, items: [] }); expect(before.usual.deadline).not.toBeNull();
+    expect(before).toMatchObject({ available: true, via: 'PayFast', canAsk: true, canCheck: true, usual: { amount: { amount: '10000.00' }, owed: { amount: '20000.00' } }, items: [] }); expect(before.usual.deadline).not.toBeNull();
     const r = await ok(ask(b.id), 201); const after = await list(b.id);
     expect(after.canAsk).toBe(false); expect(r.amount).toEqual(before.usual.amount); expect(r.expiresAt).toBe(before.usual.deadline); expect(after.items[0].askedBy).toBeTruthy();
     await adminDb.updateTable('reservation').set({ deposit_required_minor: '0', guarantee_deadline: null } as never).where('id', '=', b.id).execute();
