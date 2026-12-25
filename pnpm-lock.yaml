@@ -44,6 +44,9 @@ importers:
       '@hos/rates':
         specifier: workspace:*
         version: link:../../packages/rates
+      '@hos/revenue-protect':
+        specifier: workspace:*
+        version: link:../../packages/revenue-protect
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
         version: 1.32.2(zod@4.6.7)

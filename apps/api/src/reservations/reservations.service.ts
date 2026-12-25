@@ -7,7 +7,7 @@ import type { z } from 'zod';
 import type { DB, ResStatus } from '@hos/db';
 import { carriedCuts, cutPct, givenAgain, perNightDiscounts, toBp } from '../rates/night-discount.js';
 import { Money, addDays, hoursBeforeArrival, nightsOf } from '@hos/domain-types';
-import { cancellationFee, depositFor, noShowFee, type DepositRule } from '@hos/rates';
+import { cancellationFee, depositFor, noShowFee, type CancellationRule, type DepositRule } from '@hos/rates';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
@@ -22,6 +22,7 @@ import { OutboxService } from '../outbox/outbox.service.js';
 import { holdHasMoney } from './hold-money.js';
 import { QuoteSigner } from '../rates/quote-signer.js';
 import { RatesService } from '../rates/rates.service.js';
+import { TermsService } from '../revenue-protect/terms.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
 import { allowedActions, deriveStatus, holdsInventory, isActive, nextStatus, type ResAction } from './state-machine.js';
@@ -65,6 +66,7 @@ export class ReservationsService {
     @Inject(AuthorizationService) private readonly authz: AuthorizationService,
     @Inject(ComplianceService) private readonly compliance: ComplianceService,
     @Inject(CLOCK) private readonly clock: ClockLike,
+    @Inject(TermsService) private readonly terms: TermsService,
   ) {}
 
   // ───────────── helpers ─────────────
@@ -100,8 +102,8 @@ export class ReservationsService {
     return status;
   }
   /** The advance a booking needs is the sum over the rooms still to arrive. Kept only where one was asked for. */
-  private async syncDeposit(trx: Trx, res: { id: string; at_risk: boolean; guarantee_type: string }) {
-    if (!res.at_risk && res.guarantee_type !== 'COMPANY') return;
+  private async syncDeposit(trx: Trx, res: { id: string; at_risk: boolean; guarantee_type: string; confirm_on_payment?: boolean }) {
+    if (!res.at_risk && res.guarantee_type !== 'COMPANY' && !res.confirm_on_payment) return;
     const total = await trx.selectFrom('reservation_room').select(sql<string>`coalesce(sum(deposit_due_minor),0)`.as('d')).where('reservation_id', '=', res.id).where('status', 'in', ['OPTION', 'CONFIRMED']).executeTakeFirstOrThrow();
     await trx.updateTable('reservation').set({ deposit_required_minor: total.d }).where('id', '=', res.id).execute();
   }
@@ -186,12 +188,19 @@ export class ReservationsService {
     const hold = !!i.hold; const newId = randomUUID();
     for (const v of verified) await this.takeInventory(trx, propertyId, newId, { room_type_id: v.claims.roomTypeId, arrival: v.claims.arrival, departure: v.claims.departure }, hold ? 'held' : 'reserved');
 
-    // 4. guarantee / deposit rules from the policy snapshot
-    const depositTotal = verified.reduce((a, v) => a + v.quote.depositDueMinor, 0n);
-    const deadlineHours = verified.map((v) => v.quote.policy.depositRule?.dueWithinHours).find((h) => h !== undefined);
-    const needsGuarantee = !hold && depositTotal > 0n && first.channel !== 'WALKIN' && !first.companyId;
-    const guaranteeType = first.companyId ? 'COMPANY' : 'NONE';
+    // 4. the booking's payment terms (Revenue Protect): the branch's published payment policy and the OTA's payment profile, or else the rate plan's own deposit rule exactly as before.
+    //    Kept with the booking: a policy published later never changes it.
+    if (i.confirmOnPayment && !hold) throw new UnprocessableEntityException({ code: 'CONFIRM_ON_PAYMENT_NEEDS_HOLD', message: 'Only a hold can confirm itself when the guest pays' });
+    const { terms, requirement } = await this.terms.decide(trx, p, { propertyId, source: i.source, channel: first.channel, companyId: first.companyId ?? null, guestId: guest!.id, vip: guest!.vip, hold, confirmOnPayment: !!i.confirmOnPayment },
+      verified.map((v) => ({ roomTypeId: v.claims.roomTypeId, ratePlanId: v.claims.planId, arrival: v.claims.arrival, departure: v.claims.departure, grossNights: v.quote.nights.map((n) => n.totalMinor), nightCuts: v.nightCuts, discountMinor: v.discountMinor,
+        rateDepositMinor: v.quote.depositDueMinor, rateDueWithinHours: v.quote.policy.depositRule?.dueWithinHours ?? null, cancellation: (v.quote.policy.cancellationRule as CancellationRule | null) ?? null,
+        noShowFeeMinor: noShowFee({ nights: v.quote.nights, subtotalMinor: v.quote.subtotalMinor - v.discountMinor, policy: v.quote.policy }) })));
+    const depositTotal = BigInt(terms.requiredMinor);
+    if (i.confirmOnPayment && depositTotal <= 0n) throw new UnprocessableEntityException({ code: 'NO_ADVANCE_NEEDED', message: 'This booking needs no advance, so a hold cannot wait for one' });
+    const needsGuarantee = terms.needsGuarantee;
+    const guaranteeType = terms.guarantee;
     const optionExpiresAt = hold ? holdExpiry(i.hold!, now, p.timezone, p.business_date, verified.map((v) => v.claims.arrival).sort()[0]!) : null;
+    const confirmOnPayment = !!i.confirmOnPayment;
 
     // 5. numbers, header, lines, price snapshot
     const seq = (await sql<{ v: string }>`INSERT INTO property_counter (tenant_id, property_id, name, value) VALUES (${currentTenant().tenantId}, ${propertyId}, 'confirmation', 1)
@@ -201,13 +210,14 @@ export class ReservationsService {
     const res = await trx.insertInto('reservation').values({
       tenant_id: currentTenant().tenantId, id: newId, property_id: propertyId, confirmation_no: confirmationNo, guest_id: guest!.id, status, source: i.source, channel: first.channel, market_segment: i.marketSegment ?? null,
       external_ref: i.externalRef ?? null, company_id: first.companyId ?? null, residency: first.residency as 'RESIDENT' | 'NON_RESIDENT', currency: p.currency, option_expires_at: optionExpiresAt,
-      guarantee_type: guaranteeType, at_risk: needsGuarantee, guarantee_deadline: needsGuarantee && deadlineHours ? new Date(now + deadlineHours * 3_600_000) : null,
-      deposit_required_minor: needsGuarantee || first.companyId ? depositTotal.toString() : '0', notes_internal: i.notesInternal ?? null, notes_guest: i.notesGuest ?? null,
+      guarantee_type: guaranteeType, at_risk: needsGuarantee, guarantee_deadline: needsGuarantee && terms.dueAt ? new Date(terms.dueAt) : confirmOnPayment ? optionExpiresAt : null,
+      deposit_required_minor: needsGuarantee || guaranteeType === 'COMPANY' || confirmOnPayment ? depositTotal.toString() : '0', confirm_on_payment: confirmOnPayment, notes_internal: i.notesInternal ?? null, notes_guest: i.notesGuest ?? null,
       special_requests: i.specialRequests ?? null, expected_arrival: i.expectedArrival ?? null, created_by: userId,
     } as never).returningAll().executeTakeFirstOrThrow();
 
+    await this.terms.record(trx, { propertyId, reservationId: res.id, reason: 'BOOKED', terms, requirement, userId });
     let lineNo = 0;
-    for (const v of verified) {
+    for (const [k, v] of verified.entries()) {
       const q = v.quote, c = v.claims;
       let disc: { code: string | null; note: string | null; approvedBy: string | null; approvedAt: Date | null; approvalId: string | null } = { code: null, note: null, approvedBy: null, approvedAt: null, approvalId: null };
       if (v.discountMinor > 0n) {
@@ -221,7 +231,7 @@ export class ReservationsService {
       const lineId = (await trx.insertInto('reservation_room').values({
         tenant_id: currentTenant().tenantId, property_id: propertyId, reservation_id: res.id, line_no: ++lineNo, room_type_id: c.roomTypeId, rate_plan_id: c.planId, arrival: c.arrival, departure: c.departure,
         adults: c.adults, children: c.children, extra_beds: c.extraBeds, status, subtotal_minor: q.subtotalMinor.toString(), discount_pct: String(v.nightCuts && q.subtotalMinor > 0n ? Number((v.discountMinor * 10000n) / q.subtotalMinor) / 100 : c.discountPct), discount_minor: v.discountMinor.toString(),
-        total_minor: (q.subtotalMinor - v.discountMinor).toString(), deposit_due_minor: q.depositDueMinor.toString(),
+        total_minor: (q.subtotalMinor - v.discountMinor).toString(), deposit_due_minor: terms.perLineMinor[k]!,
         policy: JSON.stringify(q.policy),                                             // snapshot: later policy edits never change this booking
         ...(v.discountMinor > 0n ? { discount_code: disc.code, discount_note: disc.note, discount_given_by: userId, discount_approved_by: disc.approvedBy, discount_approved_at: disc.approvedAt, discount_approval_id: disc.approvalId } : {}),
       } as never).returning('id').executeTakeFirstOrThrow()).id;
@@ -556,6 +566,7 @@ export class ReservationsService {
         subtotal_minor: subtotal.toString(), discount_pct: discountPct, discount_minor: discount.toString(), total_minor: (subtotal - discount).toString(), deposit_due_minor: depositDue.toString(), version: sql`version + 1` as never } as never)
         .where('id', '=', lineId).execute();
       await this.insertNights(trx, propertyId, lineId, nights, discount, cuts);
+      await this.terms.afterChange(trx, propertyId, id, userId);                       // terms from a payment policy follow the booking's new rooms and dates
       await this.syncDeposit(trx, res);
       await trx.updateTable('reservation').set({ version: sql`version + 1` as never }).where('id', '=', id).execute();
       const after = { arrival: next.arrival, departure: next.departure, roomTypeId: next.roomTypeId, total: fmt(subtotal - discount, res.currency).amount };
@@ -597,6 +608,7 @@ export class ReservationsService {
       adults: i.adults, children: i.children, extra_beds: 0, status, subtotal_minor: q.subtotalMinor.toString(), discount_pct: '0', discount_minor: '0', total_minor: q.subtotalMinor.toString(), deposit_due_minor: q.depositDueMinor.toString(), policy: JSON.stringify(q.policy),
     } as never).returning('id').executeTakeFirstOrThrow()).id;
     await this.insertNights(trx, propertyId, lineId, q.nights.map((n) => ({ date: n.date, source: n.source, room: n.roomMinor, extras: n.totalMinor - n.roomMinor })), 0n);
+    await this.terms.afterChange(trx, propertyId, id, userId);
     await this.syncDeposit(trx, res);
     await trx.updateTable('reservation').set({ version: sql`version + 1` as never }).where('id', '=', id).execute();
     const after = { roomTypeId: i.roomTypeId, arrival, departure, total: fmt(q.subtotalMinor, res.currency).amount };

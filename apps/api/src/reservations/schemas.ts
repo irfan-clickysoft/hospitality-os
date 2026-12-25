@@ -26,6 +26,8 @@ export const CreateReservation = z.object({
     days: z.number().int().min(1).max(MAX_HOLD_DAYS).optional(),
     untilDate: businessDate.optional(),
   }).strict().refine((h) => [h.minutes, h.days, h.untilDate].filter((x) => x !== undefined).length === 1, 'Give the hold as half-hours, days, or a date — one of them').optional(),
+  /** A hold the guest pays for online: it becomes a confirmed booking by itself once the advance is in, and lapses like any hold if it is not (Revenue Protect). Only with `hold`. */
+  confirmOnPayment: z.boolean().optional(),
   /** A manager's approval (with a reason) for a booking that a compliance rule holds for approval. */
   complianceApproval: z.object({ reason: z.string().trim().min(3).max(300) }).optional(),
   notesInternal: text(2000), notesGuest: text(2000), specialRequests: text(2000), expectedArrival: hhmm.optional(),

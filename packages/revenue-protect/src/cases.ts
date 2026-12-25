@@ -17,7 +17,7 @@ export interface StepDef {
   /** Choices the person makes; some end the case. */
   outcomes?: Record<string, 'NEXT' | 'DONE' | 'CLOSED'>;
   /** Starts a wait before the next step may be done. */
-  startsWait?: 'CARD_REPLACEMENT' | 'CANCELLATION_WAIT';
+  startsWait?: 'CARD_REPLACEMENT';
   /** What the system does once this step is recorded. */
   effect?: 'CANCEL_BOOKING' | 'MARK_NO_SHOW';
 }
@@ -31,7 +31,7 @@ export const CASE_STEPS: Record<CaseKind, StepDef[]> = {
     { key: 'AVAILABILITY_REOPENED', who: 'STAFF', outcomes: { DONE: 'DONE' } },
   ],
   OTA_CANCELLATION: [
-    { key: 'CANCELLATION_APPROVED', who: 'MANAGER', outcomes: { APPROVED: 'NEXT', KEEP_BOOKING: 'CLOSED' }, startsWait: 'CANCELLATION_WAIT' },
+    { key: 'CANCELLATION_APPROVED', who: 'MANAGER', outcomes: { APPROVED: 'NEXT', KEEP_BOOKING: 'CLOSED' } },
     { key: 'CANCELLATION_SUBMITTED', who: 'STAFF', reference: true },
     { key: 'OTA_CONFIRMED', who: 'STAFF', reference: true, outcomes: { ACCEPTED: 'NEXT', REFUSED: 'CLOSED' }, effect: 'CANCEL_BOOKING' },
     { key: 'AVAILABILITY_REOPENED', who: 'STAFF', outcomes: { DONE: 'DONE' } },
