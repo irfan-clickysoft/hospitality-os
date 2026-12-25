@@ -4,7 +4,7 @@
 
 ## 1. Verdict
 
-**Ready for review and for staging. Not ready for production use with guests** until the founder decides D-1 to D-4 ([18](18-limitations-and-dependencies.md) § 2) and the steps in § 5 below are done. The code is complete for what it claims, tested (measured results in [14](14-qa-test-plan-and-results.md)), and changes nothing for existing bookings or branches until a manager uses it.
+**Ready for review and for staging. Not ready for production use with guests** until the founder decides D-2 to D-4 (D-1 was decided on 25 December 2026) ([18](18-limitations-and-dependencies.md) § 2) and the steps in § 5 below are done. The code is complete for what it claims, tested (measured results in [14](14-qa-test-plan-and-results.md)), and changes nothing for existing bookings or branches until a manager uses it.
 
 ## 2. What works, and how it was shown
 
@@ -18,7 +18,7 @@
 | Follow-up job (8 groups, no duplicates, closes itself, deadline is a person's review) | Working; off by default | API tests with the clock moved |
 | Automatic email reminders | Built; **not tested end to end** (tests run with email off) | code review |
 | Manager exceptions with second factor | Working | API tests |
-| OTA profiles; payment requests refused where the OTA collects, forbids or is unchecked | Working **once a profile is saved** (D-1) | API tests |
+| OTA profiles; payment requests refused where the OTA collects, forbids or is unchecked, or where no profile is saved (D-1); a flexible OTA booking waits for its free cancellation to end | Working | engine and API tests |
 | Hold that confirms itself when paid | Working | API test |
 | Staff-assisted OTA cases (invalid card in nine steps, cancellation, no-show, chargeback) | Working; **staff-assisted, no OTA connection** | API, database tests |
 | No-show review | Working | engine, API tests |
@@ -59,7 +59,7 @@ None of these is shown as working anywhere in the product. The capability page s
 
 ## 5. To go live
 
-1. Founder reviews this branch and decides D-1 to D-4.
+1. Founder reviews this branch and decides D-2 to D-4.
 2. Merge; deploy to staging; run the browser test there.
 3. Receive one notification from PayFast's own server on the test copy ([docs/payfast.md § Trying it](../payfast.md#trying-it)).
 4. Read `developers.booking.com` from a normal network and confirm the Booking.com defaults ([06](06-channel-compliance-matrix.md)).

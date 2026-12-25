@@ -8,6 +8,7 @@ import type { Trx } from '../folio/folio.service.js';
 import { MailService } from '../mail/mail.service.js';
 import { Send } from '../mail/schemas.js';
 import { MessagesService } from '../messages/messages.service.js';
+import { OTA_MAY_NOT_ASK } from '../revenue-protect/terms.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { GatewayMerchantsService } from './merchants.service.js';
 import { OnlinePaymentsService, PAYING_MS } from './online-payments.service.js';
@@ -80,8 +81,9 @@ export class DepositRuleService {
         AND (r.guarantee_deadline IS NULL OR r.guarantee_deadline > ${this.at(MIN_LEFT_MS)})
         AND (SELECT min(l.arrival) FROM reservation_room l WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id AND l.status = 'CONFIRMED') > p.business_date
         AND NOT EXISTS (SELECT 1 FROM online_payment_request q WHERE q.tenant_id = r.tenant_id AND q.reservation_id = r.id)
-        -- Revenue Protect: not where the OTA takes the money, its contract forbids asking or nobody has checked, nor before the booking's terms allow it (a flexible OTA booking waits for its free cancellation to end)
-        AND NOT EXISTS (SELECT 1 FROM channel_payment_profile c WHERE c.tenant_id = r.tenant_id AND c.property_id = r.property_id AND c.source = r.source AND (c.collection = 'OTA_COLLECTS' OR c.off_platform_requests <> 'ALLOWED'))
+        -- Revenue Protect: an OTA's guest only where the branch has saved its terms with that OTA and they allow asking (never where the OTA takes the money),
+        -- nor before the booking's terms allow it (a flexible OTA booking waits for its free cancellation to end; the request itself checks that again)
+        AND NOT ${OTA_MAY_NOT_ASK}
         AND coalesce((SELECT t.request_from FROM reservation_payment_terms t WHERE t.tenant_id = r.tenant_id AND t.reservation_id = r.id ORDER BY t.version DESC LIMIT 1), '-infinity'::timestamptz) <= ${this.at()}
         AND NOT EXISTS (SELECT 1 FROM payment y JOIN folio f ON f.tenant_id = y.tenant_id AND f.id = y.folio_id WHERE f.tenant_id = r.tenant_id AND f.reservation_id = r.id AND y.status IN ('PENDING_VERIFICATION','CAPTURED'))
       ORDER BY r.created_at LIMIT 100`.execute(trx)).rows;

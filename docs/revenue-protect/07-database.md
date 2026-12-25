@@ -49,7 +49,7 @@ erDiagram
 ## 4. Safety of the migration
 
 - **Adds only.** One new column on `reservation`, with a default, so existing rows are untouched. No existing column changes; no data is moved.
-- Bookings that already exist have no terms row. They keep working exactly as before (API test *without a policy or an OTA profile …*).
+- Bookings that already exist have no terms row. They keep working as before (API test *without a policy or an OTA profile …*), except that an OTA booking's guest is asked only once the branch has saved that OTA's terms and they allow it, and not before the booking's free cancellation ends (decision D-1).
 - Runs in one transaction, like every migration (`packages/db/src/migrate.ts`), which also checks that an applied migration file was not changed afterwards.
 - **Undo:** the rollback script drops everything the migration added, **with its data** (policies, terms, calls, cases). Database test *the rollback script removes all of it, and the migration applies again after it* runs it. Take a backup before undoing in production; see [17](17-deployment-and-rollback.md).
 

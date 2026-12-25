@@ -24,7 +24,7 @@ What this shows:
 
 - The demo rates are the same at both branches, so the answers are too. **Real rates and rules must be entered before the scenarios mean anything.**
 - With no policy, Revenue Protect changes no amount. Only the policy changes the long stay.
-- **A Booking.com booking without an OTA profile keeps the rate plan's advance**, and staff could ask the guest for it. So the first pilot step is to save every OTA's profile (D-1).
+- **A Booking.com booking without an OTA profile keeps the rate plan's advance.** These scenarios were run before decision D-1 (25 December 2026), which changes no amount (engine test) but means that guest is not asked to pay until the branch saves Booking.com's terms and they allow it: the advance is taken at the hotel. So the first pilot step is to save every OTA's profile.
 
 ## 3. Baseline
 

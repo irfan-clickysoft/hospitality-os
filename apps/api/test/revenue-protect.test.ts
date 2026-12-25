@@ -132,7 +132,16 @@ describe('payment terms kept with each booking', () => {
 });
 
 describe('OTA bookings and payment requests', () => {
-  it('never asks for money the OTA takes, where its contract forbids it, or before anyone has checked', async () => {
+  it('never asks for money the OTA takes, where its contract forbids it, or before anyone has checked or saved its terms', async () => {
+    // the branch has not saved its terms with this OTA: the rate plan's advance, as before, but its guest is not asked directly until a manager saves them
+    await adminDb.deleteFrom('channel_payment_profile').where('property_id', '=', h.pid).execute();
+    const unsaved = await ota('BDC-099');
+    const u = await view(unsaved.id);
+    expect(u.required.amount).toBe('10000.00');
+    expect(u.terms[0]).toMatchObject({ responsibility: 'PAY_AT_PROPERTY' });
+    expect(u.mayAsk).toEqual({ ok: false, code: 'OTA_TERMS_UNCONFIRMED', from: null });
+    await h.refused(h.call('POST', h.u(`reservations/${unsaved.id}/online-payments`), {}), 409, 'OTA_TERMS_UNCONFIRMED');
+
     await h.ok(profile({ collection: 'OTA_COLLECTS', offPlatformRequests: 'NOT_ALLOWED' }));
     const collected = await ota('BDC-100');
     const v = await view(collected.id);
@@ -153,12 +162,15 @@ describe('OTA bookings and payment requests', () => {
     expect((await profile({ offPlatformRequests: 'ALLOWED', termsNote: '  ' })).statusCode).toBe(400);
     const saved = await h.ok(profile({ offPlatformRequests: 'ALLOWED', termsNote: 'Agreement clause 4.2: property may send payment links' }));
     expect(saved.channels.find((c: { source: string }) => c.source === 'OTA_BOOKING_COM')).toMatchObject({ offPlatformRequests: 'ALLOWED', termsCheckedBy: expect.any(String) });
-    // the rate plan lets the guest cancel free of charge until 72 hours before arrival: a flexible OTA booking is asked only after that
+    // the rate plan has no cancellation rule, so the guest may cancel free of charge until arrival: a flexible OTA booking is not asked before then
     const wait = (await view(unchecked.id)).mayAsk;
     expect(wait).toMatchObject({ ok: false, code: 'NOT_BEFORE_FREE_CANCEL_END' });
+    // a booking made before the terms were saved waits for its free cancellation to end too, worked out from the booking as it is now
+    expect((await view(unsaved.id)).mayAsk).toEqual({ ok: false, code: 'NOT_BEFORE_FREE_CANCEL_END', from: wait.from });
     await h.refused(h.call('POST', h.u(`reservations/${unchecked.id}/online-payments`), {}), 409, 'NOT_BEFORE_FREE_CANCEL_END');
     testClock.set(new Date(wait.from).getTime() + MIN);
     expect((await view(unchecked.id)).mayAsk).toEqual({ ok: true });
+    expect((await view(unsaved.id)).mayAsk).toEqual({ ok: true });
     testClock.set(T0);
     expect((await h.call('PUT', rp('channels/OTA_BOOKING_COM'), { collection: 'OTA_COLLECTS', offPlatformRequests: 'UNCONFIRMED', cardReplacementHours: 24, noShowReportHours: 48 }, GM)).statusCode).toBe(200);
     expect((await h.call('PUT', rp('channels/WALK_IN'), { collection: 'OTA_COLLECTS', offPlatformRequests: 'UNCONFIRMED', cardReplacementHours: 24, noShowReportHours: 48 }, h.OM)).statusCode).toBe(400);

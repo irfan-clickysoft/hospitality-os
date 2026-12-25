@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { DB } from '@hos/db';
-import { dueSteps, followUpSettings, segmentOf, stepsFor, type FollowUpSettings } from '@hos/revenue-protect';
+import { dueSteps, followUpSettings, isOtaSource, segmentOf, stepsFor, type FollowUpSettings } from '@hos/revenue-protect';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { DB_ADMIN } from '../db/db.module.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -13,7 +13,7 @@ import { OnlinePaymentsService } from '../online-payments/online-payments.servic
 import { ReservationsService } from '../reservations/reservations.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { RevenueProtectService } from './revenue-protect.service.js';
-import { TermsService } from './terms.service.js';
+import { OTA_MAY_NOT_ASK, TermsService } from './terms.service.js';
 
 const MINUTE = 60_000;
 
@@ -42,7 +42,7 @@ export class FollowUpService {
     return done;
   }
 
-  /** Follow-up that is no longer needed: the advance came, the booking closed or arrived, or a manager waived it. */
+  /** Follow-up that is no longer needed: the advance came, the booking closed or arrived, a manager waived it, or the branch's terms with the OTA do not allow asking its guest. */
   async close(): Promise<number> {
     return this.tdb.tx(async (trx) => (await sql`
       UPDATE rp_task k SET status = 'SKIPPED', done_at = ${this.at()}, skip_reason = CASE
@@ -50,10 +50,11 @@ export class FollowUpService {
           WHEN r.status NOT IN ('OPTION','CONFIRMED') THEN 'BOOKING_CLOSED'
           WHEN r.deposit_required_minor = 0 THEN 'NO_LONGER_DUE'
           WHEN r.deposit_paid_minor >= r.deposit_required_minor THEN 'PAID'
+          WHEN ${OTA_MAY_NOT_ASK} THEN 'TERMS_CHANGED'
           ELSE 'EXCEPTION' END
       FROM reservation r
       WHERE k.tenant_id = ${currentTenant().tenantId} AND k.status = 'OPEN' AND r.tenant_id = k.tenant_id AND r.id = k.reservation_id
-        AND (r.status NOT IN ('OPTION','CONFIRMED') OR r.deposit_paid_minor >= r.deposit_required_minor
+        AND (r.status NOT IN ('OPTION','CONFIRMED') OR r.deposit_paid_minor >= r.deposit_required_minor OR ${OTA_MAY_NOT_ASK}
           OR (SELECT x.kind FROM rp_exception x WHERE x.tenant_id = r.tenant_id AND x.reservation_id = r.id ORDER BY x.created_at DESC LIMIT 1) = 'WAIVE')`.execute(trx)).numAffectedRows ?? 0n).then(Number);
   }
 
@@ -62,8 +63,8 @@ export class FollowUpService {
     const now = this.clock.now();
     return this.tdb.tx(async (trx) => {
       const p = await this.rp.prop(trx, propertyId);
-      const rows = (await sql<{ id: string; company_id: string | null; created_at: Date; deadline: Date | null; arrival: string; nights: number; rooms: number; value: string; told_at: Date | null; asked_at: Date | null; request_from: Date | null; done: string[] }>`
-        SELECT r.id, r.company_id, r.guarantee_deadline AS deadline,
+      const rows = (await sql<{ id: string; source: string; company_id: string | null; created_at: Date; deadline: Date | null; arrival: string; nights: number; rooms: number; value: string; told_at: Date | null; asked_at: Date | null; request_from: Date | null; done: string[] }>`
+        SELECT r.id, r.source, r.company_id, r.guarantee_deadline AS deadline,
           -- when the booking was made by the application's clock (its first terms), else when it was stored
           coalesce((SELECT (t.terms ->> 'evaluatedAt')::timestamptz FROM reservation_payment_terms t WHERE t.tenant_id = r.tenant_id AND t.reservation_id = r.id AND t.version = 1), r.created_at) AS created_at, l.arrival, l.nights, l.rooms, l.value, q.told_at, q.created_at AS asked_at, tm.request_from,
           ARRAY(SELECT k.step_key FROM rp_task k WHERE k.tenant_id = r.tenant_id AND k.reservation_id = r.id) AS done
@@ -78,7 +79,12 @@ export class FollowUpService {
         ORDER BY l.arrival LIMIT 500`.execute(trx)).rows;
       let n = 0;
       for (const r of rows) {
-        const from = r.request_from ? new Date(r.request_from).getTime() : null;
+        let from = r.request_from ? new Date(r.request_from).getTime() : null;
+        if (isOtaSource(r.source)) {                                                                                 // an OTA's guest: only where the branch's saved terms allow asking, and from when they do
+          const a = await this.terms.askState(trx, r.id);
+          if (!a.ok) continue;
+          from = a.fromMs;
+        }
         if (from !== null && from > now) continue;                                                                   // not before the booking's terms allow asking
         const base = Math.max(new Date(r.told_at ?? r.asked_at ?? r.created_at).getTime(), from ?? 0);
         const seg = segmentOf({ arrival: r.arrival, businessDate: p.business_date, nights: r.nights, rooms: r.rooms, valueMinor: BigInt(r.value), companyId: r.company_id }, s);

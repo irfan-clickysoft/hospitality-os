@@ -55,7 +55,7 @@ Only when the card was **actually tried and failed**: at the card terminal, thro
 | Give more time or waive an advance | Booking → **Exception** | Second factor; a reason and a note. A waiver stops the follow-up. It can be revoked |
 | Decide an OTA cancellation | **OTA cases** → the case | Second factor. Check the evidence and the references first |
 | Policies | **Payment policies** → *New policy*, then *Try a booking* | Another manager publishes it. It applies to new bookings only |
-| OTA terms | **Settings** → *OTA payment terms* | Read the contract and the extranet's Finance page. Write where it says so. **Do this for every OTA on day one** |
+| OTA terms | **Settings** → *OTA payment terms* | Read the contract and the extranet's Finance page. Write where it says so. **Do this for every OTA on day one**: until an OTA's terms are saved, nobody can send its guests a payment link |
 | Follow-up | **Settings** → *Follow-up* | Off until switched on. Check the steps of each group; add peak periods |
 | Results | **Dashboard** | *Held now* is advances, not revenue |
 

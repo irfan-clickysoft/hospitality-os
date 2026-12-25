@@ -30,7 +30,7 @@ The brief asks for four phases behind feature flags. The flags are the plan part
 | 1 | Merge and deploy to staging; try the screens with Sunset BnB managers | Founder's review of this branch | 1 day |
 | 2 | Receive one real notification from PayFast's own server (sandbox, on the public test copy) | Test copy with `PUBLIC_BASE_URL` | 0.5 day |
 | 3 | Pilot at Creek and Ramna ([19](19-sunset-pilot-plan.md)) | Founder's approval; OTA profiles saved; follow-up switched on | 6–8 weeks |
-| 4 | Decision D-1: block requests to an OTA's guests until its profile is saved | Founder | — |
+| 4 | ~~Decision D-1: block requests to an OTA's guests until its profile is saved~~ Decided (yes) and built, 25 December 2026 | — | Done |
 | 5 | Card-number guard for the rest of Stay360's free text | — | 1 day |
 | 6 | Settlement report matching (phase 3) | PayFast's report format and fees | 3–5 days |
 | 7 | Safepay adapter | Safepay documents, sandbox keys, agreement | 3–5 days |

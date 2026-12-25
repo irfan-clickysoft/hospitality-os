@@ -53,8 +53,8 @@ Separation of duties: a policy is published by somebody other than its author (e
 | T8 | Old bookings changed by a new policy | Each booking keeps its terms and policy version; changes re-apply the same version | api |
 | T9 | Records rewritten after the fact | Terms, calls, exceptions and case steps are append-only (triggers, also against truncate) | db, api |
 | T10 | Card data typed into a note | Refused (see § 1) | engine, api |
-| T11 | Asking an OTA guest to pay against the contract | Once the branch saves the OTA's profile, blocked unless a manager entered that the contract allows it and where it says so. **Gap:** with no profile saved, behaviour is as before (staff can ask; the automatic rule needs the old confirmation). Decision D-1 in [18](18-limitations-and-dependencies.md) | api |
-| T12 | Charging what the OTA collected | No advance and no request where the profile says the OTA collects; no invalid-card case there. Depends on the profile being saved (D-1) | api |
+| T11 | Asking an OTA guest to pay against the contract | Blocked unless the branch has saved the OTA's profile and a manager entered that the contract allows it and where it says so; with no profile saved, blocked too (decision D-1). Applies to staff, the automatic rule and follow-up | api |
+| T12 | Charging what the OTA collected | No advance and no request where the profile says the OTA collects; no invalid-card case there. With no profile saved, no request either (D-1); the advance shown still follows the rate plan until the profile says the OTA collects | api |
 | T13 | Cross-site request forgery | The existing CSRF token on every write | existing |
 | T14 | Guest page link guessed | Existing private random token per booking | existing |
 | T15 | Background job overload or loop | One job every 5 minutes; per business in turn; unique steps; can be switched off (`REVENUE_PROTECT_SCHEDULER=0`) | api |

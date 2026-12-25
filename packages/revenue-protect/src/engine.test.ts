@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { amountsFor, assess, checkStep, afterStep, CASE_STEPS, decideTerms, dueSteps, DEFAULT_RISK, DEFAULT_WORKFLOWS, followUpSettings, nextStep, overlapping, reapplyTerms, refundability, resolvePolicy,
-  reviewNoShow, scoreRisk, segmentOf, shareFixed, validatePolicy, validateSteps, approvedCardMethods, RISK_FACTORS, type AssuranceInput, type BookingFacts, type ChannelProfile, type PaymentPolicy, type RiskInput } from './index.js';
+  reviewNoShow, scoreRisk, segmentOf, shareFixed, validatePolicy, validateSteps, approvedCardMethods, isOtaSource, RISK_FACTORS, type AssuranceInput, type BookingFacts, type ChannelProfile, type PaymentPolicy, type RiskInput } from './index.js';
 
 const H = 3_600_000;
 const NOW = Date.parse('2026-12-01T06:00:00Z');                       // 11:00 in Karachi
@@ -115,10 +115,14 @@ describe('the booking\'s terms', () => {
       expect(t.channel.restrictions).toContain('NO_OFF_PLATFORM_REQUESTS'); expect(t.responsibility).toBe('PAY_AT_PROPERTY');
     }
   });
-  it('a branch with no OTA profile keeps working as before, with a note', () => {
+  it('an OTA whose terms the branch has not saved: the same advance, but its guest is not asked directly (paid at the hotel)', () => {
     const t = decideTerms({ facts: facts({ source: 'OTA_BOOKING_COM', channel: 'OTA' }), policies: [], channel: null, hold: false });
-    expect(t.requestFrom).toBe(new Date(NOW).toISOString());
+    const direct = decideTerms({ facts: facts(), policies: [], channel: null, hold: false });
+    expect(t.requiredMinor).toBe(direct.requiredMinor); expect(BigInt(t.requiredMinor)).toBeGreaterThan(0n);
+    expect(t).toMatchObject({ responsibility: 'PAY_AT_PROPERTY', channel: { collection: null, restrictions: ['NO_OFF_PLATFORM_REQUESTS'] } });
     expect(t.explanation.map((e) => e.code)).toContain('OTA_PROFILE_MISSING');
+    expect(direct.responsibility).toBe('GUEST_PAYS_PROPERTY');
+    expect([isOtaSource('OTA_AGODA'), isOtaSource('WEBSITE'), isOtaSource('PHONE')]).toEqual([true, false, false]);
   });
   it('card guarantees stay off: nothing is asked in their name', () => {
     const p = policy({ requirement: { method: 'CARD_GUARANTEE', due: { at: 'BOOKING', withinHours: 1 } } });

@@ -127,6 +127,13 @@ describe('asking by itself', () => {
     testClock.reset(); await h.ok(save({ sources: ['PHONE', 'WEBSITE'] })); const web2 = await book({ source: 'WEBSITE' }), phone2 = await book(); start = Date.now(); await at(11);
     expect([await asked(web), await asked(web2), await asked(phone2)]).toEqual([0, 1, 1]);
   });
+  it('does not ask an OTA’s guest until the branch has saved its terms with that OTA in Revenue Protect, even where a manager confirmed reading them', async () => {
+    await h.ok(save({ sources: ['PHONE', 'OTA_BOOKING_COM'], otaTermsRead: true }));
+    const ota = await book({ source: 'OTA_BOOKING_COM' }), phone = await book();
+    await at(30); const asked = async (b: { id: string }) => (await online(b.id)).items.filter((x: any) => x.automatic).length;
+    expect([await asked(ota), await asked(phone)]).toEqual([0, 1]);
+    expect((await online(ota.id)).soon).toBe(false);
+  });
   it('stops when it is switched off or online payment stops working, and does nothing for a business that is suspended', async () => {
     await h.ok(save()); const b = await book({ email: 'e@guest.test' });
     gw.ready = false; await at(11); expect((await online(b.id)).items).toEqual([]); gw.ready = true;

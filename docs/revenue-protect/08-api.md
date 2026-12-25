@@ -28,7 +28,7 @@ All calls are under `/v1/properties/:propertyId/revenue-protect`, use the staff 
 | `POST policies/:id/retire` | policy_publish, **second factor** | Retire a published policy |
 | `POST policies/simulate` | view | What a booking would get, and why. Saves nothing |
 
-The existing online-payment calls ([docs/payfast.md § Calls](../payfast.md#calls)) now also refuse a request with 409 `OTA_COLLECTS`, `OTA_FORBIDS_REQUESTS`, `OTA_TERMS_UNCONFIRMED` or `NOT_BEFORE_FREE_CANCEL_END`. Bookings take `confirmOnPayment: true` on a hold.
+The existing online-payment calls ([docs/payfast.md § Calls](../payfast.md#calls)) now also refuse a request with 409 `OTA_COLLECTS`, `OTA_FORBIDS_REQUESTS`, `OTA_TERMS_UNCONFIRMED` (nobody has checked the contract, or the branch has not saved that OTA's terms at all) or `NOT_BEFORE_FREE_CANCEL_END` (with `from`, worked out from the booking as it is now). Bookings take `confirmOnPayment: true` on a hold.
 
 ## Errors
 

@@ -49,7 +49,8 @@ Each criterion names the test that shows it: **A** = API test (`apps/api/test/re
 **US-9 · Enter an OTA's terms.** As a manager, I enter from our contract whether the OTA collects and whether we may ask its guests to pay.
 - "Allowed" needs where the contract says so; the database refuses it otherwise. **A**, **D**
 - Once saved as *not checked* or *not allowed*, no payment request goes to that OTA's guests; saved as *OTA collects*, none is asked at all. **A**
-- Not saved: works as before, and the screen says so. (Decision D-1 in [18](18-limitations-and-dependencies.md).)
+- Not saved: no payment request goes to that OTA's guests either, from staff, the automatic rule or follow-up, and the screen says so. (Decision D-1 in [18](18-limitations-and-dependencies.md).) **A**
+- Saved later as *allowed*: a flexible booking made before still waits for its free cancellation to end; follow-up counts its steps from then. **A**
 
 **US-10 · Review a no-show.** As a manager, I see whether a booking is really a no-show and what may be charged.
 - Not before the expected time plus grace. **A** *is not a no-show before the expected time*

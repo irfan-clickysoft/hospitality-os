@@ -54,6 +54,9 @@ export function specificity(p: Pick<PaymentPolicy, 'conditions' | 'propertyId'>)
   return keys.size + (p.propertyId ? 1 : 0);
 }
 
+/** A booking that came through an online travel agency (its source names the OTA). */
+export const isOtaSource = (source: string): boolean => source.startsWith('OTA_');
+
 /** A booking is non-refundable when every room's own cancellation rule charges from the moment it is booked. */
 export function refundability(f: Pick<BookingFacts, 'lines'>): 'NON_REFUNDABLE' | 'FLEXIBLE' {
   return f.lines.length && f.lines.every((l) => l.cancellation && l.cancellation.freeUntilHoursBefore <= 0) ? 'NON_REFUNDABLE' : 'FLEXIBLE';
@@ -177,7 +180,7 @@ export function decideTerms(i: { facts: BookingFacts; policies: readonly Payment
 
   // who collects. A company's booking is billed to the company unless a policy aimed at companies says otherwise; a walk-in pays at the desk.
   let responsibility: TermsSnapshot['responsibility'] = 'GUEST_PAYS_PROPERTY'; const restrictions: string[] = [];
-  const ota = f.source.startsWith('OTA_');
+  const ota = isOtaSource(f.source);
   const aimedAtCompanies = !!res.winner && (!!res.winner.policy.conditions.companyIds?.length || !!res.winner.policy.conditions.guestClasses?.includes('CORPORATE'));
   if (f.companyId && (method === 'CORPORATE_CREDIT' || !aimedAtCompanies)) { responsibility = 'COMPANY_BILLED'; why.push({ code: 'COMPANY_BILLED' }); }
   else if (f.channel === 'WALKIN') { responsibility = 'PAY_AT_CHECK_IN'; if (basis === 'POLICY') perLine = perLine.map(() => ZERO); why.push({ code: 'WALK_IN_PAYS_AT_CHECK_IN' }); }
@@ -185,9 +188,14 @@ export function decideTerms(i: { facts: BookingFacts; policies: readonly Payment
     if (i.channel.collection === 'OTA_COLLECTS') { responsibility = 'OTA_COLLECTED'; perLine = perLine.map(() => ZERO); stages = []; why.push({ code: 'OTA_COLLECTS', params: { source: f.source } }); }
     else if (i.channel.offPlatformRequests !== 'ALLOWED') { restrictions.push('NO_OFF_PLATFORM_REQUESTS'); responsibility = 'PAY_AT_PROPERTY'; why.push({ code: i.channel.offPlatformRequests === 'NOT_ALLOWED' ? 'OTA_FORBIDS_REQUESTS' : 'OTA_TERMS_UNCONFIRMED', params: { source: f.source } }); }
     if (i.channel.collection === 'VIRTUAL_CARD') { restrictions.push('VIRTUAL_CARD_CHARGED_OUTSIDE'); why.push({ code: 'VIRTUAL_CARD_OUTSIDE', params: { source: f.source } }); }
-  } else if (ota) { why.push({ code: 'OTA_PROFILE_MISSING', params: { source: f.source } }); }
+  } else if (ota) {
+    // the branch has not saved its terms with this OTA: nobody has checked that its contract allows asking its guests, so they are not asked directly
+    restrictions.push('NO_OFF_PLATFORM_REQUESTS'); if (responsibility === 'GUEST_PAYS_PROPERTY') responsibility = 'PAY_AT_PROPERTY';
+    why.push({ code: 'OTA_PROFILE_MISSING', params: { source: f.source } });
+  }
   // A flexible OTA booking: nothing is asked before its free cancellation ends, whatever a policy says (only the terms the guest saw at the OTA bind them).
-  // Applied once Revenue Protect governs the booking (a policy, or a profile for the OTA); a branch that has set up neither keeps working exactly as before.
+  // Recorded here once Revenue Protect governs the booking (a policy, or a profile for the OTA). The API also works it out from the booking as it is now before any request
+  // (TermsService.askState), so a booking made before the OTA's terms were saved waits too.
   if (ota && (basis === 'POLICY' || i.channel) && refundability(f) === 'FLEXIBLE' && from !== null && perLine.some((x) => x > ZERO)) {
     const end = freeCancelEndsMs(f);
     if (end !== null && end > from) { from = end; if (due !== null && due < end) due = Math.min(Math.max(end + HOUR, due), f.firstCheckInMs); restrictions.push('NOT_BEFORE_FREE_CANCEL_END'); why.push({ code: 'FLEXIBLE_OTA_WAITS', params: { until: iso(end) } }); }
