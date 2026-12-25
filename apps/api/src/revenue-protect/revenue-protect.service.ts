@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import type { DB } from '@hos/db';
 import { Money, zonedToUtcMs } from '@hos/domain-types';
 import { noShowFee } from '@hos/rates';
-import { CAPABILITIES, DEFAULT_RISK, FEATURES, OUTSTANDING, TIERS, assess, followUpSettings, reviewNoShow, riskSettings, scoreRisk, segmentOf, validateSteps, type AssuranceInput, type FollowUpSettings, type RiskSettings, type TermsSnapshot } from '@hos/revenue-protect';
+import { CAPABILITIES, DEFAULT_RISK, DEFAULT_WORKFLOWS, FEATURES, OUTSTANDING, TIERS, assess, followUpSettings, reviewNoShow, riskSettings, scoreRisk, segmentOf, validateSteps, type AssuranceInput, type FollowUpSettings, type RiskSettings, type TermsSnapshot } from '@hos/revenue-protect';
 import { AuditService } from '../audit/audit.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -109,14 +109,15 @@ export class RevenueProtectService {
       paymentPromised: !!r.promised_until && new Date(r.promised_until).getTime() > now }, risk);
     return { assurance: a, risk: k, checkInMs: checkIn };
   }
-  private view(r: Row, j: ReturnType<RevenueProtectService['judge']>) {
+  /** Without RP_RISK in the plan the risk level is left out: the queue is then ordered by deadline. */
+  private view(r: Row, j: ReturnType<RevenueProtectService['judge']>, withRisk = true) {
     const c = r.currency;
     return {
       reservationId: r.id, confirmationNo: r.confirmation_no, status: r.status, source: r.source, channel: r.channel, externalRef: r.external_ref, guest: r.guest, phone: r.phone, hasEmail: !!r.email,
       arrival: r.arrival, departure: r.departure, nights: r.nights, rooms: r.rooms, value: fmt(r.value, c), required: fmt(r.required, c), paid: fmt(r.paid, c), outstanding: fmt(j.assurance.outstandingMinor, c),
       deadline: r.guarantee_deadline, requestFrom: r.request_from, confirmOnPayment: r.confirm_on_payment, holdUntil: r.option_expires_at, terms: r.basis ? { basis: r.basis, responsibility: r.responsibility, restrictions: r.restrictions ?? [] } : null,
       assurance: { status: j.assurance.status, tone: j.assurance.tone, reasons: j.assurance.reasons },
-      risk: { level: j.risk.level, score: j.risk.score, factors: j.risk.factors },
+      risk: withRisk ? { level: j.risk.level, score: j.risk.score, factors: j.risk.factors } : null,
       request: r.q_status ? { status: r.q_status, toldAt: r.told_at, startedAt: r.started_at, lastResult: r.last_result, expiresAt: r.q_expires, underReview: !!r.under_review } : null,
       lastContact: r.last_contact_at ? { at: r.last_contact_at, outcome: r.last_outcome } : null, promisedUntil: r.promised_until, lateArrivalUntil: r.late_until,
       exception: r.exc_kind && r.exc_kind !== 'REVOKE' ? { kind: r.exc_kind, until: r.exc_until } : null, openCases: r.open_cases, nextTaskAt: r.next_task_at, tasksDue: r.tasks_due,
@@ -128,13 +129,14 @@ export class RevenueProtectService {
     return this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId); const s = await this.settings(trx, propertyId);
       const rows = await this.rows(trx, propertyId, { arrivingFrom: p.business_date });
+      const withRisk = (await this.terms.features(trx)).has('RP_RISK');
       const items = rows.map((r) => ({ r, j: this.judge(r, p, s.risk) }))
         .filter(({ r, j }) => OUTSTANDING.includes(j.assurance.status) || j.assurance.status === 'UNDER_REVIEW' || r.open_cases > 0 || r.tasks_due > 0)
-        .sort((a, b) => b.j.risk.score - a.j.risk.score || (a.r.guarantee_deadline ? new Date(a.r.guarantee_deadline).getTime() : Infinity) - (b.r.guarantee_deadline ? new Date(b.r.guarantee_deadline).getTime() : Infinity) || (a.r.arrival ?? '').localeCompare(b.r.arrival ?? ''))
-        .map(({ r, j }) => this.view(r, j));
+        .sort((a, b) => (withRisk ? b.j.risk.score - a.j.risk.score : 0) || (a.r.guarantee_deadline ? new Date(a.r.guarantee_deadline).getTime() : Infinity) - (b.r.guarantee_deadline ? new Date(b.r.guarantee_deadline).getTime() : Infinity) || (a.r.arrival ?? '').localeCompare(b.r.arrival ?? ''))
+        .map(({ r, j }) => this.view(r, j, withRisk));
       const count = (st: string) => items.filter((i) => i.assurance.status === st).length;
       return { businessDate: p.business_date, followUpActive: s.followUp.active, items,
-        summary: { total: items.length, overdue: count('OVERDUE'), failed: count('PAYMENT_FAILED'), critical: items.filter((i) => i.risk.level === 'CRITICAL').length, high: items.filter((i) => i.risk.level === 'HIGH').length, tasksDue: items.reduce((a, i) => a + i.tasksDue, 0) } };
+        summary: { total: items.length, overdue: count('OVERDUE'), failed: count('PAYMENT_FAILED'), critical: items.filter((i) => i.risk?.level === 'CRITICAL').length, high: items.filter((i) => i.risk?.level === 'HIGH').length, tasksDue: items.reduce((a, i) => a + i.tasksDue, 0) } };
     });
   }
 
@@ -157,7 +159,7 @@ export class RevenueProtectService {
       const may = await this.terms.mayAsk(trx, reservationId);
       const segment = r.arrival ? segmentOf({ arrival: r.arrival, businessDate: p.business_date, nights: r.nights, rooms: r.rooms, valueMinor: BigInt(r.value), companyId: r.company_id }, s.followUp) : null;
       return {
-        ...this.view(r, j), segment, mayAsk: may.ok ? { ok: true } : { ok: false, code: may.code, from: may.from ?? null },
+        ...this.view(r, j, (await this.terms.features(trx)).has('RP_RISK')), segment, mayAsk: may.ok ? { ok: true } : { ok: false, code: may.code, from: may.from ?? null },
         terms: terms.map((t) => ({ version: t.version, reason: t.reason, basis: t.basis, responsibility: t.responsibility, required: fmt(t.required_minor, r.currency), dueAt: t.due_at, requestFrom: t.request_from, createdAt: t.created_at, createdBy: who(t.created_by),
           detail: t.terms as unknown as TermsSnapshot })),
         tasks: tasks.map((x) => ({ id: x.id, stepKey: x.step_key, action: x.action, segment: x.segment, dueAt: x.due_at, forManager: x.for_manager, status: x.status, doneHow: x.done_how, doneBy: who(x.done_by), doneAt: x.done_at, skipReason: x.skip_reason, note: x.note })),
@@ -247,6 +249,7 @@ export class RevenueProtectService {
   async noShows(propertyId: string) {
     return this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId); const s = await this.settings(trx, propertyId);
+      await this.terms.requireFeature(trx, 'RP_NO_SHOW');
       return { businessDate: p.business_date, cutoffTime: s.noShow.cutoffTime, graceMinutes: s.noShow.graceMinutes, items: await this.noShowReviews(trx, propertyId) };
     });
   }
@@ -292,7 +295,7 @@ export class RevenueProtectService {
       const staff = ids.length ? await trx.selectFrom('staff_user').select(['id', 'full_name']).where('id', 'in', ids).execute() : [];
       const features = await this.terms.features(trx);
       const plan = await trx.selectFrom('revenue_protect_plan').select(['tier']).executeTakeFirst();
-      return { ...s, defaults: { risk: DEFAULT_RISK, noShow: NO_SHOW_DEFAULT },
+      return { ...s, defaults: { risk: DEFAULT_RISK, noShow: NO_SHOW_DEFAULT, workflows: DEFAULT_WORKFLOWS },
         channels: profiles.map((x) => ({ source: x.source, collection: x.collection, offPlatformRequests: x.off_platform_requests, cardReplacementHours: x.card_replacement_hours, noShowReportHours: x.no_show_report_hours,
           termsNote: x.terms_note, termsCheckedBy: staff.find((u) => u.id === x.terms_checked_by)?.full_name ?? null, termsCheckedAt: x.terms_checked_at, updatedAt: x.updated_at })),
         plan: { tier: plan?.tier ?? null, features: [...features] } };

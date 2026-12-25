@@ -1,5 +1,6 @@
 import type { Key } from './en.js';
 import { uxUr } from './ux.js';
+import { rvpUr } from './rvp.js';
 
 /** اردو — same keys as English; the compiler rejects a missing or extra key. */
 export const ur: Record<Key, string> = {
@@ -568,4 +569,5 @@ export const ur: Record<Key, string> = {
   'err.RANGE_TOO_LONG': 'کم مدت چنیں (زیادہ سے زیادہ 400 دن)۔',
   'rp.badPeriod': 'تاریخیں دیکھیں: آخری تاریخ شروع سے پہلے نہیں ہو سکتی۔',
   ...uxUr,
+  ...rvpUr,
 };

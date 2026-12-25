@@ -63,7 +63,9 @@ export class FollowUpService {
     return this.tdb.tx(async (trx) => {
       const p = await this.rp.prop(trx, propertyId);
       const rows = (await sql<{ id: string; company_id: string | null; created_at: Date; deadline: Date | null; arrival: string; nights: number; rooms: number; value: string; told_at: Date | null; asked_at: Date | null; request_from: Date | null; done: string[] }>`
-        SELECT r.id, r.company_id, r.created_at, r.guarantee_deadline AS deadline, l.arrival, l.nights, l.rooms, l.value, q.told_at, q.created_at AS asked_at, tm.request_from,
+        SELECT r.id, r.company_id, r.guarantee_deadline AS deadline,
+          -- when the booking was made by the application's clock (its first terms), else when it was stored
+          coalesce((SELECT (t.terms ->> 'evaluatedAt')::timestamptz FROM reservation_payment_terms t WHERE t.tenant_id = r.tenant_id AND t.reservation_id = r.id AND t.version = 1), r.created_at) AS created_at, l.arrival, l.nights, l.rooms, l.value, q.told_at, q.created_at AS asked_at, tm.request_from,
           ARRAY(SELECT k.step_key FROM rp_task k WHERE k.tenant_id = r.tenant_id AND k.reservation_id = r.id) AS done
         FROM reservation r
         JOIN LATERAL (SELECT min(arrival)::text AS arrival, max(departure - arrival)::int AS nights, count(*)::int AS rooms, sum(total_minor)::text AS value

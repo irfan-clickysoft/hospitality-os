@@ -370,3 +370,10 @@ html[data-contrast="high"] .navitem.on { border: 2px solid var(--brand); }
 .grid3 { display: grid; grid-template-columns: 1fr 1.2fr 1.6fr; gap: 10px; align-items: end; }
 @media (max-width: 640px) { .grid3 { grid-template-columns: 1fr; } }
 .op-url { overflow-wrap: anywhere; font-weight: 600; } .op-row .actions { margin-top: 0; }
+/* Revenue Protect */
+.rvp-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.rvp-kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+.rvp-kv dt { color: var(--muted, #5d6b72); } .rvp-kv dd { margin: 0; }
+.rvp-table { width: 100%; border-collapse: collapse; } .rvp-table td { padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.rvp-table input, .rvp-table select { min-width: 0; max-width: 100%; }
+@media (max-width: 599px) { .rvp-kv { grid-template-columns: 1fr; } .rvp-kv dd { margin-bottom: 6px; } }

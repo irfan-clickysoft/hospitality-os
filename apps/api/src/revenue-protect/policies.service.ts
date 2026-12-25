@@ -55,6 +55,7 @@ export class PoliciesService {
     return this.tdb.tx(async (trx) => {
       await this.rp.prop(trx, propertyId);
       await this.terms.requireFeature(trx, 'RP_POLICIES');
+      if (i.allBranches) await this.terms.requireFeature(trx, 'RP_MULTI_PROPERTY');
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`payment_policy:${i.key}`}))`.execute(trx);
       const prior = await trx.selectFrom('payment_policy').select(['id', 'version', 'status', 'property_id']).where('policy_key', '=', i.key).orderBy('version', 'desc').execute();
       const scope = i.allBranches ? null : propertyId;
