@@ -57,7 +57,7 @@ The work environment's network policy blocked direct access to the OTA portals. 
 - All new applications are paused "until further notice". The decision "is firm and will not change through repeated requests", and repeated follow-ups are not answered. **So do not write again**; look at its two portals every six months instead.
 - No test system for providers who are not already partners. Nothing can be prepared against Booking.com's own interface before it reopens.
 - No direct connections for single hotels. A Sunset hotel cannot connect by itself either.
-- It recommends connecting **through a channel manager that is already connected**. That is route 2 of this plan. Booking.com lists Channex on its own site [B18] and as a Premier Plus partner for 2026 (D §D.3). Pakistan is not mentioned there, so C Q2 stays open.
+- It recommends connecting **through a channel manager that is already connected**. That is route 2 of this plan. Booking.com lists Channex on its own site [B18] and as a Premier Plus partner for 2026 (D §D.3). The page itself could not be opened from the work environment, and the search result says nothing about Pakistan, so C Q2 stays open.
 
 ---
 
