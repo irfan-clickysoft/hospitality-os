@@ -252,6 +252,82 @@ describe('kitchen and room service', () => {
     });
   });
 
+  describe('a guest leaves while the kitchen still has orders nobody marked as handed over', () => {
+    const act = (w: W, id: string, step: string, h: Record<string, string>, body: unknown = {}) => call('POST', F(w, `orders/${id}/${step}`), h, body);
+    const waiting = async (w: W, b: { id: string; line: string }, h: Record<string, string>) => (await ok(call('GET', u(w, `reservations/${b.id}/rooms/${b.line}/check-out-preview`), h))).foodOpen;
+    const out = (w: W, b: { id: string; line: string }, h: Record<string, string>, body: unknown = {}) => call('POST', u(w, `reservations/${b.id}/rooms/${b.line}/check-out`), h, body);
+    const last = async (w: W) => { at('2026-11-07', '10:00'); await setBd(w, '2026-11-07'); };
+
+    it('a guest who paid for the room cannot leave until the front desk has said for each order whether they had it: on the bill, or cancelled', async () => {
+      const w = await sunset(); const { b, stay } = await inHouse(w); const desk = await staff(w, 'front_desk_agent'); const cook = await staff(w, 'kitchen_cook');
+      const karahi = await item(w, { name: 'Karahi', price: '1800' }); const naan = await item(w, { category: 'Bread', name: 'Naan', price: '60' });
+      await adminDb.updateTable('menu_item').set({ availability: 'LIMITED', limited_quantity: 10 }).where('id', '=', naan.id).execute();
+      const order = (id: string, quantity: number) => ok(call('POST', F(w, 'orders'), desk.h, { reservationRoomId: stay.reservationRoomId, lines: [{ menuItemId: id, quantity }] }), 201);
+      const ready = await order(karahi.id, 1); await ok(act(w, ready.id, 'prepare', cook.h)); await ok(act(w, ready.id, 'ready', cook.h));
+      const cooking = await order(karahi.id, 2); await ok(act(w, cooking.id, 'prepare', cook.h)); const never = await order(naan.id, 4);
+      await last(w); await ok(call('POST', u(w, 'cashier/sessions'), O, { openingFloat: '0' }), 201);
+      await ok(call('POST', u(w, `reservations/${b.id}/payments`), O, { method: 'CASH', amount: (await folioOf(w, b)).projection.balanceLeavingToday.amount }, key()), 201);
+      expect(await waiting(w, b, desk.h)).toEqual([
+        { id: ready.id, number: ready.number, room: '101', what: '1 × Karahi', total: { amount: '1800.00', currency: 'PKR' }, status: 'READY' },
+        { id: cooking.id, number: cooking.number, room: '101', what: '2 × Karahi', total: { amount: '3600.00', currency: 'PKR' }, status: 'PREPARING' },
+        { id: never.id, number: never.number, room: '101', what: '4 × Naan', total: { amount: '240.00', currency: 'PKR' }, status: 'NEW' }]);
+      const refused = await code(out(w, b, desk.h), 409, 'FOOD_OPEN'); expect(refused.message ?? refused.detail ?? '').toContain('1 × Karahi (1800.00)'); expect(refused.food).toHaveLength(3);
+      await code(out(w, b, OM, { balanceReason: 'the owner says so' }), 409, 'FOOD_OPEN');                                               // nor with something still owed: it would not be in what is owed
+      // the guest had it, whether or not the kitchen ever marked it ready: on the bill once, by the person at the desk
+      expect(await ok(act(w, ready.id, 'at-check-out', desk.h, { had: true }))).toMatchObject({ status: 'DELIVERED', businessDate: '2026-11-07' });
+      await ok(act(w, cooking.id, 'at-check-out', desk.h, { had: true })); await code(act(w, cooking.id, 'at-check-out', desk.h, { had: true }), 409, 'ALREADY_DELIVERED'); await code(act(w, cooking.id, 'at-check-out', desk.h, { had: false, reason: 'pressed the wrong one' }), 409, 'ALREADY_DELIVERED');
+      expect((await folioOf(w, b)).postings.filter((x: any) => x.txnCode === 'FNB').map((x: any) => x.amount.amount).sort()).toEqual(['1800.00', '3600.00']);
+      expect((await adminDb.selectFrom('fnb_order').select('delivered_by').where('id', '=', cooking.id).executeTakeFirstOrThrow()).delivered_by).toBe(desk.id);
+      // it never came: cancelled with the reason, nothing charged, and what was counted down can be sold again
+      expect((await act(w, never.id, 'at-check-out', desk.h, { had: false })).statusCode).toBe(400);
+      expect(await ok(act(w, never.id, 'at-check-out', desk.h, { had: false, reason: 'the guest left before it was made' }))).toMatchObject({ status: 'CANCELLED', cancelReason: 'the guest left before it was made' });
+      expect((await adminDb.selectFrom('menu_item').select('limited_quantity').where('id', '=', naan.id).executeTakeFirstOrThrow()).limited_quantity).toBe(10);
+      expect(await waiting(w, b, desk.h)).toEqual([]); await code(out(w, b, desk.h), 409, 'BALANCE_DUE');                             // now the food is owed like everything else
+      await ok(call('POST', u(w, `reservations/${b.id}/payments`), O, { method: 'CASH', amount: '5400' }, key()), 201); await ok(out(w, b, desk.h));
+      expect((await folioOf(w, b)).folio).toMatchObject({ status: 'CLOSED', balance: { amount: '0.00' } }); expect((await ok(call('GET', F(w, 'orders'), cook.h))).items).toEqual([]);
+      expect((await ok(call('GET', u(w, 'folio-check'), O))).ok).toBe(true);
+    });
+
+    it('an order placed in the same moment as the check-out either stops it or is refused: it never ends up on nobody’s bill', async () => {
+      const w = await sunset(); at('2026-11-05', '10:00'); await setBd(w, '2026-11-05'); const dish = await item(w, { price: '500' }); const leavers: Array<{ id: string; line: string }> = [];
+      for (const no of ['101', '102', '103']) { const b = await book(w); await checkIn(w, b, no); leavers.push(b); } await last(w);
+      const order = (b: { line: string }) => call('POST', F(w, 'orders'), O, { reservationRoomId: b.line, lines: [{ menuItemId: dish.id }] });
+      for (const b of leavers.slice(0, 2)) {
+        const [o, c] = await Promise.all([order(b), out(w, b, OM, { balanceReason: 'test: settled elsewhere' })]);
+        expect([[201, 409, 'FOOD_OPEN'], [422, 200, undefined]]).toContainEqual([o.statusCode, c.statusCode, c.json().code]);
+      }
+      // the check-out has begun and is not finished when the order comes in: the order waits for it, and is then refused
+      const b = leavers[2]!; let asked!: ReturnType<typeof order>;
+      await adminDb.transaction().execute(async (trx) => {
+        await trx.selectFrom('reservation').select('id').where('id', '=', b.id).forUpdate().execute(); await trx.updateTable('reservation_room').set({ status: 'CHECKED_OUT' }).where('id', '=', b.line).execute();
+        asked = order(b); void asked.then(() => undefined); await new Promise((r) => setTimeout(r, 400));
+      });
+      await code(asked, 422, 'NOT_IN_HOUSE');
+    });
+
+    it('only whoever checks guests out at this branch answers, and never for food that still waits for approval', async () => {
+      const w = await sunset(); const { stay } = await inHouse(w); const dish = await item(w); const desk = await staff(w, 'front_desk_agent'); const cook = await staff(w, 'kitchen_cook'); const helper = await staff(w, 'kitchen_support');
+      const o = await ok(call('POST', F(w, 'orders'), desk.h, { reservationRoomId: stay.reservationRoomId, lines: [{ menuItemId: dish.id }] }), 201);
+      const other = await sunset(); const stranger = await staff(other, 'front_desk_agent');
+      for (const h of [cook.h, helper.h, stranger.h]) await code(act(w, o.id, 'at-check-out', h, { had: true }), 403, 'PERMISSION_DENIED');
+      expect((await act(other, o.id, 'at-check-out', stranger.h, { had: true })).statusCode).toBe(404);
+      await code(act(w, o.id, 'deliver', desk.h), 409, 'NOT_READY');                                                                    // away from the check-out it is still the kitchen that says it is ready
+      const asked = await ok(call('POST', F(w, 'orders'), cook.h, { reservationRoomId: stay.reservationRoomId, lines: [{ name: 'Khichdi', price: '350', quantity: 1 }] }), 201);
+      await code(act(w, asked.id, 'at-check-out', desk.h, { had: true }), 409, 'FOOD_NOT_APPROVED');
+    });
+
+    it('one room of a booking leaves: only its own orders are asked about, the others when their room goes', async () => {
+      const w = await sunset(); at('2026-11-05', '10:00'); await setBd(w, '2026-11-05'); const dish = await item(w, { price: '500' });
+      const q = (await ok(call('POST', u(w, 'quotes'), O, { arrival: '2026-11-05', departure: '2026-11-07', adults: 2, channel: 'PHONE' }))).options[0].quoteToken; const g = await ok(call('POST', '/v1/guests', O, { fullName: 'Party Guest', phone: '03001234567', nationality: 'PK' }), 201);
+      const r = await ok(call('POST', u(w, 'reservations'), O, { guestId: g.id, source: 'PHONE', lines: [{ quoteToken: q }, { quoteToken: q }] }, key()), 201); const [one, two] = r.lines.map((l: any) => ({ id: r.id as string, line: l.id as string }));
+      await checkIn(w, one, '101'); await checkIn(w, two, '102');
+      const o = await ok(call('POST', F(w, 'orders'), O, { reservationRoomId: two.line, lines: [{ menuItemId: dish.id }] }), 201); await last(w);
+      expect(await waiting(w, one, O)).toEqual([]); await ok(out(w, one, O)); expect(await waiting(w, two, O)).toEqual([expect.objectContaining({ id: o.id, room: '102' })]);
+      await code(out(w, two, OM, { balanceReason: 'test: settled elsewhere' }), 409, 'FOOD_OPEN'); await ok(act(w, o.id, 'at-check-out', O, { had: true })); await ok(out(w, two, OM, { balanceReason: 'test: settled elsewhere' }));
+      expect((await folioOf(w, one)).postings.filter((x: any) => x.txnCode === 'FNB')).toHaveLength(1);
+    });
+  });
+
   it('a cook has the kitchen’s work and nothing else: no repairs list, contractors, reports, bookings, bills or guests; they can still say that something is broken', async () => {
     const w = await sunset(); const { b } = await inHouse(w); await item(w, { name: 'Daal', price: '500' });
     for (const role of ['kitchen_cook', 'head_chef']) {

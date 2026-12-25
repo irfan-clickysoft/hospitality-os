@@ -173,8 +173,11 @@ describe('room service from the guest’s booking link', () => {
     await ok(call('POST', G(g.t, `orders/${mine[0].id}/cancel`), {}));
     await code(place(g.t, { lines: [{ menuItemId: cake }] }), 409, 'TOO_MANY_ORDERS');
 
-    // once the guest has checked out the orders stay on the page, but no more can be placed
-    await ok(call('POST', u(w, `reservations/${g.b.id}/rooms/${g.b.line}/check-out`), OM, { balanceReason: 'test: settled elsewhere', reason: 'Plans changed' }));
+    // the guest does not leave with orders still open: the desk says what became of each. Then the orders stay on the page, but no more can be placed
+    const leave = () => call('POST', u(w, `reservations/${g.b.id}/rooms/${g.b.line}/check-out`), OM, { balanceReason: 'test: settled elsewhere', reason: 'Plans changed' });
+    const open = (await code(leave(), 409, 'FOOD_OPEN')).food as Array<{ id: string }>; expect(open.map((x) => x.id).sort()).toEqual([st.id, ...mine.slice(1).map((x: any) => x.id)].sort());
+    for (const x of open) await ok(call('POST', R(w, `fnb/orders/${x.id}/at-check-out`), O, x.id === st.id ? { had: true } : { had: false, reason: 'the guest left first' }));
+    await ok(leave());
     const p = (await page(g.t)).roomService;
     expect(p.canOrder).toBe(false); expect(p.orders.length).toBeGreaterThan(0);
     await code(call('GET', G(g.t, 'menu'), {}), 409, 'NOT_IN_HOUSE');

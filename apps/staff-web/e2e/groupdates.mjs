@@ -141,9 +141,13 @@ const st = await owner.get(`${P}/night-audit/status`);
 const run = await owner.post(`${P}/night-audit/runs`, { overrides: st.needsOverride.map((kind) => ({ kind, reason: 'e2e: group changeover test' })) });
 check('the day is closed', run.status === 'COMPLETED');
 await page.reload(); await page.getByRole('navigation').first().waitFor({ timeout: 15000 }); await page.waitForTimeout(800);
+// two kitchen orders that nobody marked as delivered: one the guest had, one still being made
+const plate = (await owner.post(`${P}/fnb/menu`, { category: 'Mains', name: `Halwa puri ${stamp}`, price: '700' })).id; const plates = []; for (const quantity of [1, 2]) plates.push(await owner.post(`${P}/fnb/orders`, { reservationRoomId: gb.lines[0].id, lines: [{ menuItemId: plate, quantity }] }));
 await page.getByRole('button', { name: 'Move to own booking' }).click();
 let cv = page.getByRole('dialog').last();
 check('it explains the one step and the same room', await seen(cv.getByText(new RegExp(`They stay in room ${roomNo}`))));
+const food = cv.locator('.openfood li'); check('it lists the kitchen orders that are on no bill yet', await seen(cv.getByText('Kitchen orders that are not on a bill yet')) && (await food.count()) === 2 && (await cv.getByRole('button', { name: 'Not delivered' }).count()) === 0); await page.screenshot({ path: `${SHOTS}/changeover-food.png`, fullPage: false });
+await food.filter({ hasText: `1 × Halwa puri ${stamp}` }).getByRole('button', { name: 'The guest had it' }).click(); await page.waitForTimeout(1500); check('the one the guest had goes on the group stay’s bill', (await food.count()) === 1 && (await owner.get(`${P}/reservations/${m.id}/folio`)).postings.filter((p) => p.txnCode === 'FNB').length === 1);
 await cv.getByRole('button', { name: `Move to ${own.confirmationNo}` }).click();
 check('an unpaid group stay is stopped, with what to do', await seen(cv.getByText('The bill is not settled.')) && await seen(cv.getByText(/Take the payment on this booking, or move its charges to the group bill/)));
 await page.screenshot({ path: `${SHOTS}/changeover-balance.png`, fullPage: false });
@@ -158,6 +162,7 @@ await cv.getByRole('button', { name: 'Close', exact: true }).last().click(); awa
 check('the group booking page shows the stay checked out and links on to the guest’s own booking', await seen(page.getByText(/Stays on after the group/)) && await seen(page.getByRole('link', { name: own.confirmationNo })));
 await page.screenshot({ path: `${SHOTS}/changeover-after.png`, fullPage: false });
 const after = await owner.get(`${P}/reservations/${own.id}`); const gbAfter = await owner.get(`${P}/reservations/${m.id}`);
+check('the order still being made came along to the guest’s own booking', (await owner.get(`${P}/fnb/reservations/${own.id}/orders`)).items.map((o) => o.id).join() === plates[1].id);
 check('group stay checked out, own booking checked in, same room', gbAfter.lines[0].status === 'CHECKED_OUT' && after.lines[0].status === 'CHECKED_IN' && after.lines[0].assignedRoom?.number === roomNo);
 check('the room was not sent for cleaning', (await hkOf()) === hkBefore);
 

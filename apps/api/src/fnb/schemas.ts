@@ -18,5 +18,7 @@ export const CreateOrder = z.object({
 /** Something the guest already had that is not on the menu: on the bill at once, or once it is approved. */
 export const Charge = z.object({ reservationRoomId: uuid, name: offName, price: money.refine((v) => Number(v) > 0, 'The price must be more than zero'), quantity: z.number().int().min(1).max(99).default(1), payDigitally: z.boolean().default(false), note: z.string().trim().max(300).nullish() });
 export const Cancel = z.object({ reason: z.string().trim().min(3).max(300) });
+/** What became of an order that is still open when the guest leaves. */
+export const AtCheckOut = z.discriminatedUnion('had', [z.object({ had: z.literal(true) }), z.object({ had: z.literal(false), reason: Cancel.shape.reason })]);
 export const QueueQuery = z.object({ status: z.enum(['OPEN', 'DELIVERED', 'CANCELLED', 'ALL']).default('OPEN'), limit: z.coerce.number().int().min(1).max(200).default(100) });
 export const MenuQuery = z.object({ all: z.enum(['true', 'false']).default('false').transform((v) => v === 'true') });
