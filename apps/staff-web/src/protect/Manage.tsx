@@ -288,12 +288,13 @@ function FollowUpForm({ base, data, may, onSaved }: { base: string; data: Settin
   const f = data.followUp;
   const [active, setActive] = useState(f.active); const [autoEmail, setAuto] = useState(f.autoEmail); const [gap, setGap] = useState(String(f.minGapMinutes)); const [high, setHigh] = useState(fromMinor(f.highValueMinor)); const [ext, setExt] = useState(String(f.extendedStayNights));
   const [flows, setFlows] = useState<Record<string, Step[]>>(f.workflows); const [seg, setSeg] = useState('FUTURE');
+  const [peak, setPeak] = useState<Array<{ from: string; to: string; name?: string }>>(f.peak ?? []);
   const { busy, problem, run, setProblem } = useAction(); const [saved, setSaved] = useState(false);
   const steps = flows[seg]?.length ? flows[seg]! : data.defaults.workflows[seg] ?? [];
   const setSteps = (next: Step[]) => setFlows({ ...flows, [seg]: next });
   const go = async () => {
     const hv = toMinor(high); if (!hv) { setProblem({ code: 'RVP_BAD_AMOUNT' }); return; }
-    if (await run(() => api('PUT', `${base}/settings`, { followUp: { active, autoEmail, minGapMinutes: num(gap, 60), highValueMinor: hv, extendedStayNights: num(ext, 7), peak: f.peak, workflows: Object.fromEntries(Object.entries(flows).filter(([, v]) => v.length)) } }))) { setSaved(true); onSaved(); }
+    if (await run(() => api('PUT', `${base}/settings`, { followUp: { active, autoEmail, minGapMinutes: num(gap, 60), highValueMinor: hv, extendedStayNights: num(ext, 7), peak: peak.filter((x) => x.from && x.to).map((x) => ({ from: x.from, to: x.to, ...(x.name?.trim() ? { name: x.name.trim() } : {}) })), workflows: Object.fromEntries(Object.entries(flows).filter(([, v]) => v.length)) } }))) { setSaved(true); onSaved(); }
   };
   return (
     <fieldset disabled={!may}><legend>{t('rvp.set.followUp')}</legend>
@@ -305,6 +306,16 @@ function FollowUpForm({ base, data, may, onSaved }: { base: string; data: Settin
         <label>{t('rvp.set.highValue')}<input inputMode="decimal" value={high} onChange={(e) => setHigh(e.target.value)} dir="ltr" /></label>
         <label>{t('rvp.set.extended')}<input type="number" min={2} max={60} value={ext} onChange={(e) => setExt(e.target.value)} /></label>
       </div>
+      <h4>{t('rvp.set.peak')}</h4>
+      <p className="muted small">{t('rvp.set.peakHelp')}</p>
+      {peak.map((x, k) => (
+        <div className="row wrap" key={k}>
+          <label>{t('rvp.set.peakFrom')}<input type="date" value={x.from} onChange={(e) => setPeak(peak.map((y, j) => (j === k ? { ...y, from: e.target.value } : y)))} /></label>
+          <label>{t('rvp.set.peakTo')}<input type="date" value={x.to} min={x.from} onChange={(e) => setPeak(peak.map((y, j) => (j === k ? { ...y, to: e.target.value } : y)))} /></label>
+          <label>{t('rvp.set.peakName')}<input value={x.name ?? ''} maxLength={60} onChange={(e) => setPeak(peak.map((y, j) => (j === k ? { ...y, name: e.target.value } : y)))} /></label>
+          <button onClick={() => setPeak(peak.filter((_, j) => j !== k))} aria-label={t('rvp.set.peakRemove')}>×</button>
+        </div>))}
+      {peak.length < 20 && <div className="actions"><button onClick={() => setPeak([...peak, { from: '', to: '' }])}>{t('rvp.set.peakAdd')}</button></div>}
       <label>{t('rvp.set.segment')}<select value={seg} onChange={(e) => setSeg(e.target.value)}>{SEGMENTS.map((x) => <option key={x} value={x}>{t(`rvp.seg.${x}` as Key)}{flows[x]?.length ? ' *' : ''}</option>)}</select></label>
       <table className="rvp-table small"><tbody>{steps.map((st, k) => (
         <tr key={`${st.key}-${k}`}>

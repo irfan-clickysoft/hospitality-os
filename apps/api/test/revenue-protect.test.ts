@@ -282,10 +282,14 @@ describe('the desk’s follow-up', () => {
 });
 
 describe('staff-assisted OTA work', () => {
-  it('an invalid card: reported with evidence, a wait for a new card, a manager’s decision, and rooms released only once the OTA accepts', async () => {
+  it('an invalid card: reported with evidence (never a card number), a wait for a new card, a manager’s decision, and rooms released only once the OTA accepts', async () => {
     const b = await ota('BDC-200');
     const evidence = { kind: 'INVALID_CARD', cardFailure: 'DECLINED_BY_ISSUER', validatedVia: 'CARD_TERMINAL', evidence: 'Terminal response 05 Do not honour, slip kept' };
     expect((await h.call('POST', rp(`bookings/${b.id}/cases`), { kind: 'INVALID_CARD', cardFailure: 'DECLINED_BY_ISSUER' }, DESK)).statusCode).toBe(400);
+    // a card number typed into the evidence, a note or a reference is refused and nothing is kept (4111… is the well-known test number, not a card)
+    await h.refused(h.call('POST', rp(`bookings/${b.id}/cases`), { ...evidence, evidence: 'Declined: 4111 1111 1111 1111' }, DESK), 422, 'CARD_NUMBER_IN_TEXT');
+    await h.refused(h.call('POST', rp(`bookings/${b.id}/contacts`), { how: 'PHONE', outcome: 'NO_ANSWER', note: 'new card 4111-1111-1111-1111' }, DESK), 422, 'CARD_NUMBER_IN_TEXT');
+    expect(await adminDb.selectFrom('rp_case').select('id').where('reservation_id', '=', b.id).execute()).toEqual([]);
     await h.refused(h.call('POST', rp(`bookings/${(await h.book()).id}/cases`), evidence, DESK), 422, 'NOT_AN_OTA_BOOKING');
     const c = await h.ok(h.call('POST', rp(`bookings/${b.id}/cases`), evidence, DESK));
     expect(c.next).toBe('REPORTED_TO_OTA');
@@ -293,6 +297,7 @@ describe('staff-assisted OTA work', () => {
     const step = (body: Record<string, unknown>, who = DESK) => h.call('POST', rp(`cases/${c.id}/steps`), body, who);
     await h.refused(step({ step: 'RECHECKED', outcome: 'STILL_INVALID' }), 409, 'NOT_NEXT');
     await h.refused(step({ step: 'REPORTED_TO_OTA' }), 422, 'REFERENCE_NEEDED');
+    await h.refused(step({ step: 'REPORTED_TO_OTA', reference: '4111111111111111' }), 422, 'CARD_NUMBER_IN_TEXT');
     const reported = await h.ok(step({ step: 'REPORTED_TO_OTA', reference: 'Extranet: invalid card reported 10:05' }));
     expect(new Date(reported.waitUntil).getTime()).toBe(T0 + 24 * HOUR);
     await h.refused(step({ step: 'RECHECKED', outcome: 'STILL_INVALID' }), 409, 'WAIT_NOT_OVER');

@@ -299,3 +299,14 @@ describe('staff-assisted OTA cases', () => {
     expect(checkStep({ kind: 'OTA_NO_SHOW', status: 'DONE', done: [], waitUntilMs: null }, 'REPORTED_TO_OTA', { reference: 'x1', manager: true, nowMs: NOW })).toBe('CASE_CLOSED');
   });
 });
+
+describe('card numbers in typed text', () => {
+  it('finds a card number however it is spaced, and only one that passes the Luhn check', async () => {
+    const { looksLikeCardNumber, holdsCardNumber } = await import('./cardtext.js');
+    // well-known test numbers, not real cards
+    for (const t of ['4111111111111111', 'card 4111 1111 1111 1111 declined', '5555-5555-5555-4444', 'amex 378282246310005', 'visa 4012888888881881 then', '3782 822463 10005']) expect(looksLikeCardNumber(t)).toBe(true);
+    for (const t of ['4111111111111112', 'call 03001234567', '+92 300 1234567', 'CNIC 35202-1234567-1', 'Booking.com 4123456789', 'receipt 000123', '2026-12-25 14:00', 'rooms 101 102 103 104 107', 'PKR 12000 12000 10000', ''] /* both pass the Luhn check if joined */) expect(looksLikeCardNumber(t)).toBe(false);
+    expect(holdsCardNumber({ note: 'fine', nested: [{ evidence: 'terminal said 4111 1111 1111 1111' }] })).toBe(true);
+    expect(holdsCardNumber({ note: 'Do not honour (05)', amount: 1200, ok: true, steps: [{ key: 'call-1' }] })).toBe(false);
+  });
+});

@@ -26,6 +26,8 @@ export const rvpEn = {
   'rvp.caseHelp': 'Work done in the OTA’s extranet by a person, recorded here step by step. Nothing is sent to the OTA from Stay360.',
   'rvp.caseKind': 'Case', 'rvp.invalidCardRule': 'Open this only when the card was actually tried and failed: on a terminal, through the payment provider, or with the OTA’s own card tool. A payment link left unpaid is not evidence of an invalid card.',
   'rvp.cardFailure': 'What happened', 'rvp.validatedVia': 'How it was tried', 'rvp.evidence': 'What it said', 'rvp.evidenceHint': 'the decline message or code, terminal receipt number',
+  'rvp.noCardNumber': 'Never type the card number, here or anywhere in Stay360.',
+  'rvp.set.peak': 'Peak periods', 'rvp.set.peakHelp': 'Bookings arriving in these dates follow the steps of the Peak group, unless an earlier group fits them first.', 'rvp.set.peakFrom': 'From', 'rvp.set.peakTo': 'To', 'rvp.set.peakName': 'Name (optional)', 'rvp.set.peakAdd': 'Add a peak period', 'rvp.set.peakRemove': 'Remove this period',
   'rvp.nextStep': 'Next: {step}', 'rvp.waitManager': 'Waiting for a manager: {step}', 'rvp.waitUntil': 'The guest has until {when} to give a new card.', 'rvp.reference': 'OTA reference', 'rvp.referenceHint': 'the reference the OTA shows', 'rvp.recordStep': 'Record this step',
 
   // OTA cases
@@ -83,8 +85,8 @@ export const rvpEn = {
   'rvp.set.active': 'Follow up automatically', 'rvp.set.autoEmail': 'Email reminders to guests', 'rvp.set.minGap': 'Minutes between messages to a guest', 'rvp.set.highValue': 'High value from', 'rvp.set.extended': 'Long stay from (nights)',
   'rvp.set.segment': 'Steps for', 'rvp.set.after': 'after the request', 'rvp.set.before': 'before the deadline', 'rvp.set.minutes': 'Minutes', 'rvp.set.removeStep': 'Remove step', 'rvp.set.addStep': 'Add a step', 'rvp.set.useDefault': 'Use the standard steps',
   'rvp.set.channels': 'OTA payment terms',
-  'rvp.set.channelsHelp': 'What your contract with each OTA says. Payment requests to an OTA’s guests stay off until someone confirms here, saying where, that the contract allows them.',
-  'rvp.set.notSet': 'not set', 'rvp.set.collection': 'Who takes the money', 'rvp.set.offPlatform': 'May we ask its guests to pay us?', 'rvp.set.replaceHours': 'Hours to replace an invalid card', 'rvp.set.reportHours': 'Hours to report a no-show',
+  'rvp.set.channelsHelp': 'What your contract with each OTA says. Once an OTA is saved here, its guests are sent a payment request only where someone confirms, saying where, that the contract allows it, and never where the OTA collects the payment. An OTA not saved here works as before: staff may still ask its guests, and the automatic rule asks only where a manager confirmed reading that OTA’s terms.',
+  'rvp.set.notSet': 'not saved: works as before', 'rvp.set.collection': 'Who takes the money', 'rvp.set.offPlatform': 'May we ask its guests to pay us?', 'rvp.set.replaceHours': 'Hours to replace an invalid card', 'rvp.set.reportHours': 'Hours to report a no-show',
   'rvp.set.termsNote': 'Where the contract says so', 'rvp.set.termsNoteHint': 'clause, page or message from the OTA', 'rvp.set.checkedBy': 'Terms checked by {who}, {when}',
   'rvp.set.noShowRisk': 'No-shows and risk', 'rvp.set.cutoff': 'No-show after (local time)', 'rvp.set.grace': 'Grace minutes',
   'rvp.set.riskHelp': 'A booking’s risk is the sum of the points of what applies to it. It only orders the work: it never cancels, charges or refuses anyone, and uses only payment and contact history.',
@@ -186,7 +188,7 @@ export const rvpEn = {
   'err.AMOUNT_NOT_PAID': 'That is more than was paid on this booking.', 'err.CASE_ALREADY_OPEN': 'This booking already has an open case of this kind.',
   'err.CASE_CLOSED': 'This case is closed.', 'err.NOT_NEXT': 'That is not the next step of this case.', 'err.WAIT_NOT_OVER': 'The guest still has time to give a new card.',
   'err.REFERENCE_NEEDED': 'Enter the OTA’s reference.', 'err.OUTCOME_NEEDED': 'Choose the outcome.', 'err.MANAGER_ONLY': 'A manager must record this step.',
-  'err.RVP_BAD_AMOUNT': 'Enter an amount like 15000 or 15000.50.', 'err.RVP_BAD_THRESHOLDS': 'Each risk level must start above the one before.',
+  'err.RVP_BAD_AMOUNT': 'Enter an amount like 15000 or 15000.50.', 'err.CARD_NUMBER_IN_TEXT': 'This looks like a card number. Stay360 never stores card numbers: take it out and save again.', 'err.RVP_BAD_THRESHOLDS': 'Each risk level must start above the one before.',
 } as const;
 
 export const rvpUr: Record<keyof typeof rvpEn, string> = {
@@ -214,6 +216,8 @@ export const rvpUr: Record<keyof typeof rvpEn, string> = {
   'rvp.caseHelp': 'او ٹی اے کے ایکسٹرانیٹ میں کسی شخص کا کیا گیا کام، یہاں قدم بہ قدم درج۔ Stay360 سے او ٹی اے کو کچھ نہیں بھیجا جاتا۔',
   'rvp.caseKind': 'کیس', 'rvp.invalidCardRule': 'یہ صرف تب کھولیں جب کارڈ واقعی آزمایا گیا اور ناکام ہوا: ٹرمینل پر، ادائیگی فراہم کنندہ کے ذریعے، یا او ٹی اے کے اپنے کارڈ ٹول سے۔ بغیر ادائیگی کا لنک غلط کارڈ کا ثبوت نہیں۔',
   'rvp.cardFailure': 'کیا ہوا', 'rvp.validatedVia': 'کیسے آزمایا گیا', 'rvp.evidence': 'کیا جواب آیا', 'rvp.evidenceHint': 'انکار کا پیغام یا کوڈ، ٹرمینل رسید نمبر',
+  'rvp.noCardNumber': 'کارڈ نمبر کبھی نہ لکھیں، نہ یہاں نہ Stay360 میں کہیں اور۔',
+  'rvp.set.peak': 'مصروف موسم', 'rvp.set.peakHelp': 'ان تاریخوں میں آنے والی بکنگز مصروف موسم کے گروپ کے مراحل پر چلتی ہیں، جب تک کوئی پہلا گروپ ان پر لاگو نہ ہو۔', 'rvp.set.peakFrom': 'سے', 'rvp.set.peakTo': 'تک', 'rvp.set.peakName': 'نام (اختیاری)', 'rvp.set.peakAdd': 'مصروف موسم شامل کریں', 'rvp.set.peakRemove': 'یہ مدت ہٹائیں',
   'rvp.nextStep': 'اگلا: {step}', 'rvp.waitManager': 'مینیجر کا انتظار: {step}', 'rvp.waitUntil': 'مہمان کے پاس نیا کارڈ دینے کے لیے {when} تک وقت ہے۔', 'rvp.reference': 'او ٹی اے حوالہ', 'rvp.referenceHint': 'او ٹی اے کا دکھایا گیا حوالہ', 'rvp.recordStep': 'یہ قدم درج کریں',
 
   'rvp.cases.title': 'او ٹی اے کیس', 'rvp.cases.intro': 'غلط کارڈ، منسوخیاں، نو شو اور چارج بیک جو کوئی شخص او ٹی اے کے ایکسٹرانیٹ میں نمٹاتا ہے۔ ہر منسوخی مینیجر منظور کرتا ہے۔',
@@ -265,8 +269,8 @@ export const rvpUr: Record<keyof typeof rvpEn, string> = {
   'rvp.set.active': 'خودکار فالو اَپ کریں', 'rvp.set.autoEmail': 'مہمانوں کو یاد دہانی ای میل کریں', 'rvp.set.minGap': 'مہمان کو پیغامات کے درمیان منٹ', 'rvp.set.highValue': 'زیادہ مالیت اس سے', 'rvp.set.extended': 'طویل قیام اس سے (راتیں)',
   'rvp.set.segment': 'قدم برائے', 'rvp.set.after': 'درخواست کے بعد', 'rvp.set.before': 'آخری وقت سے پہلے', 'rvp.set.minutes': 'منٹ', 'rvp.set.removeStep': 'قدم ہٹائیں', 'rvp.set.addStep': 'قدم شامل کریں', 'rvp.set.useDefault': 'معیاری قدم استعمال کریں',
   'rvp.set.channels': 'او ٹی اے ادائیگی کی شرائط',
-  'rvp.set.channelsHelp': 'ہر او ٹی اے کے ساتھ آپ کا معاہدہ کیا کہتا ہے۔ او ٹی اے کے مہمانوں کو ادائیگی کی درخواستیں تب تک بند رہیں گی جب تک کوئی یہاں، جگہ بتا کر، تصدیق نہ کرے کہ معاہدہ اجازت دیتا ہے۔',
-  'rvp.set.notSet': 'طے نہیں', 'rvp.set.collection': 'رقم کون لیتا ہے', 'rvp.set.offPlatform': 'کیا ہم اس کے مہمانوں سے ادائیگی مانگ سکتے ہیں؟', 'rvp.set.replaceHours': 'غلط کارڈ بدلنے کے گھنٹے', 'rvp.set.reportHours': 'نو شو کی اطلاع کے گھنٹے',
+  'rvp.set.channelsHelp': 'ہر او ٹی اے کے ساتھ آپ کا معاہدہ کیا کہتا ہے۔ جب کوئی او ٹی اے یہاں محفوظ ہو جائے تو اس کے مہمانوں کو ادائیگی کی درخواست صرف تب جاتی ہے جب کوئی، جگہ بتا کر، تصدیق کرے کہ معاہدہ اجازت دیتا ہے، اور کبھی نہیں جب ادائیگی او ٹی اے خود لیتا ہو۔ جو او ٹی اے یہاں محفوظ نہیں، وہ پہلے کی طرح چلتا ہے: عملہ اب بھی اس کے مہمانوں سے مانگ سکتا ہے، اور خودکار اصول صرف وہاں مانگتا ہے جہاں کسی مینیجر نے اس او ٹی اے کی شرائط پڑھنے کی تصدیق کی ہو۔',
+  'rvp.set.notSet': 'محفوظ نہیں: پہلے کی طرح', 'rvp.set.collection': 'رقم کون لیتا ہے', 'rvp.set.offPlatform': 'کیا ہم اس کے مہمانوں سے ادائیگی مانگ سکتے ہیں؟', 'rvp.set.replaceHours': 'غلط کارڈ بدلنے کے گھنٹے', 'rvp.set.reportHours': 'نو شو کی اطلاع کے گھنٹے',
   'rvp.set.termsNote': 'معاہدے میں کہاں لکھا ہے', 'rvp.set.termsNoteHint': 'شق، صفحہ یا او ٹی اے کا پیغام', 'rvp.set.checkedBy': 'شرائط جانچیں از {who}، {when}',
   'rvp.set.noShowRisk': 'نو شو اور خطرہ', 'rvp.set.cutoff': 'نو شو اس کے بعد (مقامی وقت)', 'rvp.set.grace': 'رعایتی منٹ',
   'rvp.set.riskHelp': 'بکنگ کا خطرہ اس پر لاگو باتوں کے پوائنٹس کا مجموعہ ہے۔ یہ صرف کام کی ترتیب بناتا ہے: کبھی منسوخ، چارج یا کسی کو انکار نہیں کرتا، اور صرف ادائیگی اور رابطے کی تاریخ استعمال کرتا ہے۔',
@@ -360,5 +364,5 @@ export const rvpUr: Record<keyof typeof rvpEn, string> = {
   'err.AMOUNT_NOT_PAID': 'یہ اس بکنگ پر ادا شدہ رقم سے زیادہ ہے۔', 'err.CASE_ALREADY_OPEN': 'اس بکنگ کا اس قسم کا کیس پہلے سے کھلا ہے۔',
   'err.CASE_CLOSED': 'یہ کیس بند ہے۔', 'err.NOT_NEXT': 'یہ اس کیس کا اگلا قدم نہیں۔', 'err.WAIT_NOT_OVER': 'مہمان کے پاس نیا کارڈ دینے کا ابھی وقت ہے۔',
   'err.REFERENCE_NEEDED': 'او ٹی اے کا حوالہ درج کریں۔', 'err.OUTCOME_NEEDED': 'نتیجہ چنیں۔', 'err.MANAGER_ONLY': 'یہ قدم مینیجر درج کرے۔',
-  'err.RVP_BAD_AMOUNT': 'رقم اس طرح لکھیں: 15000 یا 15000.50۔', 'err.RVP_BAD_THRESHOLDS': 'ہر خطرے کی سطح پچھلی سے اوپر شروع ہونی چاہیے۔',
+  'err.RVP_BAD_AMOUNT': 'رقم اس طرح لکھیں: 15000 یا 15000.50۔', 'err.CARD_NUMBER_IN_TEXT': 'یہ کارڈ نمبر لگتا ہے۔ Stay360 کارڈ نمبر کبھی محفوظ نہیں کرتا: اسے نکال کر دوبارہ محفوظ کریں۔', 'err.RVP_BAD_THRESHOLDS': 'ہر خطرے کی سطح پچھلی سے اوپر شروع ہونی چاہیے۔',
 };

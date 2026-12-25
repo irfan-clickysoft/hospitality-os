@@ -6,3 +6,4 @@ export * from './followup.js';
 export * from './noshow.js';
 export * from './cases.js';
 export * from './capabilities.js';
+export * from './cardtext.js';

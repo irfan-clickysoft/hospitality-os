@@ -223,7 +223,8 @@ function CaseSheet({ base, id, ota, onDone, onClose }: { base: string; id: strin
         <p className="small">{t('rvp.invalidCardRule')}</p>
         <label>{t('rvp.cardFailure')}<select value={failure} onChange={(e) => setFailure(e.target.value)}>{CARD_FAILURES.map((f) => <option key={f} value={f}>{t(`rvp.cf.${f}` as Key)}</option>)}</select></label>
         <label>{t('rvp.validatedVia')}<select value={via} onChange={(e) => setVia(e.target.value)}>{VALIDATED_VIA.map((v) => <option key={v} value={v}>{t(`rvp.vv.${v}` as Key)}</option>)}</select></label>
-        <label>{t('rvp.evidence')}<input value={evidence} onChange={(e) => setEvidence(e.target.value)} placeholder={t('rvp.evidenceHint')} /></label>
+        <label>{t('rvp.evidence')}<input value={evidence} onChange={(e) => setEvidence(e.target.value)} placeholder={t('rvp.evidenceHint')} aria-describedby="rvp-no-card" /></label>
+        <p className="muted" id="rvp-no-card">{t('rvp.noCardNumber')}</p>
       </>}
       {kind === 'CHARGEBACK' && <label>{t('ar.amount')}<input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} dir="ltr" /></label>}
       <label>{t('common.note')}<input value={reason} onChange={(e) => setReason(e.target.value)} /></label>
