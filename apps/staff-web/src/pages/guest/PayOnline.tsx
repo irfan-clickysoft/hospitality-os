@@ -8,10 +8,11 @@ import type { OnlinePay, Page } from './types.js';
 
 const STORE = 'hos.paying';
 const received = (page: Page) => (page.payments?.items ?? []).filter((x) => x.type === 'PAYMENT' && x.state === 'RECEIVED').length;
-/** The guest left to pay, and how many payments had arrived by then: known once when they are back, so the page can take them to the answer and thank them when it comes. */
-export function useReturned(token: string): number | null {
-  const [had] = useState<number | null>(() => { try { const v = JSON.parse(sessionStorage.getItem(STORE) ?? 'null') as { token: string; had: number } | null; return v?.token === token ? v.had : null; } catch { return null; } });
-  useEffect(() => { try { sessionStorage.removeItem(STORE); } catch { /* private mode */ } }, []);
+const HOUR = 3_600_000;
+/** The guest left to pay, and how many payments had arrived by then: known when they are back, so the page can take them to the answer and thank them when it comes. Kept until they have been thanked, because a page can load again while they wait; not for longer than an hour, so that they are not thanked for something else. */
+export function useReturned(token: string, page: Page | null): number | null {
+  const [had] = useState<number | null>(() => { try { const v = JSON.parse(sessionStorage.getItem(STORE) ?? 'null') as { token: string; had: number; at: number } | null; return v?.token === token && Date.now() - v.at < HOUR ? v.had : null; } catch { return null; } });
+  const over = !!page && (had === null || arrivedSince(page, had)); useEffect(() => { if (over) try { sessionStorage.removeItem(STORE); } catch { /* private mode */ } }, [over]);
   return had;
 }
 export const arrivedSince = (page: Page, had: number | null) => had !== null && received(page) > had;
@@ -41,7 +42,7 @@ export function PayOnline({ page, pay, token, reload }: { page: Page; pay: Onlin
     setBusy(true);
     try {
       const c = await api<Parameters<typeof leaveFor>[0]>('POST', `/v1/guest/booking/${token}/online-payment`, Object.fromEntries(missing.map((k) => [k, given[k].trim()])));
-      try { sessionStorage.setItem(STORE, JSON.stringify({ token, had: received(page) })); } catch { /* private mode: they are not taken to the answer, that is all */ }
+      try { sessionStorage.setItem(STORE, JSON.stringify({ token, had: received(page), at: Date.now() })); } catch { /* private mode: they are not taken to the answer, that is all */ }
       leaveFor(c);
     } catch (e) { setErr(errText(t, e)); setBusy(false); reload(); }
   };

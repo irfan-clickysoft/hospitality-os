@@ -37,7 +37,7 @@ export function GuestBooking({ token }: { token: string }) {
   }, [token]);
   useEffect(load, [load]);
   // the hotel answers while the guest is elsewhere: look again when they come back, and every half minute while they wait for an answer
-  const had = useReturned(token);                                                                              // back from paying online: how many payments there were before
+  const had = useReturned(token, page);                                                                        // back from paying online: how many payments there were before
   const soon = !!page && awaitingGateway(page) && !arrivedSince(page, had); const waiting = !!page && (soon || page.onlinePayment?.state === 'CHECKING' || !!openChange(page) || !!page.payments?.checking);
   useEffect(() => { const f = () => { if (document.visibilityState === 'visible') load(); }; document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f); }, [load]);
   useEffect(() => { if (!waiting) return undefined; const id = setInterval(() => { if (document.visibilityState === 'visible') load(); }, soon ? 10_000 : 30_000); return () => clearInterval(id); }, [waiting, soon, load]);
