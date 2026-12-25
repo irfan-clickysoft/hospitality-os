@@ -156,7 +156,7 @@ This section is the case for **small hotels, channel manager add-on only**. Hote
 | **Su (STAAH), NextPax** | Second quote and fallback | Ask for price, Pakistan, white-label terms |
 | **Agoda** | First channel, through the provider (N-08); direct connection in Phase 5 | Send the application now (message drafted 23 December 2026); needs 2–3 pilot hotels and allows 10 until certified |
 | **Expedia** | Direct connection in Phase 5 | Send the application now |
-| **Booking.com** | Last of the four, through the provider; direct access later | Letter drafted on 23 December 2026, asking for the waiting list and the current requirements (C §C.2). Ask again every six months; no promise to customers. |
+| **Booking.com** | Last of the four, through the provider; direct access later | Asked in December 2026 and declined: paused with no date, no test system (C §C.2). Do not write again; look at its portals every six months. No promise to customers. |
 | **Google** | Free booking links | Through a listed provider in Phase 4 |
 | **PayFast** | Payments on the booking page | Documentation and test account |
 | **PKWORLD, Bookme, Sastaticket, Trips.pk** | Local demand | One conversation each: is there an interface, how many hotel bookings? PKWORLD first (message drafted 23 December 2026) |
