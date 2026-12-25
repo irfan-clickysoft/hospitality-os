@@ -56,7 +56,8 @@ export class GuestRoomService {
     if (!st.billOpen) throw fail(409, 'BILL_CLOSED', 'Your bill is closed. Please call the front desk.');
   }
   private async list(trx: Trx, reservationId: string) {
-    const rows = await trx.selectFrom('fnb_order').selectAll().where('reservation_id', '=', reservationId).orderBy('created_at', 'desc').limit(30).execute();
+    // what the kitchen still has to have approved, or was refused, is between the staff: the guest sees it once it is theirs
+    const rows = await trx.selectFrom('fnb_order').selectAll().where('reservation_id', '=', reservationId).where((w) => w.or([w('approval', 'is', null), w('approval', '=', 'APPROVED')])).orderBy('created_at', 'desc').limit(30).execute();
     const out = []; for (const o of rows) out.push(guestOrder(await this.fnb.view(trx, o)));
     return out;
   }

@@ -110,7 +110,7 @@ export class DocumentsService {
     const cur = o.currency; const a = (m: bigint | string) => fmtAmt({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
     const mods = (l: (typeof ls)[number]) => ((l.modifiers as Array<{ name: string }> | undefined) ?? []).map((m) => m.name);
     return {
-      title: 'ROOM SERVICE ORDER', number: o.number, status: o.status === 'CANCELLED' ? { text: 'CANCELLED', tone: 'bad' } : o.status === 'DELIVERED' ? { text: 'DELIVERED', tone: 'ok' } : { text: o.status, tone: 'warn' },
+      title: 'ROOM SERVICE ORDER', number: o.number, status: o.status === 'CANCELLED' ? { text: 'CANCELLED', tone: 'bad' } : o.status === 'DELIVERED' ? { text: 'DELIVERED', tone: 'ok' } : { text: o.status === 'TO_APPROVE' ? 'WAITING FOR APPROVAL' : o.status, tone: 'warn' },
       meta: [['Room', o.room_number], ['Guest', o.guest_name], ['Ordered', new Date(o.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })], ['Note', o.note]],
       table: { head: ['Qty', 'Item', 'Price', 'Total'], rows: ls.map((l) => [String(l.quantity), [l.name, l.variant_name && `(${l.variant_name})`, mods(l).length ? `+ ${mods(l).join(', ')}` : '', l.removed?.length ? `— no ${l.removed.join(', ')}` : '', l.note && `— ${l.note}`].filter(Boolean).join(' '), a(l.unit_price_minor), a(l.line_minor)]), right: [0, 2, 3] },
       totals: [['Total', a(o.total_minor), true]], notes: [o.pay_digital ? 'Paid digitally (card, wallet or bank).' : 'Charged to the room bill.'],
