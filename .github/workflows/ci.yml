@@ -19,6 +19,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: node --test scripts/release-approval.test.mjs # what lets a release reach production
       - run: pnpm install --frozen-lockfile
       - run: bash scripts/bootstrap-db.sh
       - run: pnpm typecheck
