@@ -1,0 +1,301 @@
+import { describe, expect, it } from 'vitest';
+import { amountsFor, assess, checkStep, afterStep, CASE_STEPS, decideTerms, dueSteps, DEFAULT_RISK, DEFAULT_WORKFLOWS, followUpSettings, nextStep, overlapping, reapplyTerms, refundability, resolvePolicy,
+  reviewNoShow, scoreRisk, segmentOf, shareFixed, validatePolicy, validateSteps, approvedCardMethods, RISK_FACTORS, type AssuranceInput, type BookingFacts, type ChannelProfile, type PaymentPolicy, type RiskInput } from './index.js';
+
+const H = 3_600_000;
+const NOW = Date.parse('2026-12-01T06:00:00Z');                       // 11:00 in Karachi
+const CHECKIN = Date.parse('2026-12-10T09:00:00Z');                   // 14:00 on 10 Dec in Karachi
+const R = (n: number) => BigInt(n) * 100n;
+function facts(o: Partial<BookingFacts> = {}, lines?: Array<Partial<BookingFacts['lines'][number]>>): BookingFacts {
+  const base = { roomTypeId: 'std', ratePlanId: 'bar', arrival: '2026-12-10', departure: '2026-12-13', nights: [R(12000), R(12000), R(14000)], totalMinor: R(38000), rateDepositMinor: R(12000), rateDueWithinHours: 24,
+    cancellation: { freeUntilHoursBefore: 72, feeType: 'NIGHTS' as const, feeValue: 1 }, noShowFeeMinor: R(12000), checkInMs: CHECKIN };
+  return { propertyId: 'p1', source: 'PHONE', channel: 'PHONE', companyId: null, guestClasses: ['NEW'], currency: 'PKR', bookedOn: '2026-12-01', bookedAtMs: NOW, arrival: '2026-12-10', firstCheckInMs: CHECKIN, leadDays: 9,
+    lines: (lines ?? [{}]).map((l) => ({ ...base, ...l })), ...o };
+}
+let n = 0;
+function policy(o: Partial<PaymentPolicy> & Pick<PaymentPolicy, 'requirement'>): PaymentPolicy {
+  n++; return { id: `id${n}`, key: `k${n}`, version: 1, propertyId: null, name: `P${n}`, priority: 0, conditions: {}, publishedAt: `2026-11-0${(n % 9) + 1}T00:00:00Z`, ...o };
+}
+const ota = (o: Partial<ChannelProfile> = {}): ChannelProfile => ({ source: 'OTA_BOOKING_COM', collection: 'PROPERTY_COLLECTS', offPlatformRequests: 'ALLOWED', cardReplacementHours: 24, noShowReportHours: 48, cancellationNeedsConfirmation: true, ...o });
+
+describe('amounts', () => {
+  it('works out each method per room, never above the room', () => {
+    const f = facts({}, [{}, { nights: [R(10000)], totalMinor: R(10000) }]);
+    const a = (r: PaymentPolicy['requirement']) => amountsFor(r, f);
+    const due = { at: 'BOOKING' as const, withinHours: 24 };
+    expect(a({ method: 'FIRST_NIGHT', due })).toEqual([R(12000), R(10000)]);
+    expect(a({ method: 'NIGHTS', nights: 2, due })).toEqual([R(24000), R(10000)]);
+    expect(a({ method: 'PERCENT', percentBp: 2500, due })).toEqual([R(9500), R(2500)]);
+    expect(a({ method: 'FULL', due })).toEqual([R(38000), R(10000)]);
+    expect(a({ method: 'PER_ROOM', amountMinor: R(15000).toString(), due })).toEqual([R(15000), R(10000)]);
+    expect(a({ method: 'NONE', due })).toEqual([0n, 0n]);
+    expect(a({ method: 'CARD_GUARANTEE', due })).toEqual([0n, 0n]);
+    const fixed = a({ method: 'FIXED', amountMinor: R(9600).toString(), due });
+    expect(fixed[0]! + fixed[1]!).toBe(R(9600));
+  });
+  it('shares a fixed amount by the rooms\' value, the remainder on the first room', () => {
+    expect(shareFixed(100n, [300n, 300n, 300n])).toEqual([34n, 33n, 33n]);
+    expect(shareFixed(100n, [1n, 1n, 1n])).toEqual([1n, 1n, 1n]);                 // never more than the stay
+    expect(shareFixed(500n, [100n, 100n])).toEqual([100n, 100n]);
+    expect(shareFixed(10n, [0n, 0n])).toEqual([0n, 0n]);
+  });
+});
+
+describe('choosing the policy', () => {
+  it('higher priority wins, then the more specific one, then a branch\'s own', () => {
+    const wide = policy({ requirement: { method: 'FIRST_NIGHT', due: { at: 'BOOKING', withinHours: 24 } } });
+    const phone = policy({ conditions: { sources: ['PHONE'] }, requirement: { method: 'PERCENT', percentBp: 5000, due: { at: 'BOOKING', withinHours: 12 } } });
+    const branch = policy({ propertyId: 'p1', conditions: { sources: ['PHONE'] }, requirement: { method: 'FULL', due: { at: 'BOOKING', withinHours: 12 } } });
+    const urgent = policy({ priority: 10, requirement: { method: 'NONE', due: { at: 'BOOKING', withinHours: 1 } } });
+    expect(resolvePolicy([wide, phone], facts()).winner!.policy).toBe(phone);
+    expect(resolvePolicy([wide, phone, branch], facts()).winner!.policy).toBe(branch);
+    expect(resolvePolicy([wide, phone, branch, urgent], facts()).winner!.policy).toBe(urgent);
+  });
+  it('another branch\'s policy never applies, and unmet conditions are named', () => {
+    const other = policy({ propertyId: 'p2', requirement: { method: 'FULL', due: { at: 'BOOKING', withinHours: 1 } } });
+    const long = policy({ conditions: { minNights: 7, sources: ['PHONE'] }, requirement: { method: 'FULL', due: { at: 'BOOKING', withinHours: 1 } } });
+    const r = resolvePolicy([other, long], facts());
+    expect(r.winner).toBeNull();
+    expect(r.candidates).toHaveLength(1);
+    expect(r.candidates[0]!.failed).toEqual(['minNights']);
+  });
+  it('a full tie is a conflict, settled by the stricter amount and reported', () => {
+    const a = policy({ conditions: { sources: ['PHONE'] }, requirement: { method: 'FIRST_NIGHT', due: { at: 'BOOKING', withinHours: 24 } } });
+    const b = policy({ conditions: { maxNights: 5 }, requirement: { method: 'FULL', due: { at: 'BOOKING', withinHours: 24 } } });
+    const r = resolvePolicy([a, b], facts());
+    expect(r.winner!.policy).toBe(b);
+    expect(r.conflict.map((c) => c.policy)).toEqual([b, a]);
+    const t = decideTerms({ facts: facts(), policies: [a, b], channel: null, hold: false });
+    expect(t.explanation.map((e) => e.code)).toContain('POLICY_TIE');
+  });
+  it('matches every kind of condition', () => {
+    const f = facts({ leadDays: 0, arrival: '2026-12-24', guestClasses: ['RETURNING', 'VIP'] }, [{}, {}]);
+    const c = (conditions: PaymentPolicy['conditions']) => resolvePolicy([policy({ conditions, requirement: { method: 'FULL', due: { at: 'BOOKING', withinHours: 1 } } })], f).winner !== null;
+    expect(c({ maxLeadDays: 0 })).toBe(true); expect(c({ minLeadDays: 1 })).toBe(false);
+    expect(c({ arrivalFrom: '2026-12-20', arrivalTo: '2026-12-31' })).toBe(true); expect(c({ arrivalFrom: '2027-01-01' })).toBe(false);
+    expect(c({ minRooms: 2 })).toBe(true); expect(c({ maxRooms: 1 })).toBe(false);
+    expect(c({ minValueMinor: R(70000).toString() })).toBe(true); expect(c({ minValueMinor: R(80000).toString() })).toBe(false);
+    expect(c({ guestClasses: ['VIP'] })).toBe(true); expect(c({ guestClasses: ['PRIOR_NO_SHOW'] })).toBe(false);
+    expect(c({ refundability: 'FLEXIBLE' })).toBe(true); expect(c({ refundability: 'NON_REFUNDABLE' })).toBe(false);
+    expect(c({ roomTypeIds: ['std'], ratePlanIds: ['bar'] })).toBe(true); expect(c({ companyIds: ['c1'] })).toBe(false);
+  });
+});
+
+describe('the booking\'s terms', () => {
+  it('without any policy, behave exactly as the rate plan\'s deposit rule did', () => {
+    const t = decideTerms({ facts: facts(), policies: [], channel: null, hold: false });
+    expect(t.basis).toBe('RATE_PLAN'); expect(t.requiredMinor).toBe(R(12000).toString()); expect(t.needsGuarantee).toBe(true);
+    expect(t.dueAt).toBe(new Date(NOW + 24 * H).toISOString());
+    const hold = decideTerms({ facts: facts(), policies: [], channel: null, hold: true });
+    expect(hold.needsGuarantee).toBe(false);
+    const company = decideTerms({ facts: facts({ companyId: 'c1' }), policies: [], channel: null, hold: false });
+    expect(company.guarantee).toBe('COMPANY'); expect(company.needsGuarantee).toBe(false); expect(company.requiredMinor).toBe(R(12000).toString());
+    const walkin = decideTerms({ facts: facts({ channel: 'WALKIN', source: 'WALK_IN' }), policies: [], channel: null, hold: false });
+    expect(walkin.needsGuarantee).toBe(false); expect(walkin.perLineMinor).toEqual([R(12000).toString()]);
+  });
+  it('never asks a guest for money the OTA collects', () => {
+    const p = policy({ requirement: { method: 'FULL', due: { at: 'BOOKING', withinHours: 1 } } });
+    const t = decideTerms({ facts: facts({ source: 'OTA_AGODA', channel: 'OTA' }), policies: [p], channel: ota({ source: 'OTA_AGODA', collection: 'OTA_COLLECTS' }), hold: false });
+    expect(t.responsibility).toBe('OTA_COLLECTED'); expect(t.requiredMinor).toBe('0'); expect(t.guarantee).toBe('OTA_PREPAID'); expect(t.needsGuarantee).toBe(false);
+  });
+  it('a flexible OTA booking is never asked to pay before its free cancellation ends', () => {
+    const p = policy({ requirement: { method: 'FIRST_NIGHT', due: { at: 'BOOKING', withinHours: 2 } } });
+    const t = decideTerms({ facts: facts({ source: 'OTA_BOOKING_COM', channel: 'OTA' }), policies: [p], channel: ota(), hold: false });
+    const freeEnd = CHECKIN - 72 * H;
+    expect(t.requestFrom).toBe(new Date(freeEnd).toISOString());
+    expect(Date.parse(t.dueAt!)).toBeGreaterThan(freeEnd);
+    expect(t.channel.restrictions).toContain('NOT_BEFORE_FREE_CANCEL_END');
+    const nonRef = decideTerms({ facts: facts({ source: 'OTA_BOOKING_COM', channel: 'OTA' }, [{ cancellation: { freeUntilHoursBefore: 0, feeType: 'PERCENT', feeValue: 10000 } }]), policies: [p], channel: ota(), hold: false });
+    expect(nonRef.refundability).toBe('NON_REFUNDABLE'); expect(nonRef.requestFrom).toBe(new Date(NOW).toISOString());
+  });
+  it('an OTA whose terms forbid payment links, or that nobody has confirmed, gets no link', () => {
+    const p = policy({ requirement: { method: 'FIRST_NIGHT', due: { at: 'BOOKING', withinHours: 2 } } });
+    for (const off of ['NOT_ALLOWED', 'UNCONFIRMED'] as const) {
+      const t = decideTerms({ facts: facts({ source: 'OTA_BOOKING_COM', channel: 'OTA' }, [{ cancellation: null }]), policies: [p], channel: ota({ offPlatformRequests: off }), hold: false });
+      expect(t.channel.restrictions).toContain('NO_OFF_PLATFORM_REQUESTS'); expect(t.responsibility).toBe('PAY_AT_PROPERTY');
+    }
+  });
+  it('a branch with no OTA profile keeps working as before, with a note', () => {
+    const t = decideTerms({ facts: facts({ source: 'OTA_BOOKING_COM', channel: 'OTA' }), policies: [], channel: null, hold: false });
+    expect(t.requestFrom).toBe(new Date(NOW).toISOString());
+    expect(t.explanation.map((e) => e.code)).toContain('OTA_PROFILE_MISSING');
+  });
+  it('card guarantees stay off: nothing is asked in their name', () => {
+    const p = policy({ requirement: { method: 'CARD_GUARANTEE', due: { at: 'BOOKING', withinHours: 1 } } });
+    const t = decideTerms({ facts: facts(), policies: [p], channel: null, hold: false });
+    expect(t.requiredMinor).toBe('0'); expect(t.explanation.map((e) => e.code)).toContain('CARD_METHOD_NOT_APPROVED');
+    expect(approvedCardMethods(['PAYFAST', 'SAFEPAY'])).toEqual([]);
+  });
+  it('a company booking is billed to the company unless a policy is aimed at companies', () => {
+    const all = policy({ requirement: { method: 'FULL', due: { at: 'BOOKING', withinHours: 1 } } });
+    expect(decideTerms({ facts: facts({ companyId: 'c1' }), policies: [all], channel: null, hold: false }).responsibility).toBe('COMPANY_BILLED');
+    const aimed = policy({ conditions: { companyIds: ['c1'] }, requirement: { method: 'FIRST_NIGHT', due: { at: 'BOOKING', withinHours: 1 } } });
+    const t = decideTerms({ facts: facts({ companyId: 'c1' }), policies: [aimed], channel: null, hold: false });
+    expect(t.responsibility).toBe('GUEST_PAYS_PROPERTY'); expect(t.needsGuarantee).toBe(true);
+  });
+  it('a late booking gets a fair window, and nothing is due after arrival', () => {
+    const p = policy({ requirement: { method: 'FIRST_NIGHT', due: { at: 'BEFORE_ARRIVAL', days: 14 }, lateBookingHours: 3 } });
+    const t = decideTerms({ facts: facts(), policies: [p], channel: null, hold: false });
+    expect(t.dueAt).toBe(new Date(NOW + 3 * H).toISOString());
+    const soon = facts({ firstCheckInMs: NOW + H }, [{ checkInMs: NOW + H }]);
+    expect(Date.parse(decideTerms({ facts: soon, policies: [p], channel: null, hold: false }).dueAt!)).toBe(NOW + H);
+  });
+  it('a staged schedule: the first instalment guarantees, the last makes up the stay', () => {
+    const p = policy({ requirement: { method: 'SCHEDULE', stages: [{ percentBp: 3000, due: { at: 'BOOKING', withinHours: 24 } }, { percentBp: 7000, due: { at: 'BEFORE_ARRIVAL', days: 2 } }], due: { at: 'BOOKING', withinHours: 24 } } });
+    const t = decideTerms({ facts: facts(), policies: [p], channel: null, hold: false });
+    expect(t.requiredMinor).toBe(R(11400).toString());
+    expect(t.stages.map((s) => s.amountMinor)).toEqual([R(11400).toString(), R(26600).toString()]);
+  });
+  it('a modified booking re-applies its own terms, not a policy published since', () => {
+    const p = policy({ requirement: { method: 'PERCENT', percentBp: 5000, due: { at: 'BOOKING', withinHours: 24 } } });
+    const longer = facts({}, [{ nights: [R(12000), R(12000), R(14000), R(14000)], totalMinor: R(52000) }]);
+    expect(reapplyTerms({ basis: 'POLICY', method: 'PERCENT', responsibility: 'GUEST_PAYS_PROPERTY', requirement: p.requirement }, longer)).toEqual([R(26000)]);
+    expect(reapplyTerms({ basis: 'RATE_PLAN', method: 'NIGHTS', responsibility: 'GUEST_PAYS_PROPERTY', requirement: null }, longer)).toBeNull();
+    expect(reapplyTerms({ basis: 'POLICY', method: 'FULL', responsibility: 'OTA_COLLECTED', requirement: { method: 'FULL', due: { at: 'BOOKING', withinHours: 1 } } }, longer)).toEqual([0n]);
+  });
+  it('refundability follows the rooms\' own cancellation rules', () => {
+    expect(refundability(facts())).toBe('FLEXIBLE');
+    expect(refundability(facts({}, [{ cancellation: { freeUntilHoursBefore: 0, feeType: 'PERCENT', feeValue: 10000 } }]))).toBe('NON_REFUNDABLE');
+  });
+});
+
+describe('checking a policy', () => {
+  it('refuses card methods no gateway is approved for, and nonsense amounts and windows', () => {
+    expect(validatePolicy({ conditions: {}, requirement: { method: 'CARD_PREAUTH', due: { at: 'BOOKING', withinHours: 1 } } }).map((p) => p.code)).toEqual(['CAPABILITY_NOT_APPROVED']);
+    expect(validatePolicy({ conditions: { minNights: 5, maxNights: 2 }, requirement: { method: 'PERCENT', percentBp: 0, due: { at: 'BOOKING', withinHours: 1 } } })).toHaveLength(2);
+    expect(validatePolicy({ conditions: {}, requirement: { method: 'SCHEDULE', stages: [{ percentBp: 8000, due: { at: 'BOOKING', withinHours: 1 } }, { percentBp: 4000, due: { at: 'BEFORE_ARRIVAL', days: 1 } }], due: { at: 'BOOKING', withinHours: 1 } } })).toHaveLength(1);
+    expect(validatePolicy({ conditions: { sources: ['PHONE'] }, requirement: { method: 'FIRST_NIGHT', due: { at: 'BOOKING', withinHours: 24 } } })).toEqual([]);
+  });
+  it('warns of published policies that would tie', () => {
+    const a = policy({ conditions: { sources: ['PHONE'] }, requirement: { method: 'FULL', due: { at: 'BOOKING', withinHours: 1 } } });
+    const b = policy({ conditions: { sources: ['WEBSITE'] }, requirement: { method: 'FULL', due: { at: 'BOOKING', withinHours: 1 } } });
+    const c = policy({ conditions: { minNights: 3 }, requirement: { method: 'FULL', due: { at: 'BOOKING', withinHours: 1 } } });
+    const mine = { key: 'new', priority: 0, propertyId: null, conditions: { sources: ['PHONE' as const] } };
+    expect(overlapping(mine, [a, b, c])).toEqual([a, c]);
+  });
+});
+
+describe('payment assurance', () => {
+  const base: AssuranceInput = { bookingStatus: 'CONFIRMED', responsibility: 'GUEST_PAYS_PROPERTY', guaranteeType: 'NONE', requiredMinor: R(12000), paidMinor: 0n, owedMinor: R(38000), deadlineMs: NOW + 24 * H, requestFromMs: NOW,
+    request: null, refundPending: false, refundedMinor: 0n, disputeOpen: false, exception: false, nowMs: NOW };
+  const s = (o: Partial<AssuranceInput>) => assess({ ...base, ...o }).status;
+  it('follows the money, separately from the booking', () => {
+    expect(s({})).toBe('DEPOSIT_PENDING');
+    expect(s({ requestFromMs: NOW + H })).toBe('SCHEDULED');
+    expect(s({ request: { status: 'OPEN', toldAt: NOW, startedAt: null, lastResult: null, underReview: false } })).toBe('LINK_SENT');
+    expect(s({ request: { status: 'OPEN', toldAt: NOW, startedAt: NOW - 60_000, lastResult: null, underReview: false } })).toBe('PAYMENT_IN_PROGRESS');
+    expect(s({ request: { status: 'OPEN', toldAt: NOW, startedAt: NOW - 60_000, lastResult: 'FAILED', underReview: false } })).toBe('PAYMENT_FAILED');
+    expect(s({ paidMinor: R(5000) })).toBe('PARTIALLY_PAID');
+    expect(s({ paidMinor: R(12000) })).toBe('SECURED');
+    expect(s({ paidMinor: R(38000), owedMinor: 0n })).toBe('FULLY_PAID');
+    expect(s({ deadlineMs: NOW - 1 })).toBe('OVERDUE');
+    expect(s({ requiredMinor: 0n })).toBe('NOT_REQUIRED');
+    expect(s({ responsibility: 'OTA_COLLECTED' })).toBe('OTA_COLLECTED');
+    expect(s({ guaranteeType: 'COMPANY' })).toBe('CORPORATE_CREDIT');
+    expect(s({ exception: true })).toBe('EXCEPTION_APPROVED');
+    expect(s({ request: { status: 'OPEN', toldAt: NOW, startedAt: NOW, lastResult: 'PAID', underReview: true } })).toBe('UNDER_REVIEW');
+    expect(s({ disputeOpen: true, paidMinor: R(12000) })).toBe('DISPUTED');
+    expect(s({ refundPending: true })).toBe('REFUND_PENDING');
+    expect(s({ bookingStatus: 'CANCELLED', refundedMinor: R(12000) })).toBe('REFUNDED');
+  });
+  it('an overdue advance does not change a confirmed booking: it only says money is outstanding', () => {
+    const a = assess({ ...base, deadlineMs: NOW - 1 });
+    expect(a.status).toBe('OVERDUE'); expect(a.outstandingMinor).toBe(R(12000)); expect(a.tone).toBe('danger');
+  });
+});
+
+describe('risk', () => {
+  const base: RiskInput = { assurance: 'DEPOSIT_PENDING', hoursToArrival: 200, nights: 3, rooms: 1, valueMinor: R(38000), failedAttempts: 0, unansweredHours: null, noAnswerCalls: 0, wrongContact: false, overlapping: 0, priorNoShows: 0,
+    cancellationRequested: false, arrivalConfirmed: false, lateArrivalConfirmed: false, paymentPromised: false };
+  it('scores with reasons, and levels by the thresholds', () => {
+    expect(scoreRisk(base)).toEqual({ level: 'LOW', score: 0, factors: [] });
+    const r = scoreRisk({ ...base, assurance: 'OVERDUE', hoursToArrival: 5, failedAttempts: 2 });
+    expect(r.factors.map((f) => f.factor)).toEqual(['PAYMENT_OVERDUE', 'PAYMENT_FAILED_REPEATEDLY', 'ARRIVING_SOON_UNSECURED']);
+    expect(r).toMatchObject({ level: 'CRITICAL', score: 85 });
+    expect(scoreRisk({ ...base, priorNoShows: 1, overlapping: 1 }).level).toBe('HIGH');
+  });
+  it('a verified advance and a confirmed arrival lower it; it never goes below zero', () => {
+    expect(scoreRisk({ ...base, assurance: 'SECURED', priorNoShows: 1 }).score).toBe(0);
+    expect(scoreRisk({ ...base, assurance: 'OVERDUE', arrivalConfirmed: true }).score).toBe(25);
+  });
+  it('cannot see who the guest is', () => {
+    const keys = Object.keys(base);
+    for (const k of ['nationality', 'residency', 'country', 'name', 'gender', 'age', 'religion']) expect(keys).not.toContain(k);
+    expect(RISK_FACTORS.every((f) => DEFAULT_RISK.weights[f] !== undefined)).toBe(true);
+  });
+});
+
+describe('follow-up', () => {
+  const s = followUpSettings({ active: true, peak: [{ from: '2026-12-20', to: '2027-01-02' }] });
+  it('puts a booking in the first kind that fits', () => {
+    const f = { arrival: '2026-12-10', businessDate: '2026-12-01', nights: 3, rooms: 1, valueMinor: R(38000), companyId: null };
+    expect(segmentOf({ ...f, arrival: '2026-12-01' }, s)).toBe('SAME_DAY');
+    expect(segmentOf({ ...f, arrival: '2026-12-02' }, s)).toBe('NEXT_DAY');
+    expect(segmentOf({ ...f, valueMinor: R(200000) }, s)).toBe('HIGH_VALUE');
+    expect(segmentOf({ ...f, rooms: 2 }, s)).toBe('MULTI_ROOM');
+    expect(segmentOf({ ...f, nights: 9 }, s)).toBe('EXTENDED_STAY');
+    expect(segmentOf({ ...f, arrival: '2026-12-24' }, s)).toBe('PEAK');
+    expect(segmentOf({ ...f, companyId: 'c1' }, s)).toBe('CORPORATE');
+    expect(segmentOf(f, s)).toBe('FUTURE');
+  });
+  it('steps fall due in order; once done they are not repeated; nothing goes to the guest after the deadline', () => {
+    const steps = DEFAULT_WORKFLOWS.FUTURE, base = NOW, deadline = NOW + 24 * H;
+    const at = (h: number, done: string[] = []) => dueSteps(steps, { baseMs: base, deadlineMs: deadline, nowMs: NOW + h * H, done: new Set(done) }).map((x) => x.key);
+    expect(at(0.5)).toEqual([]);
+    expect(at(1)).toEqual(['remind-1']);
+    expect(at(5, ['remind-1'])).toEqual(['call-1']);
+    expect(at(12, ['remind-1', 'call-1'])).toEqual(['escalate-1']);
+    expect(at(22, ['remind-1', 'call-1', 'escalate-1'])).toEqual(['final']);
+    expect(at(25, ['remind-1', 'call-1', 'escalate-1'])).toEqual(['deadline']);
+    const short = NOW + 3 * H;                                          // a short deadline: steps that would fall after it are left to the deadline review
+    expect(dueSteps(steps, { baseMs: base, deadlineMs: short, nowMs: NOW + 2 * H, done: new Set() }).map((x) => x.key)).toEqual(['remind-1', 'final']);
+    expect(dueSteps(steps, { baseMs: base, deadlineMs: short, nowMs: NOW + 13 * H, done: new Set() }).map((x) => x.key)).toEqual(['deadline']);
+  });
+  it('checks a branch\'s own steps', () => {
+    expect(validateSteps([{ key: 'a', action: 'CALL', afterMinutes: 10 }])).toBeNull();
+    expect(validateSteps([{ key: 'a', action: 'CALL' }])).toMatch(/either/);
+    expect(validateSteps([{ key: 'a', action: 'CALL', afterMinutes: 1 }, { key: 'a', action: 'REMIND', afterMinutes: 2 }])).toMatch(/own/);
+  });
+});
+
+describe('no-show review', () => {
+  const lines = [{ id: 'l1', status: 'CONFIRMED' as const, arrival: '2026-12-10', departure: '2026-12-13', noShowFeeMinor: R(12000) }, { id: 'l2', status: 'CHECKED_IN' as const, arrival: '2026-12-10', departure: '2026-12-13', noShowFeeMinor: R(12000) }];
+  const cutoff = Date.parse('2026-12-10T17:00:00Z');                  // 22:00 in Karachi
+  const base = { lines, businessDate: '2026-12-10', nowMs: Date.parse('2026-12-10T18:00:00Z'), expectedArrivalMs: null, cutoffMs: cutoff, graceMinutes: 60, lateArrivalUntilMs: null, guaranteed: false, depositHeldMinor: R(5000), feesPostedMinor: 0n, ota: null };
+  it('only the room that did not arrive, after the cut-off, with what may be charged and what is left to collect', () => {
+    const r = reviewNoShow(base);
+    expect(r.eligible).toBe(true); expect(r.lineIds).toEqual(['l1']); expect(r.maxFeeMinor).toBe(R(12000)); expect(r.toCollectMinor).toBe(R(7000)); expect(r.roomNightsReturned).toBe(3);
+  });
+  it('a promised late arrival, an expected time not reached, or a day not yet come stop it', () => {
+    expect(reviewNoShow({ ...base, lateArrivalUntilMs: base.nowMs + H }).eligible).toBe(false);
+    expect(reviewNoShow({ ...base, expectedArrivalMs: base.nowMs }).eligible).toBe(false);
+    expect(reviewNoShow({ ...base, businessDate: '2026-12-09' }).eligible).toBe(false);
+    expect(reviewNoShow({ ...base, businessDate: '2026-12-11', nowMs: cutoff - 10 * H }).eligible).toBe(true);
+  });
+  it('an OTA booking must also be reported to the OTA, by a deadline', () => {
+    const r = reviewNoShow({ ...base, ota: { source: 'OTA_BOOKING_COM', reportHours: 48, firstCheckInMs: Date.parse('2026-12-10T09:00:00Z') } });
+    expect(r.otaReportBy).toBe('2026-12-12T09:00:00.000Z'); expect(r.checks.find((c) => c.key === 'OTA_REPORT')!.blocking).toBe(false);
+  });
+});
+
+describe('staff-assisted OTA cases', () => {
+  it('invalid card: report, wait for the guest, recheck, manager, submit, OTA confirms, then rooms go back', () => {
+    let c = { kind: 'INVALID_CARD' as const, status: 'OPEN' as const, done: [] as string[], waitUntilMs: null as number | null };
+    expect(nextStep(c)!.key).toBe('REPORTED_TO_OTA');
+    expect(checkStep(c, 'RECHECKED', { manager: true, nowMs: NOW })).toBe('NOT_NEXT');
+    expect(checkStep(c, 'REPORTED_TO_OTA', { manager: false, nowMs: NOW })).toBe('REFERENCE_NEEDED');
+    expect(checkStep(c, 'REPORTED_TO_OTA', { reference: 'BDC-1', manager: false, nowMs: NOW })).toBeNull();
+    c = { ...c, done: ['REPORTED_TO_OTA'], waitUntilMs: NOW + 24 * H };
+    expect(checkStep(c, 'RECHECKED', { outcome: 'STILL_INVALID', manager: false, nowMs: NOW + H })).toBe('WAIT_NOT_OVER');
+    expect(checkStep(c, 'RECHECKED', { outcome: 'STILL_INVALID', manager: false, nowMs: NOW + 25 * H })).toBeNull();
+    expect(afterStep(c, CASE_STEPS.INVALID_CARD[1]!, 'CARD_UPDATED')).toEqual({ status: 'CLOSED', effect: null });
+    c = { ...c, done: ['REPORTED_TO_OTA', 'RECHECKED'], waitUntilMs: null };
+    expect(checkStep(c, 'CANCELLATION_APPROVED', { outcome: 'APPROVED', manager: false, nowMs: NOW })).toBe('MANAGER_ONLY');
+    const confirm = CASE_STEPS.INVALID_CARD.find((s) => s.key === 'OTA_CONFIRMED')!;
+    expect(afterStep(c, confirm, 'ACCEPTED')).toEqual({ status: 'OPEN', effect: 'CANCEL_BOOKING' });
+    expect(afterStep(c, confirm, 'REFUSED')).toEqual({ status: 'CLOSED', effect: null });
+  });
+  it('a closed case takes no more steps', () => {
+    expect(checkStep({ kind: 'OTA_NO_SHOW', status: 'DONE', done: [], waitUntilMs: null }, 'REPORTED_TO_OTA', { reference: 'x1', manager: true, nowMs: NOW })).toBe('CASE_CLOSED');
+  });
+});
