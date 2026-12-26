@@ -46,6 +46,9 @@ export class FnbController {
   ready(@Param('propertyId', uuid()) pid: string, @Param('orderId', uuid()) id: string) { return this.svc.ready(pid, id, me()); }
   @Post('orders/:orderId/deliver') @RequirePermission('fnb.order', P) @HttpCode(200)
   deliver(@Param('propertyId', uuid()) pid: string, @Param('orderId', uuid()) id: string) { return this.svc.deliver(pid, id, me()); }
+  /** The guest is leaving: the front desk says whether they had this order (on the bill) or not (cancelled, with the reason). */
+  @Post('orders/:orderId/at-check-out') @RequirePermission('frontdesk.check_out', P) @HttpCode(200)
+  atCheckOut(@Param('propertyId', uuid()) pid: string, @Param('orderId', uuid()) id: string, @Body() body: unknown) { return this.svc.atCheckOut(pid, id, me(), parse(S.AtCheckOut, body)); }
   @Post('orders/:orderId/cancel') @RequirePermission('fnb.order', P) @HttpCode(200)
   cancel(@Param('propertyId', uuid()) pid: string, @Param('orderId', uuid()) id: string, @Body() body: unknown) { return this.svc.cancel(pid, id, me(), parse(S.Cancel, body).reason); }
 }

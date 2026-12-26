@@ -2,9 +2,9 @@
 
 PayFast **Pakistan** (gopayfast.com, run by APPS). Not PayFast South Africa: most SDKs and search results are about that one, and its signing rules are different.
 
-**Where it stands:** the connection is written (`apps/api/src/online-payments/payfast.ts`) from PayFast's *Merchant Integration Guide*, *IPN Integration Guide v1.2*, *Status Check via Basket_ID 1.3* and its support's answers, and was tried in PayFast's sandbox on 24 December 2026 (see *What the sandbox showed*). **Not tried yet:**
+**Where it stands:** the connection is written (`apps/api/src/online-payments/payfast.ts`) from PayFast's *Merchant Integration Guide*, *IPN Integration Guide v1.2*, *Status Check via Basket_ID 1.3* and its support's answers, and was tried in PayFast's sandbox on 24 and 25 December 2026 (see *What the sandbox showed*). PayFast's own message reached the staging server on 25 December 2026 and put the deposit on the bill. **Not tried yet:**
 
-- A message PayFast itself sends to our server. That needs a public test copy with the sandbox keys (see *Trying it*). Do it before entering live keys.
+- A finished payment by bank account, wallet, Raast, QR code or 1-Click. The sandbox has test details for cards only (see *Ways to pay*).
 - Asking PayFast about an order. PayFast has this for the live system only (see *The first live payment*).
 
 A branch sees nothing of this until its PayFast keys are entered.
@@ -81,7 +81,35 @@ Tried on 24 December 2026 with PayFast's test merchant and test card, through th
 | The same order number again after a refusal | Works |
 | The same order number again after it was **paid** | PayFast takes the money a second time. Our page no longer offers payment then, and a second payment waits for a person. PayFast says the live system accepts only one successful payment for an order |
 
-**Not tried:** a message sent by PayFast's own server, asking about an order, Raast, wallets and bank accounts.
+On 25 December 2026 a guest's booking page was taken through PayFast's sandbox again, in 27 cases (33 payments opened). PayFast's server cannot reach a developer's computer, so its signed answer from the return address was handed to `/v1/hooks/payfast` in place of its message; failure messages were signed the same way by the test.
+
+| Tried | Result |
+|---|---|
+| Paid by card: on a computer, on a phone with the page in Urdu, PKR 1, an amount with paisa, the usual deposit, the whole bill, a guest without an email address, a guest with a foreign phone | On the bill once, with the right amount and a receipt, and never before PayFast's message. The guest is thanked |
+| Refused: each of the six other answers of the bank's test page; a declined card, an expired card, a bank that times out | Nothing on the bill. The guest is told and can try again |
+| Refused once or twice, then paid | Paid with the same order number. A failure message that comes late changes nothing |
+| The guest leaves PayFast's page, comes back and pays | Asked whether they paid; then paid once |
+| Staff withdraw the request while the guest is paying | PayFast still takes the money. It goes on the bill |
+| The booking is cancelled while the guest is paying | PayFast still takes the money. It waits for a person (`BOOKING_CLOSED`) |
+| The same deposit paid in two tabs | One is on the bill, the other waits for a person (`PAID_TWICE`) |
+| Forged messages; the same message ten times at once; a changed amount afterwards | Turned away (403); one payment; nothing changes |
+| JazzCash, a bank account or the QR code first, then a card | See *Ways to pay*. The card payment works afterwards |
+
+Twice, PayFast's page said *Payment Successful* and then did not send the browser back within 90 seconds. It did not happen again in 18 more payments, and the reason is not known. The deposit does not depend on the browser: PayFast's message brings it. A guest who opens their booking again is asked whether they paid until then.
+
+### Ways to pay
+
+The guest chooses on PayFast's page. We add nothing for each way: our code sends one order and gets one message back, whichever is used. Which ones a hotel's guests see depends on what PayFast has switched on for its merchant account.
+
+| On PayFast's page | In the sandbox |
+|---|---|
+| Credit and debit card | Works with PayFast's test card |
+| Mobile wallet (JazzCash, EasyPaisa, UPaisa, Zindigi and others) | JazzCash asks the guest to approve on their phone, which needs a real or test wallet. Cancelling there brings the guest back to their booking, with nothing on the bill |
+| Bank account (Demo Bank, HBL, Habib Metro, Bank Al Habib, JS Bank and others) | *Connectivity failed* with made-up account details, on PayFast's page |
+| Raast (Raast ID, bank or wallet, IBAN) and 1-Click Checkout | Not tried: they need an account that is registered |
+| QR code | *QR Code Generation Failed* |
+
+There is no way to pay called *PayFast balance*. The nearest is 1-Click Checkout, for guests who are registered with PayFast.
 
 ## Still to ask PayFast
 
@@ -89,6 +117,8 @@ Tried on 24 December 2026 with PayFast's test merchant and test card, through th
 |---|---|
 | Is the login for the status check the merchant ID with the secured key, or something else? | We assume so. If not, *Ask PayFast now* says that PayFast did not answer, and the server's log says *no status (HTTP 401)* |
 | Which `status_code` and `response_code` does it give for a refused, unfinished and unknown order? With several tries for one order, which one does it show? | The guide shows only a success. We call a payment paid only when both say so |
+| Test details for a bank account (account number, CNIC, code), a wallet and Raast. Why does the QR code fail for the test merchant? | These ways to pay have not been finished once. The message for them should differ only in `PaymentName` |
+| Which ways to pay are switched on for the live account? | The guest sees only those |
 | Fees and payout days | For reconciling the gateway account. The settlement report itself is in the portal |
 
 Settled: discounts exist only for merchants who switch them on. Refunds, voids and chargebacks are made in PayFast's portal; there is no API for them. A refund made there is recorded here like any wallet or card refund.

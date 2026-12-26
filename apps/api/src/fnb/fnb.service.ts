@@ -140,6 +140,8 @@ export class FnbService {
   }
   private async place(trx: Trx, propertyId: string, userId: string | null, i: z.infer<typeof S.CreateOrder>, { guest, ask = false, given = false }: { guest?: { reservationId: string }; ask?: boolean; given?: boolean } = {}): Promise<Order> {
     const p = await this.folios.property(trx, propertyId);
+    // one thing at a time on a booking: an order cannot slip onto a bill that a check-out is just closing, and two phones on the same guest link cannot both slip past the limits
+    await sql`SELECT id FROM reservation WHERE tenant_id = ${currentTenant().tenantId} AND id = (SELECT reservation_id FROM reservation_room WHERE tenant_id = ${currentTenant().tenantId} AND property_id = ${propertyId} AND id = ${i.reservationRoomId}) FOR UPDATE`.execute(trx);
     const row = await sql<{ id: string; reservation_id: string; room: string; guest: string }>`
       SELECT l.id, l.reservation_id, rm.number AS room, g.full_name AS guest FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
       JOIN room_assignment a ON a.assignment_ref = l.id AND a.status = 'IN_HOUSE' JOIN room rm ON rm.id = a.room_id
@@ -147,8 +149,7 @@ export class FnbService {
         ${guest ? sql`AND l.reservation_id = ${guest.reservationId}` : sql``}`.execute(trx);
     const stay = row.rows[0];
     if (!stay) throw fail(422, 'NOT_IN_HOUSE', 'Room service is only for guests who are in the house');
-    if (guest) {                                                                // one booking orders one at a time, so two phones on the same link cannot both slip past the limits
-      await trx.selectFrom('reservation').select('id').where('id', '=', stay.reservation_id).forUpdate().executeTakeFirstOrThrow();
+    if (guest) {
       const mine = await sql<{ open: number; hour: number }>`SELECT count(*) FILTER (WHERE status IN ('NEW','PREPARING','READY'))::int AS open, count(*) FILTER (WHERE created_at > now() - interval '1 hour')::int AS hour
         FROM fnb_order WHERE tenant_id = ${currentTenant().tenantId} AND reservation_id = ${stay.reservation_id} AND source = 'GUEST'`.execute(trx);
       const n = mine.rows[0]!;
@@ -294,6 +295,16 @@ export class FnbService {
     return this.move(pid, id, userId, 'deliver', async (trx, o, bd, manager) => {
       if (o.status === 'DELIVERED' || o.status === 'CANCELLED' || o.status === 'TO_APPROVE') throw this.wrong(o);
       if (o.status !== 'READY' && !manager) throw fail(409, 'NOT_READY', 'The kitchen has not marked this order ready');
+      await this.bill(trx, o, bd, userId);
+      return { status: 'DELIVERED', delivered_at: new Date(this.clock.now()), delivered_by: userId, business_date: bd };
+    }, 'order');
+  }
+  /** The guest is leaving and nobody marked this order as handed over. The front desk says what became of it: the guest had it, so it goes on the bill also when the kitchen never marked it ready, or it never came and is cancelled. */
+  atCheckOut(pid: string, id: string, userId: string, i: z.infer<typeof S.AtCheckOut>) {
+    if (!i.had) return this.cancel(pid, id, userId, i.reason);
+    return this.move(pid, id, userId, 'deliver', async (trx, o, bd) => {
+      if (o.status === 'DELIVERED') throw fail(409, 'ALREADY_DELIVERED', 'This order is already on the guest’s bill.');
+      if (o.status === 'CANCELLED' || o.status === 'TO_APPROVE') throw this.wrong(o);
       await this.bill(trx, o, bd, userId);
       return { status: 'DELIVERED', delivered_at: new Date(this.clock.now()), delivered_by: userId, business_date: bd };
     }, 'order');
