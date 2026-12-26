@@ -4,6 +4,7 @@ import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
+import { keepTyped } from '../lib/keep-typed.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import type { Amount } from './types.js';
@@ -205,8 +206,14 @@ function LeftSheet({ b, c, locale, onDone, onClose }: { b: string; c: Card; loca
   );
 }
 
-const blank = { name: '', nameUr: '', shortDescription: '', description: '', price: '', discountedPrice: '', servingSize: '', serves: '', portionAmount: '', prepMin: '', prepMax: '', availability: 'AVAILABLE', limitedQuantity: '', days: [...DAYS] as number[], allDays: true, from: '', to: '',
+const blank = { cat: '', name: '', nameUr: '', shortDescription: '', description: '', price: '', discountedPrice: '', servingSize: '', serves: '', portionAmount: '', prepMin: '', prepMax: '', availability: 'AVAILABLE', limitedQuantity: '', days: [...DAYS] as number[], allDays: true, from: '', to: '',
   ingredients: '', removable: '', contain: [] as string[], may: [] as string[], dietary: [] as string[], calories: '', protein: '', carbs: '', fat: '', sodium: '', spice: '', cuisine: '', temperature: '', pairings: '', minQty: '1', maxQty: '20', special: true, active: true };
+type ItemForm = typeof blank;
+/** The form as the server holds the dish. */
+const toForm = (x: Detail, categoryId: string): ItemForm => ({ cat: x.categoryId ?? categoryId, name: x.name, nameUr: x.nameUr ?? '', shortDescription: x.shortDescription ?? '', description: x.description ?? '', price: x.price.amount, discountedPrice: x.discountedPrice?.amount ?? '', servingSize: x.servingSize ?? '', serves: x.serves?.toString() ?? '', portionAmount: x.portionAmount ?? '',
+  prepMin: x.prepMinMinutes?.toString() ?? '', prepMax: x.prepMaxMinutes?.toString() ?? '', availability: x.availability, limitedQuantity: x.limitedQuantity?.toString() ?? '', days: x.days ?? [...DAYS], allDays: !x.days, from: x.availableFrom ?? '', to: x.availableTo ?? '',
+  ingredients: x.ingredients.join(', '), removable: x.removableIngredients.join(', '), contain: x.allergensContain, may: x.allergensMay, dietary: x.dietary, calories: x.calories?.toString() ?? '', protein: x.proteinG?.toString() ?? '', carbs: x.carbsG?.toString() ?? '', fat: x.fatG?.toString() ?? '', sodium: x.sodiumMg?.toString() ?? '',
+  spice: x.spiceLevel?.toString() ?? '', cuisine: x.cuisine ?? '', temperature: x.temperature ?? '', pairings: x.pairings ?? '', minQty: x.minQuantity.toString(), maxQty: x.maxQuantity.toString(), special: x.specialInstructions, active: x.active });
 
 function Pick({ legend, opts, value, onChange, label }: { legend: string; opts: readonly string[]; value: string[]; onChange: (v: string[]) => void; label: (o: string) => string }) {
   return <fieldset className="stack"><legend>{legend}</legend><div className="chips">{opts.map((o) => <Chip key={o} active={value.includes(o)} onClick={() => onChange(value.includes(o) ? value.filter((x) => x !== o) : [...value, o])}>{label(o)}</Chip>)}</div></fieldset>;
@@ -215,18 +222,19 @@ function Pick({ legend, opts, value, onChange, label }: { legend: string; opts: 
 /** Every detail of a dish, in the order the kitchen manager thinks of them. Sizes, option groups and pictures are added once the dish exists. */
 function ItemEditor({ b, itemId, categoryId, cats, onChange, onClose }: { b: string; itemId: string | null; categoryId: string; cats: Array<{ id: string; label: string }>; onChange: () => void; onClose: () => void }) {
   const { t } = useT(); const { busy, problem, run, clear } = useAction();
-  const [id, setId] = useState(itemId); const [cat, setCat] = useState(categoryId); const [f, setF] = useState(blank);
+  const [id, setId] = useState(itemId); const [f, setF] = useState<ItemForm>({ ...blank, cat: categoryId }); const cat = f.cat;
   const d = useLive<Detail>(id ? `${b}/menu-items/${id}` : null, 300_000);
-  const loaded = useRef<string | null>(null);
+  // A dish that exists is not shown for typing until it has arrived once, so its values never land on top of typing. After that, whatever arrives (after a Save, a size or picture
+  // added, the periodic refresh, someone else's change) fills only the fields the person has left as they were: `held` is what the server holds, as last loaded or saved.
+  const [ready, setReady] = useState(!itemId);
+  const held = useRef<ItemForm | null>(null); const loaded = useRef<string | null>(null);
   useEffect(() => {
     const x = d.data; if (!x || loaded.current === `${x.id}:${x.version}`) return; loaded.current = `${x.id}:${x.version}`;
-    setCat(x.categoryId ?? categoryId);
-    setF({ name: x.name, nameUr: x.nameUr ?? '', shortDescription: x.shortDescription ?? '', description: x.description ?? '', price: x.price.amount, discountedPrice: x.discountedPrice?.amount ?? '', servingSize: x.servingSize ?? '', serves: x.serves?.toString() ?? '', portionAmount: x.portionAmount ?? '',
-      prepMin: x.prepMinMinutes?.toString() ?? '', prepMax: x.prepMaxMinutes?.toString() ?? '', availability: x.availability, limitedQuantity: x.limitedQuantity?.toString() ?? '', days: x.days ?? [...DAYS], allDays: !x.days, from: x.availableFrom ?? '', to: x.availableTo ?? '',
-      ingredients: x.ingredients.join(', '), removable: x.removableIngredients.join(', '), contain: x.allergensContain, may: x.allergensMay, dietary: x.dietary, calories: x.calories?.toString() ?? '', protein: x.proteinG?.toString() ?? '', carbs: x.carbsG?.toString() ?? '', fat: x.fatG?.toString() ?? '', sodium: x.sodiumMg?.toString() ?? '',
-      spice: x.spiceLevel?.toString() ?? '', cuisine: x.cuisine ?? '', temperature: x.temperature ?? '', pairings: x.pairings ?? '', minQty: x.minQuantity.toString(), maxQty: x.maxQuantity.toString(), special: x.specialInstructions, active: x.active });
+    const next = toForm(x, categoryId); const was = held.current; held.current = next;
+    setF((now) => (was ? keepTyped(now, was, next) : next)); setReady(true);
   }, [d.data, categoryId]);
-  const set = <K extends keyof typeof blank>(k: K, v: (typeof blank)[K]) => setF((p) => ({ ...p, [k]: v }));
+  const set = <K extends keyof ItemForm>(k: K, v: ItemForm[K]) => setF((p) => ({ ...p, [k]: v }));
+  const setCat = (v: string) => set('cat', v);
   const body = () => ({
     categoryId: cat, name: f.name.trim(), nameUr: f.nameUr.trim() || null, shortDescription: f.shortDescription.trim() || null, description: f.description.trim() || null, price: f.price.trim(), discountedPrice: f.discountedPrice.trim() || null,
     servingSize: f.servingSize.trim() || null, serves: num(f.serves), portionAmount: f.portionAmount.trim() || null, prepMinMinutes: num(f.prepMin), prepMaxMinutes: num(f.prepMax),
@@ -235,11 +243,14 @@ function ItemEditor({ b, itemId, categoryId, cats, onChange, onClose }: { b: str
     calories: num(f.calories), proteinG: num(f.protein), carbsG: num(f.carbs), fatG: num(f.fat), sodiumMg: num(f.sodium), spiceLevel: num(f.spice), cuisine: f.cuisine.trim() || null, temperature: f.temperature || null, pairings: f.pairings.trim() || null,
     minQuantity: Number(f.minQty) || 1, maxQuantity: Number(f.maxQty) || 20, specialInstructions: f.special,
   });
+  // once saved, what was sent is what the server holds: the dish as it comes back fills every field not typed in since
   const save = async () => {
-    if (id) { if (await run(() => api('PATCH', `${b}/menu-items/${id}`, { ...body(), active: f.active, version: d.data!.version }))) { onChange(); d.reload(); } }
-    else { const r = await run(() => api<{ id: string }>('POST', `${b}/menu-items`, body())); if (r) { setId(r.id); onChange(); } }
+    const sent = f;
+    if (id) { if (await run(() => api('PATCH', `${b}/menu-items/${id}`, { ...body(), active: f.active, version: d.data!.version }))) { held.current = sent; onChange(); } d.reload(); }   // refused (someone else changed it): the latest comes in under what was typed
+    else { const r = await run(() => api<{ id: string }>('POST', `${b}/menu-items`, body())); if (r) { held.current = sent; setId(r.id); onChange(); } }
   };
   const x = d.data;
+  if (!ready) return <Sheet title={t('mn.editItem')} onClose={onClose}><Waiting on={d} /><div className="actions"><button onClick={onClose}>{t('common.close')}</button></div></Sheet>;
   return (
     <Sheet title={id ? t('mn.editItem') : t('mn.addItem')} onClose={onClose}>
       <fieldset className="stack"><legend>{t('mn.sec.identity')}</legend>

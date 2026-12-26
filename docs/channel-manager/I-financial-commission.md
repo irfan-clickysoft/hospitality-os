@@ -69,7 +69,7 @@ The OTA's account returns to zero: 51,750 − 44,100 − 7,650 = 0. Anything lef
 | Event | Entry | Note |
 |---|---|---|
 | Virtual card charged on the hotel's terminal | Dr 2130 Card clearing / Cr 1210 | Never charge before the activation date the OTA gives |
-| Bank settles that card, less its fee | Dr 1100 + Dr 5130 Bank charges / Cr 2130 | |
+| Bank settles that card, less its fee | Dr 1100 + Dr 5130 Bank charges / Cr 2130 | Built: Finance → Card settlements (see payfast.md, "When PayFast pays out") |
 | Website payment before arrival | Dr 2130 / Cr 2100 Booking advances | A liability until the stay |
 | Advance used at the stay | Dr 2100 / Cr 1250 | |
 | Refund of an advance | Dr 2100 / Cr 2120, then Dr 2120 / Cr bank or gateway | Through the existing refund approval |
