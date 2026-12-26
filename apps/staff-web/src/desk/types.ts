@@ -23,7 +23,7 @@ export interface ReservationDetail {
   marketSegment?: string | null; segment?: { code: string; name: string; nameUr: string | null } | null;
   /** alerts still waiting: each pops up at check-in or at check-out until someone marks it done */
   alerts?: BookingAlert[];
-  history: Array<{ at: string; action: string; from: string | null; to: string | null; reason: string | null; details?: { reservationId?: string; confirmationNo?: string } | null }>;
+  history: Array<{ at: string; action: string; from: string | null; to: string | null; reason: string | null; details?: { reservationId?: string; confirmationNo?: string; propertyId?: string; branch?: string; deposit?: string | null } | null }>;
 }
 export interface Posting { id: string; /** the room of the booking it is for; none for a charge on the booking as a whole */ lineId?: string | null; type: string; txnCode: string; description: string | null; amount: Amount; businessDate: string; reversed: boolean; paymentId: string | null; sourceType: string; parentId?: string | null; reversesId?: string | null; reason?: string | null }
 export interface PaymentRow { id: string; kind: string; method: string; status: string; amount: Amount; /** finance rejected it and somebody still has to act: the same rule as the bell */ needsAction?: boolean; /** the guest paid it through a payment gateway: it can be refunded, not cancelled */ online?: boolean; reference: string | null; businessDate: string; refundOf: string | null; note?: string | null; voidReason?: string | null; voidedByName?: string | null; createdBy?: string; verifiedBy?: string | null; createdAt?: string; account?: { name: string; bankName: string | null; last4: string | null } | null }

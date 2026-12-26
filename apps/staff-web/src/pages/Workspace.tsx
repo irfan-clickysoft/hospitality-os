@@ -25,6 +25,7 @@ import { segName, useSegments } from '../desk/Segments.js';
 import { NewBooking } from '../desk/NewBooking.js';
 import { UndoCheckOut } from '../desk/StayBatch.js';
 import { BillWindows, CreditBadge } from '../desk/BillWindows.js';
+import { MoveBranchSheet, mayMove, useOpenAt } from '../desk/Branches.js';
 import type { Line, ReservationDetail } from '../desk/types.js';
 import { Banner, ConfirmCard, InlineConfirm, ResStatus, RoomState, SaveState, Skeleton, StatusBadge, Tabs, type SaveStatus } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
@@ -88,9 +89,9 @@ const needsRoom = (l: Line) => !['CHECKED_OUT', 'CANCELLED', 'NO_SHOW', 'EXPIRED
 /** The part of the workspace that stays on screen whatever you are doing: who, when, where, how much. */
 function ContextRail({ stay }: { stay: Stay }) {
   const { t, locale } = useT();
-  const { can, property } = useAuth();
+  const { can, property, properties } = useAuth();
   const { r, line, room, folio } = stay;
-  const [srcMsg, setSrcMsg] = useState<string | null>(null); const [copying, setCopying] = useState(false);
+  const [srcMsg, setSrcMsg] = useState<string | null>(null); const [copying, setCopying] = useState(false); const [moving, setMoving] = useState(false);
   if (!r || !line) return <section className="rail-ctx" aria-label={t('ws.context')}><Skeleton rows={4} /></section>;
   const bal = folio.data?.folio?.balance;
   const phone = r.guest.phone; const wa = whatsappNumber(phone);
@@ -114,6 +115,8 @@ function ContextRail({ stay }: { stay: Stay }) {
         {r.group && <p className="small"><StatusBadge tone="info" icon="info">{t('ln.group', { code: r.group.code })}</StatusBadge> {r.group.name}</p>}
         {r.lines.length > 1 && <p className="small muted">{t('ws.lineOf', { n: line.lineNo, total: r.lines.length })}</p>}
         {can('reservation.create') && !r.group && <p><button className="small" onClick={() => setCopying(true)}><Icon name="calendar" size={14} /> {t('cp.copy')}</button></p>}
+        {mayMove(r, can, properties.length) && <p><button className="small" onClick={() => setMoving(true)}><Icon name="chevron" size={14} /> {t('mb.open')}</button></p>}
+        {moving && <MoveBranchSheet r={r} onClose={() => setMoving(false)} />}
         <CreditBadge reservationId={r.id} />
         {line.status === 'CHECKED_OUT' && <UndoCheckOut base={`/v1/properties/${property!.id}`} reservationId={r.id} lineId={line.id} onDone={(x) => stay.settle(x as ReservationDetail)} />}
         {copying && <NewBooking businessDate={stay.businessDate} initial={{ arrival: line.arrival > stay.businessDate ? line.arrival : stay.businessDate }} onClose={() => setCopying(false)} onOpenReservation={(id) => { setCopying(false); navigate(`/reservations/${id}`); }}
@@ -209,13 +212,14 @@ function Notes({ r, onSaved }: { r: ReservationDetail; onSaved: () => void }) {
 
 function Timeline({ r }: { r: ReservationDetail }) {
   const { t, locale } = useT();
-  const { can } = useAuth();
+  const { can } = useAuth(); const openAt = useOpenAt();
   return (
     <section className="block" aria-labelledby="h-time"><h2 id="h-time">{t('ws.timeline')}</h2>
       <ol className="timeline plain">{[...r.history].reverse().map((h, i) => (
         <li key={i}><span className="tl-dot" aria-hidden="true" />
           <div><strong>{t(`hist.${h.action}` as Key) === `hist.${h.action}` ? h.action.replace(/_/g, ' ').toLowerCase() : t(`hist.${h.action}` as Key)}{h.to ? ` → ${t(`rs.${h.to}` as Key)}` : ''}</strong>
             {(h.action === 'COPIED_FROM' || h.action === 'COPIED_TO') && h.details?.reservationId && <> <Link to={`/reservations/${h.details.reservationId}`} dir="ltr">{h.details.confirmationNo}</Link></>}
+            {(h.action === 'MOVED_TO_BRANCH' || h.action === 'MOVED_FROM_BRANCH') && h.details?.reservationId && <> {String(h.details.branch ?? '')} · <button className="link" dir="ltr" onClick={() => openAt(String(h.details!.propertyId), String(h.details!.reservationId))}>{String(h.details.confirmationNo)}</button>{h.details.deposit ? ` · ${t('mb.deposit', { amount: String(h.details.deposit) })}` : ''}</>}
             {h.reason && <p className="small">{h.reason}</p>}
             <p className="muted small">{new Date(h.at).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</p></div></li>))}</ol>
       {can('audit.view') && <p><Link to="/reports?tab=trail">{t('ws.fullAudit')}</Link></p>}

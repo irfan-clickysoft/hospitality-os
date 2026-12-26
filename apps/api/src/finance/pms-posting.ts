@@ -21,18 +21,19 @@ export const DEFAULT_MAP: Record<string, { code: string; label: string }> = {
   GUEST_LEDGER: { code: '1250', label: 'What in-house guests owe (guest ledger)' }, ADVANCE: { code: '2100', label: 'Money guests paid before it was earned (advances)' },
   CASH: { code: '1010', label: 'Cash received' }, PETTY: { code: '1040', label: 'Petty cash' }, SHORTOVER: { code: '5210', label: 'Cash shortages and excesses' }, CARD: { code: '2130', label: 'Card payments (until the bank settles)' }, WALLET: { code: '2130', label: 'Wallet payments (until settled)' }, BANK_TRANSFER: { code: '1800', label: 'Bank transfers to an account not yet mapped' },
   COMMISSION_EXPENSE: { code: '5120', label: 'Commission to online travel agents and agents (expense)' }, COMMISSION_PAYABLE: { code: '2020', label: 'Commission owed to online travel agents and agents' },
+  DUE_FROM: { code: '1700', label: 'Owed to this branch by another branch (a booking moved here with its deposit)' }, DUE_TO: { code: '2200', label: 'Owed by this branch to another branch (a booking moved away with its deposit)' },
   SECURITY_DEPOSIT: { code: '2110', label: 'Security deposits held for guests (to be handed back)' }, CARD_FEE: { code: '5130', label: 'Fees the bank or gateway keeps when it pays out card and wallet money' },
   AR: { code: '1200', label: 'Billed to a company (receivable)' }, OTA: { code: '1210', label: 'Billed to an online travel agent (receivable)' }, TAX: { code: '2140', label: 'Tax charged to guests' }, WHT: { code: '1310', label: 'Tax withheld by a company paying us' },
   'REV:ROOM': { code: '4010', label: 'Room charges' }, 'REV:ROOM_EXTRAS': { code: '4030', label: 'Extra person, bed, meals' }, 'REV:FNB': { code: '4060', label: 'Food and beverage' }, 'REV:FNB_DIGITAL': { code: '4060', label: 'Food and beverage (paid digitally)' },
   'REV:LAUNDRY': { code: '4040', label: 'Laundry' }, 'REV:TRANSPORT_OWNED': { code: '4070', label: 'Transport (our vehicle)' }, 'REV:TRANSPORT_THIRDPARTY': { code: '4070', label: 'Transport (hired)' }, 'REV:MINIBAR': { code: '4080', label: 'Minibar' },
   'REV:MISC': { code: '4080', label: 'Miscellaneous' }, 'REV:HALL': { code: '4080', label: 'Conference room hire' }, 'REV:CANCEL_FEE': { code: '4090', label: 'Late cancellation fees' }, 'REV:NOSHOW_FEE': { code: '4090', label: 'No-show fees' }, 'REV:DEFAULT': { code: '4080', label: 'Any other charge' },
 };
-const KEY = /^(GUEST_LEDGER|ADVANCE|SECURITY_DEPOSIT|COMMISSION_EXPENSE|COMMISSION_PAYABLE|CARD_FEE|CASH|PETTY|SHORTOVER|CARD|WALLET|BANK_TRANSFER|AR|OTA|TAX|WHT|REV:[A-Z_]+|PAYACC:[0-9a-f-]{36})$/;
+const KEY = /^(GUEST_LEDGER|ADVANCE|DUE_FROM|DUE_TO|SECURITY_DEPOSIT|COMMISSION_EXPENSE|COMMISSION_PAYABLE|CARD_FEE|CASH|PETTY|SHORTOVER|CARD|WALLET|BANK_TRANSFER|AR|OTA|TAX|WHT|REV:[A-Z_]+|PAYACC:[0-9a-f-]{36})$/;
 const Enable = z.object({ from: date }).strict();
 const MapIn = z.object({ account: z.string().regex(/^[0-9]{4,8}$/).nullable() }).strict();
 const RangeQ = z.object({ from: date, to: date });
 
-interface PRow { id: string; property_id: string; folio_id: string; posting_type: string; txn_code: string; description: string | null; amount_minor: string; business_date: string; reverses_posting_id: string | null; parent_posting_id: string | null; payment_id: string | null }
+interface PRow { id: string; property_id: string; folio_id: string; posting_type: string; txn_code: string; description: string | null; amount_minor: string; business_date: string; reverses_posting_id: string | null; parent_posting_id: string | null; payment_id: string | null; source_type?: string | null; source_ref?: string | null }
 
 /** Turns what the PMS already records into balanced ledger entries, in the same transaction, once per source event. A failure never blocks the hotel: it goes to the exceptions list. */
 @Injectable()
@@ -56,7 +57,7 @@ export class PmsPostingService {
   }
   private async account(trx: Trx, key: string): Promise<string> {
     let r = await trx.selectFrom('gl_posting_map').select('account_id').where('key', '=', key).executeTakeFirst();
-    if (!r && (key === 'SECURITY_DEPOSIT' || key === 'COMMISSION_EXPENSE' || key === 'COMMISSION_PAYABLE')) {              // added after some businesses switched posting on: fill its standard account the first time it is needed
+    if (!r && (key === 'SECURITY_DEPOSIT' || key === 'COMMISSION_EXPENSE' || key === 'COMMISSION_PAYABLE' || key === 'DUE_FROM' || key === 'DUE_TO')) {              // added after some businesses switched posting on: fill its standard account the first time it is needed
       const a = await trx.selectFrom('gl_account').select('id').where('code', '=', DEFAULT_MAP[key]!.code).where('is_group', '=', false).where('active', '=', true).executeTakeFirst();
       if (a) { await sql`INSERT INTO gl_posting_map (tenant_id, key, account_id) VALUES (${currentTenant().tenantId}, ${key}, ${a.id}) ON CONFLICT DO NOTHING`.execute(trx); r = { account_id: a.id }; }
     }
@@ -67,7 +68,7 @@ export class PmsPostingService {
   /** Called right after any guest-folio entry is written. */
   async onFolioPosting(trx: Trx, postingId: string): Promise<void> {
     const from = await this.from(trx); if (!from) return;
-    const p = await trx.selectFrom('folio_posting').select(['id', 'property_id', 'folio_id', 'posting_type', 'txn_code', 'description', 'amount_minor', 'business_date', 'reverses_posting_id', 'parent_posting_id', 'payment_id']).where('id', '=', postingId).executeTakeFirst() as PRow | undefined;
+    const p = await trx.selectFrom('folio_posting').select(['id', 'property_id', 'folio_id', 'posting_type', 'txn_code', 'description', 'amount_minor', 'business_date', 'reverses_posting_id', 'parent_posting_id', 'payment_id', 'source_type', 'source_ref']).where('id', '=', postingId).executeTakeFirst() as PRow | undefined;
     if (!p || p.business_date < from) return;
     await this.guarded(trx, 'PMS_FOLIO', p.id, p.property_id, () => this.postFolio(trx, p));
   }
@@ -101,6 +102,7 @@ export class PmsPostingService {
     const d2100 = pos(-(before + a)) - pos(-before);                            // growth in what we hold for guests in advance
     let counter: string;
     if (type === 'TAX') counter = 'TAX';
+    else if (txn === 'BRANCH_TRANSFER_OUT' || txn === 'BRANCH_TRANSFER_IN') counter = txn === 'BRANCH_TRANSFER_OUT' ? 'DUE_TO' : 'DUE_FROM';   // a booking moved between branches with its deposit: one branch now owes the other
     else if (txn.startsWith('GROUP_TRANSFER')) counter = 'GUEST_LEDGER';            // a guest's bill moved onto the group bill (or back): it stays inside the guest ledger
     else if (type === 'PAYMENT' || type === 'DEPOSIT_RECEIVED' || type === 'REFUND') counter = txn === 'AR_TRANSFER' ? 'AR' : txn === 'OTA_TRANSFER' ? 'OTA' : txn === 'DEPOSIT_APPLIED' ? 'SECURITY_DEPOSIT' : await this.moneyKey(trx, paymentId);
     else counter = await this.revenueKey(trx, txn, parentId);
@@ -108,8 +110,15 @@ export class PmsPostingService {
     const lines: Array<{ accountId: string; propertyId: string | null; debit: bigint; credit: bigint; description: string | null; reference: string | null }> = [];
     const merged = new Map<string, bigint>(); for (const [key, v] of want) merged.set(key, (merged.get(key) ?? 0n) + v);          // the same account twice becomes one line
     if ([...merged.values()].every((v) => v === 0n)) return;
-    for (const [key, v] of merged) { if (v === 0n) continue; lines.push({ accountId: await this.account(trx, key), propertyId: p.property_id, debit: v > 0n ? v : 0n, credit: v < 0n ? -v : 0n, description: p.description, reference: f.folio_no }); }
+    const other = counter === 'DUE_TO' || counter === 'DUE_FROM' ? await this.otherBranch(trx, p) : null;
+    for (const [key, v] of merged) { if (v === 0n) continue; lines.push({ accountId: await this.account(trx, key), propertyId: p.property_id, debit: v > 0n ? v : 0n, credit: v < 0n ? -v : 0n, description: p.description, reference: f.folio_no, ...(key === counter && other ? { counterpartyPropertyId: other } : {}) }); }
     await this.fin.postSystem(trx, { type: 'PMS', date: p.business_date, narration: `${f.folio_no}: ${p.description ?? txn}`, module: 'PMS_FOLIO', eventId: p.id, lines });
+  }
+
+  /** The branch on the other side of a deposit moved with a booking: kept on the posting (or on the one it reverses). */
+  private async otherBranch(trx: Trx, p: PRow): Promise<string | null> {
+    const src = p.reverses_posting_id ? await trx.selectFrom('folio_posting').select(['source_type', 'source_ref']).where('id', '=', p.reverses_posting_id).executeTakeFirst() : p;
+    return src?.source_type === 'BRANCH_MOVE' ? src.source_ref ?? null : null;
   }
 
   /** A security deposit taken from, or handed back to, a guest: money in or out against the deposits-held liability. */

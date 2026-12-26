@@ -100,7 +100,7 @@ export async function prepareVip(trx: Trx, propertyId: string, reservationId: st
 /** Bookings, bills and records that belong to a guest, by table: all of them move to the profile kept in a merge. */
 const OWNED = ['reservation', 'folio', 'quotation', 'case_record', 'damage_case', 'gate_visit', 'lost_found'] as const;
 const SPEND: Record<string, string> = { ROOM: 'ROOM', ROOM_EXTRAS: 'ROOM', ROOM_DISCOUNT: 'ROOM', FNB: 'FOOD', FNB_DIGITAL: 'FOOD', LAUNDRY: 'LAUNDRY', TRANSPORT_OWNED: 'TRANSPORT', TRANSPORT_THIRDPARTY: 'TRANSPORT', HALL: 'HALL' };
-const NOT_SPEND = ['DEPOSIT', 'DEPOSIT_APPLIED', 'GROUP_TRANSFER', 'GROUP_TRANSFER_IN', 'GROUP_TRANSFER_OUT'];
+const NOT_SPEND = ['DEPOSIT', 'DEPOSIT_APPLIED', 'GROUP_TRANSFER', 'GROUP_TRANSFER_IN', 'GROUP_TRANSFER_OUT', 'BRANCH_TRANSFER_IN', 'BRANCH_TRANSFER_OUT'];
 
 @Injectable()
 export class GuestProfileService {

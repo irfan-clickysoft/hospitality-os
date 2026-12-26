@@ -177,7 +177,8 @@ await mpage.getByRole('button', { name: 'آپ کی پروفائل' }).click().ca
   const mine = await hira.get(`${base}/cashier/sessions/current`).catch(() => null);
   const sid = sess?.id ?? mine?.session?.id;
   const fig = sid ? await mgr.get(`${base}/cashier/sessions/${sid}`).catch(() => null) : null;
-  if (sid) await hira.post(`${base}/cashier/sessions/${sid}/close`, { counted: fig?.expected?.amount ?? '4600' }).catch((e) => console.log('close till', e.code));
+  if (sid && Number(fig?.expected?.amount ?? 0) > 0) await hira.post(`${base}/cashier/sessions/${sid}/drops`, { amount: fig.expected.amount, note: 'Banked after the test' }).catch((e) => console.log('drop', e.code));   // the drawer is left empty for the next run
+  if (sid) await hira.post(`${base}/cashier/sessions/${sid}/close`, { counted: '0' }).catch((e) => console.log('close till', e.code));
 }
 console.log(fail.length ? `\n${fail.length} FAILED` : '\nALL PASSED');
 process.exit(fail.length ? 1 : 0);
