@@ -1,5 +1,5 @@
 // Browser test: someone who works in the kitchen has three places (Orders, Menu, Recipes & stock) and nothing else. They accept an order, say it is ready and hand it over (only then is it on the bill), see every order,
-// ask to sell something that is not on the menu or to charge for it (the head chef or a manager approves or refuses; until then it is not cooked, not on the bill, and the guest cannot be checked out), mark a dish sold out or say how many are left, and tell maintenance that something is broken. They cannot change a dish or its price; the head chef can. A helper has the orders only; a manager keeps the kitchen where it was. Also in Urdu, on a phone, and accessibility.
+// ask to sell something that is not on the menu or to charge for it (the head chef or a manager approves or refuses; until then it is not cooked, not on the bill, and the guest cannot be checked out), follow a guest who changes room, mark a dish sold out or say how many are left, and tell maintenance that something is broken. They cannot change a dish or its price; the head chef can. A helper has the orders only; a manager keeps the kitchen where it was. Also in Urdu, on a phone, and accessibility.
 // Run after scripts/reset-dev.sh. Needs DATABASE_URL_ADMIN: it adds a cook, a head chef and a helper for the run.
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
@@ -62,7 +62,7 @@ try {
   const food = await owes(); check('and is on the bill', food >= 1800, String(food));
 
   // something that is not on the menu, in an order
-  await cook.getByRole('button', { name: 'New order' }).click(); const sheet = cook.getByRole('dialog').last(); await sheet.getByLabel('Room').selectOption(stay); await sheet.getByText('Something that is not on the menu').click();
+  await cook.getByRole('button', { name: 'New order' }).click(); const sheet = cook.getByRole('dialog').last(); await sheet.locator('label', { hasText: /^Room/ }).locator('select').selectOption(stay); await sheet.getByText('Something that is not on the menu').click();
   await sheet.getByLabel('What is it?').fill(KHICHDI); await sheet.getByLabel('Price of one, before tax').fill('350'); await sheet.getByLabel('How many').fill('2'); await sheet.getByRole('button', { name: 'Add to order' }).last().click();
   check('it joins the order with its price', await seen(sheet.getByText(`2 × ${KHICHDI}`)) && await seen(sheet.getByText(/PKR\s?700/))); check('and the cook is told that it is approved first', await seen(sheet.getByText('approves it and its price before the kitchen starts', { exact: false }))); await axe(cook, 'a new order'); await shot(cook, 'ask-order');
   await sheet.getByRole('button', { name: 'Send for approval' }).click(); const waits = cook.getByRole('region', { name: 'Waiting for approval' });
@@ -70,7 +70,7 @@ try {
   check('a cook can neither start it nor approve it, only take it back', wb.join('|') === 'Cancel', wb.join(', ')); check('and it is not on the bill', (await owes()) === food);
 
   // a charge
-  const askCharge = async (what, price, qty) => { await cook.getByRole('button', { name: 'Add a charge' }).click(); const d = cook.getByRole('dialog').last(); await d.getByLabel('Room').selectOption(stay); await d.getByLabel('What is it for?').fill(what); await d.getByLabel('Price of one, before tax').fill(price); await d.getByLabel('How many').fill(qty); return d; };
+  const askCharge = async (what, price, qty) => { await cook.getByRole('button', { name: 'Add a charge' }).click(); const d = cook.getByRole('dialog').last(); await d.locator('label', { hasText: /^Room/ }).locator('select').selectOption(stay); await d.getByLabel('What is it for?').fill(what); await d.getByLabel('Price of one, before tax').fill(price); await d.getByLabel('How many').fill(qty); return d; };
   const ch = await askCharge(FRUIT, '450', '2'); const add = ch.getByRole('button', { name: new RegExp(`Ask to add PKR\\s?900.* to the bill of room ${room.number}`) }); check('the button asks, and says how much for which bill', await seen(add)); await shot(cook, 'charge'); await axe(cook, 'add a charge'); await add.click();
   check('the cook is told that it was sent for approval', await seen(cook.getByRole('status').filter({ hasText: 'Sent for approval' }))); check('and it is not on the bill', (await owes()) === food); await axe(cook, 'waiting for approval'); await shot(cook, 'waiting');
 
@@ -92,6 +92,11 @@ try {
   // every order
   await cook.getByRole('button', { name: 'All orders' }).click(); check('all orders shows the delivered one, the charge and the one still to do', await seen(ticket(first.number)) && await seen(ticket(FRUIT)) && await seen(ticket(KHICHDI)));
   await cook.waitForTimeout(300); const pressed = await cook.getByRole('button', { name: 'All orders' }).evaluate((e) => { const probe = document.createElement('i'); probe.style.color = 'var(--brand)'; e.append(probe); const brand = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(e).backgroundColor === brand; }); check('the pressed button can be read with the mouse still on it', pressed); await shot(cook, 'all');
+
+  // the guest changes room while their order is still to be cooked
+  let next; for (const r of board) { if (r.id === room.id || r.roomType?.id !== room.roomType?.id) continue; try { await sana.put(`${P}/housekeeping/rooms/${r.id}/status`, { status: 'CLEAN' }).catch(() => undefined); await hira.post(`${P}/reservations/${b.id}/rooms/${b.line}/move`, { roomId: r.id, reason: 'The AC does not work' }); next = r; break; } catch { /* the next room */ } }
+  check('the order goes to the new room, and says which room it was ordered for', !!next && await seen(ticket(KHICHDI).getByText(`The guest changed room: take it to ${next.number}, not ${room.number}.`), 20000) && await seen(ticket(KHICHDI).getByText(`Room ${next.number} · ${guest}`))); check('what was delivered stays where it was', await seen(ticket(first.number).getByText(`Room ${room.number} · ${guest}`)));
+  await shot(cook, 'moved'); await axe(cook, 'an order that changed room');
 
   // something is broken
   await cook.getByRole('button', { name: 'Report something broken' }).click(); const rep = cook.getByRole('dialog').last(); await rep.getByLabel('What is wrong').fill(`Freezer not cooling ${stamp}`); await rep.getByLabel('Urgent').check(); await rep.getByRole('button', { name: 'Send request' }).click();
