@@ -39,7 +39,7 @@ type Trx = Parameters<Parameters<TenantDb['tx']>[0]>[0];
 type Book = 'BANK' | 'CASH';
 /** One row of money moving, whatever recorded it. */
 interface Move {
-  src: 'PAYMENT' | 'COMPANY' | 'DEPOSIT' | 'DEPOSIT_REFUND' | 'OTA' | 'HANDOVER' | 'HANDOVER_IN' | 'PETTY_ISSUE' | 'ENTRY'; id: string; d: string; at: Date; branch_id: string | null; branch: string | null;
+  src: 'PAYMENT' | 'COMPANY' | 'DEPOSIT' | 'DEPOSIT_REFUND' | 'OTA' | 'HANDOVER' | 'HANDOVER_IN' | 'PETTY_ISSUE' | 'ENTRY' | 'SETTLEMENT'; id: string; d: string; at: Date; branch_id: string | null; branch: string | null;
   party: string | null; what: string; doc: string | null; no: string | null; reference: string | null; method: string | null; inn: string; out: string;
   category: string | null; purpose: string | null; transfer_id: string | null; voided_at: Date | null; void_reason: string | null; files: number; by: string | null; seq: number | null;
 }
@@ -132,8 +132,8 @@ export class BooksService {
     });
   }
 
-  /** Every movement into or out of one hotel account. */
-  private bankMoves(accountId: string, cur: string) {
+  /** Every movement into or out of one hotel account. A card settlement takes a branch's card payments out of the card account (src SETTLEMENT, one line per branch, id the branch's share) and puts what arrived into the bank. */
+  bankMoves(accountId: string, cur: string) {
     return sql`
       SELECT 'PAYMENT' AS src, p.id, p.business_date::text AS d, p.created_at AS at, p.property_id AS branch_id, pr.name AS branch, coalesce(g.full_name, fg.full_name, c.name) AS party, p.kind AS what,
         coalesce(r.confirmation_no, f.folio_no) AS doc, p.receipt_no AS no, p.reference, p.method, CASE WHEN p.kind = 'REFUND' THEN 0 ELSE p.amount_minor END AS inn, CASE WHEN p.kind = 'REFUND' THEN p.amount_minor ELSE 0 END AS out,
@@ -151,6 +151,16 @@ export class BooksService {
       SELECT 'OTA', e.id, e.business_date::text, e.at, o.property_id, pr.name, coalesce(o.guest_name, o.source), 'OTA_PAYOUT', o.confirmation_no, NULL, e.reference, NULL, e.amount_minor, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL
       FROM ota_receivable_event e JOIN ota_receivable o ON o.tenant_id = e.tenant_id AND o.id = e.receivable_id JOIN property pr ON pr.tenant_id = o.tenant_id AND pr.id = o.property_id
       WHERE e.action = 'RECEIVE' AND e.payment_account_id = ${accountId} AND e.amount_minor > 0 AND o.currency = ${cur}
+      UNION ALL
+      SELECT 'SETTLEMENT', sh.id, s.settled_on::text, s.created_at, sh.property_id, pr.name, CASE WHEN s.from_account_id = ${accountId} THEN ba.name ELSE fa.name END,
+        CASE WHEN s.from_account_id = ${accountId} THEN 'SETTLED_OUT' ELSE 'SETTLED_IN' END, 'CS-' || lpad(s.seq::text, 4, '0'), NULL, s.reference, NULL,
+        CASE WHEN s.from_account_id = ${accountId} THEN greatest(-sh.gross_minor, 0) ELSE greatest(sh.net_minor, 0) END,
+        CASE WHEN s.from_account_id = ${accountId} THEN greatest(sh.gross_minor, 0) ELSE greatest(-sh.net_minor, 0) END,
+        NULL, s.note, s.id, s.undone_at, s.undo_reason, 0, u.full_name, s.seq
+      FROM card_settlement_share sh JOIN card_settlement s ON s.tenant_id = sh.tenant_id AND s.id = sh.settlement_id LEFT JOIN property pr ON pr.tenant_id = sh.tenant_id AND pr.id = sh.property_id
+        JOIN payment_account fa ON fa.tenant_id = s.tenant_id AND fa.id = s.from_account_id JOIN payment_account ba ON ba.tenant_id = s.tenant_id AND ba.id = s.bank_account_id
+        LEFT JOIN staff_user u ON u.tenant_id = s.tenant_id AND u.id = s.created_by
+      WHERE (s.from_account_id = ${accountId} OR s.bank_account_id = ${accountId}) AND s.currency = ${cur}
       UNION ALL ${this.entryMoves(sql`e.book = 'BANK' AND e.payment_account_id = ${accountId}`)}`;
   }
 
@@ -218,9 +228,12 @@ export class BooksService {
     const before = partial ? 0n : BigInt((await sql<{ s: string }>`SELECT coalesce(sum(m.inn - m.out),0)::text AS s FROM (${moves}) m WHERE m.voided_at IS NULL AND m.d < ${start} ${since} ${only}`.execute(trx)).rows[0]!.s);
     const rows = (await sql<Move>`SELECT * FROM (${moves}) m WHERE m.d >= ${start} AND m.d <= ${to} ${since} ${only} ORDER BY m.d, m.at, m.id`.execute(trx)).rows;
     // the other half of a move between books, so each says where the money came from or went to
-    const tids = [...new Set(rows.map((r) => r.transfer_id).filter((x): x is string => !!x))];
+    const tids = [...new Set(rows.filter((r) => r.src === 'ENTRY').map((r) => r.transfer_id).filter((x): x is string => !!x))];
     const halves = tids.length ? await trx.selectFrom('book_entry as e').leftJoin('payment_account as a', 'a.id', 'e.payment_account_id').leftJoin('property as p', 'p.id', 'e.property_id')
       .select(['e.id', 'e.transfer_id', 'e.book', 'p.name as branch', 'a.name', 'a.bank_name', last4.as('last4')]).where('e.transfer_id', 'in', tids).execute() : [];
+    // a card settlement's line says what arrived in the bank and what the bank kept, for that branch
+    const sids = rows.filter((r) => r.src === 'SETTLEMENT').map((r) => r.id);
+    const shares = new Map((sids.length ? await trx.selectFrom('card_settlement_share').select(['id', 'gross_minor', 'fee_minor', 'net_minor']).where('id', 'in', sids).execute() : []).map((x) => [x.id, x]));
     const openMinor = (opening && opening.asOf <= start ? opening.minor : 0n) + before;
     let run = openMinor; let tin = 0n; let tout = 0n;
     const days = new Map<string, { inn: bigint; out: bigint }>();
@@ -233,6 +246,7 @@ export class BooksService {
         in: i > 0n ? fmt(i, cur) : null, out: o > 0n ? fmt(o, cur) : null, balance: live ? fmt(run, cur) : null,
         entry: m.src === 'ENTRY' ? { id: m.id, number: number(book, m.seq!), category: m.category, purpose: m.purpose, files: m.files, by: m.by, voided: m.voided_at ? { at: m.voided_at, reason: m.void_reason } : null, transferWith: other ? (other.book === 'BANK' ? accountLabel(other) : `${other.book === 'CASH' ? 'Cash' : 'Petty cash'} · ${other.branch ?? ''}`) : null }
           : null,
+        settlement: m.src === 'SETTLEMENT' ? { id: m.transfer_id!, number: m.doc!, gross: fmt(shares.get(m.id)?.gross_minor ?? 0, cur), fee: fmt(shares.get(m.id)?.fee_minor ?? 0, cur), received: fmt(shares.get(m.id)?.net_minor ?? 0, cur), by: m.by, undone: m.voided_at ? { at: m.voided_at, reason: m.void_reason } : null } : null,
         note: m.src !== 'ENTRY' ? m.purpose : null,
       };
     });

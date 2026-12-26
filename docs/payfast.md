@@ -163,6 +163,24 @@ The contract every gateway follows is in `provider.ts`, beside the adapter.
 | `POST /v1/guest/booking/:token/online-payment` | The guest pays: where to send the browser. Takes `email` and `phone` where the booking has none (422 `CONTACT_NEEDED` without them). The booking page's own answer has `onlinePayment`: `DUE` with what to pay and what is `missing`, `CHECKING` when money has arrived and is being looked at, or nothing |
 | `POST /v1/properties/:p/messages/compose` with `DEPOSIT_REQUEST` or `DEPOSIT_REMINDER` | The message for the guest, while a request is open |
 
+## When PayFast pays out
+
+PayFast pays what guests paid online into the hotel's bank account a few days later, as one sum less its fee. Finance records each payout under **Finance → Card settlements**: choose the PayFast account, tick the payments the payout covers (its settlement report lists them), choose the bank account and enter what arrived. The rest is the fee.
+
+- PayFast's agreed fees are set on the PayFast account (Administration → Accounts, or "Fees the bank keeps" on the settlements screen): a percentage for cards and one for wallets, bank accounts and Raast (the online payments recorded as wallet payments), each with an amount per payment if PayFast charges one. Each payout is checked against them, and a payout short by a rupee or more is shown.
+- In the ledger (once posting is on) the payout is one voucher: the bank receives what arrived, the fee goes to Bank & Payment Gateway Charges (5130, changeable under Finance → PMS posting as "Fees the bank or gateway keeps"), and the gateway's payments waiting for the bank are cleared, branch by branch. A payout covering several branches is one line per branch, and bank reconciliation matches the one statement line to all of them.
+- A payment that is in a payout cannot be cancelled at the desk: it is refunded instead. A wrong payout is undone with a reason (after unmatching it from the bank statement), and its payments wait to be settled again.
+- Card machines and wallet accounts are settled the same way.
+
+| Call | What it does |
+|---|---|
+| `GET /v1/card-settlements` | Each card, gateway and wallet account: what is waiting for the bank and since when, its fees, the bank accounts money can arrive in |
+| `GET /v1/card-settlements/open?accountId=` | The account's payments not paid out yet, each with the fee its rates give |
+| `POST /v1/card-settlements` | A payout arrived: `accountId`, `bankAccountId`, `date`, `received`, `lines` (`source`, `id`), `reference`, `note` |
+| `POST /v1/card-settlements/:id/undo` | Undo with a `reason` |
+| `GET /v1/card-settlements/history`, `GET /v1/card-settlements/:id` | Payouts recorded, and one with its branches and payments |
+| `GET` / `PUT /v1/card-settlements/fees/:accountId` | The agreed fees: `card` and `wallet`, each `{ pct, fixed }` or null (setting them needs finance setup) |
+
 ## Not built yet
 
-- Matching PayFast's settlement report. Refunds cannot be built: PayFast has no API for them.
+- Reading PayFast's settlement report automatically: the payments a payout covers are ticked by hand. Refunds cannot be built: PayFast has no API for them.

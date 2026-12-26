@@ -1,4 +1,4 @@
--- 0126 Maker–checker for payment policies: nobody publishes a policy they drafted, and nobody publishes one they changed.
+-- 0127 Maker–checker for payment policies: nobody publishes a policy they drafted, and nobody publishes one they changed.
 -- A draft can be edited by any manager; whoever edits it becomes one of its makers, so a second manager cannot rewrite a colleague's draft and put it in force alone.
 ALTER TABLE payment_policy ADD COLUMN edited_by uuid[] NOT NULL DEFAULT '{}';
 ALTER TABLE payment_policy ADD CONSTRAINT payment_policy_checker_not_editor CHECK (published_by IS NULL OR NOT (published_by = ANY (edited_by)));
