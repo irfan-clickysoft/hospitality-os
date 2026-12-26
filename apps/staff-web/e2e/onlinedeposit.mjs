@@ -58,7 +58,7 @@ check('a hotel without online payment is not offered it', await desk.getByRole('
 const book2 = await signIn('accountant@sunset.local'); secondFactor(); await go(book2, '/admin?tab=accounts');
 await book2.getByRole('button', { name: /Add account|New account/ }).first().click();
 await book2.getByLabel('Kind').selectOption('GATEWAY'); await book2.getByLabel('Account name').fill(`PayFast ${stamp}`);
-check('says the keys come after saving', await book2.getByText('Save the account first').isVisible()); await book2.getByRole('button', { name: 'Save', exact: true }).click();
+check('says the keys come after saving', await book2.getByText('Save the account first, then').isVisible()); await book2.getByRole('button', { name: 'Save', exact: true }).click();
 await book2.getByRole('button', { name: new RegExp(`PayFast ${stamp}`) }).click();
 const keys = book2.getByRole('group', { name: 'PayFast keys' }); await keys.waitFor();
 check('says this is a test system', await keys.getByText('This is a test system').isVisible()); check('shows the address to give PayFast', await keys.getByText('/v1/hooks/payfast').isVisible());

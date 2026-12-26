@@ -4,7 +4,7 @@ import { useT } from '../../i18n/index.js';
 import type { Key } from '../../i18n/en.js';
 import { addDays, isNegative, isZero, money, nightsBetween } from '../../lib/format.js';
 import { GIcon, type GuestIcon } from './icons.js';
-import { dayMonth, Dialog, errText, Section, Stepper, Tag } from './kit.js';
+import { comma, dayMonth, Dialog, errText, Section, Stepper, Tag, useOwn } from './kit.js';
 import { srcSet } from './Media.js';
 import { M } from './Payments.js';
 import { useRoomName } from './Rooms.js';
@@ -18,8 +18,8 @@ export const openChange = (page: Page): Req | undefined => page.requests.find((q
 /** What a change asks for, in one line: "18 Jan – 21 Jan, Room 2". */
 export function useAskText(page: Page) {
   const { t, locale } = useT(); const room = useRoomName(page.rooms);
-  return (ask: Ask): string => ask.kind === 'CHANGE_DATES' ? `${dayMonth(ask.arrival, locale)} – ${dayMonth(ask.departure, locale)}${ask.roomIds && ask.roomIds.length < page.rooms.length ? `, ${ask.roomIds.map(room).join(', ')}` : ''}`
-    : ask.kind === 'REMOVE_ROOM' ? room(ask.roomId) : ask.kind === 'ADD_ROOM' ? [t(ask.adults === 1 ? 'gk.adult1' : 'gk.adults', { n: ask.adults }), ask.children ? t(ask.children === 1 ? 'gk.child1' : 'gk.children', { n: ask.children }) : null].filter(Boolean).join(', ') : t(`gk.cr.${ask.reason}` as Key);
+  return (ask: Ask): string => ask.kind === 'CHANGE_DATES' ? `${dayMonth(ask.arrival, locale)} – ${dayMonth(ask.departure, locale)}${ask.roomIds && ask.roomIds.length < page.rooms.length ? `${comma(locale)}${ask.roomIds.map(room).join(comma(locale))}` : ''}`
+    : ask.kind === 'REMOVE_ROOM' ? room(ask.roomId) : ask.kind === 'ADD_ROOM' ? [t(ask.adults === 1 ? 'gk.adult1' : 'gk.adults', { n: ask.adults }), ask.children ? t(ask.children === 1 ? 'gk.child1' : 'gk.children', { n: ask.children }) : null].filter(Boolean).join(comma(locale)) : t(`gk.cr.${ask.reason}` as Key);
 }
 
 /** "Change my booking": other dates, one more room, one fewer, or cancelling. Each shows its price before anything is sent; the front desk then confirms it. */
@@ -30,7 +30,7 @@ export function ChangeSection({ page, token, reload }: { page: Page; token: stri
   if (!actions.length && !waiting && !past.length && (can.blocked === 'CLOSED' || !can.blocked)) return null;
   const takeBack = async () => { setBusy(true); setErr(null); try { await api('POST', `/v1/guest/booking/${token}/changes/${waiting!.id}/withdraw`); setSent(false); reload(); } catch (e) { setErr(errText(t, e)); reload(); } finally { setBusy(false); } };
   return (
-    <Section id="bk-change" icon="calendar" title={t('gk.change')} lead={actions.length && !waiting ? t('gk.changeLead') : undefined} className="bk-changes">
+    <Section id="bk-change" icon="calendar" title={t('gk.change')} lead={actions.length && !waiting ? t('gk.changeLead') : undefined} className="bk-changes" noprint={!waiting && !past.length}>
       {waiting && (
         <div className="bk-waiting" role="status">
           <div className="bk-payhead"><strong>{t(`gk.k.${waiting.kind}` as Key)}</strong><Tag tone="warn">{t(waiting.status === 'ACKNOWLEDGED' ? 'gp.s.ACKNOWLEDGED' : 'gk.waiting')}</Tag></div>
@@ -75,7 +75,7 @@ export function FiguresTable({ f, kind, checking }: { f: Figures; kind: ChangeKi
 interface AddItem { id: string; name: string; description: string | null; bedConfig: string | null; maxOccupancy: number; photo: string | null; total: Amt }
 /** Picks what to change, shows what it does to the price, and sends it. If the price moved in between, the new one is shown before anything goes. */
 function ChangeDialog({ kind, page, token, onClose, onSent }: { kind: ChangeKind; page: Page; token: string; onClose: () => void; onSent: () => void }) {
-  const { t, locale } = useT(); const base = `/v1/guest/booking/${token}/changes`; const longer = page.change.stayLonger; const live = page.rooms.filter((r) => ['OPTION', 'CONFIRMED', 'CHECKED_IN'].includes(r.status)); const room = useRoomName(page.rooms);
+  const { t, locale } = useT(); const own = useOwn(); const base = `/v1/guest/booking/${token}/changes`; const longer = page.change.stayLonger; const live = page.rooms.filter((r) => ['OPTION', 'CONFIRMED', 'CHECKED_IN'].includes(r.status)); const room = useRoomName(page.rooms);
   const [arrival, setArrival] = useState(page.booking.arrival ?? ''); const [departure, setDeparture] = useState(page.booking.departure ?? ''); const [ids, setIds] = useState<string[]>(live.map((r) => r.id));
   const [adults, setAdults] = useState(2); const [children, setChildren] = useState(0); const [choices, setChoices] = useState<AddItem[] | null>(null); const [typeId, setTypeId] = useState<string | null>(null);
   const [roomId, setRoomId] = useState<string | null>(null); const [reason, setReason] = useState<string>('');
@@ -119,7 +119,7 @@ function ChangeDialog({ kind, page, token, onClose, onSent }: { kind: ChangeKind
           {!!choices?.length && <ul className="bk-offers">{choices.map((c) => (
             <li key={c.id}><button type="button" aria-pressed={typeId === c.id} onClick={() => { setTypeId(c.id); void look({ kind: 'ADD_ROOM', roomTypeId: c.id, adults, children }); }}>
               {c.photo ? <img src={`${c.photo}?w=480`} srcSet={srcSet(c.photo)} sizes="140px" alt="" loading="lazy" /> : <span className="bk-ic"><GIcon name="bed" /></span>}
-              <span><strong>{c.name}</strong><small>{c.bedConfig && <><bdi>{c.bedConfig}</bdi>{', '}</>}{t('gp.sleeps', { n: c.maxOccupancy })}</small><b><M a={c.total} /></b></span></button></li>))}</ul>}
+              <span><strong><bdi>{own(c.name)}</bdi></strong><small>{c.bedConfig && <><bdi>{own(c.bedConfig)}</bdi>{comma(locale)}</>}{t('gp.sleeps', { n: c.maxOccupancy })}</small><b><M a={c.total} /></b></span></button></li>))}</ul>}
         </>}
         {kind === 'REMOVE_ROOM' && <fieldset className="bk-choose"><legend>{t('gk.whichRemove')}</legend>{live.map((r) => <label key={r.id} className="check"><input type="radio" name="bk-remove" checked={roomId === r.id} onChange={() => { setRoomId(r.id); void look({ kind: 'REMOVE_ROOM', roomId: r.id }); }} /> {room(r.id)}</label>)}</fieldset>}
         {cancel && <label>{t('gk.whyCancel')}<select value={reason} onChange={(e) => setReason(e.target.value)}><option value="">{t('gp.pre.choose')}</option>{REASONS.map((r) => <option key={r} value={r}>{t(`gk.cr.${r}` as Key)}</option>)}</select></label>}

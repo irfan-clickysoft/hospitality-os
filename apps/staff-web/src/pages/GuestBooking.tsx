@@ -5,13 +5,13 @@ import { api, ApiError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { brandShades } from '../lib/brand-color.js';
-import { clock12 } from '../lib/confirmation.js';
 import { isNegative, isZero, nightsBetween } from '../lib/format.js';
 import { setHomeScreenName } from '../lib/guest-install.js';
 import { mapLink } from '../lib/maps.js';
+import { isUrdu, type OwnWords } from '../lib/own-words.js';
 import { ChangeSection, openChange } from './guest/Changes.js';
 import { GIcon, type GuestIcon } from './guest/icons.js';
-import { datePart, scrollToId } from './guest/kit.js';
+import { clock, comma, datePart, HotelWords, Own, scrollToId } from './guest/kit.js';
 import { HotelSection } from './guest/Hotel.js';
 import { srcSet } from './guest/Media.js';
 import { M, MoneySummary, PaymentSection, useMoney } from './guest/Payments.js';
@@ -31,7 +31,7 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 
 /** The guest's own booking page, opened from the link in the WhatsApp message. No sign-in; everything on it belongs to this one booking. */
 export function GuestBooking({ token }: { token: string }) {
-  const { t } = useT(); const [page, setPage] = useState<Page | null>(null); const [failed, setFailed] = useState<'gone' | 'offline' | null>(null);
+  const { t, locale } = useT(); const [words, setWords] = useState<OwnWords | null>(null); const shown = useRef(false); const [page, setPage] = useState<Page | null>(null); const [failed, setFailed] = useState<'gone' | 'offline' | null>(null);
   const load = useCallback(() => {
     api<Page>('GET', `/v1/guest/booking/${token}`).then((p) => { setPage(p); setFailed(null); }).catch((e) => setFailed((f) => f ?? (e instanceof ApiError && e.status === 404 ? 'gone' : 'offline')));
   }, [token]);
@@ -43,37 +43,54 @@ export function GuestBooking({ token }: { token: string }) {
   useEffect(() => { if (!waiting) return undefined; const id = setInterval(() => { if (document.visibilityState === 'visible') load(); }, soon ? 10_000 : 30_000); return () => clearInterval(id); }, [waiting, soon, load]);
   const business = page?.account?.business ?? page?.property.name ?? null;                                    // "Add to Home Screen" on an iPhone suggests the hotel's name for the icon
   useEffect(() => { if (business) setHomeScreenName(business); }, [business]);
+  // On paper folded parts are open. Newer browsers do it by style (guest.css); for the others they are opened while the page prints.
+  useEffect(() => {
+    if (CSS.supports('selector(::details-content)')) return undefined;
+    let shut: HTMLDetailsElement[] = []; const before = () => { shut = [...document.querySelectorAll<HTMLDetailsElement>('.bk details:not([open])')]; for (const d of shut) d.open = true; }; const after = () => { for (const d of shut) d.open = false; };
+    window.addEventListener('beforeprint', before); window.addEventListener('afterprint', after); return () => { window.removeEventListener('beforeprint', before); window.removeEventListener('afterprint', after); };
+  }, []);
+  // the hotel's own texts in Urdu, asked for once and only by a guest who reads Urdu; without an answer the page shows them as the hotel wrote them
+  useEffect(() => { if (locale !== 'ur' || words) return; api<{ words: OwnWords }>('GET', `/v1/guest/booking/${token}/urdu`).then((x) => setWords(x.words)).catch(() => setWords({})); }, [locale, words, token]);
+  if (!page && !failed) return <Skeleton />;
   if (!page) return (
-    <main className="bk bk-empty">{failed === 'gone' ? <p className="warnbox">{t('gp.notFound')}</p> : failed ? <><p className="warnbox">{t('gk.offline')}</p><button className="primary" onClick={() => { setFailed(null); load(); }}>{t('gk.tryAgain')}</button></> : <p className="muted" role="status">{t('common.loading')}</p>}</main>);
-  return <Booking page={page} token={token} had={had} setPage={setPage} load={load} />;
+    <main className="bk bk-empty">{failed === 'gone' ? <p className="warnbox">{t('gp.notFound')}</p> : <><p className="warnbox">{t('gk.offline')}</p><button className="primary" onClick={() => { setFailed(null); load(); }}>{t('gk.tryAgain')}</button></>}</main>);
+  // The first time in Urdu the page waits for the hotel's words. Once it shows, it stays: a guest who changes the language keeps what they opened or typed.
+  if (locale === 'ur' && !words && !shown.current) return <Skeleton />;
+  shown.current = true;
+  return <HotelWords value={words ?? {}}><Booking page={page} token={token} had={had} setPage={setPage} load={load} /></HotelWords>;
+}
+/** The shape of the page while it is on its way, so a slow connection does not look like an empty one. */
+function Skeleton() {
+  const { t } = useT();
+  return <main className="bk bk-wait"><p className="sr-only" role="status">{t('common.loading')}</p><div className="bk-top" /><div className="bk-hero" /><div className="bk-card" /><div className="bk-sec" /></main>;
 }
 
 function Booking({ page, token, had, setPage, load }: { page: Page; token: string; had: number | null; setPage: (f: (p: Page | null) => Page | null) => void; load: () => void }) {
-  const { t, locale, setLocale } = useT(); const { property: p, booking: b } = page; const stage = stageOf(b.status); const c = brandShades(p.color);
+  const { t, locale, setLocale } = useT(); const { property: p, booking: b } = page; const stage = stageOf(b.status); const c = brandShades(p.color); const money = useMoney(page); const owes = !!money && !isZero(money.left) && !isNegative(money.left);
   const where = p.city && !p.name.toLowerCase().includes(p.city.toLowerCase()) ? `${p.name}, ${p.city}` : p.name; const patch = (x: Partial<Page>) => setPage((q) => (q ? { ...q, ...x } : q));
-  const photo = [...p.photos, ...page.rooms.flatMap((r) => r.media)].find((m) => m.kind === 'IMAGE'); const live = stage !== 'cancelled'; const pre = page.preCheckin;
+  const photo = [...p.photos, ...page.rooms.flatMap((r) => r.media)].find((m) => m.kind === 'IMAGE'); const live = stage !== 'cancelled'; const pre = page.preCheckin; const canAsk = b.canRequest || page.requests.some((q) => !q.change);
 
   useEffect(() => { if (had !== null) requestAnimationFrame(() => scrollToId('bk-pay')); }, [had]);             // they come back to know whether it worked
 
-  /** Every part of the page once, with the name it has in the section bar. A part with nothing to show is left out of both. */
-  const parts: Record<string, { id: string; icon: GuestIcon; label: Key; node: ReactNode } | null> = {
-    pre: live && pre && !pre.checkedIn && (pre.canSend || pre.sent) ? { id: 'bk-pre', icon: 'id', label: 'gk.n.pre', node: <PreCheckinBlock token={token} pre={pre} guestName={b.guestName} onChange={(x) => patch({ preCheckin: x })} onReadRules={() => scrollToId(hasRules(page) ? 'bk-rules' : 'bk-terms')} /> } : null,
-    stay: live && hasStayInfo(page.stay) ? { id: 'bk-stay', icon: 'wifi', label: 'gk.n.stay', node: <StaySection s={page.stay} /> } : null,
-    food: live && page.roomService && (page.roomService.offered || page.roomService.orders.length) ? { id: 'bk-food', icon: 'meal', label: 'gk.n.food', node: <RoomServiceBlock token={token} rs={page.roomService} upcoming={stage === 'before'} onChange={(x) => patch({ roomService: x })} /> } : null,
-    help: live && page.problems ? { id: 'bk-help', icon: 'tools', label: 'gk.n.help', node: <ProblemsBlock token={token} data={page.problems} onChange={(x) => patch({ problems: x })} /> } : null,
-    rooms: page.rooms.length ? { id: 'bk-rooms', icon: 'bed', label: page.rooms.length > 1 ? 'gk.n.rooms' : 'gk.n.room', node: <RoomsSection page={page} /> } : null,
-    hotel: page.features.length || p.photos.length > 1 ? { id: 'bk-hotel', icon: 'hotel', label: 'gk.n.hotel', node: <HotelSection page={page} /> } : null,
-    pay: page.pricing || page.payments?.items.length || page.closed || page.onlinePayment ? { id: 'bk-pay', icon: 'wallet', label: 'gk.n.pay', node: <PaymentSection page={page} token={token} had={had} onSent={load} /> } : null,
-    change: live && (page.change.blocked !== 'CLOSED' || page.requests.some((q) => q.change)) ? { id: 'bk-change', icon: 'calendar', label: 'gk.n.change', node: <ChangeSection page={page} token={token} reload={load} /> } : page.requests.some((q) => q.change) ? { id: 'bk-change', icon: 'calendar', label: 'gk.n.change', node: <ChangeSection page={page} token={token} reload={load} /> } : null,
-    ask: b.canRequest || page.requests.some((q) => !q.change) ? { id: 'bk-ask', icon: 'bell', label: 'gk.n.ask', node: <AskSection page={page} token={token} reload={load} /> } : null,
-    find: { id: 'bk-find', icon: 'pin', label: 'gk.n.find', node: <FindUs page={page} /> },
-    rules: hasRules(page) ? { id: 'bk-rules', icon: 'rules', label: 'gk.n.rules', node: <RulesSection page={page} token={token} /> } : null,
-    terms: { id: 'bk-terms', icon: 'doc', label: 'gk.n.terms', node: <TermsSection page={page} /> },
-    fb: page.feedback.canGive || page.feedback.given ? { id: 'bk-fb', icon: 'star', label: 'gk.n.fb', node: <FeedbackSection token={token} given={page.feedback.given} onDone={load} /> } : null,
+  /** Every part of the page once, with the tab it stands under in the section bar. Parts that answer the same question share a tab, and what is already in sight has none. A part with nothing to show is left out of both. */
+  const parts: Record<string, { id: string; tab: Key | null; node: ReactNode } | null> = {
+    pre: live && pre && !pre.checkedIn && (pre.canSend || pre.sent) ? { id: 'bk-pre', tab: stage === 'before' ? null : 'gk.n.pre', node: <PreCheckinBlock token={token} pre={pre} guestName={b.guestName} onChange={(x) => patch({ preCheckin: x })} onReadRules={() => scrollToId(hasRules(page) ? 'bk-rules' : 'bk-terms')} /> } : null,
+    stay: live && hasStayInfo(page.stay) ? { id: 'bk-stay', tab: 'gk.n.stay', node: <StaySection s={page.stay} /> } : null,
+    food: live && page.roomService && (page.roomService.offered || page.roomService.orders.length) ? { id: 'bk-food', tab: 'gk.n.food', node: <RoomServiceBlock token={token} rs={page.roomService} upcoming={stage === 'before'} onChange={(x) => patch({ roomService: x })} /> } : null,
+    help: live && page.problems ? { id: 'bk-help', tab: 'gk.n.help', node: <ProblemsBlock token={token} data={page.problems} onChange={(x) => patch({ problems: x })} /> } : null,
+    rooms: page.rooms.length ? { id: 'bk-rooms', tab: page.rooms.length > 1 ? 'gk.n.rooms' : 'gk.n.room', node: <RoomsSection page={page} /> } : null,
+    hotel: page.features.length || p.photos.length > 1 ? { id: 'bk-hotel', tab: 'gk.n.hotel', node: <HotelSection page={page} /> } : null,
+    pay: page.pricing || page.payments?.items.length || page.closed || page.onlinePayment ? { id: 'bk-pay', tab: 'gk.n.pay', node: <PaymentSection page={page} token={token} had={had} onSent={load} /> } : null,
+    change: (live && page.change.blocked !== 'CLOSED') || page.requests.some((q) => q.change) ? { id: 'bk-change', tab: canAsk ? 'gk.n.ask' : 'gk.n.change', node: <ChangeSection page={page} token={token} reload={load} /> } : null,
+    ask: canAsk ? { id: 'bk-ask', tab: 'gk.n.ask', node: <AskSection page={page} token={token} reload={load} /> } : null,
+    find: { id: 'bk-find', tab: 'gk.n.find', node: <FindUs page={page} /> },
+    rules: hasRules(page) ? { id: 'bk-rules', tab: 'gk.n.rulesTerms', node: <RulesSection page={page} token={token} /> } : null,
+    terms: { id: 'bk-terms', tab: hasRules(page) ? 'gk.n.rulesTerms' : 'gk.n.terms', node: <TermsSection page={page} /> },
+    fb: page.feedback.canGive || page.feedback.given ? { id: 'bk-fb', tab: 'gk.n.fb', node: <FeedbackSection token={token} given={page.feedback.given} onDone={load} /> } : null,
   };
   const ORDER: Record<Stage, string[]> = {
-    before: ['pre', 'rooms', 'hotel', 'pay', 'change', 'ask', 'find', 'stay', 'food', 'help', 'rules', 'terms'], here: ['stay', 'food', 'help', 'ask', 'pay', 'hotel', 'rooms', 'change', 'pre', 'find', 'rules', 'terms'],
-    after: ['fb', 'pay', 'rooms', 'hotel', 'ask', 'find', 'stay', 'food', 'help', 'change', 'rules', 'terms'], cancelled: ['pay', 'rooms', 'change', 'find', 'rules', 'terms'],
+    before: ['pre', 'pay', 'rooms', 'find', 'stay', 'hotel', 'change', 'ask', 'food', 'help', 'rules', 'terms'], here: ['stay', 'food', 'help', 'ask', 'change', 'pay', 'rooms', 'hotel', 'pre', 'find', 'rules', 'terms'],
+    after: ['fb', 'pay', 'food', 'help', 'ask', 'change', 'rooms', 'find', 'stay', 'hotel', 'rules', 'terms'], cancelled: ['pay', 'rooms', 'change', 'find', 'rules', 'terms'],
   };
   const shown = ORDER[stage].map((k) => parts[k]).filter((x): x is NonNullable<typeof x> => !!x);
   const status: [GuestIcon, string, string] = stage === 'cancelled' ? ['calendarX', t('gp.cancelled'), 'bad'] : b.status === 'OPTION' ? ['hourglass', t('gp.option'), 'warn'] : stage === 'here' ? ['key', t('gk.checkedIn'), 'ok'] : stage === 'after' ? ['tick', t('gk.stayOver'), 'ok'] : ['tick', t('gp.confirmed'), 'ok'];
@@ -85,22 +102,21 @@ function Booking({ page, token, had, setPage, load }: { page: Page; token: strin
       </header>
       <div className={`bk-hero${photo ? '' : ' plain'}`}>
         {photo && <img src={`${photo.url}?w=1600`} srcSet={srcSet(photo.url)} sizes="(min-width: 1240px) 1200px, 100vw" alt="" fetchPriority="high" />}
-        <div><p className={`bk-status ${status[2]}`}><GIcon name={status[0]} size={18} />{status[1]}</p><h1>{where}</h1></div>
+        <div><p className={`bk-status ${status[2]}`}><GIcon name={status[0]} size={18} />{status[1]}</p><h1 className={isUrdu(where) ? undefined : 'latin'}>{where}</h1></div>
       </div>
       <Ticket page={page} stage={stage} />
       <SectionBar items={shown} />
       <div className="bk-cols">
         <aside className="bk-side noprint" aria-label={t('gk.atAGlance')}>
-          {page.pricing?.billedTo === 'GUEST' && <MoneySummary page={page}><button type="button" onClick={() => scrollToId('bk-pay')}>{t('gk.seePayments')}</button></MoneySummary>}
+          {page.pricing?.billedTo === 'GUEST' && <MoneySummary page={page}><button type="button" className={owes ? 'primary' : ''} onClick={() => scrollToId('bk-pay')}>{t('gk.seePayments')}</button></MoneySummary>}
           {contacts(page).length > 0 && <div className="bk-sidecard"><h2>{t('gk.frontDesk')}</h2><Contacts page={page} /></div>}
         </aside>
         <div className="bk-main">{shown.map((x) => <div key={x.id} className="bk-slot">{x.node}</div>)}</div>
       </div>
-      {page.account && <a className="bk-stays noprint" href={`#/my/${page.account.code}`}><span className="bk-ic"><GIcon name="bag" size={28} /></span><span><strong>{t('ga.allStays', { business: page.account.business })}</strong><small>{t('gk.allStaysHint')}</small></span><span className="bk-go"><GIcon name="right" /></span></a>}
+      {page.account && <a className="bk-stays noprint" href={`#/my/${page.account.code}`}><span className="bk-ic"><GIcon name="bag" /></span><span><strong>{t('ga.allStays', { business: page.account.business })}</strong><small>{t('gk.allStaysHint')}</small></span><span className="bk-go"><GIcon name="right" /></span></a>}
       <footer className="bk-foot">
-        <strong>{where}</strong>{page.stay.address && <span className="pre-line"><bdi>{page.stay.address}</bdi></span>}
-        {(page.stay.callNumber || page.stay.landline) && <span className="bk-foot-tel">{contacts(page).filter((x) => x.key !== 'whatsapp').map((x) => <a key={x.key} href={x.href}><GIcon name={x.icon} size={18} />{t(`gk.${x.key}` as 'gk.mobile')} <bdi dir="ltr">{x.text}</bdi></a>)}</span>}
-        {p.footer && <p className="bk-line">{p.footer}</p>}
+        <strong>{where}</strong>
+        {p.footer && <Own text={p.footer} className="bk-line" />}
         <small>{t('gp.footer')}</small>
       </footer>
     </main>
@@ -119,14 +135,14 @@ function Ticket({ page, stage }: { page: Page; stage: Stage }) {
   const copy = async () => { try { await navigator.clipboard.writeText(b.confirmationNo); setCopied(true); } catch { /* it is on the screen to read out */ } };
   const past = (i: number) => stage === 'after' || (stage === 'here' && !!b.arrival && Date.parse(now) > Date.parse(b.arrival) + i * 86_400_000); const tonight = (i: number) => stage === 'here' && !!b.arrival && Date.parse(now) === Date.parse(b.arrival) + i * 86_400_000;
   const day = (d: string, label: Key, at: string, word: Key) => (
-    <div className="bk-day"><span>{t(label)}</span><strong>{datePart(d, locale, { day: 'numeric' })}</strong><span className="bk-month">{datePart(d, locale, { month: 'short' })}<small>{datePart(d, locale, { weekday: 'short' })}</small></span><span className="bk-time">{t(word)} <bdi dir="ltr">{clock12(at)}</bdi></span></div>);
+    <div className="bk-day"><span>{t(label)}</span><strong>{datePart(d, locale, { day: 'numeric' })}</strong><span className="bk-month">{datePart(d, locale, { month: 'short' })}<small>{datePart(d, locale, { weekday: 'short' })}</small></span><span className="bk-time">{t(word, { time: clock(at, locale) })}</span></div>);
   return (
     <section className="gb-ticket bk-ticket" aria-label={t('gp.title')}>
-      <div className="bk-who"><div><small>{t('gk.bookedBy')}</small><strong>{b.guestName}</strong></div>
+      <div className="bk-who"><div><small>{t('gk.bookedBy')}</small><strong><bdi>{b.guestName}</bdi></strong><span className="bk-party">{t(guests === 1 ? 'gk.guest1' : 'gk.guestsN', { n: guests })}{page.rooms.length > 1 && `${comma(locale)}${t('gk.roomsN', { n: page.rooms.length })}`}</span></div>
         <div><small>{t('gp.reference')}</small><span className="bk-refrow"><span id="gb-ref" className="gb-ref" dir="ltr">{b.confirmationNo}</span><button type="button" className="bk-round noprint" onClick={() => void copy()} aria-label={t('gk.copyRef')}><GIcon name={copied ? 'tick' : 'copy'} size={18} /></button></span></div></div>
       {b.arrival && b.departure && <div className="bk-dates">{day(b.arrival, 'gp.checkIn', p.checkInTime, 'gp.from')}
         <div className="bk-nights"><span className="bk-moons" aria-hidden="true">{nights <= 10 ? Array.from({ length: nights }, (_, i) => <i key={i} className={past(i) ? 'past' : tonight(i) ? 'now' : ''}><GIcon name="moon" size={20} fill={past(i) || tonight(i)} /></i>) : <i><GIcon name="moon" size={24} /></i>}</span>
-          <strong>{t(nights === 1 ? 'gk.night1' : 'gk.nightsN', { n: nights })}</strong><small>{t(guests === 1 ? 'gk.guest1' : 'gk.guestsN', { n: guests })}{page.rooms.length > 1 && `, ${t('gk.roomsN', { n: page.rooms.length })}`}</small></div>
+          <strong>{t(nights === 1 ? 'gk.night1' : 'gk.nightsN', { n: nights })}</strong></div>
         {day(b.departure, 'gp.checkOut', p.checkOutTime, 'gp.until')}</div>}
       <div className="bk-quick noprint">
         {link && <a href={link} target="_blank" rel="noreferrer"><span className="bk-ic"><GIcon name="pin" /></span>{t('gk.directions')}</a>}
@@ -139,18 +155,24 @@ function Ticket({ page, stage }: { page: Page; stage: Stage }) {
   );
 }
 
-/** The bar that stays at the top while the guest scrolls: one press to any part, and it shows which part they are in. */
-function SectionBar({ items }: { items: Array<{ id: string; icon: GuestIcon; label: Key }> }) {
-  const { t } = useT(); const [on, setOn] = useState(items[0]?.id ?? ''); const bar = useRef<HTMLElement>(null); const ids = items.map((x) => x.id).join(' ');
+/** The bar that stays at the top while the guest scrolls: one press to any part, and it shows which part they are in. Above the first part it shows none. */
+function SectionBar({ items }: { items: Array<{ id: string; tab: Key | null }> }) {
+  const { t } = useT(); const [on, setOn] = useState<Key | null>(null); const bar = useRef<HTMLElement>(null); const all = useRef(items); all.current = items;
+  const tabs = items.filter((x, i): x is { id: string; tab: Key } => !!x.tab && items.findIndex((y) => y.tab === x.tab) === i);
   useEffect(() => {
-    if (!('IntersectionObserver' in window)) return undefined;
-    const seen = new Set<string>(); const all = ids.split(' ');
-    const o = new IntersectionObserver((es) => { for (const e of es) { if (e.isIntersecting) seen.add(e.target.id); else seen.delete(e.target.id); } const first = all.find((id) => seen.has(id)); if (first) setOn(first); }, { rootMargin: '-90px 0px -55% 0px' });
-    for (const id of all) { const el = document.getElementById(id); if (el) o.observe(el); } return () => o.disconnect();
-  }, [ids]);
+    let due = 0;
+    const look = () => {
+      due = 0; const line = (bar.current?.getBoundingClientRect().bottom ?? 0) + window.innerHeight * .18; let now: Key | null = null; const end = window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+      for (const x of all.current) { const el = document.getElementById(x.id); if (el && (end || el.getBoundingClientRect().top <= line)) now = x.tab; }
+      setOn(now);
+    };
+    const f = () => { if (!due) due = requestAnimationFrame(look); }; look();
+    window.addEventListener('scroll', f, { passive: true }); window.addEventListener('resize', f); return () => { window.removeEventListener('scroll', f); window.removeEventListener('resize', f); cancelAnimationFrame(due); };
+  }, []);
   useEffect(() => {                                                                                            // keep the current one in view without moving the page itself
-    const el = bar.current?.querySelector<HTMLElement>('[aria-current="true"]'); const b = bar.current; if (!el || !b) return;
-    const d = el.getBoundingClientRect(), r = b.getBoundingClientRect(); if (d.left < r.left || d.right > r.right) b.scrollBy({ left: d.left - r.left - (r.width - d.width) / 2, behavior: 'smooth' });
+    const b = bar.current; if (!b) return; const el = b.querySelector<HTMLElement>('[aria-current="true"]'); const r = b.getBoundingClientRect();
+    if (!el) { b.scrollTo({ left: 0, behavior: 'smooth' }); return; }
+    const d = el.getBoundingClientRect(); if (d.left < r.left + 28 || d.right > r.right - 28) b.scrollBy({ left: d.left - r.left - (r.width - d.width) / 2, behavior: 'smooth' });
   }, [on]);
-  return <nav ref={bar} className="bk-nav noprint" aria-label={t('gk.onThisPage')}>{items.map((x) => <button key={x.id} type="button" aria-current={on === x.id} onClick={() => scrollToId(x.id)}><GIcon name={x.icon} size={20} />{t(x.label)}</button>)}</nav>;
+  return <nav ref={bar} className="bk-nav noprint" aria-label={t('gk.onThisPage')}>{tabs.map((x) => <button key={x.tab} type="button" aria-current={on === x.tab} onClick={() => scrollToId(x.id)}>{t(x.tab)}</button>)}</nav>;
 }

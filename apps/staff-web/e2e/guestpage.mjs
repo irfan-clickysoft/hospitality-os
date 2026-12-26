@@ -44,13 +44,17 @@ const audit = async (page, name) => {
   check(`${name}: passes the accessibility checks`, bad.length === 0);
 };
 
-for (const [w, h, name, o] of [[360, 740, 'small phone', {}], [390, 844, 'phone in Urdu', { urdu: true }], [820, 1180, 'tablet, dark', { dark: true }], [1440, 900, 'computer', {}], [1440, 900, 'computer in Urdu, dark', { urdu: true, dark: true }]]) {
+for (const [w, h, name, o] of [[320, 640, 'smallest phone', {}], [360, 740, 'small phone', {}], [844, 390, 'phone held sideways', {}], [390, 844, 'phone in Urdu', { urdu: true }], [820, 1180, 'tablet, dark', { dark: true }], [1440, 900, 'computer', {}], [1440, 900, 'computer in Urdu, dark', { urdu: true, dark: true }]]) {
   const page = await open(w, h, o);
   check(`${name}: nothing runs off the side`, await fits(page)); await audit(page, name); await page.context().close();
 }
 
 const page = await open(390, 844);
-check('the section bar goes to the section', await page.getByRole('navigation', { name: 'On this page' }).getByRole('button', { name: 'Terms' }).click().then(() => page.waitForFunction(() => { const r = document.getElementById('bk-terms').getBoundingClientRect(); return r.top >= 0 && r.top < window.innerHeight; })).then(() => true).catch(() => false));
+check('the section bar goes to the section', await page.getByRole('navigation', { name: 'On this page' }).getByRole('button', { name: /terms$/i }).click().then(() => page.waitForFunction(() => { const r = (document.getElementById('bk-rules') ?? document.getElementById('bk-terms')).getBoundingClientRect(); return r.top >= 0 && r.top < window.innerHeight; })).then(() => true).catch(() => false));
+const small = await page.evaluate(() => [...document.querySelectorAll('.bk button, .bk a')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height < 40; }).map((e) => e.className || e.textContent));
+check(`everything to press is big enough for a thumb${small.length ? `: ${small.join(', ')}` : ''}`, small.length === 0);
+const order = await page.evaluate(() => ['bk-pre', 'bk-pay', 'bk-rooms', 'bk-find', 'bk-terms'].map((id) => document.getElementById(id)?.getBoundingClientRect().top).filter((x) => x !== undefined));
+check('what the guest does comes before what the guest reads', order.length === 5 && order.every((y, i) => i === 0 || y > order[i - 1]));
 check('and the page stays on this booking', page.url().endsWith(token));
 await page.locator('.bk-shot').first().click(); const dialog = page.locator('dialog[open]');
 check('a photo opens large', await dialog.locator('img').first().waitFor().then(() => true).catch(() => false));

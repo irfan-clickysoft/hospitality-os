@@ -6,6 +6,7 @@ import { RateLimiter } from '../identity/rate-limiter.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { ApplyBody, GuestChangesService, PreviewBody, RoomsQuery, SendBody } from './changes.js';
 import { GuestPortalService } from './guest-portal.service.js';
+import { HotelTextsService } from './hotel-texts.js';
 import { sendManifest } from './install.js';
 import { PreCheckinBody, PreCheckinService } from './pre-checkin.js';
 import { GuestProblemService, ProblemBody, StillWrong } from './problems.js';
@@ -18,12 +19,19 @@ const uuid = () => new ParseUUIDPipe();
 /** The guest's own booking page. No sign-in: the long random link is the key, and every answer is limited to that one booking. */
 @Controller('v1/guest')
 export class GuestPortalController {
-  constructor(@Inject(GuestPortalService) private readonly svc: GuestPortalService) {}
+  constructor(@Inject(GuestPortalService) private readonly svc: GuestPortalService, @Inject(HotelTextsService) private readonly texts: HotelTextsService) {}
 
   @Public() @Get('booking/:token')
   page(@Param('token') token: string, @Res({ passthrough: true }) reply: FastifyReply) {
     reply.header('Cache-Control', 'no-store').header('X-Robots-Tag', 'noindex').header('Referrer-Policy', 'no-referrer');
     return this.svc.withToken(token, (id) => this.svc.page(id));
+  }
+
+  /** The hotel's own texts in Urdu, asked for only by a guest who reads the page in Urdu. */
+  @Public() @Get('booking/:token/urdu')
+  urdu(@Param('token') token: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store').header('X-Robots-Tag', 'noindex');
+    return this.svc.withToken(token, (id) => this.texts.forBooking(id));
   }
 
   /** The booking page's own "Install app" / "Add to Home Screen": opens this booking, not the staff sign-in. */

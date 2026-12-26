@@ -113,7 +113,7 @@ check('the kitchen no longer has it', !(await mgr.get(`${P}/fnb/orders`)).items.
 
 // ── in Urdu
 await guest.getByRole('button', { name: /اردو|Language/ }).first().click();
-check('the room service block reads in Urdu', await seen(guest.getByRole('heading', { name: 'روم سروس' })) && await seen(guest.getByText('پہنچا دیا گیا').first()) && await seen(guest.getByText(/کچن کو بھیج دیا گیا/)));
+check('the room service block reads in Urdu', await seen(guest.getByRole('heading', { name: 'روم سروس', level: 2 })) && await seen(guest.getByText('پہنچا دیا گیا').first()) && await seen(guest.getByText(/کچن کو بھیج دیا گیا/)));
 await guest.screenshot({ path: `${SHOTS}/roomservice-urdu.png`, fullPage: true }).catch(() => {});
 
 await browser.close();
