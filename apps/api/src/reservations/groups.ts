@@ -222,7 +222,7 @@ export class GroupsService {
       for (const t of took) await sql`UPDATE group_block_night SET picked = picked + 1 WHERE tenant_id = ${currentTenant().tenantId} AND block_id = ${t.block} AND business_date = ${t.date}::date`.execute(trx);
       await this.inv.unblock(trx, { propertyId, roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, rooms: 1, ref: { type: 'group', id } });
     }
-    const out = await this.res.createIn(trx, propertyId, userId, i);
+    const out = await this.res.createIn(trx, propertyId, userId, i, { group: true });
     await trx.updateTable('reservation').set({ group_id: id } as never).where('id', '=', out.id as string).execute();
     await this.audit.record(trx, { action: 'group.book', resourceType: 'reservation_group', resourceId: id, propertyId, after: { reservationId: out.id, lines: i.lines.length } });
     return { ...out, groupId: id };

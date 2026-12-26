@@ -21,6 +21,7 @@ import { Icon } from '../ui/icons.js';
 import { ErrorLine } from '../ui/kit.js';
 import { Link, navigate, useSetQuery } from '../shell/router.js';
 import type { Stay } from './useStay.js';
+import { DueAlerts, dueAlerts } from '../desk/Alerts.js';
 
 const ID_TYPES = ['CNIC', 'NICOP', 'PASSPORT', 'DRIVING_LICENSE', 'OTHER'] as const;
 type Errors = OccErrors;
@@ -65,7 +66,7 @@ export function CheckIn({ stay }: { stay: Stay }) {
   const offline = !work.online;
   const conflict = stay.changes.length > 0;
   const needsOverride = notReady && !override;
-  const reasons = [...(roomProblems.length ? [t('ci.m.room')] : []), ...(blocked ? [t('ci.m.blocked')] : []), ...(needsOverride ? [t('ci.m.notReady')] : []), ...(missing.length ? [t('ci.m.missing', { n: missing.length })] : []), ...(offline ? [t('ci.m.offline')] : []), ...(conflict ? [t('ci.m.conflict')] : []), ...(flagged ? [t('ci.m.flagged')] : [])];
+  const reasons = [...(roomProblems.length ? [t('ci.m.room')] : []), ...(blocked ? [t('ci.m.blocked')] : []), ...(needsOverride ? [t('ci.m.notReady')] : []), ...(missing.length ? [t('ci.m.missing', { n: missing.length })] : []), ...(offline ? [t('ci.m.offline')] : []), ...(conflict ? [t('ci.m.conflict')] : []), ...(flagged ? [t('ci.m.flagged')] : []), ...(dueAlerts(res, 'CHECK_IN').length ? [t('alert.m.pending')] : [])];
   const [feeBlocked, setFeeBlocked] = useState(false);
   const canSubmit = can('frontdesk.check_in') && reasons.length === 0 && !busy && !feeBlocked;
 
@@ -100,6 +101,7 @@ export function CheckIn({ stay }: { stay: Stay }) {
       <p className="muted small">{t('ci.draftNote')}</p>
       {flagged && <Banner level="BLOCKER" title={t('bl.GUEST_FLAGGED')}>{t('bl.d.GUEST_FLAGGED')}</Banner>}
       {!can('frontdesk.check_in') && <Banner level="INFO" title={t('perm.needFrontDesk')}>{t('perm.askColleague')}</Banner>}
+      <DueAlerts r={res} moment="CHECK_IN" onChanged={stay.refresh} />
 
       <section className="step" aria-labelledby="s-room"><h3 id="s-room"><span className="stepno">1</span> {t('ci.step.room')}</h3>
         {stillIn && <Banner level="BLOCKER" title={t('ci.stillIn', { room: boardRoom!.number, guest: stillIn.guestName, no: stillIn.confirmationNo })} action={<button onClick={() => navigate(bookingLink(stillIn.reservationId, stillIn.lineId))}>{t('ex.openOther')}</button>}>{t('ci.stillInHelp')}</Banner>}

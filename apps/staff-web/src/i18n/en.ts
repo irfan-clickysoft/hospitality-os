@@ -1,5 +1,6 @@
 import { uxEn } from './ux.js';
 import { rvpEn } from './rvp.js';
+import { p1En } from './p1.js';
 /** English strings. Urdu (ur.ts) must define exactly the same keys — the compiler and a test enforce it. */
 export const en = {
   'app.name': 'Stay360',
@@ -569,5 +570,6 @@ export const en = {
   'rp.badPeriod': 'Check the dates: the end cannot be before the start.',
   ...uxEn,
   ...rvpEn,
+  ...p1En,
 } as const;
 export type Key = keyof typeof en;

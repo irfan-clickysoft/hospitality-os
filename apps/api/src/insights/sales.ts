@@ -35,7 +35,8 @@ function performance(d: Dim): Def {
 }
 
 export const channel = performance({ id: 'channel-performance', name: 'Booking source and channel performance', label: 'Source', purpose: 'Where bookings come from: phone, walk-in, website, agents and online travel agencies, with nights, revenue, ADR and cancellations.', expr: sql`r.source`, fix: (v) => SRC[v] ?? v });
-export const segment = performance({ id: 'segment-performance', name: 'Market-segment performance', label: 'Market segment', purpose: 'Room nights and revenue by market segment, where one was recorded on the booking.', expr: sql`r.market_segment` });
+export const segment = performance({ id: 'segment-performance', name: 'Market-segment performance', label: 'Market segment', purpose: 'Room nights and revenue by market segment. Every booking made since segments were introduced (December 2026) has one; older bookings may show as not recorded.',
+  expr: sql`coalesce((SELECT ms.name FROM market_segment ms WHERE ms.tenant_id = r.tenant_id AND ms.code = r.market_segment), r.market_segment)` });
 export const corporate = performance({ id: 'corporate-production', name: 'Corporate-account production', label: 'Company', purpose: 'Room nights, revenue and cancellations by company. Bookings with no company are shown as “Not recorded”.', expr: sql`co.name` });
 export const roomType = performance({ id: 'roomtype-performance', name: 'Room-type performance', label: 'Room type', purpose: 'Which room types sell, at what average price, and how many are cancelled.', expr: sql`rt.name` });
 export const ratePlan = performance({ id: 'rateplan-performance', name: 'Rate-plan performance', label: 'Rate plan', purpose: 'Nights, revenue and ADR by rate plan.', expr: sql`rp.name` });
