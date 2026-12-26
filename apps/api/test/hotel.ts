@@ -11,7 +11,7 @@ export async function hotel(app: NestFastifyApplication, T: Awaited<ReturnType<t
   const call = (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, body?: unknown, h: Record<string, string> = O) => app.inject({ method, url, headers: h, payload: body as object | undefined });
   const ok = async (r: ReturnType<typeof call>, status?: number) => { const x = await r; expect(status ? x.statusCode === status : x.statusCode < 300, `${x.statusCode} ${x.body}`).toBe(true); return x.json(); };
   const refused = async (r: ReturnType<typeof call>, status: number, code: string) => { const x = await r; expect(x.statusCode, x.body).toBe(status); expect(x.json().code).toBe(code); return x.json(); };
-  const code = `HT${++n}${Date.now() % 1000}`;
+  const code = `HT${++n}-${Date.now() % 1000}`;      // the dash keeps hotel 2 with 121 apart from hotel 21 with 21
   const pid = (await ok(call('POST', '/v1/properties', { legalEntityId: T.legalEntityId, code, name: `Hotel ${code}` }))).id as string;
   const u = (tail: string) => `/v1/properties/${pid}/${tail}`;
   const rt: Record<string, string> = {};
