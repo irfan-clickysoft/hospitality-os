@@ -134,12 +134,21 @@ export class ReconService {
       const inn = BigInt(l.credit_minor) > 0n; const amt = inn ? BigInt(l.credit_minor) : BigInt(l.debit_minor);
       let c = pool.filter((e) => !used.has(e.id) && BigInt(inn ? e.d : e.c) === amt && dayDiff(e.date, String(l.value_date)) <= WINDOW_DAYS);
       if (c.length > 1 && l.reference) { const r = l.reference.toLowerCase(); const byRef = c.filter((e) => [e.ref, e.no, e.narration, e.desc].some((t) => t && t.toLowerCase().includes(r))); if (byRef.length === 1) c = byRef; }
-      if (c.length !== 1) continue;
-      used.add(c[0]!.id);
-      await trx.insertInto('bank_match').values({ tenant_id: currentTenant().tenantId, statement_line_id: l.id, gl_entry_id: c[0]!.id, amount_minor: amt.toString(), match_type: 'AUTO', matched_by: userId } as never).execute();
+      if (!c.length) c = this.oneVoucher(pool.filter((e) => !used.has(e.id) && dayDiff(e.date, String(l.value_date)) <= WINDOW_DAYS), inn, amt);
+      else if (c.length !== 1) continue;
+      if (!c.length) continue;
+      for (const e of c) used.add(e.id);
+      await trx.insertInto('bank_match').values(c.map((e) => ({ tenant_id: currentTenant().tenantId, statement_line_id: l.id, gl_entry_id: e.id, amount_minor: (inn ? e.d : e.c).toString(), match_type: 'AUTO', matched_by: userId })) as never).execute();
       await trx.updateTable('bank_statement_line').set({ status: 'MATCHED' } as never).where('id', '=', l.id).execute(); n++;
     }
     return n;
+  }
+  /** One deposit the ledger split into several lines (a card settlement covering several branches is one line per branch): the entries of exactly one voucher on this side that add up to the statement line. */
+  private oneVoucher<E extends { id: string; d: string; c: string; vid: string }>(pool: E[], inn: boolean, amt: bigint): E[] {
+    const by = new Map<string, E[]>();
+    for (const e of pool) if (BigInt(inn ? e.d : e.c) > 0n) by.set(e.vid, [...(by.get(e.vid) ?? []), e]);
+    const fits = [...by.values()].filter((es) => es.length > 1 && es.reduce((s, e) => s + BigInt(inn ? e.d : e.c), 0n) === amt);
+    return fits.length === 1 ? fits[0]! : [];
   }
   async autoMatchNow(userId: string, bankId: string) { return this.tdb.tx(async (trx) => ({ matched: await this.autoMatch(trx, userId, await this.bank(trx, bankId)) })); }
 

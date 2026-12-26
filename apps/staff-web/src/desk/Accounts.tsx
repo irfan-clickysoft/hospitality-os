@@ -11,6 +11,7 @@ import { Field } from '../ui/ds.js';
 import { Badge, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { BankSetupFields, type BankSetupValue } from './BankSetupFields.js';
 import { GatewayKeys } from './GatewayKeys.js';
+import { FeeRates } from '../finance/FeeRates.js';
 import type { Amount } from './types.js';
 import { Waiting } from '../ui/Waiting.js';
 
@@ -92,6 +93,8 @@ function AccountSheet({ account, onDone, onClose }: { account: Account | null; o
       {!account && f.kind === 'BANK' && <p className="muted small">{t('pa.qrAfterSave')}</p>}
       {account?.kind === 'GATEWAY' && account.status === 'ACTIVE' && <GatewayKeys accountId={account.id} manage={manage} onDirty={setKeysOpen} />}
       {!account && f.kind === 'GATEWAY' && <p className="muted small">{t('gw.afterSave')}</p>}
+      {account && account.status === 'ACTIVE' && ['CARD_CLEARING', 'GATEWAY', 'WALLET'].includes(account.kind) && <FeeRates accountId={account.id} />}
+      {!account && ['CARD_CLEARING', 'GATEWAY', 'WALLET'].includes(f.kind) && <p className="muted small">{t('stl.feesAfterSave')}</p>}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       {keysOpen && <p className="warnbox small">{t('gw.unsaved')}</p>}
       {manage && <div className="actions"><button className={keysOpen ? '' : 'primary'} disabled={busy || !valid || keysOpen} onClick={save}>{t('common.save')}</button></div>}

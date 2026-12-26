@@ -81,6 +81,7 @@ export const SECTIONS: Section[] = [
     { id: 'bankbook', label: 'bk.bankBook', show: any('books.view'), Page: L(() => import('../finance/Books.js'), 'BankBook') },
     { id: 'cashbook', label: 'bk.cashBook', show: any('books.view'), Page: L(() => import('../finance/Books.js'), 'CashBook') },
     { id: 'petty', label: 'pc.title', show: any('books.view'), Page: L(() => import('../finance/Petty.js'), 'PettyCash') },
+    { id: 'cardsettle', label: 'stl.title', show: any('books.view'), Page: L(() => import('../finance/CardSettlements.js'), 'CardSettlements') },
     { id: 'transfers', label: 'tv.title', show: any('payment.verify', 'ar.verify'), Page: L(() => import('../finance/Transfers.js'), 'Transfers') },
     { id: 'refunds', label: 'rq.title', show: any('refund.approve'), Page: L(() => import('../finance/Refunds.js'), 'Refunds') },
     { id: 'statements', label: 'fin.statements', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinStatements') },
