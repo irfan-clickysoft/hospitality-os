@@ -1,9 +1,9 @@
 // Browser test: check-out in the morning while last night's audit has not been run. The business date is still yesterday's, but the guest slept here: last night is on the bill, nobody is asked why the
-// guest "leaves early", and only the owner or a General Manager can say the guest had gone before last night (with a reason). A guest who was due to leave yesterday is offered "Extend stay" first.
+// guest "leaves early", and only the owner or a General Manager can say the guest had gone before last night (with a reason and a fresh code from their authenticator: it is a price change). A guest who was due to leave yesterday is offered "Extend stay" first.
 // It moves Boulevard's business date back one day, and its three stays three days back, directly in the development database (DATABASE_URL_ADMIN). Run it on a fresh demo and reset afterwards.
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
-import { session, book, cnic, BASE, PASSWORD, addDays, setLang } from './lib.mjs';
+import { session, book, cnic, BASE, PASSWORD, addDays, setLang, authenticator, nextCode } from './lib.mjs';
 
 const browser = await chromium.launch({ ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}), args: ['--no-sandbox'] });
 const fail = []; const SHOTS = process.env.SHOTS;
@@ -44,12 +44,14 @@ async function sleeper(name, nights, paid, k) {
 const onTime = await sleeper('Morning Guest', 3, 3, 1), gone = await sleeper('Gone Guest', 3, 2, 2), stayed = await sleeper('Stayed Guest', 2, 2, 3);
 psql(`UPDATE property SET business_date = '${yesterday}' WHERE id = '${pid}'`);
 
-const signIn = async (email, viewport = { width: 1280, height: 1000 }, scale = 1) => {
+const signIn = async (email, viewport = { width: 1280, height: 1000 }, scale = 1, secret = undefined) => {
   const page = await (await browser.newContext({ viewport, deviceScaleFactor: scale })).newPage();
   page.on('pageerror', (e) => { console.log('PAGEERROR', e.message); fail.push('pageerror ' + e.message); });
   await page.goto(BASE);
   await page.getByLabel(/Company code/).fill('sunset'); await page.getByLabel(/^Email/).fill(email); await page.getByLabel(/^Password/).fill(PASSWORD);
-  await page.locator('form button.primary').click(); await page.getByRole('navigation').first().waitFor({ timeout: 15000 });
+  await page.locator('form button.primary').click();
+  if (secret) { const code = page.getByLabel('Enter your 6-digit code'); await code.waitFor(); await code.fill(await nextCode(secret)); await page.locator('form button.primary').click(); }
+  await page.getByRole('navigation').first().waitFor({ timeout: 15000 });
   const sel = page.getByLabel(/Choose a property|Property/).first(); if (await sel.count()) await sel.selectOption({ label: 'Sunset BnB Boulevard' }).catch(() => {});
   return page;
 };
@@ -58,7 +60,7 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `$
 const button = (page) => page.locator('.actionbar button.primary');
 const shown = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
 try {
-  const desk = await signIn('hira@sunset.local', undefined, SHOTS ? 2 : 1); const manager = await signIn('owner@sunset.local', undefined, SHOTS ? 2 : 1);
+  const desk = await signIn('hira@sunset.local', undefined, SHOTS ? 2 : 1); const ownerCode = await authenticator(await session('owner@sunset.local')); const manager = await signIn('owner@sunset.local', undefined, SHOTS ? 2 : 1, ownerCode);
 
   await open(desk, onTime);
   check('the desk is told last night is on the bill although its audit has not been run', await desk.getByText(`Last night is on this bill, although the night audit for ${day(yesterday)} has not been run yet.`).isVisible());
@@ -85,7 +87,11 @@ try {
   check('a reason is asked before the guest can be checked out', (await button(manager).getAttribute('aria-disabled')) === 'true');
   await manager.getByLabel(/Why is the guest leaving early/).fill('Left at 10 pm, recorded this morning');
   await shot(manager, 'morning-left-earlier');
-  await button(manager).click(); await manager.waitForURL(/done=checkout/, { timeout: 15000 });
+  await button(manager).click();
+  // taking a night off is a price change: it needs a code from the authenticator, unless one was entered in the last few minutes (signing in counts)
+  let asked = false;
+  for (let i = 0; i < 60 && !/done=checkout/.test(manager.url()); i++) { if (await manager.getByLabel('Enter your 6-digit code').isVisible().catch(() => false)) { asked = true; break; } await manager.waitForTimeout(250); }
+  if (asked) { await manager.getByLabel('Enter your 6-digit code').fill(await nextCode(ownerCode)); await manager.getByRole('dialog').locator('button.primary').click(); await manager.waitForURL(/done=checkout/, { timeout: 15000 }); }
   const g = await mgr.get(`${P}/reservations/${gone.id}`);
   check('the guest is checked out as of yesterday, with two nights', g.lines[0].status === 'CHECKED_OUT' && g.lines[0].departure === yesterday);
 
@@ -100,7 +106,7 @@ try {
   check(`after extending, last night is on the bill (${shown(stayed.night)} to pay) and the warning is gone`, (await desk.locator('.settle').innerText()).includes(shown(stayed.night)) && (await desk.getByText(/This guest was due to leave/).count()) === 0);
 
   // phone, in Urdu
-  const phone = await signIn('owner@sunset.local', { width: 390, height: 844 }, 2); await open(phone, stayed);
+  const phone = await signIn('owner@sunset.local', { width: 390, height: 844 }, 2, ownerCode); await open(phone, stayed);
   check('the page fits a phone', await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await shot(phone, 'morning-phone');
   await setLang(phone, 'ur'); await phone.waitForTimeout(500);

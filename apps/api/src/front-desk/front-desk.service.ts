@@ -302,7 +302,7 @@ export class FrontDeskService {
       const lastNight = leaves; const choices = leavingChoices(leaves, bd, line);
       if (i.leftOn && i.leftOn !== choices[0]) {
         if (!choices.includes(i.leftOn)) throw fail(422, 'VALIDATION_FAILED', choices.length > 1 ? `The guest can have left between ${choices.at(-1)} and ${choices[0]}.` : 'There is no other date this guest can have left on: the nights before it are closed, or are the first night of the stay.', { field: 'leftOn' });
-        await this.res.requirePermission(userId, 'reservation.override_rate', propertyId);
+        await this.res.requirePermission(userId, 'reservation.override_rate', propertyId); await this.res.requireFreshMfa();      // a night off the bill is a price change, as everywhere else
         leaves = i.leftOn;
       }
       if (!continuing) await this.timing.require(trx, propertyId, line as never, 'LATE_CHECKOUT', leaves);
@@ -324,7 +324,7 @@ export class FrontDeskService {
         const mode = i.shortStay?.mode ?? (ss.rule ? 'RULE' : 'FULL_NIGHT');
         let target = mode === 'RULE' ? share(ss.total, ss.percent) : ss.total;
         if (mode === 'CUSTOM') {
-          await this.res.requirePermission(userId, 'reservation.override_rate', propertyId);
+          await this.res.requirePermission(userId, 'reservation.override_rate', propertyId); await this.res.requireFreshMfa();
           target = Money.parse(i.shortStay!.amount!, ss.currency).minor;
           if (target < 0n || target > ss.total) throw fail(422, 'VALIDATION_FAILED', 'The charge cannot be more than the night', { field: 'amount' });
         }

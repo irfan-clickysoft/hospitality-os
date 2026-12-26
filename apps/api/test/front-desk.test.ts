@@ -567,13 +567,14 @@ describe('short stays', () => {
     expect((await ok(out(w2, b3))).checkOut.shortStay).toMatchObject({ mode: 'FULL_NIGHT', percent: 100, charged: { amount: '12000.00' } });
   });
 
-  it('the desk can charge the whole night anyway; a different amount or waiving it needs the override permission and a reason', async () => {
+  it('the desk can charge the whole night anyway; a different amount or waiving it needs the override permission, a fresh code and a reason', async () => {
     const w = await sunset(); await setRule(w, rule);
     const b1 = await inAt(w, '12:00'); at('13:00');
     expect((await ok(out(w, b1, { shortStay: { mode: 'FULL_NIGHT' } }))).checkOut.shortStay).toMatchObject({ percent: 100, charged: { amount: '12000.00' } });
     const fd = await addUser(T.tenantId, `fd${++n}@sh.test`); await assignRole(T.tenantId, fd, 'front_desk_agent', 'PROPERTY', w.pid);
     const b2 = await book(w); at('12:00'); await ok(checkIn(w, b2, '102')); at('13:30');
     await code(out(w, b2, { shortStay: { mode: 'CUSTOM', amount: '0', reason: 'Guest was unwell, goodwill' }, balanceReason: undefined }, as(T.tenantId, fd)), 403, 'PERMISSION_DENIED');
+    await code(out(w, b2, { shortStay: { mode: 'CUSTOM', amount: '0', reason: 'Guest was unwell, goodwill' } }, O), 403, 'MFA_REQUIRED');     // a price change: it needs a fresh code
     await code(out(w, b2, { shortStay: { mode: 'CUSTOM', amount: '5000' } }), 400, 'VALIDATION_FAILED');
     await code(out(w, b2, { shortStay: { mode: 'CUSTOM', amount: '99999', reason: 'Too much' } }), 422, 'VALIDATION_FAILED');
     const r = await ok(out(w, b2, { shortStay: { mode: 'CUSTOM', amount: '0', reason: 'Guest was unwell, goodwill' } }));
