@@ -8,6 +8,7 @@ import { MailService } from '../mail/mail.service.js';
 import { OwnerDigestScheduler } from '../insights/owner-digest.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { OnlinePaymentScheduler } from '../online-payments/scheduler.js';
+import { RevenueProtectScheduler } from '../revenue-protect/followup.service.js';
 import { OutboxRelay } from '../outbox/outbox.relay.js';
 import { READER_PREFIX } from '../outbox/readers.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
@@ -31,12 +32,13 @@ export class PlatformJobs {
     @Inject(JobRunner) runner: JobRunner, @Inject(DB_ADMIN) private readonly admin: Kysely<DB> | null, @Inject(TenantDb) private readonly tdb: TenantDb, @Inject(CLOCK) private readonly clock: ClockLike,
     @Inject(OutboxRelay) private readonly relay: OutboxRelay, @Inject(ReservationsService) private readonly res: ReservationsService, @Inject(InventoryService) private readonly inv: InventoryService,
     @Inject(OperationsService) private readonly ops: OperationsService, @Inject(OwnerDigestScheduler) digest: OwnerDigestScheduler, @Inject(OnlinePaymentScheduler) online: OnlinePaymentScheduler,
-    @Inject(MailService) private readonly mail: MailService,
+    @Inject(MailService) private readonly mail: MailService, @Inject(RevenueProtectScheduler) rp: RevenueProtectScheduler,
   ) {
     runner.add({ name: 'event-relay', everyMs: 5 * SECOND, run: async () => ({ ...(await this.relay.drain()) }) });
     runner.add({ name: 'expire-holds', everyMs: 30 * SECOND, run: () => this.expireHolds() });
     runner.add({ name: 'watch', everyMs: MINUTE, firstMs: MINUTE, run: () => this.watch() });                  // the others first: after a long stop they would all look dead
     if (process.env.ONLINE_PAYMENT_SCHEDULER !== '0') runner.add({ name: 'online-payments', everyMs: 5 * MINUTE, run: () => online.round() });
+    if (process.env.REVENUE_PROTECT_SCHEDULER !== '0') runner.add({ name: 'revenue-protect', everyMs: 5 * MINUTE, run: () => rp.round() });
     if (process.env.DIGEST_SCHEDULER !== '0') runner.add({ name: 'owner-digest', everyMs: 10 * MINUTE, run: () => digest.round() });
     runner.add({ name: 'inventory-check', everyMs: HOUR, run: () => this.checkInventory() });
     runner.add({ name: 'event-cleanup', everyMs: HOUR, run: () => this.cleanEvents() });
