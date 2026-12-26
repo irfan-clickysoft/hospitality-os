@@ -1,0 +1,75 @@
+/** The booking page's small rules, apart from the screens so they can be tested on their own. */
+import type { Booked, Offer, Search } from './api.js';
+
+/** /book/<business>/<branch>, as the server reads it (PageAddress). Anything else is no page. */
+export function addressOf(pathname: string): { business: string; branch: string } | null {
+  const m = /^\/book\/([A-Za-z0-9][A-Za-z0-9-]{1,62})\/([A-Za-z0-9_-]{1,20})\/?$/.exec(pathname);
+  return m ? { business: m[1]!.toLowerCase(), branch: m[2]!.toLowerCase() } : null;
+}
+
+export const addDays = (d: string, n: number): string => { const t = new Date(`${d}T00:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+export const nightsBetween = (a: string, b: string): number => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
+
+/** The first search the page offers: the first date it takes, for one night, two adults. */
+export const firstSearch = (firstDate: string): Search => ({ arrival: firstDate, departure: addDays(firstDate, 1), adults: 2, children: 0, abroad: false });
+
+/** Why a search cannot be sent as it is, or null. */
+export function searchProblem(s: Search, maxNights: number): 'badDates' | 'tooLong' | null {
+  if (!s.arrival || !s.departure || s.departure <= s.arrival) return 'badDates';
+  if (nightsBetween(s.arrival, s.departure) > maxNights) return 'tooLong';
+  return null;
+}
+
+/** "14:05": minutes and seconds left on the hold. */
+export function clockText(seconds: number): string {
+  const s = Math.max(0, Math.ceil(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+/** A screen reader hears the time left only now and then, not every second: at whole minutes from 5 down, and once under a minute. */
+export function announcement(seconds: number): { minutes: number } | 'ending' | null {
+  const s = Math.ceil(seconds);
+  if (s <= 0) return null;
+  if (s === 59) return 'ending';
+  if (s % 60 === 0 && s / 60 <= 5) return { minutes: s / 60 };
+  return null;
+}
+
+/** The offers grouped by room, cheapest first in each, rooms in the order of their cheapest price. */
+export function byRoom(offers: Offer[]): Array<{ roomTypeId: string; name: string; offers: Offer[] }> {
+  const out: Array<{ roomTypeId: string; name: string; offers: Offer[] }> = [];
+  for (const o of offers) {
+    const g = out.find((x) => x.roomTypeId === o.roomType.id);
+    if (g) g.offers.push(o); else out.push({ roomTypeId: o.roomType.id, name: o.roomType.name, offers: [o] });
+  }
+  return out;
+}
+/** How many rooms of one price may be chosen: as many as are left, and no more than one booking may take. */
+export const roomChoices = (o: Offer, maxRooms: number): number[] => Array.from({ length: Math.max(1, Math.min(o.roomsLeft, maxRooms)) }, (_, i) => i + 1);
+/** One price token for each room: the same price twice holds two rooms of it. */
+export const holdTokens = (o: Offer, rooms: number): string[] => Array.from({ length: rooms }, () => o.priceToken);
+
+/** The mobile number as the server reads it: 7 to 15 digits once spaces and dashes are gone. */
+export function phoneOk(raw: string): boolean {
+  if (!/^[+\d][\d\s\-()+]{5,24}$/.test(raw.trim())) return false;
+  let d = raw.replace(/[^\d+]/g, ''); d = d.startsWith('+') ? d.slice(1) : d; d = d.replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (/^0\d{10}$/.test(d)) d = `92${d.slice(1)}`;
+  return d.length >= 7 && d.length <= 15;
+}
+export const emailOk = (raw: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw.trim());
+
+/** Where the guest's own booking page is, from the answer's link (#/b/<token>): the staff app's page, at the site's root. */
+export const guestPageHref = (link: string): string => `/${link.startsWith('#') ? link : `#${link}`}`;
+
+/**
+ * What the page keeps in this browser tab, so a reload or a slip of the thumb does not lose the hold or the booking:
+ * the hold's token while it lasts, then the booking's answer. Nothing is kept once the tab is closed.
+ */
+export interface Kept { hold?: string; search?: Search; booked?: Booked }
+const keyOf = (business: string, branch: string) => `hos.book.${business}.${branch}`;
+export function kept(business: string, branch: string): Kept {
+  try { const v = sessionStorage.getItem(keyOf(business, branch)); return v ? (JSON.parse(v) as Kept) : {}; } catch { return {}; }
+}
+export function keep(business: string, branch: string, k: Kept): void {
+  try { if (k.hold || k.booked || k.search) sessionStorage.setItem(keyOf(business, branch), JSON.stringify(k)); else sessionStorage.removeItem(keyOf(business, branch)); } catch { /* private mode: the page still works, a reload starts again */ }
+}

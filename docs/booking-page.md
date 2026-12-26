@@ -1,6 +1,6 @@
 # Booking page: each branch's own page where guests book
 
-**Status, 26 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Steps 1, 2 and 3 are built (server only): see below. The page is OFF for every branch, so nothing is public yet.** Until step 4 there is still no page where a new guest can search and book. Every public address today needs a link to a booking, quotation or rate proposal that already exists.
+**Status, 26 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Steps 1 to 4 are built: the server, and the page a guest books on at `/book/<business>/<branch>` (see below). The page is OFF for every branch, so nothing is public yet, and there is no screen to turn it on until step 6.** Until step 5 there is no confirmation email: the booking number and the link to the guest's page are shown only on the screen.
 
 This is the "microsite" for each branch. It is one page per branch that shows the branch and takes bookings. There is also one page for all branches. It is Phase 1 of the roadmap (tasks P1-07 to P1-14 in [K §K.4](channel-manager/K-roadmap.md); P1-06 is not part of it). The requirements are written already, and this plan does not repeat them:
 
@@ -203,7 +203,7 @@ Each step is a pull request of its own. The page stays **off** for every branch 
     - with the duplicate check, another guest's details appear in the public answer.
   - To know:
     - the words of the offers box are in English and Urdu in the code (`OFFERS_WORDS`); the Urdu wants checking by a native speaker before step 5;
-    - the guest page's server answer now carries the chosen account in full, but its screen still lists accounts only in the slip form, by the last four digits. Showing the full number on that screen is part of step 4;
+    - the guest page's server answer now carries the chosen account in full. Step 4 shows it on the screen;
     - a web booking makes a new guest record each time, so a returning guest who books on the page gets a second record. Change 4 says the desk sees the possible match: that is not built yet, and there is no way to merge two guest records today.
 
 ### Step 4: the page itself (web)
@@ -216,6 +216,65 @@ Each step is a pull request of its own. The page stays **off** for every branch 
   - then on to the guest's booking page
 - English and Urdu, right to left, phone first, large touch targets, readable without the pictures.
 - **Done when:** a phone on a slow 3G connection completes a booking (WF-05). The accessibility check passes in both languages.
+- **Built, 26 December 2026.** What there is now:
+  - **Its own small page.** `apps/staff-web/book.html` and `src/book/` are a second entry in the web app's build. A guest downloads about 74 kB compressed:
+    - React and the shared formatting, 47 kB;
+    - the page itself, 17 kB;
+    - icons, its styles (3 kB) and the list of countries.
+    The staff app's first load is about 400 kB. The page has its own dictionary (`src/book/words.ts`, English and Urdu, only its own words) and its own styles. A test walks its imports and fails if they reach the staff app's dictionary, screens, desk or shell.
+  - **Addresses:** `/book/<business>/<branch>`, in lower case.
+    - `deploy/Caddyfile` and `vercel.json` each have one rewrite to `book.html`. Vite's dev and preview servers do the same.
+    - The Caddy rules were checked with Caddy 2.8: a `/book/` address gets the booking page, every other address the staff app, and the API is unchanged.
+    - The staff app's offline service worker leaves these addresses alone.
+  - **The screens.** Phone first, one column, every control at least 48 px high:
+    1. **The branch:**
+       - its name, photo, welcome and the benefit of booking here;
+       - the search: dates, adults, children, and "I live abroad";
+       - about the hotel: times, address with a map, common areas, rules, cancellation, terms, phone and WhatsApp.
+    2. **Rooms:** photos and facts. For each price:
+       - the total with tax, and "few left" when it applies;
+       - the ways to pay and the advance;
+       - each night's price, and the cancellation rule;
+       - how many rooms.
+       A room or a date that can't be sold says why, with the hotel's phone and WhatsApp.
+    3. **Details,** under a bar that counts down the hold: name, mobile, email, nationality, arrival time, requests, and the offers box (unticked). Mistakes are named at the field before anything is sent.
+    4. **Check and confirm:**
+       - the price again, with tax; a changed price is shown with the reason;
+       - paying at the hotel or by transfer, with the advance and deadline for each;
+       - the guest's details, with a way back to change them;
+       - the rules and the policy;
+       - one button that shows the total.
+    5. **Booked:**
+       - the booking number, with a copy button;
+       - the dates, the rooms, and the advance with its deadline;
+       - for a transfer, the account in full (bank, title, number, IBAN in groups of four, and the booking number as reference), each with a copy button;
+       - then on to the guest's own booking page.
+    The page also has a screen for each of these: we will call you (B-10); the hold has ended, where one press searches again with the same dates; and no page at this address.
+  - **The hold:**
+    - its token is kept in the tab (sessionStorage), so a reload or a lost connection comes back to the same step and the same timer;
+    - *Choose another room* gives the rooms back at once;
+    - screen readers hear the time left at each whole minute from five minutes, and at 59 seconds.
+  - **Refusals:** every refusal the server can send has words of its own (a test checks every code the public routes send). None names a guest-screening reason.
+  - **Languages:**
+    - English and Urdu, taken from `?lang=`, then the guest's earlier choice, then the phone's language;
+    - Urdu runs right to left in a Nastaliq font. Numbers, amounts, IBANs and phone numbers stay left to right, with Latin digits;
+    - light and dark follow the phone.
+  - **The guest's own booking page** now shows the transfer account in full (B-7) while money is still owed, with copy buttons and the booking number as reference. Other accounts still show only their last four digits.
+  - **Tests:** `src/book/book.test.ts` checks the wording for every server code, that Urdu and English have the same keys, the import walk, and the flow's rules. The browser test is `e2e/bookingpage.mjs`. It ran behind `deploy/Caddyfile` with its real Content-Security-Policy and compression, on an emulated Pixel 5, with Chrome's "Slow 3G" (2-second round trips, 400 kbit/s) and a processor four times slower:
+    - the branch and its search show in 8.5 s. A whole booking, from the first byte to the booking number, takes 23 to 25 s and 89 kB;
+    - English pays by transfer: the booking is an OPTION, the account shows in full, and the guest page opens with it. Urdu pays at the hotel: the booking is CONFIRMED;
+    - a reload keeps the hold, and choosing another room gives it back;
+    - a hold that ran out books nothing;
+    - a page that is OFF looks like no page at all;
+    - with pictures turned off, every room still has its name, price and button;
+    - the accessibility check (axe-core, WCAG 2.2 AA) passes at 14 points, in English (light and dark), Urdu (dark) and on the guest page;
+    - the page breaks no Content-Security-Policy rule.
+  - To know:
+    - **Until step 5 there is no email.** The booking number and the guest page link stay on the screen for that tab. A guest who closes it without noting them must call the hotel, which finds the booking by the mobile number.
+    - The cancellation rule is written by the server in English only. In Urdu it is shown with an "In English" label.
+    - The page's Urdu is a first draft. It wants checking by a native speaker, with the offers words from step 3.
+    - A search that ends in "call us" offers the phone and WhatsApp, not the call-back form of B-10. Only the cases found at booking make a call-back request.
+    - Urdu was checked in dark mode only, and English in light and dark. Both use the same styles.
 
 ### Step 5: messages
 - The first outbox reader:

@@ -24,10 +24,12 @@
 			X-Frame-Options DENY
 			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
 		}
-		@shell path / /index.html /sw.js /manifest.webmanifest
+		@shell path / /index.html /book.html /sw.js /manifest.webmanifest /book/*
 		header @shell Cache-Control "no-cache"
 		@assets path /assets/*
 		header @assets Cache-Control "public, max-age=31536000, immutable"
+		# a branch's public booking page, /book/<business>/<branch>: its own small page, not the staff app
+		rewrite /book/* /book.html
 		try_files {path} /index.html
 		file_server
 	}

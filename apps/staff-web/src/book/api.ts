@@ -1,0 +1,64 @@
+import { api } from '../api/client.js';
+
+/** What the public booking page API answers (apps/api/src/booking-page). Amounts are decimal strings in the branch's currency. */
+export interface Photo { kind: 'IMAGE' | 'VIDEO'; url: string; caption: string | null }
+export interface Bilingual { en: string | null; ur: string | null }
+export interface Policy { cancellation: string; noShow: string; deposit: string }
+export interface BranchPage {
+  business: { name: string; address: string };
+  branch: { code: string; name: string; city: string | null; address: string | null; phone: string | null; landline: string | null; whatsapp: string | null; mapsUrl: string | null;
+    checkInTime: string; checkOutTime: string; currency: string; color: string | null; logoUrl: string | null; photos: Photo[] };
+  welcome: Bilingual; directBenefit: Bilingual | null;
+  features: Array<{ name: string; nameUr: string | null; description: string | null; capacity: number | null; hours: string | null; media: Photo[] }>;
+  rooms: Array<{ id: string; name: string; description: string | null; beds: string | null; sizeSqm: number | null; maxAdults: number; maxChildren: number; maxGuests: number;
+    amenities: Array<{ en: string; ur: string | null; category: string | null }>; media: Photo[] }>;
+  rules: { list: string[]; text: string | null }; terms: string | null; policy: Policy | null;
+  booking: { firstDate: string; lastDate: string; maxRooms: number; maxNights: number; holdMinutes: number; sameDayUntil: string | null; payAtHotel: boolean;
+    bankTransfer: { payWithinHours: number; onlyIfArrivalInDays: number } | null };
+}
+export interface Search { arrival: string; departure: string; adults: number; children: number; abroad: boolean }
+export interface Offer {
+  roomType: { id: string; name: string }; price: { name: string; meals: string }; roomsLeft: number; fewLeft: boolean;
+  perNight: Array<{ date: string; amount: string }>; beforeTax: string; taxes: Array<{ name: string; percent: number; amount: string }>; tax: string; total: string;
+  deposit: string | null; policy: Policy; pay: { atHotel: boolean; bankTransfer: boolean }; priceToken: string;
+}
+export interface Offers extends Search { nights: number; currency: string; offers: Offer[]; unavailable: { code: string; message: string } | null }
+export interface Guest { fullName: string; phone: string; email: string; nationality: string; requests?: string; arrivalTime?: string; offers: boolean }
+export interface Hold {
+  token?: string; status: 'ACTIVE' | 'EXPIRED' | 'RELEASED' | 'CONVERTED' | 'CALL_BACK'; expiresAt: string; secondsLeft: number; currency: string;
+  rooms: Array<{ roomType: { id: string; name: string }; price: { name: string; meals: string }; arrival: string; departure: string; adults: number; children: number; beforeTax: string; deposit: string | null }>;
+  guest: (Omit<Guest, 'requests' | 'arrivalTime'> & { requests: string | null; arrivalTime: string | null }) | null;
+  offersWords: { en: string; ur: string };
+}
+export interface Summary {
+  currency: string; rooms: Array<{ lineNo: number; beforeTax: string; tax: string; total: string; taxes: Array<{ name: string; percent: number; amount: string }> }>;
+  beforeTax: string; tax: string; total: string; priceChanged: { heldBeforeTax: string; message: string } | null;
+  pay: { atHotel: { advance: string | null; payBy: string | null } | null; bankTransfer: { amount: string | null; payWithinHours: number; confirmedWhenPaid: boolean } | null };
+}
+export interface CallUs { status: 'CALL_US'; reference: string | null; phoneEnding: string | null; hotelPhone: string | null; message: string; replayed?: boolean }
+export interface Booked {
+  status: 'CONFIRMED' | 'AWAITING_TRANSFER' | string; confirmationNo: string; currency: string; replayed?: boolean;
+  rooms: Array<{ roomType: string; arrival: string; departure: string; adults: number; children: number; beforeTax: string }>;
+  advance: { amount: string; payBy: string | null; confirmsBooking: boolean;
+    transferTo: { bank: string; branch: string | null; title: string; accountNumber: string | null; iban: string | null; reference: string } | null } | null;
+  guestPage: string | null;
+}
+export type Pay = 'AT_HOTEL' | 'TRANSFER';
+
+/** The page's calls, all under /v1/public/<business>/<branch>. None needs a sign-in. */
+export function pageApi(business: string, branch: string) {
+  const base = `/v1/public/${encodeURIComponent(business)}/${encodeURIComponent(branch)}`;
+  const hold = (token: string) => `${base}/holds/${encodeURIComponent(token)}`;
+  return {
+    page: () => api<BranchPage>('GET', base),
+    offers: (s: Search) => api<Offers>('GET', `${base}/offers?${new URLSearchParams({ arrival: s.arrival, departure: s.departure, adults: String(s.adults), children: String(s.children), abroad: s.abroad ? '1' : '0' })}`),
+    /** One room per token: the same price twice holds two rooms of it. */
+    hold: (tokens: string[]) => api<Hold & { token: string }>('POST', `${base}/holds`, { rooms: tokens.map((priceToken) => ({ priceToken })) }),
+    read: (token: string) => api<Hold>('GET', hold(token)),
+    release: (token: string) => api<void>('DELETE', hold(token)),
+    details: (token: string, g: Guest) => api<(Hold & { summary: Summary }) | CallUs>('PATCH', `${hold(token)}/guest`, g),
+    confirm: (token: string, pay: Pay, total: string) => api<(Booked & { replayed: boolean }) | CallUs>('POST', `${hold(token)}/confirm`, { pay, total }),
+  };
+}
+export type PageApi = ReturnType<typeof pageApi>;
+export const isCallUs = (x: object): x is CallUs => (x as CallUs).status === 'CALL_US';

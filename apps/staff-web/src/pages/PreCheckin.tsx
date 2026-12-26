@@ -4,6 +4,7 @@ import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { GIcon } from './guest/icons.js';
 import { Section } from './guest/kit.js';
+import { COUNTRIES } from '../lib/countries.js';
 
 export interface PreGuestView { fullName: string; ageGroup: 'ADULT' | 'CHILD'; nationality: string | null; idType: string | null; idMasked: string | null; idExpiry: string | null; relationship: string | null }
 export interface PreState {
@@ -17,7 +18,6 @@ const ID_TYPES = ['CNIC', 'NICOP', 'PASSPORT', 'DRIVING_LICENSE', 'OTHER'] as co
 /** The same wording the desk's purpose field uses, so what the guest picks prints as is on the registration card. */
 const PURPOSES: Array<[string, Key]> = [['Leisure', 'rc.p.leisure'], ['Business', 'rc.p.business'], ['Family visit', 'rc.p.family'], ['Medical', 'rc.p.medical'], ['Event / wedding', 'rc.p.event'], ['Transit', 'rc.p.transit'], ['Other', 'rc.p.other']];
 /** ISO 3166 country codes; names come from the browser in the guest's language. Pakistan first. */
-const COUNTRIES = 'PK AE AF AL AM AO AR AT AU AZ BA BD BE BG BH BN BR BY CA CH CL CN CO CY CZ DE DK DZ EE EG ES ET FI FR GB GE GH GR HK HR HU ID IE IL IN IQ IR IS IT JO JP KE KG KR KW KZ LB LK LT LU LV LY MA MM MT MU MV MX MY NG NL NO NP NZ OM PE PH PL PS PT QA RO RS RU SA SD SE SG SI SK SO SY TH TJ TM TN TR TW TZ UA UG US UZ VN YE ZA ZW'.split(' ');
 const errText = (t: (k: Key) => string, e: unknown) => {
   if (!(e instanceof ApiError)) return t('err.generic');
   if (['ID_INVALID', 'ID_NOT_KEPT', 'TOO_MANY_GUESTS'].includes(e.code) && e.message) return e.message;          // the server names the person and what is wrong

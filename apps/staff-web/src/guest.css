@@ -163,3 +163,8 @@ html[data-contrast="high"] .bk :is(.bk-sec, .bk-room, .bk-ticket, .bk-sidecard) 
   .bk .bk-fold { max-block-size: none; overflow: visible; -webkit-mask-image: none; mask-image: none; } .bk :is(#bk-rules, #bk-terms).bk-sec { break-inside: auto; }                     /* on paper the terms are whole */ .bk :is(h3, h4) { break-after: avoid; }
   .bk .bk-ticket { margin: 0; } .bk :is(.bk-sec, .bk-room, .bk-ticket) { box-shadow: none; border: 1px solid #bbb; border-radius: 10px; break-inside: avoid; } .bk .bk-rooms { border: 0; break-inside: auto; } .bk .bk-sec-head { break-after: avoid; } .bk-gallery { display: none; } .bk-quick { display: none; } .bk-money { background: none; color: #000; border: 1px solid #bbb; } .bk-bar { display: none; } .bk-sec-icon { display: none; } .bk-cols { display: block; } .bk-main { gap: 12px; }
 }
+
+/* ── the account for a bank transfer, in full (B-7) ── */
+.bk-transfer { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; }
+.bk-transfer dl { margin: 0; display: grid; gap: 8px; } .bk-transfer dl > div { display: grid; gap: 2px; } .bk-transfer dt { color: var(--muted); font-size: .9rem; }
+.bk-transfer dd { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-weight: 650; } .bk-transfer dd bdi { font-variant-numeric: tabular-nums; letter-spacing: .02em; }

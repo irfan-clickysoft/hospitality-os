@@ -1,0 +1,208 @@
+// Browser test: a branch's public booking page (docs/booking-page.md, step 4). A guest on a phone, on a slow 3G line, finds a room, holds it, gives their details,
+// chooses bank transfer and books; the booking number and the account in full are shown, and their own booking page opens with the account too.
+// Then the same in Urdu (right to left) paying at the hotel; a reload while the room is held; giving the room back; a hold that runs out; an address with no page.
+// The accessibility check (axe-core, WCAG 2.2 AA) runs at every step in English (light and dark) and Urdu.
+// Run against the API (`pnpm --filter @hos/api dev`) and `pnpm build && pnpm preview` after scripts/reset-dev.sh. Needs DATABASE_URL_ADMIN: it stands in for the accountant's second factor.
+import { chromium, devices } from 'playwright';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { session, addDays, BASE } from './lib.mjs';
+
+const AXE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+const shots = process.argv[2] ?? process.env.SHOTS ?? '.';
+const browser = await chromium.launch({ ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}), args: ['--no-sandbox'] });
+const fail = []; const check = (name, cond, more = '') => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ` ${more}`)); if (!cond) fail.push(name); };
+const psql = (q) => execFileSync('psql', [process.env.DATABASE_URL_ADMIN, '-Atc', q], { encoding: 'utf8' }).trim();
+const audit = async (page, name) => {
+  // evaluated through the debugging channel, which the page's Content-Security-Policy does not cover (a script tag would be refused behind the real web server)
+  await page.waitForTimeout(300); if (!(await page.evaluate(() => 'axe' in window))) await page.evaluate(AXE);
+  const r = await page.evaluate(() => window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] } }));
+  const bad = r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+  check(`accessibility · ${name}`, !bad.length, bad.map((v) => `${v.id}: ${v.nodes.slice(0, 2).map((n) => n.target.join(' ')).join(', ')}`).join('; '));
+  for (const v of r.violations.filter((x) => !bad.includes(x))) console.log(`     minor: ${v.id} (${v.impact}) ×${v.nodes.length}`);
+};
+
+// ── the branch: Creek, with an account for guests' transfers and its page ON ──
+const owner = await session('owner@sunset.local'); const accountant = await session('accountant@sunset.local');
+const pid = (await owner.get('/v1/me/properties')).items.find((p) => p.code === 'CREEK').id;
+psql("UPDATE user_session s SET mfa_verified_at = now() FROM staff_user u WHERE u.id = s.user_id AND u.email = 'accountant@sunset.local' AND s.revoked_at IS NULL");
+const IBAN = 'PK71MEZN0001010102345678';
+let account = (await accountant.get('/v1/payment-accounts')).items?.find((a) => a.name === 'Meezan — guests');
+if (!account) account = await accountant.post('/v1/payment-accounts', { kind: 'BANK', name: 'Meezan — guests', bankName: 'Meezan Bank', accountTitle: 'Sunset BnB', accountNumber: '0101-0102345678', iban: IBAN, ownerType: 'COMPANY' });
+await accountant.put(`/v1/properties/${pid}/booking-page/transfer-account`, { paymentAccountId: account.id });
+const settings = await owner.get(`/v1/properties/${pid}/booking-page`);
+await owner.put(`/v1/properties/${pid}/booking-page`, { state: 'ON', version: settings.version, welcome: 'A quiet guest house by the sea, ten minutes from the airport.', welcomeUr: 'سمندر کے قریب ایک پُرسکون گیسٹ ہاؤس، ایئرپورٹ سے دس منٹ۔', directBenefit: 'Free late check-out until 2 pm', directBenefitUr: 'دوپہر 2 بجے تک مفت لیٹ چیک آؤٹ' });
+const ramna = (await owner.get('/v1/me/properties')).items.find((p) => p.code === 'RAMNA').id;
+const r0 = await owner.get(`/v1/properties/${ramna}/booking-page`); if (r0.state !== 'OFF') await owner.put(`/v1/properties/${ramna}/booking-page`, { state: 'OFF', version: r0.version });
+// a photo for each of Creek's rooms (the demo has none), taken away again at the end
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+const photos = [];
+for (const type of (await owner.get(`/v1/properties/${pid}/room-types`)).items) {
+  const fd = new FormData(); fd.append('file', new Blob([PNG], { type: 'image/png' }), 'room.png');
+  photos.push(`/v1/properties/${pid}/room-types/${type.id}/media/${(await owner.upload(`/v1/properties/${pid}/room-types/${type.id}/media`, fd)).id}`);
+}
+const URL = `${BASE}/book/sunset/creek`;
+const first = (await (await fetch(`${BASE}/v1/public/sunset/creek`)).json()).booking.firstDate;
+const latest = () => psql('SELECT status FROM booking_hold ORDER BY created_at DESC LIMIT 1');
+// behind deploy/Caddyfile the page runs under the real Content-Security-Policy: anything it refuses is a fault
+const refused = []; const watch = (page) => page.on('console', (m) => { if (/Content Security Policy/i.test(m.text())) refused.push(m.text().slice(0, 200)); });
+
+/** Goes from the search to the details: dates, search, the first room. */
+async function toDetails(page, { arrival, nights = 2, lang = 'en' }) {
+  const L = lang === 'ur' ? { a: 'آمد کی تاریخ', d: 'روانگی کی تاریخ', s: 'کمرے اور قیمتیں دیکھیں', r: /کے لیے کمرے/, b: 'یہ بُک کریں', h: 'آپ کی تفصیلات' } : { a: 'Check-in date', d: 'Check-out date', s: 'See rooms and prices', r: /^Rooms for/, b: 'Book this', h: 'Your details' };
+  await page.getByLabel(L.a).fill(arrival); await page.getByLabel(L.d).fill(addDays(arrival, nights));
+  await page.getByRole('button', { name: L.s }).click();
+  await page.getByRole('heading', { name: L.r }).waitFor({ timeout: 60_000 });
+  return { L, book: async () => { await page.getByRole('button', { name: L.b }).first().click(); await page.getByRole('heading', { name: L.h }).waitFor({ timeout: 60_000 }); } };
+}
+
+// ── 1. a phone on a slow 3G line books with a bank transfer, in English ──
+{
+  const ctx = await browser.newContext({ ...devices['Pixel 5'] }); const page = await ctx.newPage(); watch(page);
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send('Network.enable');
+  // Chrome's own "Slow 3G": 2 s round trips, 400 kbit/s each way; and a phone's slower processor
+  await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 2000, downloadThroughput: 50_000, uploadThroughput: 50_000 });
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  let bytes = 0; cdp.on('Network.loadingFinished', (e) => { bytes += e.encodedDataLength; });       // what really crossed the line, headers included
+  const t0 = Date.now();
+  await page.goto(URL, { waitUntil: 'commit' });
+  await page.getByRole('heading', { level: 1, name: /Creek/ }).waitFor({ timeout: 60_000 });
+  const firstPaint = Date.now() - t0;
+  await page.getByRole('button', { name: 'See rooms and prices' }).waitFor();
+  const ready = Date.now() - t0;
+  check(`slow 3G: the branch and its search show in ${(ready / 1000).toFixed(1)} s (under 15 s)`, ready < 15_000);
+  check('the welcome and the benefit for booking here show', await page.getByText('A quiet guest house by the sea').isVisible() && await page.getByText(/Booking here: Free late check-out/).isVisible());
+  check('the hotel’s times, rules and contacts are on the page', await page.getByText('Check-in', { exact: true }).isVisible() && await page.getByRole('heading', { name: 'About the hotel' }).isVisible());
+  await audit(page, 'English · the branch');
+  const { book } = await toDetails(page, { arrival: addDays(first, 10) });
+  const pic = page.locator('.bp-room img').first(); await pic.scrollIntoViewIfNeeded();
+  // decode() settles once the picture has arrived and is good (naturalWidth will not do: with srcset widths it is scaled, and the 1-pixel test picture rounds to 0)
+  const shown = await pic.evaluate((i) => Promise.race([i.decode().then(() => true, () => false), new Promise((ok) => setTimeout(() => ok(false), 30_000))]));
+  check('each room shows its photo, described for people who cannot see it', /^Photo of /.test(await pic.getAttribute('alt') ?? '') && shown);
+  check('each room shows a total for the stay with tax, and its ways to pay', await page.getByText(/Total for 2 nights, tax included/).first().isVisible() && await page.getByText('Bank transfer').first().isVisible());
+  await page.getByText('Cancellation and payment').first().click();
+  check('the cancellation rule is shown in words', /cancel/i.test(await page.locator('.bp-offer .bp-policy li').first().textContent()) && await page.locator('.bp-offer .bp-policy li').first().isVisible());
+  await page.screenshot({ path: `${shots}/booking-page-1-rooms.png`, fullPage: false });
+  await audit(page, 'English · rooms and prices');
+  await book();
+  const timer = await page.locator('.bp-holdbar strong').textContent();
+  check(`the hold shows its time left (${timer})`, /^1[45]:\d\d$/.test(timer ?? ''));
+  check('the hold took the room off sale', latest() === 'ACTIVE');
+  await audit(page, 'English · details');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  check('missing details are named at the field, nothing is sent', await page.getByText('Fill this in').first().isVisible() && (await page.locator('[aria-invalid="true"]').count()) >= 3);
+  await page.getByLabel(/^Full name/).fill('Ayesha Siddiqui');
+  await page.getByLabel(/^Mobile number/).fill('+12 345');
+  await page.getByLabel(/^Email/).fill('ayesha.web@example.com');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  check('a mobile number that cannot be right is caught before it is sent', await page.getByText(/Check the mobile number/).isVisible());
+  await page.getByLabel(/^Mobile number/).fill('0321 5550147');
+  await page.getByLabel(/^Requests/).fill('A quiet room, please.');
+  check('the offers box starts unticked', !(await page.getByRole('checkbox', { name: /Send me offers/ }).isChecked()));
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('heading', { name: 'Check and confirm' }).waitFor({ timeout: 60_000 });
+  check('the review shows before tax, tax and the total', await page.getByText('Before tax').first().isVisible() && await page.locator('.bp-total').first().isVisible());
+  await page.getByRole('radio', { name: /^Bank transfer/ }).check();
+  await audit(page, 'English · check and confirm');
+  await page.screenshot({ path: `${shots}/booking-page-2-review.png` });
+  const total = (await page.locator('.bp-sum .bp-total dd').textContent())?.trim();
+  await page.getByRole('button', { name: /^Confirm booking/ }).click();
+  await page.getByRole('heading', { name: /Your booking is confirmed|Booked: waiting for your transfer/ }).waitFor({ timeout: 60_000 });
+  const took = Date.now() - t0;
+  check(`slow 3G: a whole booking took ${(took / 1000).toFixed(0)} s, ${Math.round(bytes / 1024)} kB downloaded (under 90 s)`, took < 90_000, `${took} ms`);
+  const no = (await page.locator('.bp-number strong').textContent())?.trim();
+  const r = psql(`SELECT status || '|' || source || '|' || (SELECT full_name FROM guest g WHERE g.id = reservation.guest_id) || '|' || coalesce(special_requests, '') FROM reservation WHERE confirmation_no = '${no}'`).split('|');
+  check(`booked ${no} for ${total}: from the website, in the guest's name, with the request`, r[1] === 'WEBSITE' && r[2] === 'Ayesha Siddiqui' && r[3] === 'A quiet room, please.', r.join('|'));
+  const waiting = r[0] === 'OPTION';
+  check(`bank transfer: ${waiting ? 'waits for the transfer (OPTION)' : 'no advance asked, so confirmed at once'}`, waiting ? await page.getByText(/waiting for your transfer/).isVisible() : r[0] === 'CONFIRMED');
+  if (waiting) {
+    check('the account is shown in full with the number to quote', await page.getByText('PK71 MEZN 0001 0101 0234 5678').isVisible() && await page.getByText('0101-0102345678').isVisible() && await page.getByText(new RegExp(`Write the booking number ${no}`)).isVisible());
+  }
+  check('the hold is closed as booked', latest() === 'CONVERTED');
+  await audit(page, 'English · booked');
+  await page.screenshot({ path: `${shots}/booking-page-3-booked.png`, fullPage: true });
+  // a reload shows the same booking, not a new search
+  await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await page.reload(); await page.getByRole('heading', { name: /Your booking is confirmed|Booked: waiting/ }).waitFor();
+  check('after a reload the booking is still shown', (await page.locator('.bp-number strong').textContent())?.trim() === no);
+  // on to the guest's own booking page, which now shows the account in full too
+  await page.getByRole('link', { name: /Open your booking page/ }).click();
+  await page.locator('.bk').waitFor({ timeout: 60_000 }); await page.waitForTimeout(800);
+  check('the guest’s own booking page opens with the same booking', (await page.locator('#gb-ref').textContent())?.trim() === no);
+  check('…and shows the account for the transfer in full', await page.getByRole('heading', { name: 'Pay by bank transfer' }).isVisible() && await page.getByText('PK71 MEZN 0001 0101 0234 5678').isVisible());
+  await page.getByRole('heading', { name: 'Pay by bank transfer' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${shots}/booking-page-4-guest-page.png` });
+  await audit(page, 'English · the guest’s own page with the transfer account');
+  await ctx.close();
+}
+
+// ── 2. in Urdu, right to left, dark, paying at the hotel; a reload keeps the hold ──
+{
+  const ctx = await browser.newContext({ ...devices['Pixel 5'], colorScheme: 'dark' }); const page = await ctx.newPage(); watch(page);
+  await page.goto(URL); await page.getByRole('heading', { level: 1 }).waitFor();
+  await audit(page, 'English dark · the branch');
+  await page.getByRole('button', { name: 'Switch to Urdu' }).click();
+  check('Urdu turns the page right to left', await page.evaluate(() => document.documentElement.dir === 'rtl' && document.documentElement.lang === 'ur'));
+  check('Urdu words, and the hotel’s own welcome in Urdu', await page.getByRole('button', { name: 'کمرے اور قیمتیں دیکھیں' }).isVisible() && await page.getByText('سمندر کے قریب').isVisible());
+  await audit(page, 'Urdu dark · the branch');
+  const { book } = await toDetails(page, { arrival: addDays(first, 20), lang: 'ur' });
+  await audit(page, 'Urdu dark · rooms and prices');
+  await book();
+  await page.getByLabel(/^پورا نام/).fill('بلال احمد');
+  await page.reload(); await page.getByRole('heading', { name: 'آپ کی تفصیلات' }).waitFor();
+  check('a reload keeps the room held, in Urdu', latest() === 'ACTIVE' && await page.locator('.bp-holdbar').isVisible());
+  await page.getByLabel(/^پورا نام/).fill('Bilal Ahmed');
+  await page.getByLabel(/^موبائل نمبر/).fill('03005550148');
+  await page.getByLabel(/^ای میل/).fill('bilal.web@example.com');
+  await audit(page, 'Urdu dark · details');
+  await page.getByRole('button', { name: 'آگے' }).click();
+  await page.getByRole('heading', { name: 'دیکھیں اور تصدیق کریں' }).waitFor({ timeout: 30_000 });
+  await page.getByRole('radio', { name: /^ہوٹل پر ادائیگی/ }).check();
+  await audit(page, 'Urdu dark · check and confirm');
+  await page.screenshot({ path: `${shots}/booking-page-5-urdu-review.png` });
+  await page.getByRole('button', { name: /^بُکنگ کی تصدیق کریں/ }).click();
+  await page.getByRole('heading', { name: /آپ کی بُکنگ کی تصدیق ہو گئی|بُک ہو گیا/ }).waitFor({ timeout: 30_000 });
+  const no = (await page.locator('.bp-number strong').textContent())?.trim();
+  check(`paying at the hotel books ${no} confirmed`, psql(`SELECT status FROM reservation WHERE confirmation_no = '${no}'`) === 'CONFIRMED');
+  await audit(page, 'Urdu dark · booked');
+  await page.screenshot({ path: `${shots}/booking-page-6-urdu-booked.png`, fullPage: true });
+  await ctx.close();
+}
+
+// ── 3. giving the room back, a hold that runs out, and an address with no page ──
+{
+  const ctx = await browser.newContext({ ...devices['Pixel 5'] }); const page = await ctx.newPage(); watch(page);
+  await page.route('**/*', (r) => (r.request().resourceType() === 'image' ? r.abort() : r.continue()));          // a phone with pictures turned off
+  await page.goto(`${URL}?lang=en`); await page.getByRole('heading', { level: 1 }).waitFor();
+  let { book } = await toDetails(page, { arrival: addDays(first, 30) });
+  check('with pictures off, every room still has its name, price and button', (await page.locator('.bp-room h3').count()) > 0 && (await page.locator('.bp-room h3').count()) === (await page.locator('.bp-room').filter({ has: page.getByRole('button', { name: 'Book this' }) }).count()) && await page.locator('.bp-offer .bp-price strong').first().isVisible());
+  await book();
+  await page.getByRole('button', { name: 'Choose another room' }).click();
+  await page.getByRole('heading', { name: /^Rooms for/ }).waitFor();
+  check('choosing another room gives the room back at once', latest() === 'RELEASED');
+  ({ book } = await toDetails(page, { arrival: addDays(first, 40) }));
+  await book();
+  psql("UPDATE booking_hold SET expires_at = now() - interval '1 second' WHERE id = (SELECT id FROM booking_hold ORDER BY created_at DESC LIMIT 1)");
+  await page.getByLabel(/^Full name/).fill('Late Guest'); await page.getByLabel(/^Mobile number/).fill('03005550149'); await page.getByLabel(/^Email/).fill('late@example.com');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('heading', { name: /Your hold has ended/ }).waitFor({ timeout: 20_000 });
+  check('a hold that ran out says so, and nothing is booked', psql("SELECT count(*) FROM reservation r JOIN guest g ON g.id = r.guest_id WHERE g.full_name = 'Late Guest'") === '0');
+  await audit(page, 'English · hold ended');
+  await page.getByRole('button', { name: 'Search again' }).click();
+  await page.getByRole('heading', { name: /^Rooms for/ }).waitFor();
+  check('one press searches again with the same dates', await page.getByLabel('Check-in date').inputValue() === addDays(first, 40));
+  await page.goto(`${BASE}/book/sunset/ramna`); await page.getByText(/There is no booking page at this address/).waitFor();
+  check('a branch whose page is OFF looks like no page at all', true);
+  await page.goto(`${BASE}/book/nobody/nowhere`); await page.getByText(/There is no booking page at this address/).waitFor();
+  check('an unknown address says the same', true);
+  await audit(page, 'English · no page');
+  await ctx.close();
+}
+
+for (const url of photos) await owner.del(url);
+check('the page broke no Content-Security-Policy rule', !refused.length, refused.join(' | '));
+await browser.close();
+console.log(fail.length ? `\n${fail.length} failed:\n- ${fail.join('\n- ')}` : '\nall passed');
+process.exit(fail.length ? 1 : 0);
