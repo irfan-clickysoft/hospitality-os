@@ -3,6 +3,7 @@ import { uxUr } from './ux.js';
 import { rvpUr } from './rvp.js';
 import { p1Ur } from './p1.js';
 import { a2Ur } from './a2.js';
+import { a4Ur } from './a4.js';
 
 /** اردو — same keys as English; the compiler rejects a missing or extra key. */
 export const ur: Record<Key, string> = {
@@ -574,4 +575,5 @@ export const ur: Record<Key, string> = {
   ...rvpUr,
   ...p1Ur,
   ...a2Ur,
+  ...a4Ur,
 };

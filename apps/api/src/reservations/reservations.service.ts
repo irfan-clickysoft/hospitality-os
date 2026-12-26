@@ -4,7 +4,7 @@ import { consumeApproval } from '../discounts/approval-store.js';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
 import type { z } from 'zod';
-import type { DB, ResStatus } from '@hos/db';
+import type { DB, ResStatus, RoomMatch } from '@hos/db';
 import { carriedCuts, cutPct, givenAgain, perNightDiscounts, toBp } from '../rates/night-discount.js';
 import { Money, addDays, hoursBeforeArrival, nightsOf } from '@hos/domain-types';
 import { cancellationFee, depositFor, noShowFee, type CancellationRule, type DepositRule } from '@hos/rates';
@@ -27,6 +27,7 @@ import { RatesService } from '../rates/rates.service.js';
 import { TermsService } from '../revenue-protect/terms.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { resolveHolds } from '../night-audit/late-arrivals.js';
+import { matchRoom, prepareVip, roomFactsAt, roomWantsOf } from '../guests/profile.js';
 import type * as S from './schemas.js';
 import { allowedActions, deriveStatus, holdsInventory, isActive, nextStatus, type ResAction } from './state-machine.js';
 
@@ -180,6 +181,7 @@ export class ReservationsService {
     // 2. the guest (existing or created in this transaction) — local/foreign rate must match the guest
     let guest = i.guestId ? await trx.selectFrom('guest').selectAll().where('id', '=', i.guestId).executeTakeFirst() : null;
     if (i.guestId && !guest) throw new UnprocessableEntityException({ code: 'REFERENCE_INVALID', message: 'Guest not found' });
+    if (guest?.merged_into) guest = await trx.selectFrom('guest').selectAll().where('id', '=', guest.merged_into).executeTakeFirstOrThrow();   // a merged profile books under the one it was merged into
     if (!guest && i.guest) { const g = await this.guests.createIn(trx, i.guest); guest = await trx.selectFrom('guest').selectAll().where('id', '=', g.id).executeTakeFirstOrThrow(); }
     if (guest!.do_not_rent) throw new UnprocessableEntityException({ code: 'GUEST_BLOCKED', message: 'This guest is flagged "do not rent". Ask a manager.' });
     if (guest!.residency !== first.residency) {
@@ -251,7 +253,8 @@ export class ReservationsService {
       await this.history(trx, propertyId, res.id, { action: 'COPIED_FROM', details: { reservationId: copiedFrom.id, confirmationNo: copiedFrom.confirmation_no } });
       await this.history(trx, propertyId, copiedFrom.id, { action: 'COPIED_TO', details: { reservationId: res.id, confirmationNo } });
     }
-    await this.audit.record(trx, { action: 'reservation.create', resourceType: 'reservation', resourceId: res.id, propertyId, after: { confirmationNo, status, source: i.source, lines: verified.length, guestId: guest!.id, ...(copiedFrom ? { copiedFrom: copiedFrom.confirmation_no } : {}) } });
+    const vip = await prepareVip(trx, propertyId, res.id, guest!.id, verified.map((v) => v.claims.arrival).sort()[0]!, userId);   // the amenity for housekeeping and the alert for the desk
+    await this.audit.record(trx, { action: 'reservation.create', resourceType: 'reservation', resourceId: res.id, propertyId, after: { confirmationNo, status, source: i.source, lines: verified.length, vip, guestId: guest!.id, ...(copiedFrom ? { copiedFrom: copiedFrom.confirmation_no } : {}) } });
     await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationCreated', propertyId, businessDate: p.business_date, payload: {
       reservationId: res.id, confirmationNo, status, channel: first.channel, source: i.source, guestId: guest!.id, atRisk: needsGuarantee, depositRequiredMinor: res.deposit_required_minor, guaranteeDeadline: res.guarantee_deadline, currency: p.currency } });
     if (status === 'CONFIRMED') await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationConfirmed', propertyId, payload: { reservationId: res.id, confirmationNo } });
@@ -697,7 +700,8 @@ export class ReservationsService {
     });
   }
   /** Physical rooms of the type that are free (no overlapping assignment, no block) for the whole stay. */
-  async availableRooms(propertyId: string, roomTypeId: string | undefined, arrival: string, departure: string) {
+  /** Free rooms for the dates. Given a guest, each room says which of the guest's room preferences it meets, and the rooms that meet most come first (07.12). */
+  async availableRooms(propertyId: string, roomTypeId: string | undefined, arrival: string, departure: string, guestId?: string) {
     nightsOf(arrival, departure);
     return this.tdb.tx(async (trx) => {
       await this.prop(trx, propertyId);
@@ -707,7 +711,13 @@ export class ReservationsService {
           AND NOT EXISTS (SELECT 1 FROM room_assignment a WHERE a.room_id = r.id AND a.status IN ('ASSIGNED','IN_HOUSE') AND a.stay_range && daterange(${arrival}::date, ${departure}::date))
           AND NOT EXISTS (SELECT 1 FROM room_block b WHERE b.room_id = r.id AND b.cancelled_at IS NULL AND b.start_date < ${departure}::date AND b.end_date > ${arrival}::date)
         ORDER BY lpad(regexp_replace(r.number, '\\D', '', 'g'), 8, '0'), r.number`.execute(trx);
-      return rows.rows.map((r) => ({ id: r.id, number: r.number, floorId: r.floor_id, roomTypeId: r.room_type_id }));
+      const items = rows.rows.map((r) => ({ id: r.id, number: r.number, floorId: r.floor_id, roomTypeId: r.room_type_id, fits: [] as RoomMatch[] }));
+      if (!guestId) return { items, wants: [] };
+      const wants = await roomWantsOf(trx, guestId);
+      if (!wants.length) return { items, wants };
+      const facts = await roomFactsAt(trx, propertyId);
+      for (const it of items) it.fits = matchRoom(facts.get(it.id)!, wants.map((w) => w.match));
+      return { items: [...items].sort((a, b) => b.fits.length - a.fits.length), wants };
     });
   }
 }

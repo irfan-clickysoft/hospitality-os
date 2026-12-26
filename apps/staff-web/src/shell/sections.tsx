@@ -119,6 +119,7 @@ export const SECTIONS: Section[] = [
     { id: 'properties', label: 'nav.properties', show: any('property.manage'), Page: L(() => import('../pages/PropertyAdmin.js'), 'PropertiesTab') },
     { id: 'rooms', label: 'nav.rooms', show: any('property.manage'), Page: L(() => import('../desk/Rooms.js'), 'Rooms') },
     { id: 'segments', label: 'seg.nav', show: any('property.manage'), Page: L(() => import('../desk/Segments.js'), 'Segments') },
+    { id: 'guest-lists', label: 'gl.nav', show: any('property.manage'), Page: L(() => import('../desk/GuestExtras.js'), 'GuestLists') },
     { id: 'menus', label: 'mn.nav', show: any('fnb.manage'), Page: L(() => import('../desk/Menus.js'), 'Menus') },
     { id: 'recipes', label: 'rc.nav', show: any('fnb.manage'), Page: L(() => import('../desk/Recipes.js'), 'Recipes') },
     { id: 'rates', label: 'nav.rates', show: any('rate.manage'), Page: L(() => import('../desk/Rates.js'), 'Rates') },

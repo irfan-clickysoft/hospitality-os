@@ -2,6 +2,7 @@ import { uxEn } from './ux.js';
 import { rvpEn } from './rvp.js';
 import { p1En } from './p1.js';
 import { a2En } from './a2.js';
+import { a4En } from './a4.js';
 /** English strings. Urdu (ur.ts) must define exactly the same keys — the compiler and a test enforce it. */
 export const en = {
   'app.name': 'Stay360',
@@ -572,5 +573,6 @@ export const en = {
   ...rvpEn,
   ...p1En,
   ...a2En,
+  ...a4En,
 } as const;
 export type Key = keyof typeof en;

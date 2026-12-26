@@ -5,6 +5,7 @@ import type { DB } from '@hos/db';
 import { DB_ADMIN } from '../db/db.module.js';
 import { newToken } from '../identity/tokens.js';
 import { seedStandardSegments } from '../reservations/segments.js';
+import { seedGuestLists } from '../guests/profile.js';
 
 export interface CreateTenantInput {
   name: string; slug: string; ownerEmail: string; ownerName: string;
@@ -28,6 +29,7 @@ export class ProvisioningService {
         .returning('id').executeTakeFirstOrThrow();
 
       await seedStandardSegments(trx, tenantId);                 // the standard market segments; the business can change them later
+      await seedGuestLists(trx, tenantId);                       // the standard preference list and VIP levels
       const roleIds = new Map<string, string>();
       for (const t of ROLE_TEMPLATES) {
         const r = await trx.insertInto('role').values({ tenant_id: tenantId, key: t.key, name: t.name, is_system: true }).returning('id').executeTakeFirstOrThrow();
