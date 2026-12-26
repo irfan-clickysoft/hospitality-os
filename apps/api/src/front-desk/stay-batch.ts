@@ -146,6 +146,8 @@ export class StayBatchService {
         await trx.updateTable('folio').set({ status: 'OPEN', closed_at: null, version: sql`version + 1` } as never).where('id', '=', folio.id).execute();
         await this.audit.record(trx, { action: 'folio.reopen', resourceType: 'folio', resourceId: folio.id, propertyId, note: `Check-out undone: ${i.reason}` });
       }
+      for (const w of (await this.folios.stayFolios(trx, id)).filter((x) => x.folio_type === 'WINDOW' && x.status === 'CLOSED'))   // its bill windows reopen with it
+        await trx.updateTable('folio').set({ status: 'OPEN', closed_at: null, version: sql`version + 1` } as never).where('id', '=', w.id).execute();
       await this.res.transition(trx, propertyId, id, 'REOPEN', { reason: `Check-out undone: ${i.reason}`, lineIds: [lineId], userId });
       if (a) {
         try { await trx.updateTable('room_assignment').set({ status: 'IN_HOUSE', ended_at: null, end_reason: null } as never).where('id', '=', a.id).execute(); }

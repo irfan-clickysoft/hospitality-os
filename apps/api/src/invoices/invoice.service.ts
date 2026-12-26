@@ -49,8 +49,10 @@ export class InvoiceService {
       if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Property not found' });
       const res = await trx.selectFrom('reservation as r').innerJoin('guest as g', 'g.id', 'r.guest_id').select(['r.id', 'r.confirmation_no', 'r.currency', 'g.full_name', 'g.phone', 'g.nationality']).where('r.id', '=', reservationId).where('r.property_id', '=', propertyId).executeTakeFirst();
       if (!res) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Reservation not found' });
-      const folio = await trx.selectFrom('folio').selectAll().where('reservation_id', '=', reservationId).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').forUpdate().executeTakeFirst();
-      if (!folio) throw fail(422, 'NOTHING_TO_INVOICE', 'There is nothing on the bill yet');
+      const folio = await trx.selectFrom('folio').selectAll().where('reservation_id', '=', reservationId).where('folio_type', '=', i.folioId ? 'WINDOW' : 'GUEST').where('status', '<>', 'VOID')
+        .$if(!!i.folioId, (q) => q.where('id', '=', i.folioId!)).forUpdate().executeTakeFirst();
+      if (!folio) throw fail(422, i.folioId ? 'WINDOW_UNKNOWN' : 'NOTHING_TO_INVOICE', i.folioId ? 'That is not one of this stay\'s windows' : 'There is nothing on the bill yet');
+      if (i.folioId && !i.companyId && !i.billTo) i = { ...i, ...(folio.company_id ? { companyId: folio.company_id } : folio.payer_name ? { billTo: { name: folio.payer_name } } : {}) };   // made out to the window's payer
       const live = await trx.selectFrom('reservation_room').select('id').where('reservation_id', '=', reservationId).where('status', 'in', ['CHECKED_IN', 'CONFIRMED', 'OPTION']).executeTakeFirst();
       if (live) throw fail(409, 'STAY_NOT_FINISHED', 'The stay is not finished. Check the guest out first (until then the bill can be shown as an interim bill, not a tax invoice).');
 

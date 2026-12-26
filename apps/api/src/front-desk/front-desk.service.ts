@@ -368,8 +368,16 @@ export class FrontDeskService {
         await this.audit.record(trx, { action: 'frontdesk.checkout_with_balance', resourceType: 'reservation', resourceId: id, propertyId, after: { balance: balance.toString() }, reasonCode: 'CHECKOUT_WITH_BALANCE', note: i.balanceReason });
         await this.outbox.publish(trx, { aggregateType: 'folio', aggregateId: folio.id, eventType: 'CheckedOutWithBalance', propertyId, payload: { folioId: folio.id, reservationId: id, balanceMinor: balance.toString(), currency: folio.currency, reason: i.balanceReason } });
       }
+      // bill windows (15.02): the guest leaves when every window is settled, paid or billed to its company; each closes with the stay's bill
+      const windows = lastRoom ? (await this.folios.stayFolios(trx, id)).filter((w) => w.folio_type === 'WINDOW' && w.status === 'OPEN') : [];
+      const owing = windows.find((w) => BigInt(w.balance_minor) !== 0n);
+      if (owing) throw fail(409, 'WINDOW_BALANCE_DUE', `Window ${owing.window_no}${owing.label ? ` (${owing.label})` : ''} still shows ${fmt(BigInt(owing.balance_minor), owing.currency).amount}. Take payment on it, bill it to its company, or move its charges, before check-out.`,
+        { window: owing.window_no, folioId: owing.id, balance: fmt(BigInt(owing.balance_minor), owing.currency) });
       let folioClosed = false;
-      if (lastRoom && balance === 0n && !after.lines.some((l) => l.id !== lineId && (l.status === 'CONFIRMED' || l.status === 'OPTION'))) { await this.folios.closeIn(trx, propertyId, folio.id, userId); folioClosed = true; }
+      if (lastRoom && balance === 0n && !after.lines.some((l) => l.id !== lineId && (l.status === 'CONFIRMED' || l.status === 'OPTION'))) {
+        await this.folios.closeIn(trx, propertyId, folio.id, userId); folioClosed = true;
+        for (const w of windows) await this.folios.closeIn(trx, propertyId, w.id, userId);
+      }
       balance = BigInt((await this.folios.folioRow(trx, propertyId, folio.id)).balance_minor);
       if (assignment) {
         await trx.updateTable('room_assignment').set({ end_reason: continuing ? 'STAY_ON' : 'CHECK_OUT', ...(early ? { stay_range: this.until(newDeparture) as never } : {}) }).where('id', '=', assignment.assignmentId).execute();
