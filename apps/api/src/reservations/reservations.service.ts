@@ -26,6 +26,7 @@ import { QuoteSigner } from '../rates/quote-signer.js';
 import { RatesService } from '../rates/rates.service.js';
 import { TermsService } from '../revenue-protect/terms.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { resolveHolds } from '../night-audit/late-arrivals.js';
 import type * as S from './schemas.js';
 import { allowedActions, deriveStatus, holdsInventory, isActive, nextStatus, type ResAction } from './state-machine.js';
 
@@ -390,6 +391,12 @@ export class ReservationsService {
       const to = nextStatus(l.status, action);                                    // throws INVALID_STATE_TRANSITION
       const was = holdsInventory(l.status), will = holdsInventory(to);
       if (action === 'NO_SHOW' && p.business_date < l.arrival) throw new UnprocessableEntityException({ code: 'TOO_EARLY', message: `A no-show can only be recorded from the arrival date (${l.arrival})` });
+      // a night the audit charged while it kept this room for a late arrival (the only room charge a booking that is not checked in can have, a reopened day's
+      // included): the guest never came, so it comes off, and the no-show or cancellation fee takes its place. Nothing to do for any other booking.
+      if (action === 'NO_SHOW' || action === 'CANCEL') {
+        await resolveHolds(trx, l.id, action === 'NO_SHOW' ? 'NO_SHOW' : 'RELEASED', new Date(this.clock.now()));
+        await this.folios.reverseNightsFromIn(trx, propertyId, id, l.id, l.arrival, o.userId as string, `${o.reason} (night held for a late arrival, not stayed)`);
+      }
       if (action === 'CANCEL' || action === 'NO_SHOW') {
         const nights = (await trx.selectFrom('stay_night').select(['total_minor']).where('reservation_room_id', '=', l.id).orderBy('business_date').execute()).map((n) => ({ totalMinor: BigInt(n.total_minor) }));
         const snap = { nights: nights as never, subtotalMinor: BigInt(l.total_minor), policy: l.policy as never };
