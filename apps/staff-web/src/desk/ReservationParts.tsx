@@ -5,7 +5,7 @@ import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { isNegative, money } from '../lib/format.js';
-import { useStepUp } from '../lib/stepup.js';
+import { StepUpSlot, useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { AccountPicker } from './AccountPicker.js';
@@ -64,6 +64,7 @@ export function WaiveFeeSheet({ r, balance, onDone, onClose }: { r: ReservationD
       <p className="muted small">{t('wf.help')}</p>
       {credit > 0.004 && <p className="warnbox small" role="note">{t('wf.credit', { amount: money({ amount: credit.toFixed(2), currency: off.currency }) })}</p>}
       <label>{t('common.reason')}<input value={reason} onChange={(e) => setReason(e.target.value)} autoFocus maxLength={300} /></label>
+      <StepUpSlot />
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       <div className="actions"><button className="primary" disabled={busy || reason.trim().length < 3} onClick={() => void go()}>{t('wf.go')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
     </Sheet>);

@@ -68,8 +68,18 @@ try {
   check('a reason is needed', await sheet.getByRole('button', { name: 'Waive the charge' }).isDisabled());
   await sheet.getByLabel('Reason').fill('Flight cancelled, regular guest');
   await m.screenshot({ path: `${shots}/waive-sheet.png` });
+  // the server wants a fresh second factor: the code is asked for inside this window (the answer is simulated, as in flows.mjs; the waiver itself is real)
+  await m.route('**/v1/auth/me', async (route) => { const r = await route.fetch(); const j = await r.json(); j.user.mfaEnabled = true; await route.fulfill({ response: r, json: j }); });
+  let asked = false;
+  await m.route('**/waive-fee', async (route) => { if (asked) return route.continue(); asked = true; await route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'MFA_REQUIRED', detail: 'step-up' }) }); });
+  await m.route('**/v1/auth/mfa/verify', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
   await sheet.getByRole('button', { name: 'Waive the charge' }).click();
+  const code = sheet.locator('.stepup-slot').getByRole('textbox');
+  check('the code is asked for inside the window, with the reason kept', await code.waitFor({ timeout: 8000 }).then(() => true).catch(() => false) && await m.getByRole('dialog').count() === 1 && await sheet.getByLabel('Reason').inputValue() === 'Flight cancelled, regular guest');
+  await m.screenshot({ path: `${shots}/waive-code.png` });
+  await code.fill('123456'); await sheet.locator('.stepup-slot button.primary').click();
   check('the booking says the charge is waived, and offers it no more', await m.getByText(/Cancellation charge: .*\(waived\)/).waitFor({ timeout: 8000 }).then(() => true).catch(() => false) && await m.getByRole('button', { name: 'Waive the charge' }).count() === 0);
+  await m.unroute('**/v1/auth/me'); await m.unroute('**/waive-fee'); await m.unroute('**/v1/auth/mfa/verify');
   await m.getByRole('tab', { name: 'Timeline' }).click();
   check('the timeline keeps it with the reason', await m.locator('ol.timeline li', { hasText: 'Charge waived' }).getByText('Flight cancelled, regular guest').count() === 1);
   await m.getByRole('tab', { name: 'Bill' }).click();
