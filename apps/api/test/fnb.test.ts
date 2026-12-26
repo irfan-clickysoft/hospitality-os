@@ -328,6 +328,28 @@ describe('kitchen and room service', () => {
     });
   });
 
+  it('an order goes to the new room when the guest changes room, by a move or an extension, and the kitchen sees which room it was ordered for; what was delivered stays where it was', async () => {
+    const w = await sunset(); const { b, stay } = await inHouse(w); const dish = await item(w); const cook = await staff(w, 'kitchen_cook');
+    const order = () => ok(call('POST', F(w, 'orders'), O, { reservationRoomId: stay.reservationRoomId, lines: [{ menuItemId: dish.id }] }), 201); const act = (id: string, step: string) => ok(call('POST', F(w, `orders/${id}/${step}`), O, {}));
+    const eaten = await order(); for (const s of ['prepare', 'ready', 'deliver']) await act(eaten.id, s);
+    const cooking = await order(); await act(cooking.id, 'prepare'); const asked = await ok(call('POST', F(w, 'orders'), cook.h, { reservationRoomId: stay.reservationRoomId, lines: [{ name: 'Khichdi', price: '350', quantity: 1 }] }), 201);
+    const clean = () => adminDb.updateTable('room').set({ hk_status: 'CLEAN' }).where('property_id', '=', w.pid).execute(); const move = async (room: string) => { await clean(); await ok(call('POST', u(w, `reservations/${b.id}/rooms/${b.line}/move`), O, { roomId: w.room[room], reason: 'The AC does not work' })); };
+    const rooms = async () => new Map<string, unknown>((await ok(call('GET', F(w, 'orders?status=ALL'), cook.h))).items.map((x: any) => [x.id, [x.room, x.movedFrom]]));
+    await move('103'); let now = await rooms(); expect(now.get(eaten.id)).toEqual(['101', null]); for (const o of [cooking, asked]) expect(now.get(o.id)).toEqual(['103', '101']);
+    const fresh = await order(); await clean(); await ok(call('POST', u(w, `reservations/${b.id}/rooms/${b.line}/extend`), O, { departure: '2026-11-08', roomId: w.room['104'] })); now = await rooms();
+    expect(now.get(cooking.id)).toEqual(['104', '101']); expect(now.get(fresh.id)).toEqual(['104', '103']);
+    await move('101'); now = await rooms(); expect(now.get(cooking.id)).toEqual(['101', null]); expect(now.get(fresh.id)).toEqual(['101', '103']);     // back where it was ordered for: the ticket is right again
+    expect((await ok(call('GET', u(w, 'inbox'), O))).items.find((x: any) => x.kind === 'FOOD_TO_APPROVE')).toMatchObject({ roomNumber: '101' });
+  });
+
+  it('a check-in is not undone while the kitchen still cooks for the room', async () => {
+    const w = await sunset(); const { b, stay } = await inHouse(w); const dish = await item(w);
+    const o = await ok(call('POST', F(w, 'orders'), O, { reservationRoomId: stay.reservationRoomId, lines: [{ menuItemId: dish.id }] }), 201);
+    const undo = () => call('POST', u(w, `reservations/${b.id}/rooms/${b.line}/undo-check-in`), O, { reason: 'the wrong booking' });
+    expect((await code(undo(), 409, 'FOOD_ON_THE_WAY')).food).toEqual([expect.objectContaining({ id: o.id })]);
+    await ok(call('POST', F(w, `orders/${o.id}/cancel`), O, { reason: 'the wrong booking' })); await ok(undo()); expect((await ok(call('GET', F(w, 'orders'), O))).items).toEqual([]);
+  });
+
   it('a cook has the kitchen’s work and nothing else: no repairs list, contractors, reports, bookings, bills or guests; they can still say that something is broken', async () => {
     const w = await sunset(); const { b } = await inHouse(w); await item(w, { name: 'Daal', price: '500' });
     for (const role of ['kitchen_cook', 'head_chef']) {

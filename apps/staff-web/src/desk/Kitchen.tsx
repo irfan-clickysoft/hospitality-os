@@ -15,7 +15,7 @@ import { kitchenOnly } from '../shell/sections.js';
 import { Welcome } from '../pages/Help.js';
 
 interface OrderLine { id: string; menuItemId: string | null; name: string; variant: string | null; modifiers: Array<{ name: string }>; removed: string[]; quantity: number; unitPrice: Amount; total: Amount; note: string | null }
-interface Order { id: string; number: string; source?: 'STAFF' | 'GUEST'; payDigitally: boolean; status: string; room: string; guest: string; note: string | null; total: Amount; createdAt: string; cancelReason: string | null; alreadyGiven: boolean; lines: OrderLine[];
+interface Order { id: string; number: string; source?: 'STAFF' | 'GUEST'; payDigitally: boolean; status: string; room: string; movedFrom?: string | null; guest: string; note: string | null; total: Amount; createdAt: string; cancelReason: string | null; alreadyGiven: boolean; lines: OrderLine[];
   approval: { state: 'WAITING' | 'APPROVED' | 'REFUSED' | 'WITHDRAWN'; askedBy: string | null; decidedBy: string | null } | null }
 interface Stay { reservationRoomId: string; room: string; guest: string }
 const tone = (s: string) => (s === 'READY' ? 'clean' : s === 'PREPARING' ? 'cleaning' : s === 'DELIVERED' ? 'inspected' : s === 'CANCELLED' ? 'neutral' : 'warn') as 'clean' | 'cleaning' | 'inspected' | 'neutral' | 'warn';
@@ -85,6 +85,7 @@ function Ticket({ o, busy, manage, approves, onStep, onRecipe }: { o: Order; bus
       <div className="row between"><strong>{t('d.room')} {o.room} · {o.guest}</strong><span className="row">{o.source === 'GUEST' && <Badge tone="neutral">{t('kt.fromGuest')}</Badge>}<Badge tone={refused ? 'dirty' : tone(o.status)}>{t(refused ? 'kt.s.REFUSED' : `kt.s.${o.status}` as Key)}</Badge></span></div>
       <span className="muted">{o.number} · {waiting ? t('kt.minutes', { n: age(o.createdAt) }) : dateTime(o.createdAt, locale, property!.timezone)} · {money(o.total)}{o.payDigitally ? ` · ${t('kt.digital')}` : ''}</span>
       <ul className="plain">{o.lines.map((l) => <li key={l.id}><strong>{l.quantity} ×</strong> {l.name}{l.variant ? ` (${l.variant})` : ''}{l.modifiers.length ? ` + ${l.modifiers.map((m) => m.name).join(', ')}` : ''}{l.removed.length ? ` — ${t('kt.no')} ${l.removed.join(', ')}` : ''}{l.note ? <span className="muted"> — {l.note}</span> : null} {l.menuItemId ? <button className="link" onClick={() => onRecipe(l.menuItemId!, l.name)}>{t('rc.howTo')}</button> : <span className="muted">{t('kt.offMenuTag')} · {t('kt.each', { price: money(l.unitPrice) })}</span>}</li>)}</ul>
+      {waiting && o.movedFrom && <span className="warnbox">{t('kt.movedFrom', { from: o.movedFrom, room: o.room })}</span>}
       {o.note && <span className="warnbox">{o.note}</span>}{o.cancelReason && !refused && <span className="muted">{o.cancelReason}</span>}
       {refused && <span className="warnbox">{by ? t('kt.refusedBy', { name: by, why: o.cancelReason ?? '' }) : o.cancelReason}</span>}
       {o.approval?.state === 'APPROVED' && by && <span className="muted">{t('kt.approvedBy', { name: by })}</span>}
