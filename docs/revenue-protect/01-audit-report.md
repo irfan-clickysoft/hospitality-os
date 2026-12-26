@@ -47,7 +47,7 @@ Done on 24–25 December 2026, from the code on `main` at commit `74d3683`, befo
 
 ## 4. What must not change
 
-- Bookings made before Revenue Protect keep working exactly as before. They have no terms row; a test checks this.
+- Bookings made before Revenue Protect keep working exactly as before. They have no terms row; a test checks this. The one exception (decision D-1): an OTA booking's guest is asked to pay only once the branch has saved that OTA's terms and they allow it.
 - Without a payment policy and without OTA terms, a booking's advance is the rate plan's deposit rule, exactly as before. A test checks this too.
 - The night audit's own no-show step is unchanged. Revenue Protect only advises.
 - The PayFast connection and its review of money that does not fit are reused as they are.

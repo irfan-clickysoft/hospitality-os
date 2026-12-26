@@ -13,14 +13,14 @@
 What does **not** change by itself:
 
 - No policy exists, so every new booking's advance is the rate plan's deposit rule, as before. Its terms are now also kept with the booking (version 1).
-- No OTA profile exists, so payment requests to OTA guests behave as before.
+- No OTA profile exists, so **no payment request goes to an OTA's guests** (decision D-1): staff are refused, the automatic deposit rule skips them, and the advance is taken at the hotel. This changes what the desk can do on the day of the deployment, at every branch, until a manager saves each OTA's terms in Revenue Protect settings and they allow requests. Bookings from the branch's own channels are not affected.
 - Follow-up is off at every branch. Nothing is sent to any guest by Revenue Protect.
-- Bookings made before the deployment have no terms row and work as before.
+- Bookings made before the deployment have no terms row and work as before, except that an OTA booking's guest is asked only once that OTA's terms are saved (above).
 - No business has a plan row, so every part is visible.
 
 ## 2. Before deploying
 
-1. Back up the database and files: `bash scripts/backup-prod.sh` ([docs/hosting.md § Backups](../hosting.md#backups)). Check that the dump is not empty.
+1. Back up the database and files. On a server hosted with `deploy/docker-compose.yml`: `bash scripts/backup-prod.sh` ([docs/hosting.md § Backups](../hosting.md#backups)), and check that the dump is not empty. Sunset BnB's production runs on AWS and is deployed by the hosting platform (`clickysoft-platform`), whose backups are not in this repository: check there that a recent database backup exists before the release.
 2. Deploy to staging first (merging to `main` does this). On staging:
    - Sign in as a manager; open each Revenue Protect tab.
    - Make a phone booking; check *Payment terms as booked*.
