@@ -11,6 +11,7 @@ export interface Line {
   stayOn?: LineLink | null; continues?: LineLink | null;
 }
 export interface LineLink { reservationId: string; lineId: string; confirmationNo: string; status: string; arrival: string; departure: string }
+export interface BookingAlert { id: string; moment: 'CHECK_IN' | 'CHECK_OUT'; message: string; createdAt: string; createdBy: string | null; doneAt: string | null; doneBy: string | null; removedAt: string | null; state: 'OPEN' | 'DONE' | 'REMOVED' }
 export interface ReservationDetail {
   id: string; confirmationNo: string; status: string; source: string; channel: string; externalRef: string | null; companyId: string | null; residency: string; version: number;
   guest: { id: string; fullName: string; phone: string | null; email: string | null; nationality: string | null; vip: boolean };
@@ -18,6 +19,10 @@ export interface ReservationDetail {
   optionExpiresAt: string | null; penalty: { amount: Amount; reason: string | null; waived: boolean; /** what is still charged for it on the bill, with tax */ onBill?: Amount }; notes: { internal: string | null; guest: string | null; specialRequests: string | null }; expectedArrival?: string | null; totalExTax: Amount; lines: Line[];
   /** the group this booking was made for, if any */
   group?: { id: string; code: string; name: string } | null;
+  /** the market segment's code, and its name in both languages (null for an older booking that never had one) */
+  marketSegment?: string | null; segment?: { code: string; name: string; nameUr: string | null } | null;
+  /** alerts still waiting: each pops up at check-in or at check-out until someone marks it done */
+  alerts?: BookingAlert[];
   history: Array<{ at: string; action: string; from: string | null; to: string | null; reason: string | null }>;
 }
 export interface Posting { id: string; /** the room of the booking it is for; none for a charge on the booking as a whole */ lineId?: string | null; type: string; txnCode: string; description: string | null; amount: Amount; businessDate: string; reversed: boolean; paymentId: string | null; sourceType: string; parentId?: string | null; reversesId?: string | null; reason?: string | null }

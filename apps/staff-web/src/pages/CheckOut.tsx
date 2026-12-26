@@ -20,6 +20,7 @@ import { Icon } from '../ui/icons.js';
 import { ErrorLine } from '../ui/kit.js';
 import { Link, navigate } from '../shell/router.js';
 import type { Stay } from './useStay.js';
+import { DueAlerts, dueAlerts } from '../desk/Alerts.js';
 import { AccountName } from '../ui/AccountName.js';
 
 interface Preview { foodToApprove?: WaitingFood[]; foodOpen?: OpenOrder[]; eligible: boolean; hoursStayed: number; night: Amount; default: 'RULE' | 'FULL_NIGHT'; options: Array<{ mode: string; percent: number; charge: Amount }> }
@@ -117,7 +118,8 @@ export function CheckOut({ stay }: { stay: Stay }) {
   };
   const primaryIsPay = owes && !partial && can('payment.take');
   const [feeBlocked, setFeeBlocked] = useState(false);
-  const canOut = can('frontdesk.check_out') && !offline && !busy && !lock && !needReason && !customBad && !closedBy && (settled || refundPending || partial) && !feeBlocked && !unbilled;
+  const outAlerts = dueAlerts(res, 'CHECK_OUT');
+  const canOut = outAlerts.length === 0 && can('frontdesk.check_out') && !offline && !busy && !lock && !needReason && !customBad && !closedBy && (settled || refundPending || partial) && !feeBlocked && !unbilled;
 
   if (closedBy) return <Banner level="INFO" title={t('co.already')} action={<Link className="button" to={`/reservations/${res.id}`}>{t('common.back')}</Link>}>{t('co.alreadyText')}</Banner>;
   return (
@@ -125,6 +127,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
       <div className="flow-head"><h2>{t('co.title')}</h2>{folio.updatedAt && <span className="muted small" role="status">{t('co.billAge', { s: Math.max(0, Math.round((Date.now() - folio.updatedAt) / 1000)) })}</span>}</div>
       {offline && <Banner level="ACTION" title={t('sys.offlineShort')}>{t('co.offline')}</Banner>}
       {!can('frontdesk.check_out') && <Banner level="INFO" title={t('perm.needFrontDesk')}>{t('perm.askColleague')}</Banner>}
+      <DueAlerts r={res} moment="CHECK_OUT" onChanged={stay.refresh} />
       {changed && <Banner level="ACTION" title={t('co.changed', { delta: `${changed.delta > 0 ? '+' : '−'}${money(asAmount(Math.abs(changed.delta), cur))}` })} action={<button onClick={() => setChanged(null)}>{t('co.reviewed')}</button>}>{t('co.changedText')}</Banner>}
       {folio.error && !f && <Banner level="BLOCKER" title={t('state.errorTitle')} action={<button onClick={folio.reload}>{t('common.retry')}</button>}>{t('err.generic')}</Banner>}
       {!can('folio.view') && <Banner level="INFO" title={t('perm.noBill')}>{t('perm.noBillText')}</Banner>}
@@ -209,7 +212,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
       <StepUpSlot />
       <div className="actionbar" role="region" aria-label={t('co.title')}>
         <div className="ab-msg" role="status" aria-live="polite">
-          {!f ? t('common.loading') : food.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('co.msg.food')}</span></> : orders.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('co.msg.openFood')}</span></> : partial ? (needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{t('co.msg.stays')}</span></>) : owes ? <><Icon name="alert" size={16} /> <span>{t('co.msg.owes')}</span></> : credit && !refundPending ? <><Icon name="info" size={16} /> <span>{t('co.msg.credit')}</span></> : needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{refundPending ? t('co.msg.refundPending') : t('co.msg.ready')}</span></>}
+          {!f ? t('common.loading') : outAlerts.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('alert.m.pending')}</span></> : food.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('co.msg.food')}</span></> : orders.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('co.msg.openFood')}</span></> : partial ? (needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{t('co.msg.stays')}</span></>) : owes ? <><Icon name="alert" size={16} /> <span>{t('co.msg.owes')}</span></> : credit && !refundPending ? <><Icon name="info" size={16} /> <span>{t('co.msg.credit')}</span></> : needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{refundPending ? t('co.msg.refundPending') : t('co.msg.ready')}</span></>}
         </div>
         <Link className="button" to={`/reservations/${res.id}`}>{t('common.cancel')}</Link>
         {primaryIsPay ? (<>
