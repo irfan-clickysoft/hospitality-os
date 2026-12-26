@@ -121,6 +121,7 @@ export const SECTIONS: Section[] = [
     { id: 'rates', label: 'nav.rates', show: any('rate.manage'), Page: L(() => import('../desk/Rates.js'), 'Rates') },
     { id: 'voice', label: 'va.nav', show: any('integration.manage'), Page: L(() => import('../desk/VoiceAgent.js'), 'VoiceAgent') },
     { id: 'guestinfo', label: 'gi.nav', show: any('property.guest_info'), Page: L(() => import('../desk/GuestInfo.js'), 'GuestInfo') },
+    { id: 'guesturdu', label: 'gu.nav', show: any('property.guest_info'), Page: L(() => import('../desk/GuestUrdu.js'), 'GuestUrdu') },
     { id: 'faq', label: 'fq.nav', show: any('property.manage'), Page: L(() => import('../desk/GuestFaq.js'), 'GuestFaq') },
     { id: 'seasons', label: 'sea.nav', show: any('rate.manage', 'rate.approve'), Page: L(() => import('../desk/Seasons.js'), 'Seasons') },
     { id: 'tax', label: 'nav.tax', show: any('tax.configure', 'tax.approve'), Page: L(() => import('../desk/Tax.js'), 'Tax') },

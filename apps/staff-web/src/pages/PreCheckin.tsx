@@ -35,7 +35,7 @@ export function PreCheckinBlock({ token, pre, guestName, onChange, onReadRules }
       {editing && pre.canSend
         ? <PreForm token={token} pre={pre} guestName={guestName} onReadRules={onReadRules} onSaved={(p) => { onChange(p); setEditing(false); }} onCancel={() => setEditing(false)} />
         : pre.sent && <PreSummary token={token} pre={pre} onEdit={pre.canSend ? () => setEditing(true) : undefined} onChange={onChange} />}
-      {!editing && !pre.sent && <div className="actions"><button type="button" className="primary" onClick={() => setEditing(true)}><GIcon name="id" size={20} />{t('gk.preStart')}</button></div>}
+      {!editing && !pre.sent && <div className="actions bk-oneline"><button type="button" className="primary" onClick={() => setEditing(true)}><GIcon name="id" size={20} />{t('gk.preStart')}</button></div>}
     </Section>
   );
 }

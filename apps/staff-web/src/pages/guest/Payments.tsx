@@ -4,7 +4,7 @@ import { useT } from '../../i18n/index.js';
 import type { Key } from '../../i18n/en.js';
 import { isNegative, isZero, money, shortDate } from '../../lib/format.js';
 import { GIcon, type GuestIcon } from './icons.js';
-import { Dialog, fullDate, moment, Section, Tag } from './kit.js';
+import { comma, Dialog, fullDate, moment, Section, Tag, useOwn } from './kit.js';
 import { arrivedSince, PayOnline } from './PayOnline.js';
 import type { Amt, Page, PayItem, Pricing, Room } from './types.js';
 
@@ -50,7 +50,7 @@ export function PaymentSection({ page, token, had, onSent }: { page: Page; token
   return (
     <Section id="bk-pay" icon="wallet" title={t('gp.price')} className="gb-price">
       {page.closed && <ClosedMoney page={page} />}
-      {pr && <MoneySummary page={page} />}
+      {pr && <div className="bk-money-here"><MoneySummary page={page} /></div>}
       {arrivedSince(page, had) && <p className="bk-note ok" role="status"><GIcon name="tick" /><span>{t('gk.on.thanks')}</span></p>}
       {online && <PayOnline page={page} pay={online} token={token} reload={onSent} />}
       {dep?.outstanding && !m?.checking && !online && <p className="bk-note warn"><GIcon name="hourglass" /><span>{dep.dueBy ? t('gp.depositDueBy', { amount: money(dep.outstanding), when: moment(dep.dueBy, locale) }) : t('gp.depositDue', { amount: money(dep.outstanding) })}</span></p>}
@@ -61,7 +61,7 @@ export function PaymentSection({ page, token, had, onSent }: { page: Page; token
           <ul className="bk-pays">{items.map((x) => (
             <li key={x.id}><button type="button" onClick={() => setOpen(x)}>
               <span className="bk-ic"><GIcon name={icon(x)} /></span>
-              <span className="bk-pay-main"><strong>{x.amount ? <M a={x.amount} /> : t('doc.slipSent')}</strong><small>{methodName(t, x.method)}, {shortDate(x.on, locale)}</small></span>
+              <span className="bk-pay-main"><strong>{x.amount ? <M a={x.amount} /> : t('doc.slipSent')}</strong><small>{methodName(t, x.method)}{comma(locale)}{shortDate(x.on, locale)}</small></span>
               <Tag tone={STATE[x.state]}>{t(`gk.p.${x.state}` as Key)}</Tag><span className="bk-go"><GIcon name="right" size={18} /></span>
             </button></li>))}</ul>
           <p className="muted small noprint">{t('gk.paymentsHint')}</p>
@@ -114,25 +114,25 @@ function PaymentDialog({ x, token, onClose }: { x: PayItem; token: string; onClo
 
 /** Each room's rate a night, its discount, the taxes and the total. */
 function PriceTable({ pr, rooms }: { pr: Extract<Pricing, { billedTo: 'GUEST' }>; rooms: Room[] }) {
-  const { t, locale } = useT(); const short = (d: string) => shortDate(d, locale); const several = pr.rooms.length > 1; const live = rooms.filter((r) => !['CANCELLED', 'NO_SHOW'].includes(r.status));
+  const { t, locale } = useT(); const own = useOwn(); const short = (d: string) => shortDate(d, locale); const several = pr.rooms.length > 1; const live = rooms.filter((r) => !['CANCELLED', 'NO_SHOW'].includes(r.status));
   return (
-    <div className="bk-breakdown"><h3>{t('gk.breakdown')}</h3>
+    <details className="bk-breakdown bk-more-of" open={!several}><summary><h3>{t('gk.breakdown')}</h3><GIcon name="right" size={18} /></summary>
       <table className="bill"><caption className="sr-only">{t('gk.breakdown')}</caption>
         <tbody>
           {pr.rooms.map((r, i) => (
             <Fragment key={i}>
-              <tr className="room"><th colSpan={2} scope="colgroup"><strong>{several && <>{t('gk.roomN', { n: i + 1 })}: </>}{live[i]?.roomType.name}</strong>{(r.ratePlan || r.mealPlan) && <small>{[r.ratePlan, r.mealPlan ? t(`gp.meal.${r.mealPlan}` as Key) : null].filter(Boolean).join(', ')}</small>}</th></tr>
+              <tr className="room"><th colSpan={2} scope="colgroup"><strong>{several && <>{t('gk.roomN', { n: i + 1 })}: </>}{live[i] && <bdi>{own(live[i]!.roomType.name)}</bdi>}</strong>{(r.ratePlan || r.mealPlan) && <small>{[r.ratePlan && own(r.ratePlan), r.mealPlan ? t(`gp.meal.${r.mealPlan}` as Key) : null].filter(Boolean).join(comma(locale))}</small>}</th></tr>
               {r.periods.map((p) => <tr key={p.from}><th scope="row">{short(p.from)} – {short(p.to)}: {t(p.nights === 1 ? 'gk.nightAt' : 'gk.nightsAt', { n: p.nights, rate: money(p.rate) })}</th><td className="num"><M a={p.amount} /></td></tr>)}
               {r.discount && <tr><th scope="row">{t('gp.discount')}</th><td className="num"><M a={neg(r.discount)} /></td></tr>}
               {several && (r.periods.length > 1 || r.discount) && <tr className="sub"><th scope="row">{t('gk.roomTotal', { n: i + 1 })}</th><td className="num"><M a={r.total} /></td></tr>}
             </Fragment>))}
           <tr className="line"><th scope="row">{t('gp.roomCharges')}</th><td className="num"><M a={pr.roomTotal} /></td></tr>
-          {pr.taxes.map((x) => <tr key={`${x.name}${x.ratePercent}`} className="tax"><th scope="row">{x.name.includes(`${x.ratePercent}%`) ? x.name : `${x.name} ${x.ratePercent}%`}</th><td className="num"><M a={x.amount} /></td></tr>)}
+          {pr.taxes.map((x) => <tr key={`${x.name}${x.ratePercent}`} className="tax"><th scope="row">{x.name.includes(`${x.ratePercent}%`) ? own(x.name) : `${own(x.name)} ${x.ratePercent}%`}</th><td className="num"><M a={x.amount} /></td></tr>)}
           {pr.other && <tr><th scope="row">{t('gp.other')}</th><td className="num"><M a={pr.other} /></td></tr>}
         </tbody>
         <tfoot><tr><th scope="row">{pr.taxes.length ? t('gp.totalIncTax') : t('gp.total')}</th><td className="num"><M a={pr.other ? { ...pr.total, amount: ((minor(pr.total) + minor(pr.other)) / 100).toFixed(2) } : pr.total} /></td></tr></tfoot>
       </table>
       <p className="muted small">{pr.taxes.length ? t('gp.priceNote') : t('gp.priceNoteNoTax')}</p>
-    </div>
+    </details>
   );
 }
