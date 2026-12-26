@@ -1,6 +1,6 @@
 # Booking page: each branch's own page where guests book
 
-**Status, 26 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Step 1 is built (server only): see below. The page is OFF for every branch, so nothing is public yet.** Until step 4 there is still no page where a new guest can search and book. Every public address today needs a link to a booking, quotation or rate proposal that already exists.
+**Status, 26 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Steps 1 and 2 are built (server only): see below. The page is OFF for every branch, so nothing is public yet.** Until step 4 there is still no page where a new guest can search and book. Every public address today needs a link to a booking, quotation or rate proposal that already exists.
 
 This is the "microsite" for each branch. It is one page per branch that shows the branch and takes bookings. There is also one page for all branches. It is Phase 1 of the roadmap (tasks P1-07 to P1-14 in [K §K.4](channel-manager/K-roadmap.md); P1-06 is not part of it). The requirements are written already, and this plan does not repeat them:
 
@@ -85,7 +85,9 @@ This plan says how to build them on the code as it is now, in which order, and w
 ## What must change in existing code
 
 1. **Holds made by the page are a new kind of reference.** `InventoryRef` allows only reservation, group and room block. So does the ledger's `ref_type` CHECK (`packages/db/migrations/0113_inventory_movement.sql`). Both gain `booking_hold`.
+   *Done in step 2* (migration `0128_booking_hold.sql`).
 2. **The room-count check must count web holds.** `checkInvariants()` expects `held` to equal the OPTION booking lines. Without this change, every web hold would show as a fault in the hourly check, in Setup check and in the night audit.
+   *Done in step 2:* `held` is now the OPTION lines plus the rooms of open web holds.
 3. **A booking without a staff member.** `createIn()` takes a staff user. A web booking has none: its history says *Website*. Payments and online-payment requests require a staff member in the database; this only matters for online payment later.
 4. **No other guest's details in a public answer.** On a phone or email match, guest creation answers with up to five other guests' names, phones and emails (`DUPLICATE_GUEST`, `guests/guests.service.ts`). That is right for the desk and must never happen on a public route. A web booking makes a new guest record each time, and the desk sees the possible match. Checks against the *do not rent* list are made silently (B-10).
 5. **A slip the guest sent keeps the hold.** Today only payments keep a hold from expiring, not slips (`hold-money.ts`). A transfer sent on time must not lapse because nobody has entered it yet. The hold is kept and goes to the desk's inbox.
@@ -142,6 +144,14 @@ Each step is a pull request of its own. The page stays **off** for every branch 
   - an ended hold frees its room within 60 seconds
   - the count falls at the hold (L TC-05)
   - the hourly room-count check stays clean with holds open
+- **Built, 26 December 2026.** What there is now:
+  - Migration `0128_booking_hold.sql`: `booking_hold` and `booking_hold_line`. The lines are a table, not the `lines jsonb` of F §F.3.5, so the room-count check and the share limit can count them night by night in the database. The token is stored as a SHA-256 hash; the visitor as a keyed hash (HMAC) of the business and their address, which cannot be turned back into the address.
+  - `POST /v1/public/:business/:branch/holds` with `{ rooms: [{ priceToken }] }`, one token a room, all for the same dates. Only tokens this page could have given are taken: this branch, sold direct, no discount, a price the page shows. The page's rules are checked again at the moment of the hold (tonight after 18:00 is refused). All the rooms are held or none.
+  - `GET …/holds/:token` shows the rooms, dates, price before tax, and the seconds left. `DELETE …/holds/:token` gives the rooms back at once.
+  - Limits, in the database: a lock per visitor, so no more than 3 open holds even across servers; and after the hold, on every night, open web holds may not exceed 20% of the room type's sellable rooms, rounded up, and always at least 1. The nights are locked, so this also holds across servers.
+  - A second 30-second job, `expire-web-holds`, ends holds whose time is up, each in its own transaction, skipping one another server is ending.
+  - Tests: `apps/api/test/booking-holds.test.ts`.
+  - To know: with 20%, a room type of 2 to 5 rooms can have only one web hold open on a night. A second visitor is told to try again in a few minutes. This is the plan's rule; it can be made a setting if it proves too tight.
 
 ### Step 3: details and confirmation (server)
 - `PATCH …/holds/:token/guest`: details, requests and offers consent, recorded separately.

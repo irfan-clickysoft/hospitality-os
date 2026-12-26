@@ -34,7 +34,7 @@ const AVAIL_EXPR = sql`(physical - out_of_order - out_of_service - blocked - res
 type Trx = Transaction<DB>;
 
 /** What a change to the counters was for: kept with every movement. */
-export interface InventoryRef { type: 'reservation' | 'group' | 'room_block'; id: string }
+export interface InventoryRef { type: 'reservation' | 'group' | 'room_block' | 'booking_hold'; id: string }
 type Cause = 'RESERVE' | 'RELEASE' | 'HOLD' | 'RELEASE_HOLD' | 'BLOCK' | 'UNBLOCK' | 'OOO' | 'OOS' | 'PHYSICAL' | 'OVERBOOK';
 type Counter = 'physical' | 'out_of_order' | 'out_of_service' | 'blocked' | 'reserved' | 'held' | 'overbook_limit';
 const DELTA: Record<Counter, string> = { physical: 'delta_physical', out_of_order: 'delta_ooo', out_of_service: 'delta_oos', blocked: 'delta_blocked', reserved: 'delta_reserved', held: 'delta_held', overbook_limit: 'delta_overbook' };
@@ -283,13 +283,17 @@ export class InventoryService {
       WHERE tenant_id = ${t} AND property_id = ${propertyId} AND ${AVAIL_EXPR} < 0 AND (reserved + held) > 0 AND business_date >= (SELECT p.business_date FROM property p WHERE p.tenant_id = ${t} AND p.id = ${propertyId}) ORDER BY business_date LIMIT 100`.execute(trx);
     for (const r of over.rows) issues.push({ kind: 'OVERSOLD', roomTypeId: r.room_type_id, date: r.d, detail: `available=${r.avail}` });
 
-    // reserved / held counters must equal what the reservation lines say (the source of truth), night by night
+    // reserved / held counters must equal what the reservation lines say (the source of truth), night by night; held also counts the rooms of open booking-page holds
     const resv = await sql<{ room_type_id: string; d: string; col: string; have: number; want: number }>`
       WITH night AS (SELECT u.room_type_id, u.d, max(u.reserved) AS reserved, max(u.held) AS held, sum(u.want_reserved)::int AS want_reserved, sum(u.want_held)::int AS want_held FROM (
           SELECT i.room_type_id, i.business_date AS d, i.reserved, i.held, 0 AS want_reserved, 0 AS want_held FROM inventory_day i WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId}
           UNION ALL
           SELECT rr.room_type_id, rr.arrival + g, NULL, NULL, (rr.status <> 'OPTION')::int, (rr.status = 'OPTION')::int FROM reservation_room rr CROSS JOIN LATERAL generate_series(0, rr.departure - rr.arrival - 1) g
-          WHERE rr.tenant_id = ${t} AND rr.property_id = ${propertyId} AND rr.status IN ('CONFIRMED','CHECKED_IN','OPTION')) u GROUP BY 1, 2 HAVING max(u.reserved) IS NOT NULL)
+          WHERE rr.tenant_id = ${t} AND rr.property_id = ${propertyId} AND rr.status IN ('CONFIRMED','CHECKED_IN','OPTION')
+          UNION ALL
+          SELECT l.room_type_id, l.arrival + g, NULL, NULL, 0, 1 FROM booking_hold_line l JOIN booking_hold h ON h.tenant_id = l.tenant_id AND h.id = l.hold_id
+            CROSS JOIN LATERAL generate_series(0, l.departure - l.arrival - 1) g
+          WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.status = 'ACTIVE') u GROUP BY 1, 2 HAVING max(u.reserved) IS NOT NULL)
       SELECT n.room_type_id, n.d::text AS d, x.col, x.have, x.want FROM night n CROSS JOIN LATERAL (VALUES ('reserved', n.reserved, n.want_reserved), ('held', n.held, n.want_held)) x(col, have, want)
       WHERE x.have <> x.want ORDER BY n.d LIMIT 100`.execute(trx);
     for (const r of resv.rows) issues.push({ kind: r.col === 'reserved' ? 'RESERVED_MISMATCH' : 'HELD_MISMATCH', roomTypeId: r.room_type_id, date: r.d, detail: `${r.col} counter=${r.have}, reservation lines=${r.want}` });

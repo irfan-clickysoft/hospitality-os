@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpException, Inject, Param, ParseUUIDPipe, Put, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { Public, RequirePermission } from '../authz/decorators.js';
@@ -6,6 +6,7 @@ import { parse } from '../common/validate.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
 import { businessDate } from '../property-setup/schemas.js';
 import { BookingPageService, NO_PAGE } from './booking-page.service.js';
+import { BookingHoldService, HoldBody, HoldToken } from './holds.js';
 import { ChangeSettings, OfferSearch, PageAddress } from './schemas.js';
 
 const P = { scope: (req: any) => ({ propertyId: req.params.propertyId }) };
@@ -35,7 +36,7 @@ export class BookingPageController {
  */
 @Controller('v1/public/:business/:branch')
 export class PublicBookingPageController {
-  constructor(@Inject(BookingPageService) private readonly svc: BookingPageService, @Inject(RateLimiter) private readonly limiter: RateLimiter) {}
+  constructor(@Inject(BookingPageService) private readonly svc: BookingPageService, @Inject(BookingHoldService) private readonly holds: BookingHoldService, @Inject(RateLimiter) private readonly limiter: RateLimiter) {}
   private guard(req: FastifyRequest, reply: FastifyReply, key: string, n: number, params: unknown) {
     reply.header('Cache-Control', 'no-store').header('X-Robots-Tag', 'noindex').header('Referrer-Policy', 'no-referrer');
     if (!this.limiter.allow(`bookpage:${key}:${req.ip}`, n, 600_000)) throw new HttpException({ code: 'RATE_LIMITED', message: 'Too many searches. Wait a few minutes and try again.' }, 429);
@@ -55,5 +56,29 @@ export class PublicBookingPageController {
     const a = this.guard(req, reply, 'offers', 120, params);
     const i = parse(OfferSearch, q);
     return this.svc.open(a.business, a.branch, req.ip, (trx, at) => this.svc.offers(trx, at, i));
+  }
+
+  /** Hold the rooms of the chosen prices while the visitor gives their details. The answer carries the hold's token: the only way back to it. */
+  @Public() @Post('holds') @HttpCode(201)
+  hold(@Param() params: unknown, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    const a = this.guard(req, reply, 'hold', 30, params);
+    const i = parse(HoldBody, body ?? {});
+    return this.svc.open(a.business, a.branch, req.ip, (trx, at) => this.holds.create(trx, at, i.rooms.map((r) => r.priceToken), req.ip));
+  }
+  @Public() @Get('holds/:token')
+  readHold(@Param() params: unknown, @Param('token') token: string, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    const a = this.guard(req, reply, 'holdread', 300, params); const t = this.token(token);
+    return this.svc.open(a.business, a.branch, req.ip, (trx, at) => this.holds.read(trx, at, t));
+  }
+  /** The visitor goes back: the rooms return to sale at once. */
+  @Public() @Delete('holds/:token') @HttpCode(204)
+  async release(@Param() params: unknown, @Param('token') token: string, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    const a = this.guard(req, reply, 'holdend', 60, params); const t = this.token(token);
+    await this.svc.open(a.business, a.branch, req.ip, (trx, at) => this.holds.release(trx, at, t));
+  }
+  private token(t: string) {
+    const r = HoldToken.safeParse(t);
+    if (!r.success) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This hold was not found. Search again.' });
+    return r.data;
   }
 }

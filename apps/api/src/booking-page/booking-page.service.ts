@@ -20,7 +20,7 @@ export const NO_PAGE = () => new NotFoundException({ code: 'NOT_FOUND', message:
 const CLOSED_BUSINESS = ['CANCELLED', 'ARCHIVED', 'SUSPENDED'];
 const CACHE_MS = 30_000, CACHE_MAX = 2_000, BOOK_AHEAD_DAYS = 365;
 
-interface Settings {
+export interface Settings {
   state: 'OFF' | 'TEST' | 'ON' | 'PAUSED'; hidden_plan_ids: string[]; hold_minutes: number; pay_at_hotel: boolean; bank_transfer: boolean; transfer_hours: number; transfer_min_days: number;
   same_day_until: string | null; max_rooms: number; max_nights: number; welcome: string | null; welcome_ur: string | null; direct_benefit: string | null; direct_benefit_ur: string | null; version: number;
 }
@@ -34,8 +34,25 @@ const plain = (s: Settings) => ({ state: s.state, hiddenPlanIds: s.hidden_plan_i
   transferMinDays: s.transfer_min_days, sameDayUntil: hhmm(s.same_day_until), maxRooms: s.max_rooms, maxNights: s.max_nights, welcome: s.welcome, welcomeUr: s.welcome_ur,
   directBenefit: s.direct_benefit, directBenefitUr: s.direct_benefit_ur, version: s.version });
 
+/** Bank transfer only when there is time for the money to arrive (B-7). */
+export const transferOk = (s: Settings, arrival: string, today: string) => s.bank_transfer && diffDays(arrival, today) >= s.transfer_min_days;
+
+/**
+ * Why a stay cannot be booked on the page right now, or null if it can: the same rules for the search and for a hold. The answer names no
+ * internal reason, only what the visitor can do.
+ */
+export function closedFor(p: { timezone: string; business_date: string }, s: Settings, arrival: string, departure: string, now: number): { code: string; message: string } | null {
+  const today = civilDateIn(p.timezone, now); const first = today > p.business_date ? today : p.business_date;
+  if (arrival < first) return { code: 'DATE_CLOSED', message: 'Bookings for that date have closed. Choose a later date, or call us.' };
+  if (diffDays(departure, arrival) > s.max_nights) return { code: 'TOO_LONG', message: `For stays longer than ${s.max_nights} nights, please call us: we will quote a long-stay price.` };
+  if (arrival === today && (!s.same_day_until || now >= zonedToUtcMs(today, hhmm(s.same_day_until)!, p.timezone)))
+    return { code: 'SAME_DAY_CLOSED', message: s.same_day_until ? `Bookings for tonight close at ${hhmm(s.same_day_until)}. Please call us.` : 'Bookings for tonight are not taken online. Please call us.' };
+  if (!s.pay_at_hotel && !transferOk(s, arrival, today)) return { code: 'CALL_US', message: 'For arrivals this soon, please call us to book.' };
+  return null;
+}
+
 /** Where a page is: the business, its branch and its settings. */
-interface Place { tenantId: string; propertyId: string; slug: string }
+export interface Place { tenantId: string; propertyId: string; slug: string; settings: Settings }
 
 /**
  * Each branch's public booking page (docs/booking-page.md). Staff set it up; anyone may read an ON page and search its prices without
@@ -58,6 +75,8 @@ export class BookingPageService {
     const r = await trx.selectFrom('booking_page').selectAll().where('property_id', '=', propertyId).executeTakeFirst();
     return (r ?? DEFAULTS) as Settings;
   }
+  /** The prices the page shows: its public prices, less those the manager left off. */
+  async shownPlans(trx: Trx, propertyId: string, s: Settings) { return (await this.publicPlans(trx, propertyId)).filter((x) => !s.hidden_plan_ids.includes(x.id)); }
   /** The public prices a page can offer: active, for everyone, sold direct, not tied to a company. */
   private publicPlans(trx: Trx, propertyId: string) {
     return trx.selectFrom('rate_plan').select(['id', 'name', 'meal_plan', 'residency', 'cancellation_rule', 'no_show_rule', 'deposit_rule'])
@@ -116,7 +135,7 @@ export class BookingPageService {
   // ───────── public: the page and its prices ─────────
 
   /** The business and branch at an address, if its page is open to the public; otherwise the same "not found" as an address that never existed. */
-  async open<T>(business: string, branch: string, ip: string | undefined, fn: (trx: Trx, at: Place & { settings: Settings }) => Promise<T>): Promise<T> {
+  async open<T>(business: string, branch: string, ip: string | undefined, fn: (trx: Trx, at: Place) => Promise<T>): Promise<T> {
     const t = await resolveTenantBySlug(this.db, business.toLowerCase());
     if (!t || CLOSED_BUSINESS.includes(t.status)) throw NO_PAGE();
     return runWithTenant({ tenantId: t.id, ip }, () => this.tdb.tx(async (trx) => {
@@ -128,7 +147,7 @@ export class BookingPageService {
     }));
   }
   /** The same, for staff looking at their own branch's page before it is ON (TEST). */
-  preview<T>(propertyId: string, fn: (trx: Trx, at: Place & { settings: Settings }) => Promise<T>): Promise<T> {
+  preview<T>(propertyId: string, fn: (trx: Trx, at: Place) => Promise<T>): Promise<T> {
     return this.tdb.tx(async (trx) => {
       await this.branchOf(trx, propertyId);
       const slug = (await trx.selectFrom('tenant').select('slug').where('id', '=', currentTenant().tenantId).executeTakeFirstOrThrow()).slug;
@@ -137,7 +156,7 @@ export class BookingPageService {
   }
 
   /** What the page shows before any search: the branch, its pictures and common areas, its rooms, times, rules and how booking works. */
-  async page(trx: Trx, at: Place & { settings: Settings }) {
+  async page(trx: Trx, at: Place) {
     const { tenantId, propertyId, settings: s } = at;
     const p = await trx.selectFrom('property').select(['code', 'name', 'city', 'address', 'phone', 'landline', 'maps_url', 'timezone', 'currency', 'check_in_time', 'check_out_time', 'brand_color', 'logo_file',
       'terms_text', 'guest_info', 'house_rules', 'house_rules_file', 'registration_rules', 'business_date']).where('id', '=', propertyId).executeTakeFirstOrThrow();
@@ -174,10 +193,10 @@ export class BookingPageService {
    * The rooms a visitor can book for their dates, each on every public price the page shows, with tax and a signed price token.
    * An answer is kept 30 seconds for the same search. Every search is counted for the day; one that finds nothing is counted as sold out.
    */
-  async offers(trx: Trx, at: Place & { settings: Settings }, i: OfferSearchT, count = true) {
+  async offers(trx: Trx, at: Place, i: OfferSearchT, count = true) {
     const { tenantId, propertyId, settings: s } = at;
     const p = await trx.selectFrom('property').select(['timezone', 'currency', 'business_date']).where('id', '=', propertyId).executeTakeFirstOrThrow();
-    const now = this.clock.now(); const today = civilDateIn(p.timezone, now); const first = today > p.business_date ? today : p.business_date;
+    const now = this.clock.now(); const today = civilDateIn(p.timezone, now);
     const bad = (message: string) => new HttpException({ code: 'VALIDATION_FAILED', message }, 400);
     if (i.departure <= i.arrival) throw bad('The departure date must be after the arrival date.');
     if (i.arrival > addDays(today, BOOK_AHEAD_DAYS)) throw bad('Bookings open a year ahead. Choose an earlier date.');
@@ -186,10 +205,8 @@ export class BookingPageService {
     const callUs = (code: string, message: string) => ({ ...base, offers: [], unavailable: { code, message } });
 
     let answer: { offers: unknown[] } & Record<string, unknown>;
-    if (i.arrival < first) answer = callUs('DATE_CLOSED', 'Bookings for that date have closed. Choose a later date, or call us.');
-    else if (nights > s.max_nights) answer = callUs('TOO_LONG', `For stays longer than ${s.max_nights} nights, please call us: we will quote a long-stay price.`);
-    else if (i.arrival === today && (!s.same_day_until || now >= zonedToUtcMs(today, hhmm(s.same_day_until)!, p.timezone)))
-      answer = callUs('SAME_DAY_CLOSED', s.same_day_until ? `Bookings for tonight close at ${hhmm(s.same_day_until)}. Please call us.` : 'Bookings for tonight are not taken online. Please call us.');
+    const closed = closedFor(p, s, i.arrival, i.departure, now);
+    if (closed) answer = callUs(closed.code, closed.message);
     else {
       const key = `${tenantId}:${propertyId}:${s.version}:${i.arrival}:${i.departure}:${i.adults}:${i.children}:${i.abroad ? 1 : 0}`;
       const hit = this.cache.get(key);
@@ -206,11 +223,10 @@ export class BookingPageService {
   }
 
   private async priced(trx: Trx, propertyId: string, s: Settings, i: OfferSearchT, base: { arrival: string; departure: string; nights: number; currency: string; [k: string]: unknown }, today: string) {
-    const plans = (await this.publicPlans(trx, propertyId)).filter((x) => !s.hidden_plan_ids.includes(x.id));
+    const plans = await this.shownPlans(trx, propertyId, s);
     const r = await this.rates.publicOffers(trx, propertyId, plans.map((x) => x.id), { arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, residency: i.abroad ? 'NON_RESIDENT' : 'RESIDENT' });
     const cur = r.currency; const types = new Map((await trx.selectFrom('room_type').select(['id', 'name']).where('property_id', '=', propertyId).execute()).map((t) => [t.id, t.name]));
-    const transfer = s.bank_transfer && diffDays(i.arrival, today) >= s.transfer_min_days;          // B-7: only when there is time for the money to arrive
-    if (!s.pay_at_hotel && !transfer) return { ...base, offers: [], unavailable: { code: 'CALL_US', message: 'For arrivals this soon, please call us to book.' } };
+    const transfer = transferOk(s, i.arrival, today);
     const offers = r.options.map((o) => {
       const plan = plans.find((x) => x.id === o.planId)!;
       const total = o.subtotalMinor + o.taxMinor;
