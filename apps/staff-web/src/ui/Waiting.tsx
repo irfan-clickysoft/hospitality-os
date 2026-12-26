@@ -33,7 +33,7 @@ function CodeFirst({ onDone }: { onDone: () => void }) {
   };
   return (
     <section className="card stack" aria-labelledby="wait-code">
-      <h3 id="wait-code">{t('stepup.title')}</h3>
+      <h3 id="wait-code">{t(none ? 'wait.noAppTitle' : 'stepup.title')}</h3>
       {none ? (<>
         <p>{t('wait.noApp')}</p>
         <div className="actions"><button className="primary" onClick={() => setSetup(true)}>{t('wait.setUp')}</button><button onClick={onDone}>{t('common.retry')}</button></div>
