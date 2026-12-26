@@ -55,6 +55,7 @@ services:
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://${SITE_ADDRESS}}
       RUN_MIGRATIONS: "1"
       HOS_TEST_COPY: ${HOS_TEST_COPY:-0}
+      ONLINE_PAYMENT_LIVE: ${ONLINE_PAYMENT_LIVE:-0}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
       MCP_ENABLED: ${MCP_ENABLED:-0}                # the voice agent's MCP server at /v1/mcp (see deploy/.env.example)
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
