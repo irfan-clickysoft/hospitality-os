@@ -16,6 +16,7 @@ import { OutboxService } from '../outbox/outbox.service.js';
 import { usableAt } from '../payment-accounts/payment-accounts.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { renderDocument, fmtAmt, type Brand, type Doc } from './render.js';
+import { statementLines } from './statement-lines.js';
 import type * as S from './schemas.js';
 
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
@@ -88,18 +89,18 @@ export class DocumentsService {
     if (!f) throw new NotFoundException({ code: 'NOT_FOUND', message: 'There is no bill for this booking yet' });
     const [guest, lines, stay] = await Promise.all([
       trx.selectFrom('guest').select('full_name').where('id', '=', r.guest_id).executeTakeFirstOrThrow(),
-      trx.selectFrom('folio_posting').select(['business_date', 'description', 'amount_minor', 'posting_type', 'txn_code', 'seq']).where('folio_id', '=', f.id).orderBy('business_date').orderBy('seq').execute(),
+      trx.selectFrom('folio_posting').select(['id', 'business_date', 'description', 'amount_minor', 'posting_type', 'txn_code', 'source_type', 'source_ref', 'parent_posting_id', 'reverses_posting_id', 'tax_code']).where('folio_id', '=', f.id).orderBy('business_date').orderBy('seq').execute(),
       trx.selectFrom('reservation_room').select(['arrival', 'departure']).where('reservation_id', '=', reservationId).orderBy('arrival').execute(),
     ]);
     const cur = f.currency; const a = (m: bigint) => fmtAmt({ amount: Money.ofMinor(m, cur).toDecimalString(), currency: cur });
-    let charges = 0n, credits = 0n;
-    const rows = lines.filter((l) => BigInt(l.amount_minor) !== 0n).map((l) => { const m = BigInt(l.amount_minor); if (m > 0n) charges += m; else credits += -m; return [day(l.business_date), l.description ?? l.txn_code, m > 0n ? a(m) : '', m < 0n ? a(-m) : '']; });
+    const st = statementLines(lines);
+    const rows = st.lines.map((l) => [day(l.date), l.before === null ? l.description : `${l.description} (${a(l.before)} less ${a(l.off)} ${l.shortStay ? 'for the short stay' : 'discount'})`, l.charge === null ? '' : a(l.charge), l.payment === null ? '' : a(l.payment)]);
     const bal = BigInt(f.balance_minor);
     return {
       title: f.status === 'CLOSED' ? 'FINAL BILL' : 'STATEMENT OF ACCOUNT', number: f.folio_no, status: bal === 0n ? { text: 'SETTLED', tone: 'ok' } : bal > 0n ? { text: 'BALANCE DUE', tone: 'warn' } : { text: 'CREDIT BALANCE', tone: 'ok' },
       meta: [['Guest', guest.full_name], ['Booking', r.confirmation_no], ['Stay', stay.length ? `${day(stay[0]!.arrival)} → ${day(stay[stay.length - 1]!.departure)}` : null]],
       table: { head: ['Date', 'Description', `Charges`, `Payments`], rows, right: [2, 3] },
-      totals: [['Total charges', a(charges)], ['Total payments and credits', a(credits)], [bal > 0n ? 'Balance due' : bal < 0n ? 'Credit balance' : 'Balance', a(bal < 0n ? -bal : bal), true]],
+      totals: [['Total charges', a(st.charges)], ['Total payments', a(st.payments)], [bal > 0n ? 'Balance due' : bal < 0n ? 'Credit balance' : 'Balance', a(bal < 0n ? -bal : bal), true]],
       notes: f.status === 'CLOSED' ? ['Thank you for staying with us.'] : ['This statement is as of the time it was opened and may change until check-out.'],
     };
   }
@@ -111,7 +112,7 @@ export class DocumentsService {
     const mods = (l: (typeof ls)[number]) => ((l.modifiers as Array<{ name: string }> | undefined) ?? []).map((m) => m.name);
     return {
       title: 'ROOM SERVICE ORDER', number: o.number, status: o.status === 'CANCELLED' ? { text: 'CANCELLED', tone: 'bad' } : o.status === 'DELIVERED' ? { text: 'DELIVERED', tone: 'ok' } : { text: o.status === 'TO_APPROVE' ? 'WAITING FOR APPROVAL' : o.status, tone: 'warn' },
-      meta: [['Room', o.room_number], ['Guest', o.guest_name], ['Ordered', new Date(o.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })], ['Note', o.note]],
+      meta: [['Room', o.moved_from ? `${o.room_number} (moved from ${o.moved_from})` : o.room_number], ['Guest', o.guest_name], ['Ordered', new Date(o.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })], ['Note', o.note]],
       table: { head: ['Qty', 'Item', 'Price', 'Total'], rows: ls.map((l) => [String(l.quantity), [l.name, l.variant_name && `(${l.variant_name})`, mods(l).length ? `+ ${mods(l).join(', ')}` : '', l.removed?.length ? `— no ${l.removed.join(', ')}` : '', l.note && `— ${l.note}`].filter(Boolean).join(' '), a(l.unit_price_minor), a(l.line_minor)]), right: [0, 2, 3] },
       totals: [['Total', a(o.total_minor), true]], notes: [o.pay_digital ? 'Paid digitally (card, wallet or bank).' : 'Charged to the room bill.'],
     };

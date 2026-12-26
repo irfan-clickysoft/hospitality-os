@@ -17,6 +17,12 @@ export async function openFood(trx: Trx, reservationId: string, lineId: string |
 /** The food as a sentence, for a refusal: "1 × Karahi (1800.00); 2 × Naan (120.00)". */
 export const foodList = (items: Array<{ what: string; total: { amount: string } }>) => items.map((x) => `${x.what} (${x.total.amount})`).join('; ');
 
+/** The guest changes room: what the kitchen has not handed over yet goes to the new one. The first room is kept, because it is on the ticket the kitchen may already have; back in that room, there is nothing to say. */
+export async function foodChangesRoom(trx: Trx, lineId: string, room: string) {
+  await sql`UPDATE fnb_order SET moved_from = NULLIF(coalesce(moved_from, room_number), ${room}), room_number = ${room}, version = version + 1
+    WHERE tenant_id = ${currentTenant().tenantId} AND reservation_room_id = ${lineId} AND status IN ('TO_APPROVE','NEW','PREPARING','READY')`.execute(trx);
+}
+
 /** The guest goes on in the same room on a booking of their own: what the kitchen has not handed over yet goes with them, and is charged there. Returns the order numbers. */
 export async function foodFollows(trx: Trx, fromLineId: string, to: { reservationId: string; lineId: string; folioId: string }) {
   const r = await sql<{ number: string }>`UPDATE fnb_order SET reservation_id = ${to.reservationId}, reservation_room_id = ${to.lineId}, folio_id = ${to.folioId}, version = version + 1
