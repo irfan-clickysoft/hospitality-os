@@ -65,6 +65,7 @@ To see the screens without PayFast, run the API with the stand-in gateway the te
 - The token is given for one order and one amount. PayFast refuses a form in which either was changed. We saw this in the sandbox, and PayFast confirms it for the live system.
 - A message whose amount or currency differs from what was asked goes to a person, not on the bill.
 - A second message about the same order with another number or amount also goes to a person, who must find the payment on PayFast's website first.
+- Once an order has waited for a person, it never goes on the bill by itself again, also after the person has said what they did. Saying it closes the request if it was still open; if the guest still owes money, they are asked again with a new request.
 
 ## What the sandbox showed
 

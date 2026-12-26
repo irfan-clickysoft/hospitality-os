@@ -194,12 +194,15 @@ export class OnlinePaymentsService {
       return { items: rows.map((r) => { const b = res.find((x) => x.id === r.reservation_id)!; return { ...this.view(r), confirmationNo: b.confirmation_no, guestName: b.full_name }; }) };
     });
   }
-  /** A person has dealt with it (entered the payment by hand, or sent it back) and says what was done. This changes no money. */
+  /**
+   * A person has dealt with it (entered the payment by hand, or sent it back) and says what was done. This changes no money.
+   * A request still open closes with it: money for it would only wait for a person again, so if the guest still owes some, they are asked again with a new request.
+   */
   async reviewed(propertyId: string, id: string, userId: string, note: string) {
     return this.tdb.tx(async (trx) => {
       const r = await this.lockIn(trx, id, propertyId);
       if (!r.review_reason || r.reviewed_at) throw fail(409, 'NOTHING_TO_REVIEW', 'There is nothing waiting to be looked at here');
-      await trx.updateTable('online_payment_request').set({ reviewed_by: userId, reviewed_at: this.now(), review_note: note }).where('id', '=', id).execute();
+      await trx.updateTable('online_payment_request').set({ reviewed_by: userId, reviewed_at: this.now(), review_note: note, ...(r.status === 'OPEN' ? { status: 'CANCELLED', waiting_for: null, closed_by: userId, closed_at: this.now() } : {}) }).where('id', '=', id).execute();
       await this.audit.record(trx, { action: 'online_payment.reviewed', resourceType: 'reservation', resourceId: r.reservation_id, propertyId, before: { requestId: id, reason: r.review_reason, detail: r.review_detail }, note });
       return this.view(await this.row(trx, id));
     });
@@ -304,6 +307,7 @@ export class OnlinePaymentsService {
   /**
    * Acts on what the gateway confirmed. Safe to repeat and safe at the same moment from two sides: each of the gateway's payments is dealt with once.
    * A gateway's signature may leave the amount and its own number out (PayFast's does), so two messages about one order that contradict each other are never settled here: once a person has to look, nothing more goes on the bill by itself.
+   * That stays so after the person has said what they did: a request that has ever waited for a person never records money by itself again; more money for it waits for a person too.
    */
   private async settle(id: string, r: PaymentResult): Promise<Outcome> {
     return this.tdb.tx(async (trx) => {
@@ -313,7 +317,7 @@ export class OnlinePaymentsService {
       const amount = r.amountMinor.toString(); const recorded = q.status === 'PAID' && q.provider_ref === r.providerRef;
       if ((recorded && amount === String(q.amount_minor) && r.currency === q.currency) || known.some((x) => x.providerRef === r.providerRef)) return 'SEEN';
       const res = await trx.selectFrom('reservation').select(['status', 'confirmation_no']).where('id', '=', q.reservation_id).executeTakeFirstOrThrow();
-      const second = (q.status === 'PAID' && !recorded) || (!!q.review_reason && !q.reviewed_at);
+      const second = (q.status === 'PAID' && !recorded) || !!q.review_reason;
       const folio = q.status === 'PAID' || second || !OPEN.includes(res.status) ? null : await this.folios.ensureGuestFolio(trx, q.property_id, q.reservation_id);
       const why: Review | null = second ? 'PAID_TWICE' : r.currency !== q.currency ? 'WRONG_CURRENCY' : r.amountMinor !== BigInt(q.amount_minor) ? 'WRONG_AMOUNT' : !folio ? 'BOOKING_CLOSED' : folio.status !== 'OPEN' ? 'BILL_CLOSED' : null;
       if (why || !folio) {
