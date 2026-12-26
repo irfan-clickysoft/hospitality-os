@@ -23,6 +23,7 @@ import { AlertsBlock } from '../desk/Alerts.js';
 import { FilesBlock, MessagesBlock, TracesBlock, WakeUpBlock } from '../desk/DeskServices.js';
 import { segName, useSegments } from '../desk/Segments.js';
 import { NewBooking } from '../desk/NewBooking.js';
+import { UndoCheckOut } from '../desk/StayBatch.js';
 import type { Line, ReservationDetail } from '../desk/types.js';
 import { Banner, ConfirmCard, InlineConfirm, ResStatus, RoomState, SaveState, Skeleton, StatusBadge, Tabs, type SaveStatus } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
@@ -112,6 +113,7 @@ function ContextRail({ stay }: { stay: Stay }) {
         {r.group && <p className="small"><StatusBadge tone="info" icon="info">{t('ln.group', { code: r.group.code })}</StatusBadge> {r.group.name}</p>}
         {r.lines.length > 1 && <p className="small muted">{t('ws.lineOf', { n: line.lineNo, total: r.lines.length })}</p>}
         {can('reservation.create') && !r.group && <p><button className="small" onClick={() => setCopying(true)}><Icon name="calendar" size={14} /> {t('cp.copy')}</button></p>}
+        {line.status === 'CHECKED_OUT' && <UndoCheckOut base={`/v1/properties/${property!.id}`} reservationId={r.id} lineId={line.id} onDone={(x) => stay.settle(x as ReservationDetail)} />}
         {copying && <NewBooking businessDate={stay.businessDate} initial={{ arrival: line.arrival > stay.businessDate ? line.arrival : stay.businessDate }} onClose={() => setCopying(false)} onOpenReservation={(id) => { setCopying(false); navigate(`/reservations/${id}`); }}
           copyOf={{ id: r.id, confirmationNo: r.confirmationNo, guest: { ...r.guest, residency: r.residency === 'NON_RESIDENT' ? 'NON_RESIDENT' : 'RESIDENT' }, source: r.source, companyId: r.companyId, marketSegment: r.marketSegment ?? null, nights: line.nights, adults: line.adults, children: line.children, notes: r.notes.internal,
             lines: r.lines.filter((l) => l.status !== 'CANCELLED' && l.status !== 'NO_SHOW').map((l) => ({ roomTypeId: l.roomType.id, ratePlanId: l.ratePlan.id })) }} />}
