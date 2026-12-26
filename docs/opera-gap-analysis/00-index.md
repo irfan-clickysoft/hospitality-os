@@ -11,6 +11,7 @@ The same register drives a dashboard (private to its owner until shared): https:
 | File | What it is |
 |---|---|
 | [register.csv](register.csv) | Every feature: area, status, evidence in the Stay360 code, gap or action, phase, tier, rough size. One row per feature; `id` is area.feature |
+| [01-phase-1-plan.md](01-phase-1-plan.md) | Phase 1 in work packages: order, gates, what done means, and progress |
 | 00-index.md | This summary. Every figure below is worked out from `register.csv` |
 
 ## How a feature is judged
@@ -33,7 +34,7 @@ An area's score is the average of its features' scores, each feature counting th
 
 | Features (areas 2–30) | Completed | Requires improvement | Partially completed | Missing | Requires integration |
 |---:|---:|---:|---:|---:|---:|
-| 513 | 295 | 6 | 88 | 102 | 22 |
+| 513 | 298 | 6 | 85 | 102 | 22 |
 
 ## Score by area
 
@@ -42,7 +43,7 @@ An area's score is the average of its features' scores, each feature counting th
 | 1. Product ecosystem | P1 | 11 | 0 | 2 | 6 | 0 | 3 | 41% | 57% | 95% | 100% |
 | 2. Management dashboard | P1 | 18 | 17 | 0 | 0 | 0 | 1 | 94% | 94% | 94% | 100% |
 | 3. Property configuration | P1 | 20 | 14 | 1 | 4 | 0 | 1 | 84% | 84% | 92% | 100% |
-| 4. Reservation management | P1 | 27 | 17 | 1 | 5 | 0 | 4 | 75% | 87% | 96% | 100% |
+| 4. Reservation management | P1 | 27 | 19 | 1 | 3 | 0 | 4 | 79% | 87% | 96% | 100% |
 | 5. Room availability and inventory | P1 | 17 | 13 | 1 | 2 | 0 | 1 | 87% | 97% | 100% | 100% |
 | 6. Front desk management | P1 | 25 | 17 | 0 | 4 | 1 | 3 | 76% | 92% | 96% | 100% |
 | 7. Guest profile and CRM | P1 | 22 | 9 | 0 | 7 | 0 | 6 | 57% | 80% | 93% | 100% |
@@ -63,7 +64,7 @@ An area's score is the average of its features' scores, each feature counting th
 | 22. Digital guest experience | P2 | 13 | 4 | 0 | 4 | 3 | 2 | 46% | 58% | 85% | 100% |
 | 23. Loyalty and membership | P2 | 15 | 0 | 0 | 1 | 0 | 14 | 3% | 3% | 100% | 100% |
 | 24. Guest engagement and upselling | P2 | 9 | 0 | 0 | 2 | 0 | 7 | 11% | 11% | 56% | 100% |
-| 25. Management reports | P2 | 16 | 12 | 0 | 4 | 0 | 0 | 88% | 91% | 97% | 100% |
+| 25. Management reports | P2 | 16 | 13 | 0 | 3 | 0 | 0 | 91% | 91% | 97% | 100% |
 | 26. Reporting capabilities | P2 | 13 | 10 | 0 | 2 | 0 | 1 | 85% | 85% | 92% | 100% |
 | 27. Multi-property and chain management | P1 | 16 | 6 | 0 | 6 | 0 | 4 | 56% | 66% | 84% | 100% |
 | 28. User management and security | P1 | 16 | 15 | 0 | 1 | 0 | 0 | 97% | 97% | 100% | 100% |
@@ -81,7 +82,7 @@ An area's score is the average of its features' scores, each feature counting th
 | D. Finance and accounting | 77 | 87% | 92% | 99% | 100% |
 | E. Sales, events and banquets | 52 | 57% | 58% | 82% | 100% |
 | F. Guest experience and loyalty | 37 | 20% | 24% | 84% | 100% |
-| G. Reporting and BI | 29 | 86% | 88% | 95% | 100% |
+| G. Reporting and BI | 29 | 88% | 88% | 95% | 100% |
 | H. Enterprise and technology | 61 | 59% | 69% | 78% | 100% |
 
 ## Roadmap
@@ -90,8 +91,8 @@ The windows are a proposal. They depend on the size of the team and on the found
 
 | Phase | Window | Theme | Items (areas 2–31) | Core | Optional | Enterprise | S | M | L | XL | Measure at the end |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| Phase 1 | Jan–Jun 2027 | Complete the core PMS and open distribution | 66 | 66 | 0 | 0 | 28 | 25 | 9 | 4 | Founder Priority 1 areas from 76% to 89% |
-| Phase 2 | Jul–Dec 2027 | Enterprise capabilities | 113 | 30 | 74 | 9 | 56 | 45 | 12 | 0 | Founder Priority 2 areas from 50% to 83% |
+| Phase 1 | Jan–Jun 2027 | Complete the core PMS and open distribution | 63 | 63 | 0 | 0 | 25 | 25 | 9 | 4 | Founder Priority 1 areas from 77% to 89% |
+| Phase 2 | Jul–Dec 2027 | Enterprise capabilities | 113 | 30 | 74 | 9 | 56 | 45 | 12 | 0 | Founder Priority 2 areas from 51% to 83% |
 | Phase 3 | 2028 | Differentiators and long tail | 57 | 0 | 40 | 17 | 27 | 26 | 3 | 1 | Founder Priority 3 list from 48% to 100% |
 
 **Phase 1** — booking engine and channel manager (following the channel-manager blueprint); central reservations across Creek, Boulevard and Ramna on one screen; billing windows and automatic routing; guest profile merge, structured preferences, VIP levels and consent; waitlist, copy booking, market segment, alerts, group check-in and check-out, undo check-out; traces, guest messages and wake-up calls; housekeeping auto-allocation and discrepancies; online deposits live once the owner signs off PayFast testing.
@@ -106,7 +107,7 @@ Two choices differ from the founder's first priority tables: loyalty is in Phase
 
 | Tier | Open | Phase 1 | Phase 2 | Phase 3 |
 |---|---:|---:|---:|---:|
-| Core | 96 | 66 | 30 | 0 |
+| Core | 93 | 63 | 30 | 0 |
 | Optional | 114 | 0 | 74 | 40 |
 | Enterprise | 26 | 0 | 9 | 17 |
 

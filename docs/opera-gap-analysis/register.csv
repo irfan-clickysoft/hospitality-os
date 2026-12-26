@@ -65,10 +65,10 @@ id,area_no,area,section,user_priority,feature,status,score,evidence,gap_action,p
 04.15,4,4. Reservation management,A. Core PMS,P1,Reservation duplication,Missing,0,None,Copy a booking (new dates or guest),Phase 1,Core,S
 04.16,4,4. Reservation management,A. Core PMS,P1,Reservation confirmation letters,Completed,100,"Confirmation message, templates, e-mail via SES (messages, mail)",,Done,Core,
 04.17,4,4. Reservation management,A. Core PMS,P1,Booking source tracking,Requires improvement,75,"source/channel are fixed CHECK lists; Expedia, Trip.com fall into OTA_OTHER (audit AUD-D06)",Channel catalogue table mapped to reporting source,Phase 1,Core,M
-04.18,4,4. Reservation management,A. Core PMS,P1,Market segmentation,Partially completed,50,reservation.market_segment exists and reports read it; booking screen never sets it,"Segment list per tenant, required at booking, defaulted from source/rate",Phase 1,Core,S
+04.18,4,4. Reservation management,A. Core PMS,P1,Market segmentation,Completed,100,"market_segment list per business (8 standard, owner adds or switches off; Administration > Market segments); every booking gets one, chosen at booking or filled in from source, company or group (reservations/segments.ts, migration 0127)","Segment list per tenant, required at booking, defaulted from source/rate",Done,Core,S
 04.19,4,4. Reservation management,A. Core PMS,P1,Special requests,Completed,100,special_requests on booking and from guest page,,Done,Core,
 04.20,4,4. Reservation management,A. Core PMS,P1,Reservation notes,Completed,100,Internal and guest notes,,Done,Core,
-04.21,4,4. Reservation management,A. Core PMS,P1,Reservation alerts,Partially completed,50,Compliance rules can note/warn at booking and check-in; at-risk flag,Free alerts per booking that pop at check-in/check-out,Phase 1,Core,S
+04.21,4,4. Reservation management,A. Core PMS,P1,Reservation alerts,Completed,100,"reservation_alert: alerts per booking that pop up at check-in or check-out and hold it until marked done, with who added and who did it (reservations/alerts.ts, desk/Alerts.tsx)",Free alerts per booking that pop at check-in/check-out,Done,Core,S
 04.22,4,4. Reservation management,A. Core PMS,P1,Deposit requirements,Completed,100,"Rate-plan deposit rule, payment policies, payment terms per booking",,Done,Core,
 04.23,4,4. Reservation management,A. Core PMS,P1,Cancellation policies,Completed,100,"Policy snapshot, measured to property check-in time",,Done,Core,
 04.24,4,4. Reservation management,A. Core PMS,P1,Guarantee requirements,Completed,100,"guarantee_type, guarantee deadline, at-risk flag; card guarantees deliberately off",,Done,Core,
@@ -443,7 +443,7 @@ id,area_no,area,section,user_priority,feature,status,score,evidence,gap_action,p
 25.08,25,25. Management reports,G. Reporting and BI,P2,Receivables reports,Completed,100,"Ageing, outstanding",,Done,Core,
 25.09,25,25. Management reports,G. Reporting and BI,P2,Corporate reports,Completed,100,Revenue by company,,Done,Core,
 25.10,25,25. Management reports,G. Reporting and BI,P2,Travel agent reports,Partially completed,50,By source only; commission statements,Per-agency production,Phase 2,Optional,S
-25.11,25,25. Management reports,G. Reporting and BI,P2,Market segment reports,Partially completed,50,Reports group by segment but it is never captured,Capture segment (area 4),Phase 1,Core,S
+25.11,25,25. Management reports,G. Reporting and BI,P2,Market segment reports,Completed,100,"Segment is captured on every booking; sales and front-desk reports show the segment by name (insights/sales.ts, insights/frontdesk.ts)",Capture segment (area 4),Done,Core,S
 25.12,25,25. Management reports,G. Reporting and BI,P2,Distribution reports,Partially completed,50,"Revenue by source, commission-net, portfolio-channels",Per-channel production and cost after channel manager,Phase 2,Core,S
 25.13,25,25. Management reports,G. Reporting and BI,P2,Guest reports,Completed,100,"Repeat guests, preferences, foreign register, ID compliance",,Done,Core,
 25.14,25,25. Management reports,G. Reporting and BI,P2,Group reports,Completed,100,"Group pickup, rooming list",,Done,Core,
