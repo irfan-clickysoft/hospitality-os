@@ -1,6 +1,6 @@
 # Booking page: each branch's own page where guests book
 
-**Status, 26 December 2026: plan, not approved. Nothing is built yet.** There is still no public address where a new guest can search and book. Every public address today needs a link to a booking, quotation or rate proposal that already exists.
+**Status, 26 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Step 1 is built (server only): see below. The page is OFF for every branch, so nothing is public yet.** Until step 4 there is still no page where a new guest can search and book. Every public address today needs a link to a booking, quotation or rate proposal that already exists.
 
 This is the "microsite" for each branch. It is one page per branch that shows the branch and takes bookings. There is also one page for all branches. It is Phase 1 of the roadmap (tasks P1-07 to P1-14 in [K §K.4](channel-manager/K-roadmap.md); P1-06 is not part of it). The requirements are written already, and this plan does not repeat them:
 
@@ -43,7 +43,7 @@ This plan says how to build them on the code as it is now, in which order, and w
 
 ## Decisions needed from you
 
-If you agree, answer **"defaults accepted"** and name the exceptions.
+**Answered on 26 December 2026: defaults accepted, no exceptions.** B-1, B-2 and B-4 also answer founder decisions N-03, N-05 and N-13.
 
 | # | Question | Default |
 |---|---|---|
@@ -96,6 +96,7 @@ If you agree, answer **"defaults accepted"** and name the exceptions.
    - it records a *turned away* row for every sold-out search
 
    The public search uses the public plans only, keeps results for 30 seconds, and counts searches and sold-out searches per day instead.
+   *Done in step 1:* `RatesService.publicOffers()` and the shared tax helper `taxOfStay()`, which the staff search now uses too.
 8. **Messages in Urdu, and the first reader of events.** Message templates are English only. Nothing reads the outbox yet (`apps/api/src/outbox/readers.ts`): the confirmation email is the first reader (P1-13).
 
 ---
@@ -119,6 +120,13 @@ Each step is a pull request of its own. The page stays **off** for every branch 
   - searches limited per visitor
   - searches and sold-out searches counted per day
 - **Done when:** a test proves that a public answer never holds staff-only data (notes, reasons, other plans, other businesses), and that an OFF page looks exactly like an unknown address.
+- **Built, 26 December 2026.** What there is now:
+  - Migration `0127_booking_page.sql`: the `booking_page` settings, with the founder's defaults as column defaults; `booking_page_day`, the day counts; and the right `booking_page.manage`, for group owners, general managers and group GMs. A branch without a row has its page OFF.
+  - For managers, under `/v1/properties/:propertyId/booking-page`: read the settings (anyone who can see the branch) and change them (`booking_page.manage`, with the version read, so two managers cannot overwrite each other). Also `preview` and `preview/offers`, to check a page in TEST, and `days`, the counts.
+  - The page cannot be turned ON while the branch is not live, or while it would show no public price. It keeps at least one way to pay.
+  - The two public addresses above. The branch part of the address is the branch's code in small letters, as `/book/sunset/creek`.
+  - In the search, a date that has closed, a stay longer than the page allows, tonight after the cut-off, or (with pay at the hotel off) an arrival too close for a transfer gives no rooms and a reason to call. Bank transfer is offered only when arrival is at least 2 days away; tonight is pay at the hotel only. A visitor sees at most as many rooms left as one booking may take.
+  - Tests: `apps/api/test/booking-page.test.ts`.
 
 ### Step 2: holding the room for 15 minutes (server)
 - `booking_hold` as in F §F.3.5:

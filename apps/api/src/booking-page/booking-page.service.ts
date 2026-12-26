@@ -1,0 +1,244 @@
+import { ConflictException, HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { sql, type Kysely, type Transaction } from 'kysely';
+import { resolveTenantBySlug, type DB } from '@hos/db';
+import { Money, addDays, civilDateIn, diffDays, zonedToUtcMs } from '@hos/domain-types';
+import { policyWords, type CancellationRule, type DepositRule, type NoShowRule } from '@hos/rates';
+import { AuditService } from '../audit/audit.service.js';
+import { CLOCK, type ClockLike } from '../common/clock.js';
+import { DB_APP } from '../db/db.module.js';
+import { TenantDb } from '../db/tenant-db.js';
+import { mediaUrl } from '../media/media.service.js';
+import { forGuests } from '../property-setup/features.js';
+import { readGuestInfo, rulesForGuests } from '../property-setup/guest-info.js';
+import { RatesService } from '../rates/rates.service.js';
+import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
+import type { ChangeSettingsT, OfferSearchT } from './schemas.js';
+
+type Trx = Transaction<DB>;
+/** One answer for every address that has no open page: an unknown business or branch, a page that is OFF, in TEST or PAUSED, a branch not yet live. */
+export const NO_PAGE = () => new NotFoundException({ code: 'NOT_FOUND', message: 'There is no booking page at this address.' });
+const CLOSED_BUSINESS = ['CANCELLED', 'ARCHIVED', 'SUSPENDED'];
+const CACHE_MS = 30_000, CACHE_MAX = 2_000, BOOK_AHEAD_DAYS = 365;
+
+interface Settings {
+  state: 'OFF' | 'TEST' | 'ON' | 'PAUSED'; hidden_plan_ids: string[]; hold_minutes: number; pay_at_hotel: boolean; bank_transfer: boolean; transfer_hours: number; transfer_min_days: number;
+  same_day_until: string | null; max_rooms: number; max_nights: number; welcome: string | null; welcome_ur: string | null; direct_benefit: string | null; direct_benefit_ur: string | null; version: number;
+}
+/** The settings of a branch that has never saved any: the founder's defaults of 26 December 2026 (B-2, B-7, B-8, B-9). */
+const DEFAULTS: Settings = { state: 'OFF', hidden_plan_ids: [], hold_minutes: 15, pay_at_hotel: true, bank_transfer: true, transfer_hours: 24, transfer_min_days: 2, same_day_until: '18:00',
+  max_rooms: 3, max_nights: 30, welcome: null, welcome_ur: null, direct_benefit: null, direct_benefit_ur: null, version: 0 };
+
+const hhmm = (t: string | null) => (t ? String(t).slice(0, 5) : null);
+const dec = (m: bigint, cur: string) => Money.ofMinor(m, cur).toDecimalString();
+const plain = (s: Settings) => ({ state: s.state, hiddenPlanIds: s.hidden_plan_ids, holdMinutes: s.hold_minutes, payAtHotel: s.pay_at_hotel, bankTransfer: s.bank_transfer, transferHours: s.transfer_hours,
+  transferMinDays: s.transfer_min_days, sameDayUntil: hhmm(s.same_day_until), maxRooms: s.max_rooms, maxNights: s.max_nights, welcome: s.welcome, welcomeUr: s.welcome_ur,
+  directBenefit: s.direct_benefit, directBenefitUr: s.direct_benefit_ur, version: s.version });
+
+/** Where a page is: the business, its branch and its settings. */
+interface Place { tenantId: string; propertyId: string; slug: string }
+
+/**
+ * Each branch's public booking page (docs/booking-page.md). Staff set it up; anyone may read an ON page and search its prices without
+ * signing in. Public answers carry only what a guest would see on the branch's own page: never notes, reasons, other plans or other businesses.
+ */
+@Injectable()
+export class BookingPageService {
+  private readonly cache = new Map<string, { at: number; value: unknown }>();
+  constructor(
+    @Inject(DB_APP) private readonly db: Kysely<DB>,
+    @Inject(TenantDb) private readonly tdb: TenantDb,
+    @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(RatesService) private readonly rates: RatesService,
+    @Inject(CLOCK) private readonly clock: ClockLike,
+  ) {}
+
+  // ───────── staff: the branch's settings ─────────
+
+  private async settingsOf(trx: Trx, propertyId: string): Promise<Settings> {
+    const r = await trx.selectFrom('booking_page').selectAll().where('property_id', '=', propertyId).executeTakeFirst();
+    return (r ?? DEFAULTS) as Settings;
+  }
+  /** The public prices a page can offer: active, for everyone, sold direct, not tied to a company. */
+  private publicPlans(trx: Trx, propertyId: string) {
+    return trx.selectFrom('rate_plan').select(['id', 'name', 'meal_plan', 'residency', 'cancellation_rule', 'no_show_rule', 'deposit_rule'])
+      .where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').where('audience', '=', 'PUBLIC').where(sql<boolean>`'DIRECT' = ANY(channels)`).where(sql<boolean>`cardinality(company_ids) = 0`)
+      .orderBy('sort_order').orderBy('code').execute();
+  }
+  private async branchOf(trx: Trx, propertyId: string) {
+    const p = await trx.selectFrom('property').select(['id', 'code', 'name', 'status']).where('id', '=', propertyId).executeTakeFirst();
+    if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Property not found' });
+    return p;
+  }
+
+  /** What the manager sees: the settings, the page's address, and which public prices it shows. */
+  async settings(propertyId: string) {
+    return this.tdb.tx(async (trx) => {
+      const p = await this.branchOf(trx, propertyId); const s = await this.settingsOf(trx, propertyId);
+      const slug = (await trx.selectFrom('tenant').select('slug').where('id', '=', currentTenant().tenantId).executeTakeFirstOrThrow()).slug;
+      const plans = await this.publicPlans(trx, propertyId);
+      return { ...plain(s), address: `/book/${slug}/${p.code.toLowerCase()}`, branchLive: p.status === 'LIVE',
+        prices: plans.map((x) => ({ id: x.id, name: x.name, meals: x.meal_plan, residency: x.residency, shown: !s.hidden_plan_ids.includes(x.id) })) };
+    });
+  }
+
+  async change(propertyId: string, i: ChangeSettingsT) {
+    await this.tdb.tx(async (trx) => {
+      const p = await this.branchOf(trx, propertyId);
+      const row = await trx.selectFrom('booking_page').selectAll().where('property_id', '=', propertyId).forUpdate().executeTakeFirst();
+      const before = (row ?? DEFAULTS) as Settings;
+      if (i.version !== before.version) throw new HttpException({ code: 'VERSION_CONFLICT', message: 'Someone else changed this booking page. Reload and try again.' }, 412);
+      const next: Settings = { ...before,
+        ...(i.state !== undefined && { state: i.state }), ...(i.hiddenPlanIds !== undefined && { hidden_plan_ids: [...new Set(i.hiddenPlanIds)] }), ...(i.holdMinutes !== undefined && { hold_minutes: i.holdMinutes }),
+        ...(i.payAtHotel !== undefined && { pay_at_hotel: i.payAtHotel }), ...(i.bankTransfer !== undefined && { bank_transfer: i.bankTransfer }), ...(i.transferHours !== undefined && { transfer_hours: i.transferHours }),
+        ...(i.transferMinDays !== undefined && { transfer_min_days: i.transferMinDays }), ...(i.sameDayUntil !== undefined && { same_day_until: i.sameDayUntil }),
+        ...(i.maxRooms !== undefined && { max_rooms: i.maxRooms }), ...(i.maxNights !== undefined && { max_nights: i.maxNights }),
+        ...(i.welcome !== undefined && { welcome: i.welcome }), ...(i.welcomeUr !== undefined && { welcome_ur: i.welcomeUr }),
+        ...(i.directBenefit !== undefined && { direct_benefit: i.directBenefit }), ...(i.directBenefitUr !== undefined && { direct_benefit_ur: i.directBenefitUr }) };
+      if (!next.pay_at_hotel && !next.bank_transfer) throw new ConflictException({ code: 'NO_WAY_TO_PAY', message: 'Leave at least one way to pay: at the hotel or by bank transfer.' });
+      const plans = await this.publicPlans(trx, propertyId);
+      const unknown = next.hidden_plan_ids.filter((id) => !plans.some((x) => x.id === id) && !before.hidden_plan_ids.includes(id));
+      if (unknown.length) throw new ConflictException({ code: 'NOT_A_PUBLIC_PRICE', message: 'Only this branch\'s public prices can be left off its page.' });
+      if (next.state === 'ON' && before.state !== 'ON') {
+        if (p.status !== 'LIVE') throw new ConflictException({ code: 'BRANCH_NOT_LIVE', message: 'The branch must be live before its booking page can be turned on.' });
+        if (!plans.some((x) => !next.hidden_plan_ids.includes(x.id))) throw new ConflictException({ code: 'NO_PUBLIC_PRICE', message: 'The page has no public price to offer. Add one, sold direct, or show one that is left off.' });
+      }
+      const values = { state: next.state, hidden_plan_ids: next.hidden_plan_ids, hold_minutes: next.hold_minutes, pay_at_hotel: next.pay_at_hotel, bank_transfer: next.bank_transfer, transfer_hours: next.transfer_hours,
+        transfer_min_days: next.transfer_min_days, same_day_until: next.same_day_until, max_rooms: next.max_rooms, max_nights: next.max_nights, welcome: next.welcome, welcome_ur: next.welcome_ur,
+        direct_benefit: next.direct_benefit, direct_benefit_ur: next.direct_benefit_ur, version: before.version + 1, updated_by: currentTenant().actorId ?? null, updated_at: new Date(this.clock.now()) };
+      if (row) await trx.updateTable('booking_page').set(values).where('property_id', '=', propertyId).execute();
+      else await trx.insertInto('booking_page').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, ...values }).execute();
+      await this.audit.record(trx, { action: 'booking_page.change', resourceType: 'booking_page', resourceId: propertyId, propertyId, before: plain(before), after: plain({ ...next, version: before.version + 1 }) });
+    });
+    this.forget(currentTenant().tenantId, propertyId);
+    return this.settings(propertyId);
+  }
+
+  // ───────── public: the page and its prices ─────────
+
+  /** The business and branch at an address, if its page is open to the public; otherwise the same "not found" as an address that never existed. */
+  async open<T>(business: string, branch: string, ip: string | undefined, fn: (trx: Trx, at: Place & { settings: Settings }) => Promise<T>): Promise<T> {
+    const t = await resolveTenantBySlug(this.db, business.toLowerCase());
+    if (!t || CLOSED_BUSINESS.includes(t.status)) throw NO_PAGE();
+    return runWithTenant({ tenantId: t.id, ip }, () => this.tdb.tx(async (trx) => {
+      const ps = await trx.selectFrom('property').select(['id', 'status']).where(sql<string>`lower(code)`, '=', branch.toLowerCase()).execute();
+      if (ps.length !== 1 || ps[0]!.status !== 'LIVE') throw NO_PAGE();
+      const s = await this.settingsOf(trx, ps[0]!.id);
+      if (s.state !== 'ON') throw NO_PAGE();
+      return fn(trx, { tenantId: t.id, propertyId: ps[0]!.id, slug: business.toLowerCase(), settings: s });
+    }));
+  }
+  /** The same, for staff looking at their own branch's page before it is ON (TEST). */
+  preview<T>(propertyId: string, fn: (trx: Trx, at: Place & { settings: Settings }) => Promise<T>): Promise<T> {
+    return this.tdb.tx(async (trx) => {
+      await this.branchOf(trx, propertyId);
+      const slug = (await trx.selectFrom('tenant').select('slug').where('id', '=', currentTenant().tenantId).executeTakeFirstOrThrow()).slug;
+      return fn(trx, { tenantId: currentTenant().tenantId, propertyId, slug, settings: await this.settingsOf(trx, propertyId) });
+    });
+  }
+
+  /** What the page shows before any search: the branch, its pictures and common areas, its rooms, times, rules and how booking works. */
+  async page(trx: Trx, at: Place & { settings: Settings }) {
+    const { tenantId, propertyId, settings: s } = at;
+    const p = await trx.selectFrom('property').select(['code', 'name', 'city', 'address', 'phone', 'landline', 'maps_url', 'timezone', 'currency', 'check_in_time', 'check_out_time', 'brand_color', 'logo_file',
+      'terms_text', 'guest_info', 'house_rules', 'house_rules_file', 'registration_rules', 'business_date']).where('id', '=', propertyId).executeTakeFirstOrThrow();
+    const business = (await trx.selectFrom('tenant').select('name').where('id', '=', tenantId).executeTakeFirstOrThrow()).name;
+    const types = await trx.selectFrom('room_type').select(['id', 'name', 'description', 'bed_config', 'size_sqm', 'max_adults', 'max_children', 'max_occupancy']).where('property_id', '=', propertyId).where('status', '=', 'ACTIVE')
+      .orderBy('sort_order').orderBy('code').execute();
+    const ids = types.map((t) => t.id);
+    const [media, ams] = await Promise.all([
+      ids.length ? trx.selectFrom('room_type_media').select(['room_type_id', 'kind', 'file_name', 'caption']).where('room_type_id', 'in', ids).orderBy('sort_order').orderBy('created_at').execute() : [],
+      ids.length ? trx.selectFrom('room_type_amenity as x').innerJoin('amenity as a', (j) => j.onRef('a.id', '=', 'x.amenity_id').onRef('a.tenant_id', '=', 'x.tenant_id')).select(['x.room_type_id', 'a.name_en', 'a.name_ur', 'a.category'])
+        .where('x.room_type_id', 'in', ids).orderBy('a.name_en').execute() : [],
+    ]);
+    const branch = await forGuests(trx, propertyId, []);
+    const plans = (await this.publicPlans(trx, propertyId)).filter((x) => !s.hidden_plan_ids.includes(x.id));
+    const usual = plans.find((x) => x.residency !== 'NON_RESIDENT') ?? plans[0];
+    const rules = rulesForGuests(p); const today = civilDateIn(p.timezone, this.clock.now());
+    return {
+      business: { name: business, address: at.slug },
+      branch: { code: p.code.toLowerCase(), name: p.name, city: p.city, address: p.address, phone: p.phone, landline: p.landline, whatsapp: readGuestInfo(p.guest_info).whatsapp, mapsUrl: p.maps_url,
+        checkInTime: hhmm(p.check_in_time), checkOutTime: hhmm(p.check_out_time), currency: p.currency, color: p.brand_color, logoUrl: p.logo_file ? mediaUrl(tenantId, p.logo_file, '') : null, photos: branch.photos },
+      welcome: { en: s.welcome, ur: s.welcome_ur }, directBenefit: s.direct_benefit || s.direct_benefit_ur ? { en: s.direct_benefit, ur: s.direct_benefit_ur } : null,
+      features: branch.features.map((f) => ({ name: f.name, nameUr: f.nameUr, description: f.description, capacity: f.capacity, hours: f.hours, media: f.media })),
+      rooms: types.map((t) => ({ id: t.id, name: t.name, description: t.description, beds: t.bed_config, sizeSqm: t.size_sqm ? Number(t.size_sqm) : null, maxAdults: t.max_adults, maxChildren: t.max_children, maxGuests: t.max_occupancy,
+        amenities: ams.filter((a) => a.room_type_id === t.id).map((a) => ({ en: a.name_en, ur: a.name_ur, category: a.category })),
+        media: media.filter((m) => m.room_type_id === t.id).map((m) => ({ kind: m.kind, url: mediaUrl(tenantId, m.file_name, ''), caption: m.caption })) })),
+      rules: { list: rules.list, text: rules.text }, terms: p.terms_text,
+      policy: usual ? policyWords({ cancellationRule: usual.cancellation_rule as CancellationRule | null, noShowRule: usual.no_show_rule as NoShowRule | null, depositRule: usual.deposit_rule as DepositRule | null }, p.currency) : null,
+      booking: { firstDate: today > p.business_date ? today : p.business_date, lastDate: addDays(today, BOOK_AHEAD_DAYS), maxRooms: s.max_rooms, maxNights: s.max_nights, holdMinutes: s.hold_minutes,
+        sameDayUntil: hhmm(s.same_day_until), payAtHotel: s.pay_at_hotel, bankTransfer: s.bank_transfer ? { payWithinHours: s.transfer_hours, onlyIfArrivalInDays: s.transfer_min_days } : null },
+    };
+  }
+
+  /**
+   * The rooms a visitor can book for their dates, each on every public price the page shows, with tax and a signed price token.
+   * An answer is kept 30 seconds for the same search. Every search is counted for the day; one that finds nothing is counted as sold out.
+   */
+  async offers(trx: Trx, at: Place & { settings: Settings }, i: OfferSearchT, count = true) {
+    const { tenantId, propertyId, settings: s } = at;
+    const p = await trx.selectFrom('property').select(['timezone', 'currency', 'business_date']).where('id', '=', propertyId).executeTakeFirstOrThrow();
+    const now = this.clock.now(); const today = civilDateIn(p.timezone, now); const first = today > p.business_date ? today : p.business_date;
+    const bad = (message: string) => new HttpException({ code: 'VALIDATION_FAILED', message }, 400);
+    if (i.departure <= i.arrival) throw bad('The departure date must be after the arrival date.');
+    if (i.arrival > addDays(today, BOOK_AHEAD_DAYS)) throw bad('Bookings open a year ahead. Choose an earlier date.');
+    const nights = diffDays(i.departure, i.arrival);
+    const base = { arrival: i.arrival, departure: i.departure, nights, adults: i.adults, children: i.children, abroad: i.abroad, currency: p.currency };
+    const callUs = (code: string, message: string) => ({ ...base, offers: [], unavailable: { code, message } });
+
+    let answer: { offers: unknown[] } & Record<string, unknown>;
+    if (i.arrival < first) answer = callUs('DATE_CLOSED', 'Bookings for that date have closed. Choose a later date, or call us.');
+    else if (nights > s.max_nights) answer = callUs('TOO_LONG', `For stays longer than ${s.max_nights} nights, please call us: we will quote a long-stay price.`);
+    else if (i.arrival === today && (!s.same_day_until || now >= zonedToUtcMs(today, hhmm(s.same_day_until)!, p.timezone)))
+      answer = callUs('SAME_DAY_CLOSED', s.same_day_until ? `Bookings for tonight close at ${hhmm(s.same_day_until)}. Please call us.` : 'Bookings for tonight are not taken online. Please call us.');
+    else {
+      const key = `${tenantId}:${propertyId}:${s.version}:${i.arrival}:${i.departure}:${i.adults}:${i.children}:${i.abroad ? 1 : 0}`;
+      const hit = this.cache.get(key);
+      if (hit && now - hit.at < CACHE_MS) answer = hit.value as typeof answer;
+      else {
+        answer = await this.priced(trx, propertyId, s, i, base, today);
+        if (this.cache.size >= CACHE_MAX) this.cache.delete(this.cache.keys().next().value!);
+        this.cache.set(key, { at: now, value: answer });
+      }
+    }
+    if (count) await trx.insertInto('booking_page_day').values({ tenant_id: tenantId, property_id: propertyId, day: today, searches: 1, sold_out: answer.offers.length ? 0 : 1 })
+      .onConflict((oc) => oc.columns(['tenant_id', 'property_id', 'day']).doUpdateSet((eb) => ({ searches: eb('booking_page_day.searches', '+', 1), sold_out: eb('booking_page_day.sold_out', '+', answer.offers.length ? 0 : 1) }))).execute();
+    return answer;
+  }
+
+  private async priced(trx: Trx, propertyId: string, s: Settings, i: OfferSearchT, base: { arrival: string; departure: string; nights: number; currency: string; [k: string]: unknown }, today: string) {
+    const plans = (await this.publicPlans(trx, propertyId)).filter((x) => !s.hidden_plan_ids.includes(x.id));
+    const r = await this.rates.publicOffers(trx, propertyId, plans.map((x) => x.id), { arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, residency: i.abroad ? 'NON_RESIDENT' : 'RESIDENT' });
+    const cur = r.currency; const types = new Map((await trx.selectFrom('room_type').select(['id', 'name']).where('property_id', '=', propertyId).execute()).map((t) => [t.id, t.name]));
+    const transfer = s.bank_transfer && diffDays(i.arrival, today) >= s.transfer_min_days;          // B-7: only when there is time for the money to arrive
+    if (!s.pay_at_hotel && !transfer) return { ...base, offers: [], unavailable: { code: 'CALL_US', message: 'For arrivals this soon, please call us to book.' } };
+    const offers = r.options.map((o) => {
+      const plan = plans.find((x) => x.id === o.planId)!;
+      const total = o.subtotalMinor + o.taxMinor;
+      return {
+        roomType: { id: o.roomTypeId, name: types.get(o.roomTypeId) ?? '' }, price: { name: plan.name, meals: plan.meal_plan },
+        roomsLeft: Math.min(o.roomsLeft, s.max_rooms), fewLeft: o.roomsLeft <= 2,
+        perNight: o.nights.map((n) => ({ date: n.date, amount: dec(n.totalMinor, cur) })),
+        beforeTax: dec(o.subtotalMinor, cur), taxes: o.taxes.map((t) => ({ name: t.code, percent: t.rateBp / 100, amount: dec(t.taxMinor, cur) })), tax: dec(o.taxMinor, cur), total: dec(total, cur),
+        deposit: o.depositDueMinor > 0n ? dec(o.depositDueMinor, cur) : null,
+        policy: policyWords({ cancellationRule: o.policy.cancellationRule, noShowRule: o.policy.noShowRule, depositRule: o.policy.depositRule }, cur),
+        pay: { atHotel: s.pay_at_hotel, bankTransfer: transfer },
+        priceToken: o.quoteToken, sort: total,
+      };
+    }).sort((a, b) => (a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0)).map(({ sort: _sort, ...o }) => o);
+    return { ...base, offers, unavailable: offers.length ? null : { code: 'SOLD_OUT', message: 'Nothing is free for these dates and guests. Try other dates, or call us.' } };
+  }
+
+  /** A change to the page's settings shows at once, not after the 30 seconds an answer is kept. */
+  private forget(tenantId: string, propertyId: string) {
+    for (const k of this.cache.keys()) if (k.startsWith(`${tenantId}:${propertyId}:`)) this.cache.delete(k);
+  }
+
+  /** The day counts for the manager: searches, and searches that found nothing. */
+  async days(propertyId: string, from: string, to: string) {
+    return this.tdb.tx(async (trx) => {
+      await this.branchOf(trx, propertyId);
+      const rows = await trx.selectFrom('booking_page_day').select(['day', 'searches', 'sold_out']).where('property_id', '=', propertyId).where('day', '>=', from).where('day', '<=', to).orderBy('day').execute();
+      return { items: rows.map((r) => ({ day: r.day, searches: r.searches, soldOut: r.sold_out })) };
+    });
+  }
+}
