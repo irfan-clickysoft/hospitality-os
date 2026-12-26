@@ -336,5 +336,8 @@ describe('card numbers in typed text', () => {
     // still left alone: CNICs, phones, OTA references, and lists of numbers with commas, rooms or amounts that do not start as cards do
     for (const t of ['CNIC 35202-1234567-1', '3520212345671', '+92 300 1234567', '0300-1234567', 'Expedia 7212345678901', 'Rooms 1202 1203 1204 1205 to be cleaned', '1000 1000 1000 2000',
       'paid 2000, 3000, 2500, 4000, 2000']) expect(looksLikeCardNumber(t), t).toBe(false);
+    // a longer list of four-digit numbers is no more likely to be refused than its first four: these lists' later fours pass the Luhn check
+    const later = (k: number) => Array.from({ length: k }, (_, i) => String(2001 + i)).join(' ');
+    for (const k of [5, 6, 7, 8]) expect(looksLikeCardNumber(`rooms ${later(k)}`), later(k)).toBe(looksLikeCardNumber(later(4)));
   });
 });

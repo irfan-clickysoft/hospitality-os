@@ -2,11 +2,12 @@
  * Text that staff type (notes, evidence, references) must never carry a payment card number: Stay360 stores no card data (docs/revenue-protect/09-security-and-pci.md).
  *
  * The digits are read in groups. Groups joined by a space (up to three, any kind), a dash, a dot, a slash or a line break belong together, and every run of
- * consecutive groups is tried on its own, so a card number is found whatever is written next to it: an expiry date, a security code, a room number before it.
+ * consecutive groups is tried on its own, so a card number is found whatever is written next to it: an expiry date, a security code, a number before it.
  * A run is taken for a card number when it is written together or in the groups cards are printed in (fours, or 4-6-5 and 4-6-4), has 14 to 19 digits,
  * starts as payment cards do (2 to 6: Visa, Mastercard, American Express, UnionPay, PayPak, JCB, Discover and the rest), and passes the Luhn check.
- * Shorter runs are left alone, so phone numbers (up to 12 digits), OTA reservation numbers and Pakistani CNICs (13 digits) are never mistaken for a card;
- * the first digit keeps most lists of room numbers and amounts out. Urdu and Arabic digits are read as digits.
+ * Shorter runs are left alone, so phone numbers (up to 12 digits), OTA reservation numbers and Pakistani CNICs (13 digits) are never mistaken for a card.
+ * Printed groups are taken only from the start of a list of four-digit numbers (a card, then perhaps its expiry), so a longer list of room numbers or
+ * amounts is refused no more often than a list of four; the first digit keeps most such lists out. Urdu and Arabic digits are read as digits.
  */
 export function looksLikeCardNumber(text: string): boolean {
   const s = text.replace(/[\u0660-\u0669\u06F0-\u06F9\uFF10-\uFF19]/g, (c) => String((c.charCodeAt(0) - (c >= '\uFF10' ? 0xff10 : c >= '\u06F0' ? 0x06f0 : 0x0660))));
@@ -21,10 +22,11 @@ export function looksLikeCardNumber(text: string): boolean {
   for (const g of groups) {
     for (let i = 0; i < g.length; i++) {
       let digits = '';
+      const midList = i > 0 && g[i]!.length === 4 && g[i - 1]!.length === 4;                     // in the middle of a list of four-digit numbers
       for (let j = i; j < g.length; j++) {
         digits += g[j]; if (digits.length > 19) break;
         const lens = g.slice(i, j + 1).map((x) => x.length);
-        const printed = lens.length === 1 || lens.slice(0, -1).every((n) => n === 4) || ['4,6,5', '4,6,4'].includes(lens.join(','));
+        const printed = lens.length === 1 || (!midList && (lens.slice(0, -1).every((n) => n === 4) || ['4,6,5', '4,6,4'].includes(lens.join(','))));
         if (printed && digits.length >= 14 && digits[0]! >= '2' && digits[0]! <= '6' && luhn(digits)) return true;
       }
     }
