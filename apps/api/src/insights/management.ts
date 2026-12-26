@@ -1,4 +1,5 @@
 import { sql } from 'kysely';
+import { otherSales } from '../folio/other-sales.js';
 import type { Ctx, Def, Kpi, Row } from './types.js';
 import { addDays, dec, pctOf } from './util.js';
 
@@ -26,13 +27,12 @@ export const flash: Def = {
         count(*) FILTER (WHERE status = 'CHECKED_IN' AND departure = ${bd}::date)::int AS dep_due, count(*) FILTER (WHERE status = 'CHECKED_OUT' AND checked_out_business_date = ${bd}::date)::int AS dep_done, count(*) FILTER (WHERE status = 'CHECKED_IN' AND departure < ${bd}::date)::int AS overdue,
         count(*) FILTER (WHERE status = 'CONFIRMED' AND arrival < ${bd}::date)::int AS noshow_cand, count(*) FILTER (WHERE status = 'CONFIRMED' AND arrival = ${bd}::date AND NOT EXISTS (SELECT 1 FROM room_assignment a WHERE a.assignment_ref = reservation_room.id AND a.status IN ('ASSIGNED','IN_HOUSE')))::int AS unassigned
       FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${p}`);
-    const money = await one(sql`SELECT coalesce(sum(amount_minor) FILTER (WHERE posting_type = 'CHARGE' AND txn_code IN ('ROOM','ROOM_EXTRAS')), 0)::text AS room, coalesce(sum(amount_minor) FILTER (WHERE posting_type = 'CHARGE' AND txn_code NOT IN ('ROOM','ROOM_EXTRAS')), 0)::text AS other
+    const money = await one(sql`SELECT coalesce(sum(amount_minor) FILTER (WHERE posting_type = 'CHARGE' AND txn_code IN ('ROOM','ROOM_EXTRAS')), 0)::text AS room
       FROM folio_posting WHERE tenant_id = ${t} AND property_id = ${p} AND business_date = ${bd}::date`);
     const pay = await one(sql`SELECT coalesce(sum(amount_minor) FILTER (WHERE kind <> 'REFUND' AND status = 'CAPTURED'), 0)::text AS inn, coalesce(sum(amount_minor) FILTER (WHERE kind = 'REFUND' AND status = 'CAPTURED'), 0)::text AS out,
         coalesce(sum(amount_minor) FILTER (WHERE kind <> 'REFUND' AND status = 'CAPTURED' AND method = 'CASH'), 0)::text AS cash FROM payment WHERE tenant_id = ${t} AND property_id = ${p} AND business_date = ${bd}::date`);
     const nights = await one(sql`SELECT coalesce(sum(n.total_minor), 0)::text AS v FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id WHERE n.tenant_id = ${t} AND n.property_id = ${p} AND n.business_date = ${bd}::date AND l.status IN ('CHECKED_IN','CHECKED_OUT')`);
-    const other2 = await one(sql`SELECT coalesce(sum(amount_minor), 0)::text AS v FROM folio_posting WHERE tenant_id = ${t} AND property_id = ${p} AND business_date = ${bd}::date AND posting_type = 'CHARGE'
-      AND txn_code NOT IN ('ROOM','ROOM_EXTRAS','TAX','AR_TRANSFER','OTA_TRANSFER','GROUP_TRANSFER','GROUP_TRANSFER_IN','GROUP_TRANSFER_OUT','GROUP_TRANSFER_BACK','REVERSAL')`);
+    const besides = await one(otherSales(t, p, bd));
     const byMethod = (await sql<{ m: string; v: string }>`SELECT method::text AS m, coalesce(sum(amount_minor), 0)::text AS v FROM payment WHERE tenant_id = ${t} AND property_id = ${p} AND business_date = ${bd}::date AND status = 'CAPTURED' AND kind <> 'REFUND' GROUP BY method`.execute(c.trx)).rows;
     const credit = await one(sql`SELECT coalesce(sum(amount_minor), 0)::text AS v FROM ar_item WHERE tenant_id = ${t} AND property_id = ${p} AND item_date = ${bd}::date`);
     const pend = await one(sql`SELECT coalesce(sum(amount_minor), 0)::text AS v FROM payment WHERE tenant_id = ${t} AND property_id = ${p} AND status = 'PENDING_VERIFICATION'`);
@@ -49,12 +49,14 @@ export const flash: Def = {
       R('Rooms', 'Sellable rooms', sellable, null, 'int', 'Active rooms minus rooms out of order or out of service today.'), R('Rooms', 'Rooms in house', num(lines.inhouse), null, 'int', 'Room lines checked in now.'), R('Rooms', 'Occupancy now', pctOf(num(lines.inhouse), sellable), mtd.days ? mtd.occ : null, 'pct', 'Rooms in house ÷ sellable rooms. Month to date is rooms sold ÷ rooms available over closed days.'),
       R('Rooms', 'Out of order / service', ooo, null, 'int', 'Rooms with an active block today.'),
       R('Front desk', 'Arrivals due / arrived', `${num(lines.arr_done)} of ${num(lines.arr_due) + num(lines.arr_done)}`, null, 'int', 'Arrivals due today and how many have checked in.'), R('Front desk', 'Departures due / left', `${num(lines.dep_done)} of ${num(lines.dep_due) + num(lines.dep_done)}`, null, 'int', 'Departures due today and how many have checked out.'),
-      R('Sales so far', 'Total sales so far today', dec((BigInt(nights.v) + BigInt(other2.v)).toString()), null, 'money', 'Room nights in house tonight at the booked prices, plus food, laundry and other charges posted today. Before tax.'),
-      R('Sales so far', 'of which rooms', dec(nights.v), null, 'money', 'Tonight\'s room nights for guests checked in or already checked out today, before tax.'), R('Sales so far', 'of which food and other', dec(other2.v), null, 'money', 'Charges other than rooms posted today, before tax.'),
+      R('Sales so far', 'Total sales so far today', dec(BigInt(nights.v) + BigInt(besides.other) + BigInt(besides.fees)), null, 'money', 'Room nights in house tonight at the booked prices, plus food, laundry and other charges, and cancellation and no-show charges, posted today. Before tax.'),
+      R('Sales so far', 'of which rooms', dec(nights.v), null, 'money', 'Tonight\'s room nights for guests checked in or already checked out today, before tax.'), R('Sales so far', 'of which food and other', dec(besides.other), null, 'money', 'Food, laundry and other charges posted today, before tax.'),
+      R('Sales so far', 'of which cancellation and no-show charges', dec(besides.fees), null, 'money', 'Charges for late cancellations and no-shows posted today, less those waived today, before tax.'),
       R('Received today', 'Cash', meth('CASH'), null, 'money', 'Cash payments received today.'), R('Received today', 'Card', meth('CARD_SLIP'), null, 'money', 'Card payments (slips) received today.'),
       R('Received today', 'Bank transfer', meth('BANK_TRANSFER'), null, 'money', 'Bank transfers verified today.'), R('Received today', 'Wallet', meth('WALLET'), null, 'money', 'Wallet payments received today.'),
       R('Received today', 'Billed to companies (credit)', dec(credit.v), null, 'money', 'Bills put on a company account today; paid later by the company.'), R('Received today', 'Bank transfers waiting for verification', dec(pend.v), null, 'money', 'Recorded but not yet approved by a second person; not counted above.', BigInt(pend.v) > 0n ? 'warn' : ''),
-      R('Money', 'Room revenue posted today', dec(money.room), dec(mtd.room), 'money', 'Room charges posted on the bill for the business date, excluding tax.'), R('Money', 'Other revenue posted today', dec(money.other), dec(mtd.fees + mtd.other), 'money', 'Fees, food, laundry and other charges posted, excluding tax.'),
+      R('Money', 'Room revenue posted today', dec(money.room), dec(mtd.room), 'money', 'Room charges posted on the bill for the business date, excluding tax.'), R('Money', 'Other revenue posted today', dec(besides.other), dec(mtd.other), 'money', 'Food, laundry and other charges posted, excluding tax.'),
+      R('Money', 'Cancellation and no-show charges posted today', dec(besides.fees), dec(mtd.fees), 'money', 'Charges for late cancellations and no-shows, less those waived, excluding tax.'),
       R('Money', 'ADR', '', dec(mtd.adr), 'money', 'Recognized room revenue ÷ rooms sold (closed days).'), R('Money', 'RevPAR', '', dec(mtd.revpar), 'money', 'Recognized room revenue ÷ rooms available (closed days).'),
       R('Money', 'Cash collected today', dec(pay.inn), null, 'money', 'Payments received on the business date, all methods, before refunds. Not revenue.'), R('Money', 'of which physical cash', dec(pay.cash), null, 'money', 'Cash payments only.'), R('Money', 'Refunds today', dec(pay.out), null, 'money', 'Refunds paid out on the business date.'),
       R('Money', 'Owing on open bills', dec(owe.owing), null, 'money', 'Open bills with a balance above zero (guests and companies).'),

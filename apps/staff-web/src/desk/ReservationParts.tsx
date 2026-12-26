@@ -12,7 +12,7 @@ import { AccountPicker } from './AccountPicker.js';
 import { OtaClaimPanel } from './OtaClaims.js';
 import { CompanyBillings } from './BillToCompany.js';
 import { InvoicePanel } from './Invoices.js';
-import type { CancelFacts, FolioView, Line, Posting, ReservationDetail } from './types.js';
+import type { Amount, CancelFacts, FolioView, Line, Posting, ReservationDetail } from './types.js';
 import { DiscountReasonField, noWhy, type DiscountWhy } from './DiscountApproval.js';
 import { DocButtons } from './Documents.js';
 import { AccountName } from '../ui/AccountName.js';
@@ -51,7 +51,28 @@ export function CancelSheet({ r, line, noShow, onDone, onClose }: { r: Reservati
   );
 }
 
-export function FolioPanel({ f, r, online, open, onAskAgain, onChanged }: { f: FolioView | null; r: ReservationDetail; online: Online | null; onAskAgain: (q: OnlineRequest) => void; open: (k: 'pay' | 'deposit' | 'askonline' | 'charge' | 'void' | 'refund' | 'pdiscount' | 'reverse', paymentId?: string, postingId?: string) => void; onChanged: () => void }) {
+/** A manager waives a cancellation or no-show charge that is already on the bill, such as one the night audit put there. The charge and its tax come off; the original stays, struck through. */
+export function WaiveFeeSheet({ r, balance, onDone, onClose }: { r: ReservationDetail; balance: Amount | null; onDone: () => void; onClose: () => void }) {
+  const { t } = useT(); const { property } = useAuth(); const withStepUp = useStepUp(); const { busy, problem, run } = useAction();
+  const [reason, setReason] = useState('');
+  const off = r.penalty.onBill ?? r.penalty.amount;
+  const credit = balance ? Number(off.amount) - Number(balance.amount) : 0;
+  const go = async () => { if (await run(() => withStepUp(() => api('POST', `/v1/properties/${property!.id}/reservations/${r.id}/waive-fee`, { reason: reason.trim() })))) { onDone(); onClose(); } };
+  return (
+    <Sheet title={t('wf.title')} onClose={onClose}>
+      <div className="card inner row between"><span>{t(r.penalty.reason === 'NO_SHOW' ? 'rs.feeNoShow' : 'rs.feeCancel')}</span><strong dir="ltr">{money(off)}</strong></div>
+      <p className="muted small">{t('wf.help')}</p>
+      {credit > 0.004 && <p className="warnbox small" role="note">{t('wf.credit', { amount: money({ amount: credit.toFixed(2), currency: off.currency }) })}</p>}
+      <label>{t('common.reason')}<input value={reason} onChange={(e) => setReason(e.target.value)} autoFocus maxLength={300} /></label>
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+      <div className="actions"><button className="primary" disabled={busy || reason.trim().length < 3} onClick={() => void go()}>{t('wf.go')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
+    </Sheet>);
+}
+
+/** Whether this person may waive what the booking is still charged for cancelling or not arriving. */
+export const mayWaive = (r: ReservationDetail, can: (p: string) => boolean) => can('reservation.waive_fee') && Number(r.penalty.onBill?.amount ?? 0) > 0;
+
+export function FolioPanel({ f, r, online, open, onAskAgain, onChanged }: { f: FolioView | null; r: ReservationDetail; online: Online | null; onAskAgain: (q: OnlineRequest) => void; open: (k: 'pay' | 'deposit' | 'askonline' | 'charge' | 'void' | 'refund' | 'pdiscount' | 'reverse' | 'waive', paymentId?: string, postingId?: string) => void; onChanged: () => void }) {
   const { t } = useT();
   const { can } = useAuth();
   // the desk without a manager's refund or void asks finance for one instead
@@ -98,11 +119,12 @@ export function FolioPanel({ f, r, online, open, onAskAgain, onChanged }: { f: F
         <ul className="plain small">{f.postings.map((p) => {
           const live = f.folio?.status === 'OPEN' && !p.reversed && p.type !== 'REVERSAL';
           const canDiscount = live && p.type === 'CHARGE' && can('folio.post');
-          const canReverse = live && !MONEY_IN.includes(p.type) && (!p.parentId || p.type === 'DISCOUNT') && can('folio.adjust');
+          const canWaive = p.sourceType === 'PENALTY' && p.type === 'CHARGE' && !p.reversed && mayWaive(r, can);
+          const canReverse = live && !canWaive && !MONEY_IN.includes(p.type) && (!p.parentId || p.type === 'DISCOUNT') && can('folio.adjust');
           return (
             <li key={p.id}>
               <div className={`row between${p.reversed ? ' struck' : ''}`}><span>{p.businessDate} · {p.description ?? p.txnCode}</span><span dir="ltr">{money(p.amount)}</span></div>
-              {(canDiscount || canReverse) && <div className="row">{canDiscount && <button className="link" onClick={() => open('pdiscount', undefined, p.id)}>{t('pf.discount')}</button>}{canReverse && <button className="link" onClick={() => open('reverse', undefined, p.id)}>{t('pf.reverse')}</button>}</div>}
+              {(canWaive || canDiscount || canReverse) && <div className="row">{canWaive && <button className="link" onClick={() => open('waive')}>{t('wf.go')}</button>}{canDiscount && <button className="link" onClick={() => open('pdiscount', undefined, p.id)}>{t('pf.discount')}</button>}{canReverse && <button className="link" onClick={() => open('reverse', undefined, p.id)}>{t('pf.reverse')}</button>}</div>}
             </li>);
         })}</ul>)}
       {f.folio?.status === 'OPEN' && f.postings.length > 0 && !can('folio.adjust') && can('folio.post') && <p className="muted small">{t('pf.reverseManager')}</p>}
