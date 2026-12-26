@@ -1,17 +1,29 @@
 # One origin for the staff app and the API. Set SITE_ADDRESS to your domain (Caddy gets and renews the HTTPS certificate by itself)
 # or to :80 behind another proxy that already terminates HTTPS. The session cookie is __Host- and Secure: plain http will not work.
+
+# The API must see each person's own address: sign-in limits, sessions and the audit trail use it.
+# By default nobody is trusted to say where a request came from: people reach this Caddy themselves, so the address it sees is theirs.
+# Behind another proxy (deploy/docker-compose.shared.yml sets TRUSTED_PROXIES=private_ranges), the address that proxy passes on is kept;
+# otherwise every request would seem to come from that proxy, and one person's failed sign-ins would lock everybody out.
+# Set it only where nobody but that proxy can reach this Caddy from those addresses: whoever can, can name any address.
+(api) {
+	reverse_proxy api:3000 {
+		trusted_proxies {$TRUSTED_PROXIES}
+	}
+}
+
 {$SITE_ADDRESS:localhost} {
 	encode zstd gzip
 
 	handle /v1/* {
-		reverse_proxy api:3000
+		import api
 	}
 	handle /healthz {
-		reverse_proxy api:3000
+		import api
 	}
 	# discovery for apps that connect by login to the MCP server (the voice agent)
 	handle /.well-known/oauth-* {
-		reverse_proxy api:3000
+		import api
 	}
 
 	handle {
