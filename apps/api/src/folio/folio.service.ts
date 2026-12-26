@@ -436,8 +436,11 @@ export class FolioService {
     const own = await sql<{ paid: string; moved: boolean }>`SELECT coalesce((SELECT sum(CASE WHEN kind = 'REFUND' THEN -amount_minor ELSE amount_minor END) FROM payment WHERE tenant_id = ${currentTenant().tenantId} AND folio_id = ${f.id} AND status = 'CAPTURED'), 0)::text AS paid,
       EXISTS (SELECT 1 FROM group_transfer_line l JOIN group_transfer t ON t.tenant_id = l.tenant_id AND t.id = l.transfer_id JOIN folio_posting p ON p.tenant_id = l.tenant_id AND p.id = l.posting_id
         WHERE l.tenant_id = ${currentTenant().tenantId} AND p.folio_id = ${f.id} AND p.source_type = 'PENALTY' AND t.reversed_at IS NULL) AS moved`.execute(trx);
+    // a claim to a booking site for this very fee: whatever else the guest paid, the fee is the site's to pay
+    const claimed = await trx.selectFrom('ota_receivable').select('id').where('folio_id', '=', f.id).where('kind', 'in', ['NO_SHOW', 'LATE_CANCELLATION']).where('status', '<>', 'VOID').executeTakeFirst();
+    // money moved off the bill by amount (a company, a claim for something else) pays the other charges first: the guest gets back no more than they paid
     const credit = off - BigInt(f.balance_minor);
-    if (own.rows[0]!.moved || (credit > 0n && credit > BigInt(own.rows[0]!.paid))) throw fail(409, 'FEE_MOVED', 'This charge was moved to a company, a group bill or a booking site. Take it back from there first.');
+    if (own.rows[0]!.moved || claimed || (credit > 0n && credit > BigInt(own.rows[0]!.paid))) throw fail(409, 'FEE_MOVED', 'This charge was moved to a company, a group bill or a booking site. Take it back from there first.');
     await this.reversePenalties(trx, propertyId, reservationId, userId, reason, 'FEE_WAIVED');
     return { folioId: f.id, off, balance: BigInt((await this.folioRow(trx, propertyId, f.id)).balance_minor), currency: f.currency };
   }

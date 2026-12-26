@@ -165,3 +165,75 @@ describe('card settlements', () => {
     expect((await adminDb.selectFrom('card_settlement_item').select('method').where('settlement_id', '=', s.id).orderBy('method').execute()).map((x) => x.method)).toEqual(['CARD_SLIP', 'WALLET']);
   });
 });
+
+describe('what Card settlements keeps', () => {
+  /** A Meezan bank with its ledger account and an HBL card machine, and one hotel whose business day is the 5th. */
+  async function setUp() {
+    const h = await hotel(app, T); await h.businessDate('2026-11-05');
+    const bank = (await ok(call('POST', '/v1/payment-accounts', OM, { kind: 'BANK', name: `Meezan ${++n}`, bankName: 'Meezan Bank', accountNumber: `0101-01${String(n).padStart(8, '0')}` }), 201)).id as string;
+    const bankGl = (await ok(call('POST', F(`banks/${bank}/ledger-account`), OM))).code as string;
+    const pos = (await ok(call('POST', '/v1/payment-accounts', OM, { kind: 'CARD_CLEARING', name: `HBL machine ${n}`, bankName: 'HBL' }), 201)).id as string;
+    return { h, bank, bankGl, pos };
+  }
+  const voucherOf = (module: string, id: string) => adminDb.selectFrom('voucher').select(['id', 'status']).where('source_module', '=', module).where('source_event_id', '=', id).executeTakeFirstOrThrow();
+
+  it('a settlement and its undo are taken back only in Card settlements: reversing either voucher by hand is refused, so the money is never moved back twice', async () => {
+    const { h, bank, bankGl, pos } = await setUp();
+    const { paymentId } = await paid(h, pos, '45000');
+    const s = await ok(call('POST', CS(), A, { accountId: pos, bankAccountId: bank, date: '2026-11-07', received: '44100', lines: [{ source: 'PAYMENT', id: paymentId }] }), 201);
+    const sv = await voucherOf('CARD_SETTLEMENT', s.id); expect(sv.status).toBe('POSTED');
+    let t = await tb(h.pid); expect([net(t, '2130'), net(t, bankGl), net(t, '5130')]).toEqual([0, 44100, 900]);
+    await code(call('POST', F(`vouchers/${sv.id}/reverse`), OM, { date: '2026-11-07', reason: 'Wrong deposit' }), 409, 'FROM_SETTLEMENT');
+    // undone where it was made: back once, and offered again
+    await ok(call('POST', CS(`/${s.id}/undo`), A, { reason: 'Wrong deposit' }));
+    t = await tb(h.pid); expect([net(t, '2130'), net(t, bankGl), net(t, '5130')]).toEqual([45000, 0, 0]); expect(t.balanced).toBe(true);
+    const uv = await voucherOf('CARD_SETTLEMENT_UNDO', s.id);
+    await code(call('POST', F(`vouchers/${uv.id}/reverse`), OM, { date: '2026-11-07', reason: 'Undone by mistake' }), 409, 'FROM_SETTLEMENT');
+    expect((await ok(call('GET', CS(`/open?accountId=${pos}`), A))).lines.map((l: any) => l.id)).toEqual([paymentId]);
+    // a reversal drafted before this rule is not approved either
+    const jv = await ok(call('POST', F('vouchers'), A, { type: 'JV', date: '2026-11-07', narration: 'Drafted earlier', lines: [{ account: '5100', branchId: h.pid, debit: '10' }, { account: '1010', branchId: h.pid, credit: '10' }] }), 201);   // what it holds does not matter here
+    await ok(call('POST', F(`vouchers/${jv.id}/submit`), A));
+    await adminDb.updateTable('voucher').set({ reverses_voucher_id: sv.id } as never).where('id', '=', jv.id).execute();
+    await code(call('POST', F(`vouchers/${jv.id}/approve`), OM), 409, 'FROM_SETTLEMENT');
+    t = await tb(h.pid); expect([net(t, '2130'), net(t, bankGl), net(t, '5130')]).toEqual([45000, 0, 0]);
+  });
+  it('an account that took card money before Card settlements existed starts on the day they came: older payments, cleared by hand then, are neither offered nor settled again; a Bank Book opening still decides', async () => {
+    const { h, bank, pos } = await setUp();
+    const old = await paid(h, pos, '5000');                                                            // taken on the 5th
+    const later = await h.book(); await h.businessDate('2026-11-06');                                   // paid on the 6th
+    const now = { paymentId: (await ok(call('POST', h.u(`reservations/${later.id}/payments`), O, { method: 'CARD_SLIP', amount: '3000', cardLast4: '4242', approvalCode: 'A1B2C3', reference: `RRN${++n}`, paymentAccountId: pos }, key()), 201)).payment.id as string };
+    expect((await ok(call('GET', CS(`/open?accountId=${pos}`), A))).start).toBeNull();                 // an account made since: no start of its own
+    await adminDb.updateTable('payment_account').set({ settle_from: '2026-11-06' } as never).where('id', '=', pos).execute();   // as 0130 sets it for an account that existed before
+    let open = await ok(call('GET', CS(`/open?accountId=${pos}`), A));
+    expect(open.start).toEqual({ from: '2026-11-06', why: 'BEFORE_SETTLEMENTS' });
+    expect(open.lines.map((l: any) => l.id)).toEqual([now.paymentId]);
+    expect((await ok(call('GET', CS(), A))).accounts.find((a: any) => a.id === pos).open).toMatchObject({ count: 1, amount: { amount: '3000.00' } });
+    await code(call('POST', CS(), A, { accountId: pos, bankAccountId: bank, date: '2026-11-07', received: '4900', lines: [{ source: 'PAYMENT', id: old.paymentId }] }), 409, 'LINE_NOT_OPEN');
+    // the hotel had not cleared it after all: a Bank Book opening on an earlier day brings it back
+    await ok(call('PUT', '/v1/books/openings', A, { book: 'BANK', accountId: pos, asOf: '2026-11-01', amount: '0' }));
+    open = await ok(call('GET', CS(`/open?accountId=${pos}`), A));
+    expect(open.start).toEqual({ from: '2026-11-01', why: 'OPENING' });
+    expect(open.lines.map((l: any) => l.id)).toEqual([old.paymentId, now.paymentId]);
+    await ok(call('POST', CS(), A, { accountId: pos, bankAccountId: bank, date: '2026-11-07', received: '4900', lines: [{ source: 'PAYMENT', id: old.paymentId }] }), 201);
+  });
+  it('a desk void and a settlement of the same payment at the same moment: one of them wins, never both', async () => {
+    const { bank, bankGl, pos } = await setUp(); const h = await hotel(app, T, { std: 20 }); await h.businessDate('2026-11-05');
+    const t0 = await tb(h.pid); const won: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      const b = await h.book({ arrival: '2026-11-05', departure: '2026-11-06' });
+      const p = (await ok(call('POST', h.u(`reservations/${b.id}/payments`), O, { method: 'CARD_SLIP', amount: '1000', cardLast4: '4242', approvalCode: 'A1B2C3', reference: `RRN${++n}`, paymentAccountId: pos }, key()), 201)).payment.id as string;
+      const voidIt = async (wait: number) => { await new Promise((r) => setTimeout(r, wait)); return call('POST', h.u(`payments/${p}/void`), OM, { reason: 'Entered by mistake' }); };
+      const settleIt = async (wait: number) => { await new Promise((r) => setTimeout(r, wait)); return call('POST', CS(), A, { accountId: pos, bankAccountId: bank, date: '2026-11-07', received: '980', lines: [{ source: 'PAYMENT', id: p }] }); };
+      const [v, st] = await Promise.all(i % 2 ? [voidIt(3), settleIt(0)] : [voidIt(0), settleIt(0)]);     // every other time the settlement starts a little ahead
+      expect([v.statusCode, st.statusCode].filter((x) => x < 300), `${v.body} ${st.body}`).toHaveLength(1);
+      if (v.statusCode < 300) { won.push('void'); expect(st.json().code).toBe('LINE_NOT_OPEN'); } else { won.push('settle'); expect(v.json().code).toBe('SETTLED'); }
+      const voided = (await adminDb.selectFrom('payment').select('status').where('id', '=', p).executeTakeFirstOrThrow()).status === 'VOIDED';
+      const live = await adminDb.selectFrom('card_settlement_item').select('settlement_id').where('source_id', '=', p).where('live', '=', true).executeTakeFirst();
+      expect(voided && !!live).toBe(false);
+    }
+    // whoever won, the card account holds nothing it should not: what was voided left it, what was settled went to the bank
+    const s = won.filter((x) => x === 'settle').length; const t = await tb(h.pid);
+    expect([net(t, '2130') - net(t0, '2130'), net(t, bankGl) - net(t0, bankGl)]).toEqual([0, 980 * s]); expect(t.balanced).toBe(true);
+    const book = await ok(call('GET', `/v1/books/bank?accountId=${pos}&from=2026-11-01&to=2026-11-30`, A)); expect(book.closing.amount).toBe('0.00');
+  });
+});

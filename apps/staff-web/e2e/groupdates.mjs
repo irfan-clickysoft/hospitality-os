@@ -140,6 +140,9 @@ await closeDrawer('0.00');     // a drawer left open by an earlier run would sto
 const st = await owner.get(`${P}/night-audit/status`);
 const run = await owner.post(`${P}/night-audit/runs`, { overrides: st.needsOverride.map((kind) => ({ kind, reason: 'e2e: group changeover test' })) });
 check('the day is closed', run.status === 'COMPLETED');
+// what the desk was asked to do as the guest leaves the group stay, and as their own stay begins: the move waits for both, as check-out and check-in do
+const lanyard = `Take back the group lanyard ${stamp}`, keyCard = `New key card ${stamp}`;
+await owner.post(`${P}/reservations/${m.id}/alerts`, { moment: 'CHECK_OUT', message: lanyard }); await owner.post(`${P}/reservations/${own.id}/alerts`, { moment: 'CHECK_IN', message: keyCard });
 await page.reload(); await page.getByRole('navigation').first().waitFor({ timeout: 15000 }); await page.waitForTimeout(800);
 // two kitchen orders that nobody marked as delivered: one the guest had, one still being made
 const plate = (await owner.post(`${P}/fnb/menu`, { category: 'Mains', name: `Halwa puri ${stamp}`, price: '700' })).id; const plates = []; for (const quantity of [1, 2]) plates.push(await owner.post(`${P}/fnb/orders`, { reservationRoomId: gb.lines[0].id, lines: [{ menuItemId: plate, quantity }] }));
@@ -148,7 +151,13 @@ let cv = page.getByRole('dialog').last();
 check('it explains the one step and the same room', await seen(cv.getByText(new RegExp(`They stay in room ${roomNo}`))));
 const food = cv.locator('.openfood li'); check('it lists the kitchen orders that are on no bill yet', await seen(cv.getByText('Kitchen orders that are not on a bill yet')) && (await food.count()) === 2 && (await cv.getByRole('button', { name: 'Not delivered' }).count()) === 0); await page.screenshot({ path: `${SHOTS}/changeover-food.png`, fullPage: false });
 await food.filter({ hasText: `1 × Halwa puri ${stamp}` }).getByRole('button', { name: 'The guest had it' }).click(); await page.waitForTimeout(1500); check('the one the guest had goes on the group stay’s bill', (await food.count()) === 1 && (await owner.get(`${P}/reservations/${m.id}/folio`)).postings.filter((p) => p.txnCode === 'FNB').length === 1);
-await cv.getByRole('button', { name: `Move to ${own.confirmationNo}` }).click();
+const move = cv.getByRole('button', { name: `Move to ${own.confirmationNo}` });
+check('the group stay’s check-out alert and the own booking’s check-in alert pop up', await seen(cv.getByText('Before check-out')) && await seen(cv.getByText(lanyard)) && await seen(cv.getByText('Before check-in')) && await seen(cv.getByText(keyCard)));
+check('the move waits until they are marked done', await move.isDisabled());
+await page.screenshot({ path: `${SHOTS}/changeover-alerts.png`, fullPage: false });
+for (const text of [lanyard, keyCard]) { await cv.getByRole('listitem').filter({ hasText: text }).getByRole('button', { name: 'Done', exact: true }).click(); await cv.getByText(text).waitFor({ state: 'detached', timeout: 10000 }).catch(() => {}); }
+check('marked done, they go and the move can be made', !(await cv.getByText(lanyard).count()) && !(await cv.getByText(keyCard).count()) && await move.isEnabled());
+await move.click();
 check('an unpaid group stay is stopped, with what to do', await seen(cv.getByText('The bill is not settled.')) && await seen(cv.getByText(/Take the payment on this booking, or move its charges to the group bill/)));
 await page.screenshot({ path: `${SHOTS}/changeover-balance.png`, fullPage: false });
 const folio = (await owner.get(`${P}/reservations/${m.id}/folio`)).folio;

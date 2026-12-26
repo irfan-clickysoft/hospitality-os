@@ -21,6 +21,7 @@ import { OutboxService } from '../outbox/outbox.service.js';
 import { RatesService } from '../rates/rates.service.js';
 import { QuoteRequest } from '../rates/schemas.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
+import { assertNoOpenAlerts } from '../reservations/alerts.js';
 import { nextStatus } from '../reservations/state-machine.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { evaluateCard, suggestGuestType, type CardPerson, type DocumentKey, type GuestType } from '../registration/rules.js';
@@ -137,6 +138,7 @@ export class FrontDeskService {
     const line = lines.find((l) => l.id === lineId);
     if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
     nextStatus(line.status, 'CHECK_IN');                                                  // 409 INVALID_STATE_TRANSITION unless CONFIRMED
+    await assertNoOpenAlerts(trx, id, 'CHECK_IN');
     if (!i.walkIn && !i.continuing) await this.timing.require(trx, propertyId, line as never, 'EARLY_CHECKIN');          // an early arrival the property charges for is charged or waived first (a same-day walk-in is booked as arriving now)
     const bd = p.business_date;
     if (bd < line.arrival) throw fail(422, 'TOO_EARLY', `This booking arrives on ${line.arrival}. Change the arrival date first.`);
@@ -296,6 +298,7 @@ export class FrontDeskService {
       const line = lines.find((l) => l.id === lineId);
       if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
       nextStatus(line.status, 'CHECK_OUT');
+      await assertNoOpenAlerts(trx, id, 'CHECK_OUT');
       // food goes on the bill when it is handed over; once the guest has left and the bill is closed, nobody can put it there
       const food = await openFood(trx, id, lines.some((l) => l.id !== lineId && l.status === 'CHECKED_IN') ? lineId : null, true);
       if (food.toApprove.length) throw fail(409, 'FOOD_TO_APPROVE', `${foodList(food.toApprove)} from the kitchen still waits for approval. The head chef or a manager approves or refuses it first, or it is cancelled under Kitchen.`, { food: food.toApprove });
