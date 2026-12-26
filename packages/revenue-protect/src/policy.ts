@@ -57,9 +57,13 @@ export function specificity(p: Pick<PaymentPolicy, 'conditions' | 'propertyId'>)
 /** A booking that came through an online travel agency (its source names the OTA). */
 export const isOtaSource = (source: string): boolean => source.startsWith('OTA_');
 
-/** A booking is non-refundable when every room's own cancellation rule charges from the moment it is booked. */
-export function refundability(f: Pick<BookingFacts, 'lines'>): 'NON_REFUNDABLE' | 'FLEXIBLE' {
-  return f.lines.length && f.lines.every((l) => l.cancellation && l.cancellation.freeUntilHoursBefore <= 0) ? 'NON_REFUNDABLE' : 'FLEXIBLE';
+/**
+ * A booking is non-refundable when every room's cancellation would be charged from the moment it was booked: its free cancellation had already ended.
+ * As billing reads the rate's rule (rates `cancellationFee`): free while the hours to check-in are at least the rule's free hours, so a rule of 0 hours is
+ * free until check-in time on the day of arrival, and a room with no rule is free.
+ */
+export function refundability(f: Pick<BookingFacts, 'lines' | 'bookedAtMs'>): 'NON_REFUNDABLE' | 'FLEXIBLE' {
+  return f.lines.length && f.lines.every((l) => l.cancellation && l.checkInMs - Math.max(0, l.cancellation.freeUntilHoursBefore) * HOUR <= f.bookedAtMs) ? 'NON_REFUNDABLE' : 'FLEXIBLE';
 }
 /** When free cancellation ends for the booking: the earliest room's check-in less its free hours. A room with no cancellation rule can be cancelled free until it arrives. */
 export function freeCancelEndsMs(f: Pick<BookingFacts, 'lines'>): number | null {
@@ -80,29 +84,35 @@ export function lineAmount(r: PolicyRequirement, l: BookingFacts['lines'][number
     case 'FULL': v = total; break;
     case 'PER_ROOM': v = BigInt(r.amountMinor ?? '0'); break;
     case 'FIXED': v = share; break;                                                     // a booking-wide amount, shared between the rooms
-    case 'SCHEDULE': v = (total * BigInt(r.stages?.[0]?.percentBp ?? 0) + 5000n) / 10000n; break;   // the first instalment is the guarantee
+    case 'SCHEDULE': v = share; break;                                                  // the first instalment is the guarantee: worked out on the whole stay, then shared
   }
   return maxOf(ZERO, minOf(v, total));
 }
-/** A booking-wide fixed amount shared by the rooms in proportion to their totals; what rounding leaves goes to the first room. */
+/**
+ * A booking-wide amount shared by the rooms in proportion to their totals, never more than a room's own total. What rounding leaves goes one unit at a
+ * time to the rooms with the largest remainders (the first on a tie) that have room for it, so the shares always add up to the amount (or to the stay).
+ */
 export function shareFixed(amount: bigint, totals: readonly bigint[]): bigint[] {
   const sum = totals.reduce((a, b) => a + b, ZERO);
   if (sum <= ZERO || amount <= ZERO) return totals.map(() => ZERO);
   const capped = minOf(amount, sum);
   const parts = totals.map((t) => (capped * t) / sum);
-  parts[0] = parts[0]! + (capped - parts.reduce((a, b) => a + b, ZERO));
+  let left = capped - parts.reduce((a, b) => a + b, ZERO);
+  const order = totals.map((t, k) => ({ k, rem: (capped * t) % sum })).sort((a, b) => (a.rem === b.rem ? a.k - b.k : a.rem > b.rem ? -1 : 1));
+  while (left > ZERO) for (const { k } of order) { if (left > ZERO && parts[k]! < totals[k]!) { parts[k] = parts[k]! + 1n; left -= 1n; } }
   return parts;
 }
 
 /** The instant a due rule points at. `late`: how long a guest booked after that point gets. */
 export function dueAt(rule: DueRule, f: BookingFacts, lateHours: number): number {
   const freeEnd = freeCancelEndsMs(f) ?? f.firstCheckInMs;
-  let at: number;
-  if (rule.at === 'BOOKING') at = f.bookedAtMs + rule.withinHours * HOUR;
-  else if (rule.at === 'FREE_CANCEL_END') at = freeEnd + (rule.withinHours ?? 0) * HOUR;
-  else at = f.firstCheckInMs - rule.days * 24 * HOUR;
   const floor = f.bookedAtMs + Math.max(1, lateHours) * HOUR;
-  if (at < floor) at = floor;                                                          // already past when booked: the guest gets a fair window
+  let at: number;
+  if (rule.at === 'BOOKING') at = f.bookedAtMs + Math.max(1, rule.withinHours) * HOUR;   // counted from the booking itself, so no booking is late for it: kept as set (at least an hour)
+  else {
+    at = rule.at === 'FREE_CANCEL_END' ? freeEnd + (rule.withinHours ?? 0) * HOUR : f.firstCheckInMs - rule.days * 24 * HOUR;
+    if (at < floor) at = floor;                                                        // past or close when booked: the guest gets a fair window
+  }
   // never after the guest is due to arrive; a booking made after check-in time (tonight's, in the evening) cannot be due before it was made: it gets the fair window
   return Math.min(at, f.bookedAtMs < f.firstCheckInMs ? f.firstCheckInMs : floor);
 }
@@ -122,6 +132,8 @@ export function resolvePolicy(policies: readonly PaymentPolicy[], f: BookingFact
   const own = policies.filter((p) => p.propertyId === null || p.propertyId === f.propertyId);
   const candidates = own.map((policy): Candidate => {
     const checks = checkConditions(policy.conditions, f);
+    // company credit bills a company: a booking that names none cannot be held to it, so the next policy (or the rate plan's own advance) applies
+    if (policy.requirement.method === 'CORPORATE_CREDIT' && !f.companyId) checks.push({ condition: 'companyIds', met: false });
     const amounts = amountsFor(policy.requirement, f);
     return { policy, matched: checks.every((c) => c.met), failed: checks.filter((c) => !c.met).map((c) => c.condition), specificity: specificity(policy),
       amountMinor: amounts.reduce((a, b) => a + b, ZERO), dueAtMs: dueAt(policy.requirement.due, f, policy.requirement.lateBookingHours ?? 2) };
@@ -136,8 +148,14 @@ function rank(a: Candidate, b: Candidate): number {
     || a.dueAtMs - b.dueAtMs || (a.policy.publishedAt < b.policy.publishedAt ? 1 : a.policy.publishedAt > b.policy.publishedAt ? -1 : 0);
 }
 export function amountsFor(r: PolicyRequirement, f: BookingFacts): bigint[] {
-  const fixed = r.method === 'FIXED' ? shareFixed(BigInt(r.amountMinor ?? '0'), f.lines.map((l) => l.totalMinor)) : f.lines.map(() => ZERO);
-  return f.lines.map((l, k) => lineAmount(r, l, fixed[k]!));
+  const totals = f.lines.map((l) => l.totalMinor);
+  const whole = r.method === 'FIXED' ? BigInt(r.amountMinor ?? '0') : r.method === 'SCHEDULE' ? firstInstalment(r, totals.reduce((a, b) => a + b, ZERO)) : ZERO;
+  const shares = whole > ZERO ? shareFixed(whole, totals) : f.lines.map(() => ZERO);
+  return f.lines.map((l, k) => lineAmount(r, l, shares[k]!));
+}
+/** The first instalment of a schedule on the whole stay: the same amount the schedule's first stage asks for. */
+function firstInstalment(r: PolicyRequirement, stayTotal: bigint): bigint {
+  return (stayTotal * BigInt(r.stages?.[0]?.percentBp ?? 0) + 5000n) / 10000n;
 }
 
 // ───────────── the booking's terms ─────────────
@@ -158,7 +176,6 @@ export function decideTerms(i: { facts: BookingFacts; policies: readonly Payment
     why.push({ code: 'POLICY_APPLIED', params: { name: p.name, version: p.version, priority: p.priority } });
     if (res.conflict.length) why.push({ code: 'POLICY_TIE', params: { with: res.conflict.filter((c) => c !== res.winner).map((c) => c.policy.name).join(', ') } });
     if (CARD_METHODS.includes(r.method)) { perLine = f.lines.map(() => ZERO); why.push({ code: 'CARD_METHOD_NOT_APPROVED', params: { method: r.method } }); method = 'NONE'; }
-    if (r.method === 'CORPORATE_CREDIT' && !f.companyId) { why.push({ code: 'CORPORATE_CREDIT_NEEDS_COMPANY' }); }
     const total = perLine.reduce((a, b) => a + b, ZERO);
     if (total > ZERO) { due = dueAt(r.due, f, r.lateBookingHours ?? 2); from = requestFrom(r.due, f); }
     if (r.method === 'SCHEDULE' && r.stages?.length) {
@@ -178,6 +195,8 @@ export function decideTerms(i: { facts: BookingFacts; policies: readonly Payment
       due = hours ? f.bookedAtMs + hours * HOUR : null; from = f.bookedAtMs;
     } else why.push({ code: 'NO_DEPOSIT_RULE' });
   }
+  // a company-credit policy that would have applied but for the company: say why it did not
+  if (res.candidates.some((c) => c.policy.requirement.method === 'CORPORATE_CREDIT' && !f.companyId && c.failed.length === 1 && c.failed[0] === 'companyIds')) why.push({ code: 'CORPORATE_CREDIT_NEEDS_COMPANY' });
 
   // who collects. A company's booking is billed to the company unless a policy aimed at companies says otherwise; a walk-in pays at the desk.
   let responsibility: TermsSnapshot['responsibility'] = 'GUEST_PAYS_PROPERTY'; const restrictions: string[] = [];
@@ -205,6 +224,8 @@ export function decideTerms(i: { facts: BookingFacts; policies: readonly Payment
 
   const required = perLine.reduce((a, b) => a + b, ZERO);
   if (required === ZERO) { due = null; from = null; }
+  if (required === ZERO || responsibility === 'COMPANY_BILLED') stages = [];           // nothing is asked of the guest (the company is billed): no instalments either
+  else if (stages.length && from !== null) stages = stages.map((s, k) => ({ ...s, dueAtMs: k === 0 && due !== null ? due : Math.max(s.dueAtMs, due ?? s.dueAtMs) }));   // the first is the advance; none falls due before it
   const guarantee: TermsSnapshot['guarantee'] = responsibility === 'OTA_COLLECTED' ? 'OTA_PREPAID' : responsibility === 'COMPANY_BILLED' ? 'COMPANY' : 'NONE';
   const needsGuarantee = !i.hold && required > ZERO && responsibility !== 'COMPANY_BILLED' && responsibility !== 'PAY_AT_CHECK_IN' && responsibility !== 'OTA_COLLECTED';
   if (i.hold && i.confirmOnPayment) why.push({ code: 'HOLD_CONFIRMS_ON_PAYMENT' });

@@ -8,7 +8,7 @@ const fee = (type: 'NIGHTS' | 'PERCENT' | 'FIXED', value: number, currency: stri
 export function policyWords(p: { cancellationRule: CancellationRule | null; noShowRule: NoShowRule | null; depositRule: DepositRule | null }, currency: string) {
   const c = p.cancellationRule, n = p.noShowRule, d = p.depositRule;
   return {
-    cancellation: c ? (c.freeUntilHoursBefore > 0 ? `Free cancellation until ${c.freeUntilHoursBefore} hours before arrival; after that the charge is ${fee(c.feeType, c.feeValue, currency)}.` : `A cancellation is charged ${fee(c.feeType, c.feeValue, currency)}.`) : 'Cancellation is free.',
+    cancellation: c ? (c.freeUntilHoursBefore > 0 ? `Free cancellation until ${c.freeUntilHoursBefore} hours before arrival; after that the charge is ${fee(c.feeType, c.feeValue, currency)}.` : `Free cancellation until check-in time on the day of arrival; after that the charge is ${fee(c.feeType, c.feeValue, currency)}.`) : 'Cancellation is free.',
     noShow: n ? `If the guest does not arrive, the charge is ${fee(n.feeType, n.feeValue, currency)}.` : 'There is no charge for not arriving.',
     deposit: d ? `A deposit of ${fee(d.type, d.value, currency)} guarantees the booking${d.dueWithinHours ? `, payable within ${d.dueWithinHours} hours of booking` : ''}.` : 'No deposit is needed to book.',
   };

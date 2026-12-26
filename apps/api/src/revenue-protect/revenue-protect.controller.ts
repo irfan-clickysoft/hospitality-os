@@ -26,9 +26,9 @@ export class RevenueProtectController {
 
   // the work: what needs attention, and one booking in full
   @Get('attention') @RequirePermission('revenue_protect.view', P)
-  attention(@Param('propertyId', uuid()) p: string) { return this.svc.attention(p); }
+  attention(@Param('propertyId', uuid()) p: string) { return this.svc.attention(p, me()); }
   @Get('bookings/:reservationId') @RequirePermission('revenue_protect.view', P)
-  booking(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string) { return this.svc.booking(p, r); }
+  booking(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string) { return this.svc.booking(p, r, me()); }
   @Post('bookings/:reservationId/contacts') @RequirePermission('revenue_protect.follow_up', P)
   contact(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string, @Body() b: unknown) { return this.svc.contact(p, r, me(), read(S.Contact, b)); }
   @Post('tasks/:taskId/done') @RequirePermission('revenue_protect.follow_up', P) @HttpCode(200)
@@ -37,7 +37,7 @@ export class RevenueProtectController {
   @Post('bookings/:reservationId/exceptions') @RequirePermission('revenue_protect.exception', P)
   exception(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string, @Body() b: unknown) { return this.svc.exception(p, r, me(), read(S.Exception, b)); }
   @Get('no-shows') @RequirePermission('revenue_protect.view', P)
-  noShows(@Param('propertyId', uuid()) p: string) { return this.svc.noShows(p); }
+  noShows(@Param('propertyId', uuid()) p: string) { return this.svc.noShows(p, me()); }
 
   // OTA work done by a person at the OTA, recorded here
   @Get('cases') @RequirePermission('revenue_protect.view', P)

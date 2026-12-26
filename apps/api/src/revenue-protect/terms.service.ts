@@ -106,7 +106,11 @@ export class TermsService {
     const lines = await trx.selectFrom('reservation_room').select(['id', 'room_type_id', 'rate_plan_id', 'arrival', 'departure', 'deposit_due_minor', 'policy']).where('reservation_id', '=', reservationId).where('status', 'in', ['OPTION', 'CONFIRMED']).orderBy('line_no').execute();
     if (!lines.length) return null;
     const nights = await trx.selectFrom('stay_night').select(['reservation_room_id', 'business_date', 'total_minor']).where('reservation_room_id', 'in', lines.map((l) => l.id)).orderBy('business_date').execute();
-    const facts = this.facts(p, { propertyId, source: res.source, channel: res.channel, companyId: res.company_id, guestClasses: [], bookedAtMs: new Date(res.created_at).getTime() }, lines.map((l) => {
+    // when the booking was made by the application's clock (its first terms, as follow-up reads it), else when it was stored: refundability depends on it
+    const first = await trx.selectFrom('reservation_payment_terms').select('terms').where('reservation_id', '=', reservationId).where('version', '=', 1).executeTakeFirst();
+    const evaluated = (first?.terms as { evaluatedAt?: string } | undefined)?.evaluatedAt;
+    const bookedAtMs = evaluated ? Date.parse(evaluated) : new Date(res.created_at).getTime();
+    const facts = this.facts(p, { propertyId, source: res.source, channel: res.channel, companyId: res.company_id, guestClasses: [], bookedAtMs }, lines.map((l) => {
       const own = nights.filter((n) => n.reservation_room_id === l.id).map((n) => BigInt(n.total_minor));
       const pol = l.policy as { cancellationRule?: LineInput['cancellation'] };
       return { roomTypeId: l.room_type_id, ratePlanId: l.rate_plan_id, arrival: l.arrival, departure: l.departure, grossNights: own.length ? own : nightsOf(l.arrival, l.departure).map(() => 0n), nightCuts: null, discountMinor: 0n,
