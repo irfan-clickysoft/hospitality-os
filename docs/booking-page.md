@@ -1,0 +1,257 @@
+# Booking page: each branch's own page where guests book
+
+**Status, 26 December 2026: plan, not approved. Nothing is built yet.** There is still no public address where a new guest can search and book. Every public address today needs a link to a booking, quotation or rate proposal that already exists.
+
+This is the "microsite" for each branch. It is one page per branch that shows the branch and takes bookings. There is also one page for all branches. It is Phase 1 of the roadmap (tasks P1-07 to P1-14 in [K §K.4](channel-manager/K-roadmap.md); P1-06 is not part of it). The requirements are written already, and this plan does not repeat them:
+
+- [E §E.7](channel-manager/E-functional-requirements.md) CHM-BE-001 to 011
+- [F §F.3.5 and §F.9.3](channel-manager/F-architecture-data-model.md)
+- [H WF-05 and WF-16](channel-manager/H-integration-workflows.md)
+- [L TC-05](channel-manager/L-qa-acceptance.md)
+
+This plan says how to build them on the code as it is now, in which order, and what you need to decide first.
+
+---
+
+## What the guest gets
+
+1. **An address for each branch,** for example `stay360.sunsetbb.com/book/<business>/<branch>`. It can be shared on WhatsApp, Instagram and Google, and put behind a *Book now* button on sunsetbb.com.
+2. **The branch's page:** logo and colour, pictures of the branch, its rooms and common areas, the map, check-in and check-out times, and the house rules. All of this is already entered under each branch's property page (#221). Today only guests who already have a booking can see it.
+3. **A search:** dates, adults, children, and *guests from abroad* where the price or tax differs for them. The answer shows only rooms that can really be booked. Each room shows its price for the whole stay with tax, and its cancellation rule in plain words.
+4. **The room is held for 15 minutes** once the guest chooses it. The page shows the time left, and the room count falls at once for every other way of selling.
+5. **Details:** name, mobile, email, nationality and requests. There is a separate, unticked box for offers.
+6. **How to pay:**
+   - *pay at the hotel*, or
+   - *bank transfer by a deadline*. The booking waits until the transfer is verified, then confirms itself.
+
+   Online payment comes later (see *Later*).
+7. **Confirmed:** a confirmation number and the guest's own booking page. That page exists already: payments, bank details, sending a transfer slip, map, house rules, changes and room service. An email with the same link follows.
+
+---
+
+## Where this plan departs from the earlier documents
+
+| Topic | This plan | Earlier documents | Why |
+|---|---|---|---|
+| The 15-minute hold | A new `booking_hold` record, as F §F.3.5 says. Once the guest chooses bank transfer, the hold becomes a booking that waits for payment (status OPTION), as staff holds do today. | Hold until payment (F §F.3.5) | A hold made before the guest gives a name should leave nothing behind. An unfinished checkout made as an OPTION would use up a confirmation number and leave a cancelled booking. Once there is a guest and a deadline, the existing OPTION does everything needed: transfer slips, the booking page, automatic confirmation when the money is verified, and expiry. |
+| Publishable keys | **Not in Phase 1.** | One key per branch, bound to allowed websites (F §F.9.3) | The hosted page runs on our own address. The *Book now* button on a hotel's website only opens that page, so it calls nothing on our side. Keys are needed only when a hotel's own developers call the API, and come with the first such hotel. |
+| How the page is built | In the existing web app (React), with its own small download and real addresses (`/book/...`, not `#/...`) | A separate Next.js app (Phase 0 §Y) | One app to build, release and secure. Guest pages already have English and Urdu, right-to-left text, pictures, the map and branding. Link previews and Google come from page titles that the API writes into the page (step 7). |
+| Expiry | The existing 30-second job (P1-02) also ends web holds | A separate batch worker (F §F.3.5) | One job, one place to watch it. The volume is small. |
+| Online payment at launch | No | Founder decision N-05 default: no | PayFast stays on the test system until its testing is finished. |
+
+---
+
+## Decisions needed from you
+
+If you agree, answer **"defaults accepted"** and name the exceptions.
+
+| # | Question | Default |
+|---|---|---|
+| B-1 | Build the booking page now, before the channel engine (N-03)? | **Yes.** Built and tried on the test system. Nothing reaches the live system without your release code. |
+| B-2 | How guests pay at launch (N-05) | **Pay at hotel, or bank transfer by a deadline.** Online payment after PayFast's testing is finished. |
+| B-3 | Web address | **`stay360.sunsetbb.com/book/<business>/<branch>`** at first. A hotel's own address (such as `book.sunsetbb.com`) later. |
+| B-4 | Price on the page (N-13) | **The same price as everywhere else.** Each branch may add one line about a benefit for booking direct (late check-out, pick-up). |
+| B-5 | Which prices are shown | **The branch's public prices** (for everyone, sold direct, not tied to a company). A manager can leave any of them off the page. |
+| B-6 | What the guest must give | **Full name, mobile, email, nationality.** No ID number online: pre-check-in asks for it before arrival. |
+| B-7 | Bank transfer | **Pay within 24 hours.** Offered only when arrival is at least 2 days away. The page shows the full details of **one bank account per branch** that finance marks for guests. Today guests see only the bank's name and the last four digits, on purpose. |
+| B-8 | Same-day bookings | **Allowed until 18:00 hotel time, pay at hotel only.** |
+| B-9 | Size of one online booking | **Up to 3 rooms and 30 nights.** Larger: *Ask the hotel to call you*. |
+| B-10 | When the page cannot take a booking (guest on the *do not rent* list, a compliance rule that needs a manager's approval, too large) | **The guest sees "Please call us", with the branch's number and a call-back form. The desk gets the call-back request.** The guest is never told why. |
+| B-11 | Pilot | **Creek:** first visible only to staff with a test link, then open to everyone for two weeks, then Boulevard and Ramna. |
+
+---
+
+## What we reuse
+
+| Needed for | Already in the code |
+|---|---|
+| Room counts, holds, the record of every change | `InventoryService.hold()`, `releaseHold()`, `reserve()` and `lockNights()` (`apps/api/src/inventory/inventory.service.ts`). The movement ledger (P1-04). |
+| Ending holds on time | The `expire-holds` job every 30 seconds (`apps/api/src/jobs/platform-jobs.ts`). `expireOptions()` keeps a hold that has money on it (`reservations/hold-money.ts`). |
+| Price and availability | The rate engine (`packages/rates`). `RatesService.quote()` and `priceOne()`. Tax preview. |
+| Which prices are public | `publicPlans` in the voice agent's catalogue (`apps/api/src/mcp/catalog.service.ts`). This is the definition the voice agent already uses for "what a website guest is offered". |
+| Price fixed by the server | Signed 15-minute price tokens (`apps/api/src/rates/quote-signer.ts`). The booking is priced again on confirm. |
+| Cancellation rule in words | `policyWords()` (`packages/rates/src/words.ts`) |
+| Making the booking | `ReservationsService.createIn()`: source `WEBSITE` and channel `DIRECT` exist; confirmation numbers; Revenue Protect terms; outbox events |
+| Never booking twice | Idempotency keys (`apps/api/src/idempotency`) |
+| Finding the business from an address | `resolveTenantBySlug()` (`packages/db/src/tenant.ts`), as the guest app does. Branch by its code. |
+| Secret links stored safely | Hashed tokens with the business in front (`apps/api/src/identity/tokens.ts`) |
+| Bank transfer | Slips sent from the booking link. Two staff record and verify them. A verified payment confirms an OPTION that waits for it (`RpHoldConfirmer`). |
+| After booking | The guest's booking page and its link (`GuestPortalService.tokenFor`) |
+| Call-back requests | `callback_request`, as the voice agent uses |
+| Pictures | `property_media`, `property_feature`, `room_type_media`, served in three sizes (`apps/api/src/media`) |
+| Page parts | `apps/staff-web/src/pages/guest/*` (gallery, map, sections); readable brand colours; English and Urdu with right-to-left |
+| Email | `MessagesService.compose()` and `MailService.send()` (SES, bounce handling, hourly limit) |
+
+## What must change in existing code
+
+1. **Holds made by the page are a new kind of reference.** `InventoryRef` allows only reservation, group and room block. So does the ledger's `ref_type` CHECK (`packages/db/migrations/0113_inventory_movement.sql`). Both gain `booking_hold`.
+2. **The room-count check must count web holds.** `checkInvariants()` expects `held` to equal the OPTION booking lines. Without this change, every web hold would show as a fault in the hourly check, in Setup check and in the night audit.
+3. **A booking without a staff member.** `createIn()` takes a staff user. A web booking has none: its history says *Website*. Payments and online-payment requests require a staff member in the database; this only matters for online payment later.
+4. **No other guest's details in a public answer.** On a phone or email match, guest creation answers with up to five other guests' names, phones and emails (`DUPLICATE_GUEST`, `guests/guests.service.ts`). That is right for the desk and must never happen on a public route. A web booking makes a new guest record each time, and the desk sees the possible match. Checks against the *do not rent* list are made silently (B-10).
+5. **A slip the guest sent keeps the hold.** Today only payments keep a hold from expiring, not slips (`hold-money.ts`). A transfer sent on time must not lapse because nobody has entered it yet. The hold is kept and goes to the desk's inbox.
+6. **Full bank details for transfers** on the guest page and in the message, only for the account marked for it (B-7). Today the page deliberately shows only the bank's name and the last four digits (`guest-portal/pricing.ts`).
+7. **Search without a staff member and without flooding.** `RatesService.quote()` is written for staff:
+   - it needs a user
+   - it shows every price plan and the reasons a plan cannot be sold
+   - it records a *turned away* row for every sold-out search
+
+   The public search uses the public plans only, keeps results for 30 seconds, and counts searches and sold-out searches per day instead.
+8. **Messages in Urdu, and the first reader of events.** Message templates are English only. Nothing reads the outbox yet (`apps/api/src/outbox/readers.ts`): the confirmation email is the first reader (P1-13).
+
+---
+
+## The build, step by step
+
+Each step is a pull request of its own. The page stays **off** for every branch until step 6. Everything is tried on the test system first, which is a demo copy that sends no email.
+
+### Step 1: the branch's page and search (server)
+- `booking_page` settings per branch:
+  - state OFF, TEST, ON or PAUSED
+  - which prices are shown
+  - hold minutes (5 to 30, 15 to begin with)
+  - payment choices and transfer deadline
+  - same-day cut-off and largest booking
+  - a short welcome text in English and Urdu
+- `GET /v1/public/:business/:branch`: the branch, its pictures, common areas, rooms with pictures, map, times, house rules and policy in words. It answers *not found* while the page is OFF.
+- `GET /v1/public/:business/:branch/offers?arrival&departure&adults&children&abroad`:
+  - rooms that can be booked, each public price, total with tax, deposit, rule in words, and a signed price token
+  - results kept 30 seconds
+  - searches limited per visitor
+  - searches and sold-out searches counted per day
+- **Done when:** a test proves that a public answer never holds staff-only data (notes, reasons, other plans, other businesses), and that an OFF page looks exactly like an unknown address.
+
+### Step 2: holding the room for 15 minutes (server)
+- `booking_hold` as in F §F.3.5:
+  - the token is stored only as a hash
+  - the priced lines are copied from the price tokens
+  - the visitor is recorded only as a hash, used for limits
+- `POST /v1/public/:business/:branch/holds` takes the rooms with `InventoryService.hold()`. Limits, checked in the database so they hold across servers:
+  - **at most 3 open holds per visitor**
+  - web holds never take more than a share of a room type's rooms on a night (20%, and always at least 1)
+- Changes 1 and 2 above. The 30-second job also ends web holds and gives their rooms back. `DELETE` lets a guest who goes back release the room at once.
+- **Done when:**
+  - 12 guests holding the last 3 rooms at once get exactly 3 holds
+  - an ended hold frees its room within 60 seconds
+  - the count falls at the hold (L TC-05)
+  - the hourly room-count check stays clean with holds open
+
+### Step 3: details and confirmation (server)
+- `PATCH …/holds/:token/guest`: details, requests and offers consent, recorded separately.
+- `POST …/holds/:token/confirm` with an idempotency key and the payment choice. In one transaction:
+  1. lock the nights
+  2. price the stay again (a changed price is shown, never charged silently)
+  3. give back the hold's rooms
+  4. make the booking with `createIn()`
+- **Pay at hotel** gives a confirmed booking. **Bank transfer** gives an OPTION that confirms itself when the transfer is verified, and lapses at its deadline otherwise.
+- Revenue Protect decides deposit and guarantee as for any booking. The page shows its answer before the guest confirms.
+- Changes 3 to 6 above. The cases in B-10 end in a call-back request, never in an error that names the reason.
+- **Done when:** one confirm request sent twice makes one booking. A residency or price change is shown to the guest. A transfer verified by two staff confirms the booking without anyone pressing *Confirm*.
+
+### Step 4: the page itself (web)
+- Its own entry in the web app, so a guest downloads only the booking page. Today a guest page also loads the staff app's styles and its whole dictionary. Real addresses under `/book/`: the web server needs one more rule.
+- On the branch's page:
+  - the search
+  - rooms with pictures and prices
+  - the hold with a countdown
+  - details, payment choice and confirmation
+  - then on to the guest's booking page
+- English and Urdu, right to left, phone first, large touch targets, readable without the pictures.
+- **Done when:** a phone on a slow 3G connection completes a booking (WF-05). The accessibility check passes in both languages.
+
+### Step 5: messages
+- The first outbox reader:
+  - a confirmation email for every web booking
+  - for transfers: the bank details and deadline, one reminder before the deadline, and a notice if the booking lapsed
+- Templates in English and Urdu, in the language the guest booked in.
+- Offers only to guests who ticked the box, with a way out in every email (CHM-NOT-002).
+- WhatsApp stays a link the desk sends, as today.
+
+### Step 6: the manager's screen and Setup check
+- *Administration → Booking page*, per branch:
+  - state
+  - prices shown
+  - payment choices
+  - preview on phone and PC
+  - the address, and a QR code for the reception desk
+- **Test booking:** the whole path runs and is then undone, so nothing is saved. Booking changes already use this when they preview a fee.
+- Setup check gains *Selling online* (G §S12):
+  - room types with pictures and guest limits
+  - prices for the next 365 days
+  - taxes
+  - a cancellation rule on every price shown
+  - a bank account marked for guests if transfers are on
+  - the page's state
+- A new right, *booking_page.manage* (owners and general managers).
+- The desk sees each new web booking in the inbox.
+
+### Step 7: one page for all branches, the website button, link previews
+- `…/book/<business>`: every branch whose page is ON, with one search across them (CHM-BE-007).
+- A short piece of HTML for sunsetbb.com: dates and guests, then it opens our page. No frame, no key, nothing to install.
+- **Link previews:** WhatsApp, Facebook and Google do not run the page's code. So the API writes the branch's name, picture and description into the page (it already writes its own quotation and document pages). Search engines may list the branch page. The booking steps and the guest's own page stay out of search engines, as now.
+
+### Step 8: hardening before anyone outside sees it
+- Threat model and security review of the public addresses (J §J.12).
+- Tests that one business can never see another's data through them.
+- A load test of search and hold.
+- Check that the live system sees each visitor's own address and not the address of a proxy in front of it. Limits per visitor depend on it, and the edge of the live system is set up in another repository.
+- A browser test of the whole booking, run in the automatic checks. Today the browser tests are run by hand, and Playwright is not a declared dependency.
+
+### Step 9: pilot and guide
+- A guide for staff in English and Urdu: where web bookings appear, verifying transfers, call-back requests, turning the page off.
+- Creek in TEST, then ON for two weeks, then all branches (B-11). Watch the share of searches that become bookings ([I §I.7](channel-manager/I-financial-commission.md)), lapsed transfers, and call-back requests.
+
+---
+
+## Rules that always hold
+
+- **The server decides price and rooms.** Any amount sent by a browser is ignored.
+- **The room count falls at the hold, not at payment.** It comes back within 60 seconds of the hold ending.
+- **A public answer never contains another guest's details,** staff notes, staff names, or the reason a booking was refused.
+- **One confirm makes one booking,** however often it is sent.
+- **A page that is OFF or PAUSED cannot be told apart from an address that does not exist.**
+- **No ID numbers and no card numbers** are taken on the page.
+
+## Size
+
+Hours as in [K §K.1](channel-manager/K-roadmap.md): experienced engineers who know this codebase, tests and review included, accuracy ±30%. These are judgements, not measurements.
+
+| Step | Hours |
+|---|---:|
+| 1 Branch page and search (server) | 70–90 |
+| 2 Holding the room | 40–60 |
+| 3 Details and confirmation | 70–90 |
+| 4 The page (web, design included) | 150–190 |
+| 5 Messages | 40–60 |
+| 6 Manager's screen and Setup check | 50–70 |
+| 7 All branches, website button, link previews | 40–60 |
+| 8 Hardening | 60–80 |
+| 9 Pilot and guide | 40–60 |
+| **Total** | **560–750** |
+| **With 20% reserve** | **670–900** |
+
+K estimated 704 hours for the same tasks (P1-07, 08, 09, 11, 12, 13, 14). Reusing the server pieces saves time. That is spent on what K did not count: the manager's screen, link previews, and the page's own small download.
+
+With K's recommended team, this is about 8 to 10 weeks of building, then two weeks at Creek. With one engineer on the server and one on the web page, it is about 14 to 16 weeks.
+
+## Going live
+
+- **The test system first.** A release reaches the live system only with your code (#235).
+- **Creek first.** TEST, then ON for two weeks, then Boulevard and Ramna.
+- **Way back:** set the page to OFF. Bookings already made stay as they are.
+
+## Later
+
+- **Online payment on the page,** once PayFast's testing is finished, and on the test system first. The booking waits as an OPTION for a short time while the guest pays; the existing online payment on the booking link takes over. Before it goes live:
+  - Money that arrives after the booking lapsed must take the room again if it is free. If not, the refund is queued and the guest is told (CHM-BE-004). PayFast has no refund interface: finance refunds in its portal, as today.
+  - A *Website* user is needed for payment records.
+- **A hotel's own web address** (`book.<hotel>`).
+- **Promo codes, extras and packages** (Phase 4, CHM-BE-008).
+- **Publishable keys and a public API** for hotels with their own developers.
+- **The guest app** booking through the same addresses.
+- **Google's free booking links** (Phase 4).
+
+## Open points
+
+- **Where guest data is stored** (N-15). The page brings guest data from the public. That is no different from bookings typed by staff, but it makes the decision more urgent.
+- **Limits per visitor are kept in each server's memory.** That is enough for one or two servers. The hold limits are kept in the database and do not depend on it.
+- **Transfers wait for two staff to verify them.** At weekends that can take longer than the deadline, which is why a slip the guest sent keeps the hold (change 5).
