@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { expectedEnvironment, findRef, newRef, PAYMENT_PROVIDERS, type PaymentProviders } from '../src/online-payments/provider.js';
+import { expectedEnvironment, findRef, newRef, onlinePaymentLocked, PAYMENT_PROVIDERS, type PaymentProviders } from '../src/online-payments/provider.js';
 import { OnlinePaymentScheduler } from '../src/online-payments/scheduler.js';
 import { FakeGateway, KEY, message } from './fake-gateway.js';
 import { addUser, adminDb, appDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
@@ -44,13 +44,13 @@ beforeEach(async () => {
   testClock.reset(); gw = new FakeGateway(); app.get<PaymentProviders>(PAYMENT_PROVIDERS).PAYFAST = gw;
   await ok(call('PUT', `/v1/payment-accounts/${acct}/gateway`, OM, { environment: 'SANDBOX', merchantId: 'M-1', securedKey: KEY }));
 });
-afterEach(() => { process.env.NODE_ENV = env.NODE_ENV; delete process.env.HOS_TEST_COPY; });
+afterEach(() => { process.env.NODE_ENV = env.NODE_ENV; delete process.env.HOS_TEST_COPY; delete process.env.ONLINE_PAYMENT_LIVE; });
 afterAll(async () => { testClock.reset(); process.env.PUBLIC_BASE_URL = env.PUBLIC_BASE_URL ?? ''; await app.close(); });
 
 describe('the merchant keys', () => {
   it('go in and never come out: not in the answer, not readable in the database, not in the audit trail', async () => {
     const m = await ok(call('GET', `/v1/payment-accounts/${acct}/gateway`, O));
-    expect(m).toEqual({ expectedEnvironment: 'SANDBOX', callbackUrl: 'https://stay.test/v1/hooks/payfast', merchant: { provider: 'PAYFAST', environment: 'SANDBOX', merchantId: 'M-1', hasKey: true, active: true, ready: true } });
+    expect(m).toEqual({ expectedEnvironment: 'SANDBOX', locked: false, callbackUrl: 'https://stay.test/v1/hooks/payfast', merchant: { provider: 'PAYFAST', environment: 'SANDBOX', merchantId: 'M-1', hasKey: true, active: true, ready: true } });
     const row = await adminDb.selectFrom('gateway_merchant').selectAll().where('payment_account_id', '=', acct).executeTakeFirstOrThrow();
     expect(JSON.stringify(row)).not.toContain(KEY);
     const trail = await adminDb.selectFrom('audit_log').selectAll().where('tenant_id', '=', T.tenantId).where('action', '=', 'gateway_merchant.save').execute();
@@ -71,11 +71,31 @@ describe('the merchant keys', () => {
     expect(expectedEnvironment({ NODE_ENV: 'production', HOS_TEST_COPY: '0', ONLINE_PAYMENT_SANDBOX: '0' })).toBe('LIVE');
     expect((await call('PUT', `/v1/payment-accounts/${acct}/gateway`, OM, { environment: 'LIVE', merchantId: 'M-1', securedKey: KEY })).json().code).toBe('WRONG_ENVIRONMENT');
     const b = await booking(); const r = await ok(ask(b.id), 201);
-    process.env.NODE_ENV = 'production';                                             // the same database, started as the real thing
+    process.env.NODE_ENV = 'production'; process.env.ONLINE_PAYMENT_LIVE = '1';      // the same database, started as the real thing
     expect((await list(b.id)).why).toBe('WRONG_ENVIRONMENT');
     expect((await ask((await booking()).id)).json()).toMatchObject({ code: 'ONLINE_PAYMENT_UNAVAILABLE' });
     expect((await tell(message(r.ref))).statusCode).toBe(503);                      // a test payment does not settle a real booking
     expect((await guarantee(b.id)).atRisk).toBe(true);
+  });
+  it('a real business is locked until its server opens online payment: no keys are taken, saved ones are not used, and money already under way still arrives', async () => {
+    expect(onlinePaymentLocked({ NODE_ENV: 'production' })).toBe(true);
+    for (const v of ['', '0', 'true', 'yes']) expect(onlinePaymentLocked({ NODE_ENV: 'production', ONLINE_PAYMENT_LIVE: v })).toBe(true);
+    expect(onlinePaymentLocked({ NODE_ENV: 'production', ONLINE_PAYMENT_LIVE: '1' })).toBe(false);
+    for (const e of [{}, { NODE_ENV: 'production', ONLINE_PAYMENT_SANDBOX: '1' }, { NODE_ENV: 'production', HOS_TEST_COPY: '1' }]) expect(onlinePaymentLocked(e)).toBe(false);      // a developer's machine, staging, a test copy
+
+    const path = `/v1/payment-accounts/${acct}/gateway`; const live = { environment: 'LIVE', merchantId: 'M-9', securedKey: KEY }; const before = await booking();
+    process.env.NODE_ENV = 'production';
+    expect(await ok(call('GET', path, OM))).toMatchObject({ expectedEnvironment: 'LIVE', locked: true, merchant: { merchantId: 'M-1' } });
+    for (const body of [live, { ...live, environment: 'SANDBOX' }, { ...live, active: false }]) { const r = await call('PUT', path, OM, body); expect([r.statusCode, r.json().code]).toEqual([409, 'NOT_OPEN_YET']); }
+    expect((await ok(call('GET', path, OM))).merchant).toMatchObject({ merchantId: 'M-1', environment: 'SANDBOX' });                  // nothing was saved
+    expect(await list(before.id)).toMatchObject({ available: false, canAsk: false, why: 'NOT_OPEN_YET' }); expect((await ask(before.id)).json()).toMatchObject({ code: 'ONLINE_PAYMENT_UNAVAILABLE' });
+
+    process.env.ONLINE_PAYMENT_LIVE = '1'; expect(await ok(call('PUT', path, OM, live))).toMatchObject({ locked: false, merchant: { merchantId: 'M-9', environment: 'LIVE' } });
+    const paying = await booking(); const r = await ok(ask(paying.id), 201); await ok(pay(paying.token)); const waiting = await booking(); await ok(ask(waiting.id), 201);
+    delete process.env.ONLINE_PAYMENT_LIVE;                                          // locked again, with live keys saved, one guest on the payment page and one who has not begun
+    expect((await pay(waiting.token)).json().code).toBe('ONLINE_PAYMENT_UNAVAILABLE'); expect((await list(waiting.id)).why).toBe('NOT_OPEN_YET');
+    expect((await ok(call('GET', `/v1/guest/booking/${waiting.token}`))).onlinePayment).toBeNull();
+    expect((await tell(message(r.ref))).statusCode).toBe(200); expect((await guarantee(paying.id)).atRisk).toBe(false);               // money that was already on its way is never lost
   });
 });
 

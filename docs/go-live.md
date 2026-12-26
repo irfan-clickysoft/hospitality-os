@@ -25,6 +25,7 @@ APP_ENCRYPTION_KEY=<openssl rand -base64 32>     # keep a copy off the server, o
 MFA_ISSUER=Sunset BnB
 HOS_TEST_COPY=0
 DEMO_PASSWORD=
+ONLINE_PAYMENT_LIVE=0                            # 1 opens real online payments through PayFast; leave it at 0 until they are wanted (docs/payfast.md)
 MAIL_FROM=guestcare@sunsetbb.com
 MAIL_REPLY_TO=guestcare@sunsetbb.com
 SES_REGION=<region where SES is verified>

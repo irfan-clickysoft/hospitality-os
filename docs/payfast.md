@@ -7,7 +7,7 @@ PayFast **Pakistan** (gopayfast.com, run by APPS). Not PayFast South Africa: mos
 - A finished payment by bank account, wallet, Raast, QR code or 1-Click. The sandbox has test details for cards only (see *Ways to pay*).
 - Asking PayFast about an order. PayFast has this for the live system only (see *The first live payment*).
 
-A branch sees nothing of this until its PayFast keys are entered.
+A branch sees nothing of this until its PayFast keys are entered. A live system takes no keys until whoever runs its server opens online payment (`ONLINE_PAYMENT_LIVE=1`). **For now it stays closed there, and PayFast is used on staging only** (the owner's decision, 26 December 2026).
 
 ## How it works
 
@@ -35,6 +35,8 @@ A manager can have a branch ask for deposits without anyone at the desk doing it
 - **PayFast's live system takes no payment without an email address and a mobile number.** Where the booking lacks one, the guest is asked for it before paying. It is passed to PayFast and not kept: anyone holding the link could have typed it, and the hotel would later write to it.
 - **A deposit paid online can be refunded, never cancelled.** "Cancel entry" is for payments typed by mistake. Here the guest's money is with PayFast, and cancelling would only take it off the bill.
 - **Test and live keys cannot be mixed up.** A real business accepts only live keys. A test copy (`HOS_TEST_COPY=1`), a developer's machine, or a staging server with `ONLINE_PAYMENT_SANDBOX=1` accepts only sandbox keys. Never set `ONLINE_PAYMENT_SANDBOX` on the real system: test cards would then guarantee real bookings.
+
+- **A live system is locked until it is opened.** Without `ONLINE_PAYMENT_LIVE=1` on the server (nothing but `1` counts), it takes no PayFast keys, and keys that were saved before are not used: staff cannot ask, guests cannot pay, and nobody is asked automatically. A release alone never opens it. Locking again later is safe: a payment that is already under way is still recorded. Test systems have no such lock.
 
 ## What people see
 
@@ -138,22 +140,23 @@ The contract every gateway follows is in `provider.ts`, beside the adapter.
 
 ## The first live payment
 
-1. Enter the live merchant ID and secured key, and ask for a small deposit on a booking of your own.
-2. Pay it. It should be on the bill within a minute.
-3. Ask for another, open the payment page but do not pay, and press **Ask PayFast now**. *PayFast has no payment for this request* means that asking works. *The payment company did not answer* means that it does not: look for `no status` in the server's log.
-4. Refund the payment in PayFast's portal, and record the refund here.
+1. Open online payment on the live server: set `ONLINE_PAYMENT_LIVE=1` for the API and its worker, and start both again. On AWS it goes into the production settings of the `clickysoft-platform` repository, and takes effect with the next live release.
+2. Enter the live merchant ID and secured key, and ask for a small deposit on a booking of your own.
+3. Pay it. It should be on the bill within a minute.
+4. Ask for another, open the payment page but do not pay, and press **Ask PayFast now**. *PayFast has no payment for this request* means that asking works. *The payment company did not answer* means that it does not: look for `no status` in the server's log.
+5. Refund the payment in PayFast's portal, and record the refund here.
 
 ## Setting it up for a hotel
 
 1. Administration → Accounts: add an account of kind **Gateway**. One added on that screen serves every branch; one branch's own account is made with `propertyId` through `POST /v1/payment-accounts`.
 2. Open it again and fill in **PayFast keys** (needs the right to manage payment accounts, and the second factor). The form says whether this system takes test or live keys, and shows the address to give PayFast for its messages. The secured key is stored encrypted and is never shown again.
-3. `PUBLIC_BASE_URL` must be the public https address of the system.
+3. `PUBLIC_BASE_URL` must be the public https address of the system, and a live system needs `ONLINE_PAYMENT_LIVE=1`. While it is locked, the form says so and takes nothing.
 
 ## Calls
 
 | | |
 |---|---|
-| `GET` / `PUT /v1/payment-accounts/:id/gateway` | The merchant keys (the secured key is never returned), which kind this system takes, and the address for PayFast's messages |
+| `GET` / `PUT /v1/payment-accounts/:id/gateway` | The merchant keys (the secured key is never returned), which kind this system takes, whether it is still `locked` (409 `NOT_OPEN_YET` on saving), and the address for PayFast's messages |
 | `GET` / `POST /v1/properties/:p/reservations/:r/online-payments` | Whether it is available (and why not), whether the gateway can be asked from this system (`canCheck`), the requests so far; ask for a deposit (`amount`, `expiresInHours`, both optional) |
 | `POST /v1/properties/:p/online-payments/:id/cancel`, `.../check` | Withdraw a request; ask the gateway now (409 `CANNOT_ASK` on a test system) |
 | `POST /v1/properties/:p/online-payments/:id/told` | The guest was sent the message, or the reminder: how (`EMAIL`, `WHATSAPP`, `OTHER`) |

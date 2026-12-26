@@ -66,6 +66,10 @@ await keys.getByLabel('Merchant ID').fill('M-1001'); check('cannot be saved with
 await keys.getByLabel(/Secured key/).fill(KEY); check('the account cannot be saved over keys not yet saved', await book2.getByRole('button', { name: 'Save', exact: true }).isDisabled() && await book2.getByText('are not saved yet').isVisible()); await keys.getByRole('button', { name: 'Save the keys' }).click(); await keys.getByText('Saved.', { exact: true }).waitFor();
 check('the key is not shown again', (await keys.getByLabel(/Secured key/).inputValue()) === '' && await keys.getByText('A key is saved').isVisible());
 await keys.scrollIntoViewIfNeeded(); await shot(book2, 'online-1-keys'); await audit(book2, 'the keys form');
+// a live system that is not opened for online payment yet (this server is a test system, so its answer is changed on the way)
+const lockedTab = await book2.context().newPage(); await lockedTab.route('**/v1/payment-accounts/*/gateway', async (r) => { const x = await r.fetch(); return r.fulfill({ response: x, json: { ...(await x.json()), expectedEnvironment: 'LIVE', locked: true } }); });
+await lockedTab.goto(`${BASE}/#/admin?tab=accounts`); await lockedTab.getByRole('button', { name: new RegExp(`PayFast ${stamp}`) }).click(); const locked = lockedTab.getByRole('group', { name: 'PayFast keys' }); await locked.getByText('Online payment is not open on this system yet').waitFor();
+check('a locked system takes no keys, and says that saved ones are not used', await locked.locator('input, button').count() === 0 && await locked.getByText('They are not used until then').isVisible()); await locked.scrollIntoViewIfNeeded(); await shot(lockedTab, 'online-1b-keys-locked'); await audit(lockedTab, 'the locked keys form'); await lockedTab.close();
 
 // ---- the desk asks, and the message is ready
 await desk.reload(); await desk.getByRole('button', { name: 'Ask to pay online' }).first().waitFor(); await shot(desk, 'online-2-banner');

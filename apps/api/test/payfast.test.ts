@@ -153,7 +153,7 @@ describe('PayFast in the whole system', () => {
     await ok(call('PUT', `/v1/payment-accounts/${acct}/gateway`, OM, { environment: 'SANDBOX', merchantId: C.merchantId, securedKey: C.securedKey }));
   });
   beforeEach(() => { testClock.reset(); tokenService(); });
-  afterEach(() => { process.env.NODE_ENV = mode; });
+  afterEach(() => { process.env.NODE_ENV = mode; delete process.env.ONLINE_PAYMENT_LIVE; });
   afterAll(async () => { testClock.reset(); process.env.PUBLIC_BASE_URL = ''; await app.close(); });
 
   it('is what a real system uses, and a hotel with keys can ask its guests at once', () => { expect(app.get<PaymentProviders>(PAYMENT_PROVIDERS).PAYFAST).toBeInstanceOf(PayFastProvider); });
@@ -212,7 +212,7 @@ describe('PayFast in the whole system', () => {
     const d = await paying(guestId, false); expect(await page(d.token)).toMatchObject({ missing: [] });
   });
   it('on the live system a message that never came is made up for: the regular round asks PayFast, and a late message changes nothing', async () => {
-    process.env.NODE_ENV = 'production'; await ok(call('PUT', `/v1/payment-accounts/${acct}/gateway`, OM, { environment: 'LIVE', merchantId: C.merchantId, securedKey: C.securedKey }));
+    process.env.NODE_ENV = 'production'; process.env.ONLINE_PAYMENT_LIVE = '1'; await ok(call('PUT', `/v1/payment-accounts/${acct}/gateway`, OM, { environment: 'LIVE', merchantId: C.merchantId, securedKey: C.securedKey }));
     let status: () => Response = () => Response.json({ message: 'Unauthorized' }, { status: 401 }); const service = () => tokenService((u) => (u.includes('/basket/id/') ? status() : Response.json({ ACCESS_TOKEN: 'tok-1' })));
     try {
       service(); const b = await paying(); expect(await list(b.id)).toMatchObject({ available: true, canCheck: true });
