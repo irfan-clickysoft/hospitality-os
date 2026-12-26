@@ -26,22 +26,25 @@ interface GuestHit { id: string; fullName: string; phone: string | null; email: 
 const SOURCES = ['PHONE', 'WHATSAPP', 'WEBSITE', 'CORPORATE', 'TRAVEL_AGENT', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'OTHER'] as const;
 const CHANNEL: Record<string, string> = { PHONE: 'PHONE', WHATSAPP: 'DIRECT', WEBSITE: 'DIRECT', CORPORATE: 'CORPORATE', TRAVEL_AGENT: 'AGENT', OTA_BOOKING_COM: 'OTA', OTA_AIRBNB: 'OTA', OTA_AGODA: 'OTA', OTA_OTHER: 'OTA', OTHER: 'DIRECT' };
 
+/** A booking to copy: the new one starts from its guest, rooms, source, company, segment and notes, with dates the desk chooses. */
+export interface CopyOf { id: string; confirmationNo: string; guest: GuestHit; source: string; companyId: string | null; marketSegment: string | null; nights: number; adults: number; children: number; notes: string | null; lines: Array<{ roomTypeId: string; ratePlanId: string }> }
+
 /** Quote → guest → book. The price shown is the one the server signed; the booking is refused if it changed. */
-export function NewBooking({ initial, businessDate, onClose, onOpenReservation, groupId }: { initial: { arrival: string; roomTypeId?: string }; businessDate: string; onClose: () => void; onOpenReservation: (id: string) => void; groupId?: string }) {
+export function NewBooking({ initial, businessDate, onClose, onOpenReservation, groupId, copyOf }: { initial: { arrival: string; roomTypeId?: string }; businessDate: string; onClose: () => void; onOpenReservation: (id: string) => void; groupId?: string; copyOf?: CopyOf }) {
   const { t, locale } = useT();
   const { property, can } = useAuth();
   const base = `/v1/properties/${property!.id}`;
   const [step, setStep] = useState<'search' | 'options' | 'guest' | 'confirm' | 'done'>('search');
-  const [arrival, setArrival] = useState(initial.arrival); const [nights, setNights] = useState(1); const [roomsWanted, setRoomsWanted] = useState(1); const [adults, setAdults] = useState(2); const [children, setChildren] = useState(0);
+  const [arrival, setArrival] = useState(initial.arrival); const [nights, setNights] = useState(copyOf?.nights ?? 1); const [roomsWanted, setRoomsWanted] = useState(copyOf ? Math.min(MAX_ROOMS, copyOf.lines.length) : 1); const [adults, setAdults] = useState(copyOf?.adults ?? 2); const [children, setChildren] = useState(copyOf?.children ?? 0);
   const companies = useLive<{ items: Array<{ id: string; name: string; status: string }> }>(can('company.view') ? '/v1/companies' : null, 300_000);
-  const [companyId, setCompanyId] = useState(''); const [eta, setEta] = useState('');
-  const [foreign, setForeign] = useState(false); const [source, setSource] = useState<(typeof SOURCES)[number]>('PHONE');
-  const segments = useSegments(); const [segment, setSegment] = useState('');        // '' = automatic: the server fills it in from the source, company or group
+  const [companyId, setCompanyId] = useState(copyOf?.companyId ?? ''); const [eta, setEta] = useState('');
+  const [foreign, setForeign] = useState(copyOf?.guest.residency === 'NON_RESIDENT'); const [source, setSource] = useState<(typeof SOURCES)[number]>((SOURCES as readonly string[]).includes(copyOf?.source ?? '') ? copyOf!.source as (typeof SOURCES)[number] : 'PHONE');
+  const segments = useSegments(); const [segment, setSegment] = useState(copyOf?.marketSegment ?? '');        // '' = automatic: the server fills it in from the source, company or group
   const autoSeg = segments.data?.items.find((s) => s.code === autoSegment({ source, companyId: companyId || null, group: !!groupId }));
   const [options, setOptions] = useState<Option[]>([]); const [picks, setPicks] = useState<Record<string, number>>({});
   const [q, setQ] = useState(''); const [hits, setHits] = useState<GuestHit[]>([]); const [guest, setGuest] = useState<GuestHit | null>(null);
   const [nf, setNf] = useState({ fullName: '', phone: '', nationality: 'PK' });
-  const [hold, setHold] = useState(false); const [holdKind, setHoldKind] = useState<'half' | 'days' | 'date'>('half'); const [holdHalf, setHoldHalf] = useState(4); const [holdDays, setHoldDays] = useState(3); const [holdDate, setHoldDate] = useState(''); const [notes, setNotes] = useState(''); const [ext, setExt] = useState('');
+  const [hold, setHold] = useState(false); const [holdKind, setHoldKind] = useState<'half' | 'days' | 'date'>('half'); const [holdHalf, setHoldHalf] = useState(4); const [holdDays, setHoldDays] = useState(3); const [holdDate, setHoldDate] = useState(''); const [notes, setNotes] = useState(copyOf?.notes ?? ''); const [ext, setExt] = useState('');
   const holdLast = addDays(arrival, -1) < businessDate ? businessDate : addDays(arrival, -1); const holdUntil = holdDate || holdLast;     // default: keep it until the day before arrival
   const [result, setResult] = useState<{ id: string; confirmationNo: string; guarantee: { atRisk: boolean; depositRequired: Amount; deadline: string | null }; totalExTax: Amount; compliance?: Hit[] } | null>(null);
   const [neg, setNeg] = useState<Negotiation>(noNegotiation); const [nightPct, setNightPct] = useState<Record<string, string>>({});
@@ -75,7 +78,17 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
   const search = async () => {
     setPicks({});
     const r = await run(() => api<{ options: Option[] }>('POST', `${base}/quotes`, quoteBody()));
-    if (r) { setOptions(r.options); setStep('options'); }
+    if (r) {
+      setOptions(r.options); setStep('options');
+      if (copyOf) {                                     // a copy starts with the same rooms picked, where they are still free: same type and plan, else the same type
+        const want: Record<string, number> = {};
+        for (const l of copyOf.lines.slice(0, MAX_ROOMS)) {
+          const o = r.options.find((x) => x.roomType.id === l.roomTypeId && x.plan.id === l.ratePlanId && x.bookable && x.quoteToken) ?? r.options.find((x) => x.roomType.id === l.roomTypeId && x.bookable && x.quoteToken);
+          if (o && (want[optKey(o)] ?? 0) < o.roomsLeft) want[optKey(o)] = (want[optKey(o)] ?? 0) + 1;
+        }
+        setPicks(want);
+      }
+    }
   };
   // changing a discount re-prices the options a moment later, so what is shown is always what the server will sign
   const [repricing, setRepricing] = useState(false);
@@ -95,15 +108,16 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
 
   const book = async (g: { guestId?: string; guest?: Record<string, unknown> }, approval?: string) => {
     lastBook[1]({ g });
-    const body = { ...g, source, lines: rooms.flatMap(({ o, n }) => Array.from({ length: n }, () => ({ quoteToken: o.quoteToken! }))), ...(hold ? { hold: holdKind === 'half' ? { minutes: holdHalf * 30 } : holdKind === 'days' ? { days: holdDays } : { untilDate: holdUntil } } : {}), ...(notes.trim() ? { notesInternal: notes.trim() } : {}), ...(ext.trim() ? { externalRef: ext.trim() } : {}), ...(segment ? { marketSegment: segment } : {}), ...(eta ? { expectedArrival: eta } : {}), ...(approval ? { complianceApproval: { reason: approval } } : {}), ...(discountOn ? { discountReason: whyBody(why) } : {}) };
+    const body = { ...g, source, lines: rooms.flatMap(({ o, n }) => Array.from({ length: n }, () => ({ quoteToken: o.quoteToken! }))), ...(hold ? { hold: holdKind === 'half' ? { minutes: holdHalf * 30 } : holdKind === 'days' ? { days: holdDays } : { untilDate: holdUntil } } : {}), ...(notes.trim() ? { notesInternal: notes.trim() } : {}), ...(ext.trim() ? { externalRef: ext.trim() } : {}), ...(segment ? { marketSegment: segment } : {}), ...(eta ? { expectedArrival: eta } : {}), ...(approval ? { complianceApproval: { reason: approval } } : {}), ...(discountOn ? { discountReason: whyBody(why) } : {}), ...(copyOf ? { copiedFrom: copyOf.id } : {}) };
     const call = () => api<NonNullable<typeof result>>('POST', groupId ? `${base}/groups/${groupId}/reservations` : `${base}/reservations`, body, { 'idempotency-key': key });
     const r = await run(() => (approval ? withStepUp(call) : call()));
     if (r) { setResult(r); setStep('done'); }
   };
   const name = guest?.fullName ?? nf.fullName;
   return (
-    <Sheet title={t('bk.new')} onClose={onClose} sticky>
+    <Sheet title={copyOf ? t('cp.title', { no: copyOf.confirmationNo }) : t('bk.new')} onClose={onClose} sticky>
       {step === 'search' && (<>
+        {copyOf && <p className="muted small">{t('cp.intro')}</p>}
         <div className="grid2"><label>{t('bk.arrival')}<input type="date" value={arrival} min={businessDate} onChange={(e) => setArrival(e.target.value)} dir="ltr" /></label><label>{t('bk.departure')}<input type="date" value={departure} min={addDays(arrival, 1)} onChange={(e) => { if (e.target.value) setNights(Math.min(60, Math.max(1, nightsBetween(arrival, e.target.value)))); }} dir="ltr" /></label></div>
         <div className="grid2"><label>{t('bk.nights')}<input type="number" min={1} max={60} value={nights} onChange={(e) => setNights(Math.max(1, Number(e.target.value) || 1))} dir="ltr" /></label></div>
         <p className="muted small">{shortDate(arrival, locale)} → {shortDate(departure, locale)}</p>
@@ -160,7 +174,9 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
 
       {step === 'guest' && roomCount > 0 && (<>
         <p className="muted small">{roomsLabel} · {money(totalMoney)}</p>
-        <label>{t('bk.findGuest')}<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('bk.findGuestHint')} autoFocus /></label>
+        {copyOf && (copyOf.guest.residency === 'NON_RESIDENT') === foreign && <div className="actions"><button className="primary" onClick={() => { setGuest(copyOf.guest); setStep('confirm'); clear(); }}>{t('cp.sameGuest', { name: copyOf.guest.fullName })}</button></div>}
+        {copyOf && <h3>{t('cp.otherGuest')}</h3>}
+        <label>{t('bk.findGuest')}<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('bk.findGuestHint')} autoFocus={!copyOf} /></label>
         {hits.length > 0 && <ul className="plain">{hits.map((h) => <li key={h.id}><button className="wide pick" disabled={(h.residency === 'NON_RESIDENT') !== foreign} title={(h.residency === 'NON_RESIDENT') !== foreign ? t('bk.residencyMismatch') : undefined} onClick={() => { setGuest(h); setStep('confirm'); clear(); }}><strong>{h.fullName}{h.vip ? ' ★' : ''}</strong> <span className="muted small">{h.phone ?? ''} {h.nationality ?? ''}</span>{h.matchedById && <> <Badge tone="neutral">{t('wi.byId')}</Badge></>}{!!h.stays && <span className="muted small"> · {t('wi.stays', { n: h.stays })}</span>}</button></li>)}</ul>}
         <h3>{t('bk.newGuest')}</h3>
         <label>{t('ci.name')}<input value={nf.fullName} onChange={(e) => setNf({ ...nf, fullName: e.target.value })} /></label>

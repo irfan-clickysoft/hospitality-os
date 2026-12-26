@@ -208,6 +208,8 @@ export class ReservationsService {
     const optionExpiresAt = hold ? holdExpiry(i.hold!, now, p.timezone, p.business_date, verified.map((v) => v.claims.arrival).sort()[0]!) : null;
     const confirmOnPayment = !!i.confirmOnPayment;
     const segment = await this.segments.resolveIn(trx, i.marketSegment, { source: i.source, companyId: first.companyId ?? null, group: !!opts.group });
+    const copiedFrom = i.copiedFrom ? await trx.selectFrom('reservation').select(['id', 'confirmation_no']).where('id', '=', i.copiedFrom).where('property_id', '=', propertyId).executeTakeFirst() : undefined;
+    if (i.copiedFrom && !copiedFrom) throw new NotFoundException({ code: 'COPY_SOURCE_NOT_FOUND', message: 'The booking to copy was not found at this property' });
 
     // 5. numbers, header, lines, price snapshot
     const seq = (await sql<{ v: string }>`INSERT INTO property_counter (tenant_id, property_id, name, value) VALUES (${currentTenant().tenantId}, ${propertyId}, 'confirmation', 1)
@@ -245,7 +247,11 @@ export class ReservationsService {
       await this.insertNights(trx, propertyId, lineId, q.nights.map((n) => ({ date: n.date, source: n.source, room: n.roomMinor, extras: n.totalMinor - n.roomMinor })), v.discountMinor, v.nightCuts);
       await this.history(trx, propertyId, res.id, { lineId, action: 'CREATE', from: null, to: status, details: { roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, total: fmt(q.subtotalMinor - v.discountMinor, p.currency).amount } });
     }
-    await this.audit.record(trx, { action: 'reservation.create', resourceType: 'reservation', resourceId: res.id, propertyId, after: { confirmationNo, status, source: i.source, lines: verified.length, guestId: guest!.id } });
+    if (copiedFrom) {                                                               // a copy: both bookings say so; nothing else (money, notes of payment) comes across
+      await this.history(trx, propertyId, res.id, { action: 'COPIED_FROM', details: { reservationId: copiedFrom.id, confirmationNo: copiedFrom.confirmation_no } });
+      await this.history(trx, propertyId, copiedFrom.id, { action: 'COPIED_TO', details: { reservationId: res.id, confirmationNo } });
+    }
+    await this.audit.record(trx, { action: 'reservation.create', resourceType: 'reservation', resourceId: res.id, propertyId, after: { confirmationNo, status, source: i.source, lines: verified.length, guestId: guest!.id, ...(copiedFrom ? { copiedFrom: copiedFrom.confirmation_no } : {}) } });
     await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationCreated', propertyId, businessDate: p.business_date, payload: {
       reservationId: res.id, confirmationNo, status, channel: first.channel, source: i.source, guestId: guest!.id, atRisk: needsGuarantee, depositRequiredMinor: res.deposit_required_minor, guaranteeDeadline: res.guarantee_deadline, currency: p.currency } });
     if (status === 'CONFIRMED') await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationConfirmed', propertyId, payload: { reservationId: res.id, confirmationNo } });

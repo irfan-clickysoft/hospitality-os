@@ -21,6 +21,7 @@ import { EditBookingSheet } from '../desk/EditBooking.js';
 import { OtaReference } from '../desk/OtaReference.js';
 import { AlertsBlock } from '../desk/Alerts.js';
 import { segName, useSegments } from '../desk/Segments.js';
+import { NewBooking } from '../desk/NewBooking.js';
 import type { Line, ReservationDetail } from '../desk/types.js';
 import { Banner, ConfirmCard, InlineConfirm, ResStatus, RoomState, SaveState, Skeleton, StatusBadge, Tabs, type SaveStatus } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
@@ -86,7 +87,7 @@ function ContextRail({ stay }: { stay: Stay }) {
   const { t, locale } = useT();
   const { can, property } = useAuth();
   const { r, line, room, folio } = stay;
-  const [srcMsg, setSrcMsg] = useState<string | null>(null);
+  const [srcMsg, setSrcMsg] = useState<string | null>(null); const [copying, setCopying] = useState(false);
   if (!r || !line) return <section className="rail-ctx" aria-label={t('ws.context')}><Skeleton rows={4} /></section>;
   const bal = folio.data?.folio?.balance;
   const phone = r.guest.phone; const wa = whatsappNumber(phone);
@@ -109,6 +110,10 @@ function ContextRail({ stay }: { stay: Stay }) {
         <p className="small muted">{r.confirmationNo} · {line.ratePlan.name}</p>
         {r.group && <p className="small"><StatusBadge tone="info" icon="info">{t('ln.group', { code: r.group.code })}</StatusBadge> {r.group.name}</p>}
         {r.lines.length > 1 && <p className="small muted">{t('ws.lineOf', { n: line.lineNo, total: r.lines.length })}</p>}
+        {can('reservation.create') && !r.group && <p><button className="small" onClick={() => setCopying(true)}><Icon name="calendar" size={14} /> {t('cp.copy')}</button></p>}
+        {copying && <NewBooking businessDate={stay.businessDate} initial={{ arrival: line.arrival > stay.businessDate ? line.arrival : stay.businessDate }} onClose={() => setCopying(false)} onOpenReservation={(id) => { setCopying(false); navigate(`/reservations/${id}`); }}
+          copyOf={{ id: r.id, confirmationNo: r.confirmationNo, guest: { ...r.guest, residency: r.residency === 'NON_RESIDENT' ? 'NON_RESIDENT' : 'RESIDENT' }, source: r.source, companyId: r.companyId, marketSegment: r.marketSegment ?? null, nights: line.nights, adults: line.adults, children: line.children, notes: r.notes.internal,
+            lines: r.lines.filter((l) => l.status !== 'CANCELLED' && l.status !== 'NO_SHOW').map((l) => ({ roomTypeId: l.roomType.id, ratePlanId: l.ratePlan.id })) }} />}
       </section>
       <section className="ctx-card" aria-labelledby="ctx-room"><h2 id="ctx-room">{t('d.room')}</h2>
         {line.assignedRoom ? (<p><strong className="big">{line.assignedRoom.number}</strong> {room && <RoomState hk={room.hkStatus} />}{room && room.blocks.length > 0 && <> <StatusBadge tone="danger" icon="stop">{t('bl.ROOM_OUT_OF_SERVICE')}</StatusBadge></>}</p>)
@@ -205,6 +210,7 @@ function Timeline({ r }: { r: ReservationDetail }) {
       <ol className="timeline plain">{[...r.history].reverse().map((h, i) => (
         <li key={i}><span className="tl-dot" aria-hidden="true" />
           <div><strong>{t(`hist.${h.action}` as Key) === `hist.${h.action}` ? h.action.replace(/_/g, ' ').toLowerCase() : t(`hist.${h.action}` as Key)}{h.to ? ` → ${t(`rs.${h.to}` as Key)}` : ''}</strong>
+            {(h.action === 'COPIED_FROM' || h.action === 'COPIED_TO') && h.details?.reservationId && <> <Link to={`/reservations/${h.details.reservationId}`} dir="ltr">{h.details.confirmationNo}</Link></>}
             {h.reason && <p className="small">{h.reason}</p>}
             <p className="muted small">{new Date(h.at).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</p></div></li>))}</ol>
       {can('audit.view') && <p><Link to="/reports?tab=trail">{t('ws.fullAudit')}</Link></p>}
