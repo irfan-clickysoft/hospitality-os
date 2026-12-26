@@ -66,7 +66,7 @@ Each requirement names where it is built and which test shows it. API tests are 
 
 | # | Requirement |
 |---|---|
-| N-1 | Checks: not checked in; the arrival day has come; the expected time plus grace (or the branch's cut-off) has passed; no late arrival promised; guaranteed rooms; OTA report deadline; fee limit |
+| N-1 | Checks: not checked in; the arrival day has come; the expected time plus grace (or the branch's cut-off) has passed (a cut-off or expected time earlier than check-in time is the night after the arrival day: 00:30 means half past midnight that night); no late arrival promised; guaranteed rooms; OTA report deadline; fee limit |
 | N-2 | The most that may be charged is the sum of the lines' no-show fees less what was already posted. The deposit held is shown beside it |
 | N-3 | An OTA booking is reported to the OTA (a case step with its reference) before it is marked a no-show (`NOT_YET_A_NO_SHOW` otherwise) |
 

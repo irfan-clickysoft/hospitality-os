@@ -28,7 +28,7 @@ export const rvpEn = {
   'rvp.cardFailure': 'What happened', 'rvp.validatedVia': 'How it was tried', 'rvp.evidence': 'What it said', 'rvp.evidenceHint': 'the decline message or code, terminal receipt number',
   'rvp.noCardNumber': 'Never type the card number, here or anywhere in Stay360.',
   'rvp.set.peak': 'Peak periods', 'rvp.set.peakHelp': 'Bookings arriving in these dates follow the steps of the Peak group, unless an earlier group fits them first.', 'rvp.set.peakFrom': 'From', 'rvp.set.peakTo': 'To', 'rvp.set.peakName': 'Name (optional)', 'rvp.set.peakAdd': 'Add a peak period', 'rvp.set.peakRemove': 'Remove this period',
-  'rvp.nextStep': 'Next: {step}', 'rvp.waitManager': 'Waiting for a manager: {step}', 'rvp.waitUntil': 'The guest has until {when} to give a new card.', 'rvp.reference': 'OTA reference', 'rvp.referenceHint': 'the reference the OTA shows', 'rvp.recordStep': 'Record this step',
+  'rvp.nextStep': 'Next: {step}', 'rvp.waitManager': 'Waiting for a manager: {step}', 'rvp.waitNoShowRight': 'Waiting for someone who may mark no-shows: {step}', 'rvp.waitUntil': 'The guest has until {when} to give a new card.', 'rvp.reference': 'OTA reference', 'rvp.referenceHint': 'the reference the OTA shows', 'rvp.recordStep': 'Record this step',
 
   // OTA cases
   'rvp.cases.title': 'OTA cases', 'rvp.cases.intro': 'Invalid cards, cancellations, no-shows and chargebacks handled by a person in the OTA’s extranet. A manager approves every cancellation.',
@@ -66,8 +66,8 @@ export const rvpEn = {
   'rvp.pol.intro': 'Rules for what advance to ask and by when. One person drafts, another publishes; a published policy never changes, and each booking keeps the terms it was made under. With no policy, the rate plan’s deposit rule applies.',
   'rvp.pol.notInPlan': 'Payment policies are not in your plan: bookings use the rate plan’s deposit rule.',
   'rvp.pol.new': 'New policy', 'rvp.pol.simulate': 'Try a booking', 'rvp.pol.none': 'No policies yet: every booking uses its rate plan’s deposit rule.',
-  'rvp.pol.allBranches': 'All branches', 'rvp.pol.thisBranch': 'This branch', 'rvp.pol.priority': 'priority {n}', 'rvp.pol.bookings': 'used by {n} bookings', 'rvp.pol.by': 'drafted by {who}, {when}', 'rvp.pol.publishedBy': 'published by {who}, {when}',
-  'rvp.pol.publish': 'Publish', 'rvp.pol.otherPublishes': 'Someone else must publish it.', 'rvp.pol.edit': 'Edit draft', 'rvp.pol.discard': 'Discard draft', 'rvp.pol.newVersion': 'Draft a new version', 'rvp.pol.retire': 'Retire',
+  'rvp.pol.allBranches': 'All branches', 'rvp.pol.thisBranch': 'This branch', 'rvp.pol.priority': 'priority {n}', 'rvp.pol.bookings': 'used by {n} bookings', 'rvp.pol.by': 'drafted by {who}, {when}', 'rvp.pol.changedBy': 'changed by {who}', 'rvp.pol.publishedBy': 'published by {who}, {when}',
+  'rvp.pol.publish': 'Publish', 'rvp.pol.otherPublishes': 'You drafted or changed it: someone else must publish it.', 'rvp.pol.edit': 'Edit draft', 'rvp.pol.discard': 'Discard draft', 'rvp.pol.newVersion': 'Draft a new version', 'rvp.pol.retire': 'Retire',
   'rvp.pol.formHelp': 'The most specific policy that fits a booking applies; when two fit equally, the higher priority wins.',
   'rvp.pol.key': 'Short name', 'rvp.pol.name': 'Name', 'rvp.pol.priorityLabel': 'Priority', 'rvp.pol.when': 'Applies to bookings that', 'rvp.pol.refund': 'Rate', 'rvp.pol.any': 'Any',
   'rvp.pol.minNights': 'At least nights', 'rvp.pol.minRooms': 'At least rooms', 'rvp.pol.minValue': 'Worth at least', 'rvp.pol.minLead': 'Booked at least days ahead', 'rvp.pol.maxLead': 'Booked at most days ahead',
@@ -88,7 +88,7 @@ export const rvpEn = {
   'rvp.set.channelsHelp': 'What your contract with each OTA says. An OTA’s guests are sent a payment request only once its terms are saved here and someone has confirmed, saying where, that the contract allows it, and never where the OTA collects the payment. Until then nobody asks its guests, neither staff nor the automatic rule: the advance is taken at the hotel.',
   'rvp.set.notSet': 'not saved: its guests are not asked to pay us', 'rvp.set.collection': 'Who takes the money', 'rvp.set.offPlatform': 'May we ask its guests to pay us?', 'rvp.set.replaceHours': 'Hours to replace an invalid card', 'rvp.set.reportHours': 'Hours to report a no-show',
   'rvp.set.termsNote': 'Where the contract says so', 'rvp.set.termsNoteHint': 'clause, page or message from the OTA', 'rvp.set.checkedBy': 'Terms checked by {who}, {when}',
-  'rvp.set.noShowRisk': 'No-shows and risk', 'rvp.set.cutoff': 'No-show after (local time)', 'rvp.set.grace': 'Grace minutes',
+  'rvp.set.noShowRisk': 'No-shows and risk', 'rvp.set.cutoff': 'No-show after (local time)', 'rvp.set.cutoffHelp': 'A time earlier than check-in, such as 00:30, means that night: after midnight following the arrival day.', 'rvp.set.grace': 'Grace minutes',
   'rvp.set.riskHelp': 'A booking’s risk is the sum of the points of what applies to it. It only orders the work: it never cancels, charges or refuses anyone, and uses only payment and contact history.',
   'rvp.tier.ALL': 'everything (no plan limits set)', 'rvp.tier.BASIC': 'Basic', 'rvp.tier.PROFESSIONAL': 'Professional', 'rvp.tier.ENTERPRISE': 'Enterprise',
 
@@ -127,7 +127,7 @@ export const rvpEn = {
   'rvp.why.RATE_PLAN_DEPOSIT': 'No policy fits: the rate plan’s deposit rule applies.', 'rvp.why.NO_DEPOSIT_RULE': 'No policy fits and the rate plan asks for no deposit.', 'rvp.why.COMPANY_BILLED': 'A company with an account is billed.',
   'rvp.why.WALK_IN_PAYS_AT_CHECK_IN': 'A walk-in pays at check-in.', 'rvp.why.OTA_COLLECTS': '{source} takes the guest’s payment: nothing is asked of the guest.',
   'rvp.why.OTA_FORBIDS_REQUESTS': 'The contract with {source} does not allow asking its guests to pay us: the advance is taken at the hotel.', 'rvp.why.OTA_TERMS_UNCONFIRMED': 'Nobody has confirmed that {source} allows asking its guests to pay us: no payment request is sent.',
-  'rvp.why.VIRTUAL_CARD_OUTSIDE': '{source} pays with a virtual card, charged outside Stay360.', 'rvp.why.OTA_PROFILE_MISSING': '{source}’s payment terms are not saved: its guests are not asked to pay us until a manager saves them in Settings.',
+  'rvp.why.VIRTUAL_CARD_OUTSIDE': '{source} pays with a virtual card, charged outside Stay360: the guest is not asked to pay.', 'rvp.why.OTA_PROFILE_MISSING': '{source}’s payment terms are not saved: its guests are not asked to pay us until a manager saves them in Settings.',
   'rvp.why.FLEXIBLE_OTA_WAITS': 'Free cancellation runs until {until}: the guest is not asked before then.', 'rvp.why.HOLD_CONFIRMS_ON_PAYMENT': 'The hold confirms itself when the advance is paid.',
   'rvp.m.NONE': 'No advance', 'rvp.m.FIRST_NIGHT': 'First night', 'rvp.m.NIGHTS': 'Some nights', 'rvp.m.PERCENT': 'Percent of the stay', 'rvp.m.FIXED': 'Fixed amount', 'rvp.m.PER_ROOM': 'Amount per room', 'rvp.m.FULL': 'The whole stay',
   'rvp.m.SCHEDULE': 'In stages', 'rvp.m.CORPORATE_CREDIT': 'Company credit', 'rvp.m.CARD_GUARANTEE': 'Card guarantee (locked)', 'rvp.m.CARD_PREAUTH': 'Card pre-authorisation (locked)',
@@ -188,7 +188,7 @@ export const rvpEn = {
   'err.AMOUNT_NOT_PAID': 'That is more than was paid on this booking.', 'err.CASE_ALREADY_OPEN': 'This booking already has an open case of this kind.',
   'err.CASE_CLOSED': 'This case is closed.', 'err.NOT_NEXT': 'That is not the next step of this case.', 'err.WAIT_NOT_OVER': 'The guest still has time to give a new card.',
   'err.REFERENCE_NEEDED': 'Enter the OTA’s reference.', 'err.OUTCOME_NEEDED': 'Choose the outcome.', 'err.MANAGER_ONLY': 'A manager must record this step.',
-  'err.RVP_BAD_AMOUNT': 'Enter an amount like 15000 or 15000.50.', 'err.CARD_NUMBER_IN_TEXT': 'This looks like a card number. Stay360 never stores card numbers: take it out and save again.', 'err.RVP_BAD_THRESHOLDS': 'Each risk level must start above the one before.',
+  'err.RVP_BAD_AMOUNT': 'Enter an amount like 15000 or 15000.50.', 'err.CARD_NUMBER_IN_TEXT': 'This looks like a card number. Stay360 never stores card numbers: take it out and save again. A list of numbers can look like one: put commas between them.', 'err.RVP_BAD_THRESHOLDS': 'Each risk level must start above the one before.',
 } as const;
 
 export const rvpUr: Record<keyof typeof rvpEn, string> = {
@@ -218,7 +218,7 @@ export const rvpUr: Record<keyof typeof rvpEn, string> = {
   'rvp.cardFailure': 'کیا ہوا', 'rvp.validatedVia': 'کیسے آزمایا گیا', 'rvp.evidence': 'کیا جواب آیا', 'rvp.evidenceHint': 'انکار کا پیغام یا کوڈ، ٹرمینل رسید نمبر',
   'rvp.noCardNumber': 'کارڈ نمبر کبھی نہ لکھیں، نہ یہاں نہ Stay360 میں کہیں اور۔',
   'rvp.set.peak': 'مصروف موسم', 'rvp.set.peakHelp': 'ان تاریخوں میں آنے والی بکنگز مصروف موسم کے گروپ کے مراحل پر چلتی ہیں، جب تک کوئی پہلا گروپ ان پر لاگو نہ ہو۔', 'rvp.set.peakFrom': 'سے', 'rvp.set.peakTo': 'تک', 'rvp.set.peakName': 'نام (اختیاری)', 'rvp.set.peakAdd': 'مصروف موسم شامل کریں', 'rvp.set.peakRemove': 'یہ مدت ہٹائیں',
-  'rvp.nextStep': 'اگلا: {step}', 'rvp.waitManager': 'مینیجر کا انتظار: {step}', 'rvp.waitUntil': 'مہمان کے پاس نیا کارڈ دینے کے لیے {when} تک وقت ہے۔', 'rvp.reference': 'او ٹی اے حوالہ', 'rvp.referenceHint': 'او ٹی اے کا دکھایا گیا حوالہ', 'rvp.recordStep': 'یہ قدم درج کریں',
+  'rvp.nextStep': 'اگلا: {step}', 'rvp.waitManager': 'مینیجر کا انتظار: {step}', 'rvp.waitNoShowRight': 'نو شو درج کرنے کے مجاز شخص کا انتظار: {step}', 'rvp.waitUntil': 'مہمان کے پاس نیا کارڈ دینے کے لیے {when} تک وقت ہے۔', 'rvp.reference': 'او ٹی اے حوالہ', 'rvp.referenceHint': 'او ٹی اے کا دکھایا گیا حوالہ', 'rvp.recordStep': 'یہ قدم درج کریں',
 
   'rvp.cases.title': 'او ٹی اے کیس', 'rvp.cases.intro': 'غلط کارڈ، منسوخیاں، نو شو اور چارج بیک جو کوئی شخص او ٹی اے کے ایکسٹرانیٹ میں نمٹاتا ہے۔ ہر منسوخی مینیجر منظور کرتا ہے۔',
   'rvp.cases.open': 'کھلے', 'rvp.cases.all': 'سب', 'rvp.cases.none': 'کوئی کیس نہیں۔',
@@ -251,8 +251,8 @@ export const rvpUr: Record<keyof typeof rvpEn, string> = {
   'rvp.pol.intro': 'کون سا ایڈوانس اور کب تک مانگنا ہے، اس کے قواعد۔ ایک شخص مسودہ بناتا ہے، دوسرا شائع کرتا ہے؛ شائع شدہ پالیسی کبھی نہیں بدلتی، اور ہر بکنگ اپنی شرائط رکھتی ہے۔ پالیسی نہ ہو تو ریٹ پلان کا ڈپازٹ قاعدہ لاگو ہوتا ہے۔',
   'rvp.pol.notInPlan': 'ادائیگی کی پالیسیاں آپ کے پلان میں نہیں: بکنگز ریٹ پلان کا ڈپازٹ قاعدہ استعمال کرتی ہیں۔',
   'rvp.pol.new': 'نئی پالیسی', 'rvp.pol.simulate': 'بکنگ آزمائیں', 'rvp.pol.none': 'ابھی کوئی پالیسی نہیں: ہر بکنگ اپنے ریٹ پلان کا ڈپازٹ قاعدہ استعمال کرتی ہے۔',
-  'rvp.pol.allBranches': 'تمام برانچیں', 'rvp.pol.thisBranch': 'یہ برانچ', 'rvp.pol.priority': 'ترجیح {n}', 'rvp.pol.bookings': '{n} بکنگز میں استعمال', 'rvp.pol.by': 'مسودہ از {who}، {when}', 'rvp.pol.publishedBy': 'شائع از {who}، {when}',
-  'rvp.pol.publish': 'شائع کریں', 'rvp.pol.otherPublishes': 'اسے کوئی اور شائع کرے۔', 'rvp.pol.edit': 'مسودہ بدلیں', 'rvp.pol.discard': 'مسودہ ختم کریں', 'rvp.pol.newVersion': 'نئے ورژن کا مسودہ', 'rvp.pol.retire': 'ریٹائر کریں',
+  'rvp.pol.allBranches': 'تمام برانچیں', 'rvp.pol.thisBranch': 'یہ برانچ', 'rvp.pol.priority': 'ترجیح {n}', 'rvp.pol.bookings': '{n} بکنگز میں استعمال', 'rvp.pol.by': 'مسودہ از {who}، {when}', 'rvp.pol.changedBy': 'تبدیلی از {who}', 'rvp.pol.publishedBy': 'شائع از {who}، {when}',
+  'rvp.pol.publish': 'شائع کریں', 'rvp.pol.otherPublishes': 'یہ آپ نے بنایا یا بدلا ہے: اسے کوئی اور شائع کرے۔', 'rvp.pol.edit': 'مسودہ بدلیں', 'rvp.pol.discard': 'مسودہ ختم کریں', 'rvp.pol.newVersion': 'نئے ورژن کا مسودہ', 'rvp.pol.retire': 'ریٹائر کریں',
   'rvp.pol.formHelp': 'بکنگ پر سب سے مخصوص موزوں پالیسی لاگو ہوتی ہے؛ دو برابر ہوں تو زیادہ ترجیح والی۔',
   'rvp.pol.key': 'مختصر نام', 'rvp.pol.name': 'نام', 'rvp.pol.priorityLabel': 'ترجیح', 'rvp.pol.when': 'ان بکنگز پر لاگو جو', 'rvp.pol.refund': 'ریٹ', 'rvp.pol.any': 'کوئی بھی',
   'rvp.pol.minNights': 'کم از کم راتیں', 'rvp.pol.minRooms': 'کم از کم کمرے', 'rvp.pol.minValue': 'کم از کم مالیت', 'rvp.pol.minLead': 'کم از کم اتنے دن پہلے بک', 'rvp.pol.maxLead': 'زیادہ سے زیادہ اتنے دن پہلے بک',
@@ -272,7 +272,7 @@ export const rvpUr: Record<keyof typeof rvpEn, string> = {
   'rvp.set.channelsHelp': 'ہر او ٹی اے کے ساتھ آپ کا معاہدہ کیا کہتا ہے۔ کسی او ٹی اے کے مہمانوں کو ادائیگی کی درخواست صرف تب جاتی ہے جب اس کی شرائط یہاں محفوظ ہوں اور کوئی، جگہ بتا کر، تصدیق کر چکا ہو کہ معاہدہ اجازت دیتا ہے، اور کبھی نہیں جب ادائیگی او ٹی اے خود لیتا ہو۔ تب تک اس کے مہمانوں سے کوئی نہیں مانگتا، نہ عملہ نہ خودکار اصول: ایڈوانس ہوٹل پر لیا جاتا ہے۔',
   'rvp.set.notSet': 'محفوظ نہیں: اس کے مہمانوں سے ادائیگی نہیں مانگی جاتی', 'rvp.set.collection': 'رقم کون لیتا ہے', 'rvp.set.offPlatform': 'کیا ہم اس کے مہمانوں سے ادائیگی مانگ سکتے ہیں؟', 'rvp.set.replaceHours': 'غلط کارڈ بدلنے کے گھنٹے', 'rvp.set.reportHours': 'نو شو کی اطلاع کے گھنٹے',
   'rvp.set.termsNote': 'معاہدے میں کہاں لکھا ہے', 'rvp.set.termsNoteHint': 'شق، صفحہ یا او ٹی اے کا پیغام', 'rvp.set.checkedBy': 'شرائط جانچیں از {who}، {when}',
-  'rvp.set.noShowRisk': 'نو شو اور خطرہ', 'rvp.set.cutoff': 'نو شو اس کے بعد (مقامی وقت)', 'rvp.set.grace': 'رعایتی منٹ',
+  'rvp.set.noShowRisk': 'نو شو اور خطرہ', 'rvp.set.cutoff': 'نو شو اس کے بعد (مقامی وقت)', 'rvp.set.cutoffHelp': 'چیک اِن سے پہلے کا وقت، جیسے 00:30، اسی رات کا ہے: آمد کے دن کے بعد آدھی رات کے بعد۔', 'rvp.set.grace': 'رعایتی منٹ',
   'rvp.set.riskHelp': 'بکنگ کا خطرہ اس پر لاگو باتوں کے پوائنٹس کا مجموعہ ہے۔ یہ صرف کام کی ترتیب بناتا ہے: کبھی منسوخ، چارج یا کسی کو انکار نہیں کرتا، اور صرف ادائیگی اور رابطے کی تاریخ استعمال کرتا ہے۔',
   'rvp.tier.ALL': 'سب کچھ (پلان کی کوئی حد طے نہیں)', 'rvp.tier.BASIC': 'بنیادی', 'rvp.tier.PROFESSIONAL': 'پروفیشنل', 'rvp.tier.ENTERPRISE': 'انٹرپرائز',
 
@@ -307,7 +307,7 @@ export const rvpUr: Record<keyof typeof rvpEn, string> = {
   'rvp.why.RATE_PLAN_DEPOSIT': 'کوئی پالیسی موزوں نہیں: ریٹ پلان کا ڈپازٹ قاعدہ لاگو ہے۔', 'rvp.why.NO_DEPOSIT_RULE': 'کوئی پالیسی موزوں نہیں اور ریٹ پلان ڈپازٹ نہیں مانگتا۔', 'rvp.why.COMPANY_BILLED': 'کھاتہ رکھنے والی کمپنی کو بل جاتا ہے۔',
   'rvp.why.WALK_IN_PAYS_AT_CHECK_IN': 'واک اِن مہمان چیک اِن پر ادا کرتا ہے۔', 'rvp.why.OTA_COLLECTS': '{source} مہمان کی ادائیگی لیتا ہے: مہمان سے کچھ نہیں مانگا جاتا۔',
   'rvp.why.OTA_FORBIDS_REQUESTS': '{source} کے ساتھ معاہدہ اس کے مہمانوں سے ہمیں ادائیگی مانگنے کی اجازت نہیں دیتا: ایڈوانس ہوٹل پر لیا جاتا ہے۔', 'rvp.why.OTA_TERMS_UNCONFIRMED': 'کسی نے تصدیق نہیں کی کہ {source} اس کے مہمانوں سے ہمیں ادائیگی مانگنے دیتا ہے: کوئی درخواست نہیں بھیجی جاتی۔',
-  'rvp.why.VIRTUAL_CARD_OUTSIDE': '{source} ورچوئل کارڈ سے ادا کرتا ہے، جو Stay360 سے باہر چارج ہوتا ہے۔', 'rvp.why.OTA_PROFILE_MISSING': '{source} کی ادائیگی کی شرائط محفوظ نہیں: جب تک کوئی مینیجر انہیں ترتیبات میں محفوظ نہ کرے، اس کے مہمانوں سے ہمیں ادائیگی نہیں مانگی جاتی۔',
+  'rvp.why.VIRTUAL_CARD_OUTSIDE': '{source} ورچوئل کارڈ سے ادا کرتا ہے، جو Stay360 سے باہر چارج ہوتا ہے: مہمان سے ادائیگی نہیں مانگی جاتی۔', 'rvp.why.OTA_PROFILE_MISSING': '{source} کی ادائیگی کی شرائط محفوظ نہیں: جب تک کوئی مینیجر انہیں ترتیبات میں محفوظ نہ کرے، اس کے مہمانوں سے ہمیں ادائیگی نہیں مانگی جاتی۔',
   'rvp.why.FLEXIBLE_OTA_WAITS': 'مفت منسوخی {until} تک ہے: اس سے پہلے مہمان سے نہیں پوچھا جاتا۔', 'rvp.why.HOLD_CONFIRMS_ON_PAYMENT': 'ایڈوانس ادا ہونے پر ہولڈ خود کنفرم ہو جاتا ہے۔',
   'rvp.m.NONE': 'کوئی ایڈوانس نہیں', 'rvp.m.FIRST_NIGHT': 'پہلی رات', 'rvp.m.NIGHTS': 'چند راتیں', 'rvp.m.PERCENT': 'قیام کا فیصد', 'rvp.m.FIXED': 'مقررہ رقم', 'rvp.m.PER_ROOM': 'فی کمرہ رقم', 'rvp.m.FULL': 'پورا قیام',
   'rvp.m.SCHEDULE': 'قسطوں میں', 'rvp.m.CORPORATE_CREDIT': 'کمپنی کریڈٹ', 'rvp.m.CARD_GUARANTEE': 'کارڈ گارنٹی (بند)', 'rvp.m.CARD_PREAUTH': 'کارڈ پری آتھرائزیشن (بند)',
@@ -364,5 +364,5 @@ export const rvpUr: Record<keyof typeof rvpEn, string> = {
   'err.AMOUNT_NOT_PAID': 'یہ اس بکنگ پر ادا شدہ رقم سے زیادہ ہے۔', 'err.CASE_ALREADY_OPEN': 'اس بکنگ کا اس قسم کا کیس پہلے سے کھلا ہے۔',
   'err.CASE_CLOSED': 'یہ کیس بند ہے۔', 'err.NOT_NEXT': 'یہ اس کیس کا اگلا قدم نہیں۔', 'err.WAIT_NOT_OVER': 'مہمان کے پاس نیا کارڈ دینے کا ابھی وقت ہے۔',
   'err.REFERENCE_NEEDED': 'او ٹی اے کا حوالہ درج کریں۔', 'err.OUTCOME_NEEDED': 'نتیجہ چنیں۔', 'err.MANAGER_ONLY': 'یہ قدم مینیجر درج کرے۔',
-  'err.RVP_BAD_AMOUNT': 'رقم اس طرح لکھیں: 15000 یا 15000.50۔', 'err.CARD_NUMBER_IN_TEXT': 'یہ کارڈ نمبر لگتا ہے۔ Stay360 کارڈ نمبر کبھی محفوظ نہیں کرتا: اسے نکال کر دوبارہ محفوظ کریں۔', 'err.RVP_BAD_THRESHOLDS': 'ہر خطرے کی سطح پچھلی سے اوپر شروع ہونی چاہیے۔',
+  'err.RVP_BAD_AMOUNT': 'رقم اس طرح لکھیں: 15000 یا 15000.50۔', 'err.CARD_NUMBER_IN_TEXT': 'یہ کارڈ نمبر لگتا ہے۔ Stay360 کارڈ نمبر کبھی محفوظ نہیں کرتا: اسے نکال کر دوبارہ محفوظ کریں۔ نمبروں کی فہرست بھی ایسی لگ سکتی ہے: ان کے درمیان کاما لگائیں۔', 'err.RVP_BAD_THRESHOLDS': 'ہر خطرے کی سطح پچھلی سے اوپر شروع ہونی چاہیے۔',
 };

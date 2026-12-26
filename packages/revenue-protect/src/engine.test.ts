@@ -97,6 +97,12 @@ describe('the booking\'s terms', () => {
     const p = policy({ requirement: { method: 'FULL', due: { at: 'BOOKING', withinHours: 1 } } });
     const t = decideTerms({ facts: facts({ source: 'OTA_AGODA', channel: 'OTA' }), policies: [p], channel: ota({ source: 'OTA_AGODA', collection: 'OTA_COLLECTS' }), hold: false });
     expect(t.responsibility).toBe('OTA_COLLECTED'); expect(t.requiredMinor).toBe('0'); expect(t.guarantee).toBe('OTA_PREPAID'); expect(t.needsGuarantee).toBe(false);
+    // a virtual card is the guest's money already taken by the OTA: nothing is asked, even where its terms allow asking, with or without a policy
+    for (const policies of [[p], []]) {
+      const v = decideTerms({ facts: facts({ source: 'OTA_AGODA', channel: 'OTA' }), policies, channel: ota({ source: 'OTA_AGODA', collection: 'VIRTUAL_CARD', offPlatformRequests: 'ALLOWED' }), hold: false });
+      expect(v.responsibility).toBe('OTA_COLLECTED'); expect(v.requiredMinor).toBe('0'); expect(v.needsGuarantee).toBe(false); expect(v.requestFrom).toBeNull();
+      expect(v.channel.restrictions).toContain('VIRTUAL_CARD_CHARGED_OUTSIDE');
+    }
   });
   it('a flexible OTA booking is never asked to pay before its free cancellation ends', () => {
     const p = policy({ requirement: { method: 'FIRST_NIGHT', due: { at: 'BOOKING', withinHours: 2 } } });
@@ -143,6 +149,13 @@ describe('the booking\'s terms', () => {
     expect(t.dueAt).toBe(new Date(NOW + 3 * H).toISOString());
     const soon = facts({ firstCheckInMs: NOW + H }, [{ checkInMs: NOW + H }]);
     expect(Date.parse(decideTerms({ facts: soon, policies: [p], channel: null, hold: false }).dueAt!)).toBe(NOW + H);
+    // booked after check-in time for tonight: due the fair window after booking, whatever the rule, never before it was made
+    const tonight = facts({ firstCheckInMs: NOW - 6 * H }, [{ checkInMs: NOW - 6 * H }]);
+    for (const due of [{ at: 'BOOKING', withinHours: 24 }, { at: 'BEFORE_ARRIVAL', days: 1 }, { at: 'FREE_CANCEL_END' }] as const) {
+      const t2 = decideTerms({ facts: tonight, policies: [policy({ requirement: { method: 'FIRST_NIGHT', due, lateBookingHours: 3 } })], channel: null, hold: false });
+      expect(Date.parse(t2.dueAt!), due.at).toBe(NOW + 3 * H);
+      expect(Date.parse(t2.requestFrom!)).toBeLessThan(Date.parse(t2.dueAt!));                                    // asked before it is due
+    }
   });
   it('a staged schedule: the first instalment guarantees, the last makes up the stay', () => {
     const p = policy({ requirement: { method: 'SCHEDULE', stages: [{ percentBp: 3000, due: { at: 'BOOKING', withinHours: 24 } }, { percentBp: 7000, due: { at: 'BEFORE_ARRIVAL', days: 2 } }], due: { at: 'BOOKING', withinHours: 24 } } });
@@ -312,5 +325,16 @@ describe('card numbers in typed text', () => {
     for (const t of ['4111111111111112', 'call 03001234567', '+92 300 1234567', 'CNIC 35202-1234567-1', 'Booking.com 4123456789', 'receipt 000123', '2026-12-25 14:00', 'rooms 101 102 103 104 107', 'PKR 12000 12000 10000', ''] /* both pass the Luhn check if joined */) expect(looksLikeCardNumber(t)).toBe(false);
     expect(holdsCardNumber({ note: 'fine', nested: [{ evidence: 'terminal said 4111 1111 1111 1111' }] })).toBe(true);
     expect(holdsCardNumber({ note: 'Do not honour (05)', amount: 1200, ok: true, steps: [{ key: 'call-1' }] })).toBe(false);
+  });
+  it('finds a card number written with what usually comes next to it, or with other separators', async () => {
+    const { looksLikeCardNumber, holdsCardNumber } = await import('./cardtext.js');
+    for (const t of ['card 4111111111111111 12/27', '4111111111111111 0927 cvv 123', 'card 4111 1111 1111 1111 123', '5555 5555 5555 4444 12/27', 'room 101 4111111111111111', 'guest 2 4111 1111 1111 1111',
+      '03001234567 4111111111111111', 'Visa 4111.1111.1111.1111', '4111  1111  1111  1111', '4111 - 1111 - 1111 - 1111', '4111/1111/1111/1111', '4111\u00a01111\u00a01111\u00a01111', '4111\n1111\n1111\n1111',
+      '4111\t1111\t1111\t1111', '\u06f4\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1', 'amex 3782 822463 10005 exp 01/29']) expect(looksLikeCardNumber(t), t).toBe(true);
+    expect(holdsCardNumber({ reference: 4111111111111111 })).toBe(true);
+    expect(holdsCardNumber({ '4111111111111111': 'x' })).toBe(true);
+    // still left alone: CNICs, phones, OTA references, and lists of numbers with commas, rooms or amounts that do not start as cards do
+    for (const t of ['CNIC 35202-1234567-1', '3520212345671', '+92 300 1234567', '0300-1234567', 'Expedia 7212345678901', 'Rooms 1202 1203 1204 1205 to be cleaned', '1000 1000 1000 2000',
+      'paid 2000, 3000, 2500, 4000, 2000']) expect(looksLikeCardNumber(t), t).toBe(false);
   });
 });

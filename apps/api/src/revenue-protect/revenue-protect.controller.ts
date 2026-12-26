@@ -15,7 +15,7 @@ const uuid = () => new ParseUUIDPipe();
 const me = () => currentTenant().actorId!;
 /** What staff type is checked like any input, and refused outright if it holds what looks like a card number: none is ever stored (docs/revenue-protect/09-security-and-pci.md). */
 const read = <T>(schema: ZodType<T>, body: unknown): T => {
-  if (holdsCardNumber(body)) throw new UnprocessableEntityException({ code: 'CARD_NUMBER_IN_TEXT', message: 'This looks like a card number. Stay360 never stores card numbers: leave it out.' });
+  if (holdsCardNumber(body)) throw new UnprocessableEntityException({ code: 'CARD_NUMBER_IN_TEXT', message: 'This looks like a card number. Stay360 never stores card numbers: leave it out. (A list of numbers is read as one: put commas between them.)' });
   return parse(schema, body);
 };
 

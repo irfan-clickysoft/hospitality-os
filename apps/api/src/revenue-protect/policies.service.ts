@@ -37,13 +37,13 @@ export class PoliciesService {
     return this.tdb.tx(async (trx) => {
       await this.rp.prop(trx, propertyId);
       const rows = await trx.selectFrom('payment_policy').selectAll().where((w) => w.or([w('property_id', '=', propertyId), w('property_id', 'is', null)])).orderBy('policy_key').orderBy('version', 'desc').execute();
-      const ids = [...new Set(rows.flatMap((r) => [r.created_by, r.published_by, r.retired_by]).filter((x): x is string => !!x))];
+      const ids = [...new Set(rows.flatMap((r) => [r.created_by, r.published_by, r.retired_by, ...r.edited_by]).filter((x): x is string => !!x))];
       const staff = ids.length ? await trx.selectFrom('staff_user').select(['id', 'full_name']).where('id', 'in', ids).execute() : [];
       const who = (id: string | null) => (id ? staff.find((s) => s.id === id)?.full_name ?? null : null);
       const used = rows.length ? await trx.selectFrom('reservation_payment_terms').select(['policy_id', sql<number>`count(DISTINCT reservation_id)::int`.as('n')]).where('policy_id', 'in', rows.map((r) => r.id)).groupBy('policy_id').execute() : [];
       const features = await this.terms.features(trx);
       return { active: features.has('RP_POLICIES'), items: rows.map((r) => ({ id: r.id, key: r.policy_key, version: r.version, allBranches: r.property_id === null, name: r.name, priority: r.priority, conditions: r.conditions, requirement: r.requirement,
-        status: r.status, note: r.note, createdBy: who(r.created_by), createdAt: r.created_at, publishedBy: who(r.published_by), publishedAt: r.published_at, retiredBy: who(r.retired_by), retiredAt: r.retired_at, mine: r.created_by === currentTenant().actorId,
+        status: r.status, note: r.note, createdBy: who(r.created_by), createdAt: r.created_at, publishedBy: who(r.published_by), publishedAt: r.published_at, retiredBy: who(r.retired_by), retiredAt: r.retired_at, editedBy: r.edited_by.map(who).filter((x): x is string => !!x), mine: r.created_by === currentTenant().actorId || r.edited_by.includes(currentTenant().actorId ?? ''),
         bookings: used.find((u) => u.policy_id === r.id)?.n ?? 0 })) };
     });
   }
@@ -82,7 +82,8 @@ export class PoliciesService {
       const r = await this.own(trx, propertyId, id);
       if (r.status !== 'DRAFT') throw fail(409, 'NOT_A_DRAFT', 'A published policy is never changed: draft a new version');
       if (r.property_id === null) await this.mayAllBranches(userId, 'revenue_protect.manage');
-      await trx.updateTable('payment_policy').set({ name: i.name, priority: i.priority, conditions: JSON.stringify(i.conditions), requirement: JSON.stringify(i.requirement), note: i.note ?? null }).where('id', '=', id).execute();
+      await trx.updateTable('payment_policy').set({ name: i.name, priority: i.priority, conditions: JSON.stringify(i.conditions), requirement: JSON.stringify(i.requirement), note: i.note ?? null,
+        edited_by: r.edited_by.includes(userId) ? r.edited_by : [...r.edited_by, userId] }).where('id', '=', id).execute();     // whoever changes a draft is one of its makers: they may not publish it
       await this.audit.record(trx, { action: 'revenue_protect.policy_edit', resourceType: 'payment_policy', resourceId: id, propertyId, before: { name: r.name, priority: r.priority, conditions: r.conditions, requirement: r.requirement }, after: i });
       return { id, overlaps: await this.overlaps(trx, propertyId, { key: r.policy_key, priority: i.priority, conditions: i.conditions as PolicyConditions, propertyId: r.property_id }) };
     });
@@ -97,13 +98,13 @@ export class PoliciesService {
       return { ok: true };
     });
   }
-  /** Puts a draft in force for new bookings, replacing the version before it. Someone other than its author must do it. */
+  /** Puts a draft in force for new bookings, replacing the version before it. Someone who neither drafted nor changed it must do it. */
   async publish(propertyId: string, id: string, userId: string) {
     return this.tdb.tx(async (trx) => {
       await this.terms.requireFeature(trx, 'RP_POLICIES');
       const r = await this.own(trx, propertyId, id);
       if (r.status !== 'DRAFT') throw fail(409, 'NOT_A_DRAFT', 'This version is already published or retired');
-      if (r.created_by === userId) throw fail(403, 'SAME_PERSON', 'Someone other than the person who drafted it must publish it');
+      if (r.created_by === userId || r.edited_by.includes(userId)) throw fail(403, 'SAME_PERSON', 'Someone who neither drafted nor changed this policy must publish it');
       if (r.property_id === null) await this.mayAllBranches(userId, 'revenue_protect.policy_publish');
       this.problems({ conditions: r.conditions as PolicyConditions, requirement: r.requirement as unknown as PolicyRequirement });
       const now = new Date(this.clock.now());

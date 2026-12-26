@@ -76,6 +76,8 @@ export class RpCasesService {
     const def = CASE_STEPS[peek.kind as CaseKind].find((s) => s.key === i.step);
     let manager = false;
     if (def?.who === 'MANAGER') { await this.reservations.requirePermission(userId, 'revenue_protect.ota_approve', propertyId); await this.reservations.requireFreshMfa(); manager = true; }
+    // the step that marks the booking a no-show does what the no-show route does, and needs the same right: working OTA cases alone is not enough
+    if (def?.effect === 'MARK_NO_SHOW') await this.reservations.requirePermission(userId, 'reservation.cancel', propertyId);
     return this.tdb.tx(async (trx) => {
       const c = await trx.selectFrom('rp_case').selectAll().where('id', '=', caseId).where('property_id', '=', propertyId).forUpdate().executeTakeFirstOrThrow();
       const done = (await trx.selectFrom('rp_case_event').select(['step']).where('case_id', '=', caseId).execute()).map((e) => e.step);
@@ -129,7 +131,7 @@ export class RpCasesService {
       const events = rows.length ? await trx.selectFrom('rp_case_event').select(['case_id', 'step']).where('case_id', 'in', rows.map((r) => r.id)).execute() : [];
       return { items: rows.map((r) => { const n = nextStep({ kind: r.kind as CaseKind, status: r.status, done: events.filter((e) => e.case_id === r.id).map((e) => e.step) });
         return { id: r.id, seq: r.seq, kind: r.kind, status: r.status, source: r.source, cardFailure: r.card_failure, waitUntil: r.wait_until, openedAt: r.opened_at, closedAt: r.closed_at, reservationId: r.reservation_id,
-          confirmationNo: r.confirmation_no, externalRef: r.external_ref, guest: r.guest, next: n ? { step: n.key, who: n.who, reference: !!n.reference, outcomes: n.outcomes ? Object.keys(n.outcomes) : [] } : null }; }) };
+          confirmationNo: r.confirmation_no, externalRef: r.external_ref, guest: r.guest, next: n ? { step: n.key, who: n.who, reference: !!n.reference, outcomes: n.outcomes ? Object.keys(n.outcomes) : [], marksNoShow: n.effect === 'MARK_NO_SHOW' } : null }; }) };
     });
   }
 }

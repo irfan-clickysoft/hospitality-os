@@ -103,7 +103,8 @@ export function dueAt(rule: DueRule, f: BookingFacts, lateHours: number): number
   else at = f.firstCheckInMs - rule.days * 24 * HOUR;
   const floor = f.bookedAtMs + Math.max(1, lateHours) * HOUR;
   if (at < floor) at = floor;                                                          // already past when booked: the guest gets a fair window
-  return Math.min(at, f.firstCheckInMs);                                               // never after the guest is due to arrive
+  // never after the guest is due to arrive; a booking made after check-in time (tonight's, in the evening) cannot be due before it was made: it gets the fair window
+  return Math.min(at, f.bookedAtMs < f.firstCheckInMs ? f.firstCheckInMs : floor);
 }
 /** From when the guest may be asked. A request before free cancellation ends is only for what the guest agreed to pay then. */
 export function requestFrom(rule: DueRule, f: BookingFacts): number {
@@ -185,7 +186,8 @@ export function decideTerms(i: { facts: BookingFacts; policies: readonly Payment
   if (f.companyId && (method === 'CORPORATE_CREDIT' || !aimedAtCompanies)) { responsibility = 'COMPANY_BILLED'; why.push({ code: 'COMPANY_BILLED' }); }
   else if (f.channel === 'WALKIN') { responsibility = 'PAY_AT_CHECK_IN'; if (basis === 'POLICY') perLine = perLine.map(() => ZERO); why.push({ code: 'WALK_IN_PAYS_AT_CHECK_IN' }); }
   if (ota && i.channel) {
-    if (i.channel.collection === 'OTA_COLLECTS') { responsibility = 'OTA_COLLECTED'; perLine = perLine.map(() => ZERO); stages = []; why.push({ code: 'OTA_COLLECTS', params: { source: f.source } }); }
+    // a virtual card is the guest's money too: the OTA charged the guest and pays the hotel with a card number, so the guest is never asked again
+    if (i.channel.collection === 'OTA_COLLECTS' || i.channel.collection === 'VIRTUAL_CARD') { responsibility = 'OTA_COLLECTED'; perLine = perLine.map(() => ZERO); stages = []; if (i.channel.collection === 'OTA_COLLECTS') why.push({ code: 'OTA_COLLECTS', params: { source: f.source } }); }
     else if (i.channel.offPlatformRequests !== 'ALLOWED') { restrictions.push('NO_OFF_PLATFORM_REQUESTS'); responsibility = 'PAY_AT_PROPERTY'; why.push({ code: i.channel.offPlatformRequests === 'NOT_ALLOWED' ? 'OTA_FORBIDS_REQUESTS' : 'OTA_TERMS_UNCONFIRMED', params: { source: f.source } }); }
     if (i.channel.collection === 'VIRTUAL_CARD') { restrictions.push('VIRTUAL_CARD_CHARGED_OUTSIDE'); why.push({ code: 'VIRTUAL_CARD_OUTSIDE', params: { source: f.source } }); }
   } else if (ota) {

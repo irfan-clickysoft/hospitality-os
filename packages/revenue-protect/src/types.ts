@@ -54,7 +54,7 @@ export interface PaymentPolicy {
 /** Who takes the money for bookings from one OTA, and what the hotel may do. Set per branch by a manager who has read that OTA's terms. */
 export interface ChannelProfile {
   source: Source;
-  /** OTA_COLLECTS: the OTA charges the guest and pays the hotel (nothing is asked of the guest). PROPERTY_COLLECTS: the guest pays the hotel. VIRTUAL_CARD: the OTA sends a card the hotel charges outside Stay360. */
+  /** OTA_COLLECTS: the OTA charges the guest and pays the hotel (nothing is asked of the guest). PROPERTY_COLLECTS: the guest pays the hotel. VIRTUAL_CARD: the OTA charges the guest and sends a card the hotel charges outside Stay360 (nothing is asked of the guest either). */
   collection: 'OTA_COLLECTS' | 'PROPERTY_COLLECTS' | 'VIRTUAL_CARD';
   /** Whether the hotel may send this OTA's guests a payment link. UNCONFIRMED until someone records having read the terms. */
   offPlatformRequests: 'ALLOWED' | 'NOT_ALLOWED' | 'UNCONFIRMED';

@@ -2,7 +2,7 @@ import { HttpException, Inject, Injectable, NotFoundException } from '@nestjs/co
 import { sql, type Transaction } from 'kysely';
 import type { z } from 'zod';
 import type { DB } from '@hos/db';
-import { Money, zonedToUtcMs } from '@hos/domain-types';
+import { Money, addDays, zonedToUtcMs } from '@hos/domain-types';
 import { noShowFee } from '@hos/rates';
 import { CAPABILITIES, DEFAULT_RISK, DEFAULT_WORKFLOWS, FEATURES, OUTSTANDING, TIERS, assess, followUpSettings, reviewNoShow, riskSettings, scoreRisk, segmentOf, validateSteps, type AssuranceInput, type FollowUpSettings, type RiskSettings, type TermsSnapshot } from '@hos/revenue-protect';
 import { AuditService } from '../audit/audit.service.js';
@@ -269,11 +269,13 @@ export class RevenueProtectService {
         const arrival = lines.filter((l) => l.status === 'CONFIRMED').map((l) => l.arrival).sort()[0]!;
         const late = await trx.selectFrom('rp_contact_log').select(sql<Date | null>`max(arrival_at)`.as('until')).where('reservation_id', '=', r.id).where('outcome', '=', 'LATE_ARRIVAL').executeTakeFirst();
         const prof = await this.terms.profile(trx, propertyId, r.source);
+        // a time earlier than check-in is in the night after the arrival day (a 00:30 cut-off, a guest expected at 01:00), never the morning before the guest was due
+        const night = (time: string) => zonedToUtcMs(time.slice(0, 5) < p.check_in_time.slice(0, 5) ? addDays(arrival, 1) : arrival, time.slice(0, 5), p.timezone);
         const review = reviewNoShow({
           lines: lines.map((l) => ({ id: l.id, status: l.status, arrival: l.arrival, departure: l.departure,
             noShowFeeMinor: noShowFee({ nights: nights.filter((n) => n.reservation_room_id === l.id).map((n) => ({ totalMinor: BigInt(n.total_minor) })) as never, subtotalMinor: BigInt(l.total_minor), policy: l.policy as never }) })),
-          businessDate: p.business_date, nowMs: this.now(), expectedArrivalMs: r.expected_arrival ? zonedToUtcMs(arrival, r.expected_arrival.slice(0, 5), p.timezone) : null,
-          cutoffMs: zonedToUtcMs(arrival, s.noShow.cutoffTime, p.timezone), graceMinutes: s.noShow.graceMinutes, lateArrivalUntilMs: late?.until ? new Date(late.until).getTime() : null,
+          businessDate: p.business_date, nowMs: this.now(), expectedArrivalMs: r.expected_arrival ? night(r.expected_arrival) : null,
+          cutoffMs: night(s.noShow.cutoffTime), graceMinutes: s.noShow.graceMinutes, lateArrivalUntilMs: late?.until ? new Date(late.until).getTime() : null,
           guaranteed: ['DEPOSIT', 'COMPANY', 'OTA_PREPAID', 'CARD'].includes(r.guarantee_type), depositHeldMinor: BigInt(r.paid), feesPostedMinor: BigInt(r.penalty),
           ota: r.source.startsWith('OTA_') ? { source: r.source, reportHours: prof?.noShowReportHours ?? 48, firstCheckInMs: zonedToUtcMs(arrival, p.check_in_time, p.timezone) } : null,
         });
