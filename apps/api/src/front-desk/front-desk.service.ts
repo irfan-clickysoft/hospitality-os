@@ -11,7 +11,7 @@ import { SecretBox } from '../common/secret-box.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { residencyOf } from '../guests/schemas.js';
 import { FolioService, fmt } from '../folio/folio.service.js';
-import { foodFollows, foodList, openFood } from '../fnb/open-food.js';
+import { foodChangesRoom, foodFollows, foodList, openFood } from '../fnb/open-food.js';
 import { chargedUntil, leavingChoices, leavingDates } from '../folio/leaving-date.js';
 import { openRefundTotal } from '../folio/refund-request-view.js';
 import { HousekeepingService } from '../housekeeping/housekeeping.service.js';
@@ -244,6 +244,8 @@ export class FrontDeskService {
       if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
       nextStatus(line.status, 'UNDO_CHECK_IN');
       if (line.checked_in_business_date !== p.business_date) throw fail(422, 'TOO_LATE', 'A check-in can only be undone on the day it happened');
+      const food = await openFood(trx, id, lineId, true); const all = [...food.toApprove, ...food.open];       // otherwise the kitchen cooks for a room with nobody in it
+      if (all.length) throw fail(409, 'FOOD_ON_THE_WAY', `The kitchen still has an order for this room: ${foodList(all)}. Cancel it under Kitchen, or mark it as delivered, and then undo the check-in.`, { food: all });
       await this.res.transition(trx, propertyId, id, 'UNDO_CHECK_IN', { reason, lineIds: [lineId], userId });
       await this.folios.reverseNightsFromIn(trx, propertyId, id, lineId, line.arrival, userId, `Check-in undone: ${reason}`);   // only after a reopened day: a night the audit already charged
       await trx.updateTable('room_assignment').set({ status: 'ASSIGNED' }).where('assignment_ref', '=', lineId).where('status', '=', 'IN_HOUSE').execute();
@@ -378,7 +380,7 @@ export class FrontDeskService {
   // ───────────── in-house room move ─────────────
   /** The dates of a room the guest has left: up to the day they left it, and never less than the one night it was theirs. */
   private until(date: string) { return sql`daterange(lower(stay_range), GREATEST(lower(stay_range) + 1, ${date}::date))`; }
-  /** Closes the old room's occupancy (keeping the history) and opens the new one from today until `to`. */
+  /** Closes the old room's occupancy (keeping the history) and opens the new one from today until `to`. Food still on its way goes to the new room. */
   private async rehouse(trx: Trx, propertyId: string, lineId: string, assignmentId: string, target: { id: string; number: string }, bd: string, to: string) {
     await trx.updateTable('room_assignment').set({ status: 'ENDED', ended_at: new Date(this.clock.now()), end_reason: 'ROOM_MOVE', stay_range: this.until(bd) as never }).where('id', '=', assignmentId).execute();
     try {
@@ -388,6 +390,7 @@ export class FrontDeskService {
       if ((e as { code?: string }).code === '23P01') throw fail(409, 'ROOM_NOT_FREE', `Room ${target.number} is booked by someone else during this stay`);
       throw e;
     }
+    await foodChangesRoom(trx, lineId, target.number);
   }
   async moveRoom(propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.MoveRoom>) {
     return this.tdb.tx(async (trx) => {
