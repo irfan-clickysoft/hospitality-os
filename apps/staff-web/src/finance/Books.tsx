@@ -20,6 +20,8 @@ interface Entry { id: string; number: string; category: string | null; purpose: 
 interface Line {
   key: string; source: string; id: string; date: string; branch: { id: string; name: string } | null; party: string | null; what: string; doc: string | null; receiptNo: string | null; reference: string | null; method: string | null;
   in: Amount | null; out: Amount | null; balance: Amount | null; entry: Entry | null; note: string | null;
+  /** a card settlement: the branch's card payments leaving the card account, or the deposit arriving in the bank */
+  settlement?: { id: string; number: string; gross: Amount; fee: Amount; received: Amount; by: string | null; undone: { at: string; reason: string } | null } | null;
 }
 interface Day { date: string; opening: Amount; in: Amount; out: Amount; closing: Amount }
 interface Result {
@@ -80,7 +82,7 @@ function BookScreen({ book }: { book: Book }) {
     if (!res) return;
     const br = (v: string) => (showBranch ? [v] : []);
     const head = [t('bk.date'), t('bk.no'), t('bk.party'), ...br(t('bk.branch')), t('bk.details'), t('bk.ref'), t('bk.in'), t('bk.out'), t('bk.balance')];
-    const rows = res.lines.map((l) => [l.date, l.entry?.number ?? l.receiptNo ?? '', l.party ?? '', ...br(l.branch?.name ?? t('bk.headOffice')), details(l, t) + (l.entry?.voided ? ` (${t('bk.voided')}: ${l.entry.voided.reason})` : ''), l.reference ?? '', l.in?.amount ?? '', l.out?.amount ?? '', l.entry?.voided || res.partial ? '' : l.balance?.amount ?? '']);
+    const rows = res.lines.map((l) => [l.date, l.entry?.number ?? l.settlement?.number ?? l.receiptNo ?? '', l.party ?? '', ...br(l.branch?.name ?? t('bk.headOffice')), details(l, t) + (l.entry?.voided ? ` (${t('bk.voided')}: ${l.entry.voided.reason})` : l.settlement?.undone ? ` (${t('stl.undone')}: ${l.settlement.undone.reason})` : ''), l.reference ?? '', l.in?.amount ?? '', l.out?.amount ?? '', l.entry?.voided || l.settlement?.undone || res.partial ? '' : l.balance?.amount ?? '']);
     const top = res.opening ? [[res.startsOn && res.startsOn > res.from ? res.startsOn : res.from, '', t('bk.opening'), ...br(''), '', '', '', '', res.opening.amount]] : [];
     const end = [['', '', t('bk.total'), ...br(''), '', '', res.totals.in.amount, res.totals.out.amount, res.closing?.amount ?? res.net.amount]];
     const text = [[`${title} — ${heading}`], head, ...top, ...rows, ...end].map((r) => r.map(csvCell).join(',')).join('\r\n');
@@ -137,14 +139,14 @@ function BookScreen({ book }: { book: Book }) {
             {res.opening && <tr className="books-open"><td dir="ltr" className="nowrap">{res.startsOn && res.startsOn > res.from ? res.startsOn : res.from}</td><td /><th scope="row" colSpan={cols - 3}>{t('bk.opening')}</th><td className="num" dir="ltr"><strong>{money(res.opening)}</strong></td></tr>}
             {res.lines.length === 0 && <tr><td colSpan={cols} className="muted">{t('bk.none')}</td></tr>}
             {res.lines.map((l) => {
-              const off = !!l.entry?.voided;
+              const off = !!l.entry?.voided || !!l.settlement?.undone;
               return (
                 <tr key={l.key} className={off ? 'books-void' : undefined}>
                   <td dir="ltr" className="nowrap">{l.date}</td>
-                  <td dir="ltr" className="nowrap">{l.entry ? <button className="link" onClick={() => setSheet(l)}>{l.entry.number}</button> : l.receiptNo ?? ''}</td>
+                  <td dir="ltr" className="nowrap">{l.entry ? <button className="link" onClick={() => setSheet(l)}>{l.entry.number}</button> : l.settlement ? <Link to="/finance?tab=cardsettle">{l.settlement.number}</Link> : l.receiptNo ?? ''}</td>
                   <td><bdi>{l.party ?? '—'}</bdi></td>
                   {showBranch && <td>{l.branch?.name ?? t('bk.headOffice')}</td>}
-                  <td>{details(l, t)}{l.entry && l.entry.files > 0 && <span className="muted"> · 📎 {l.entry.files}</span>}{off && <span className="badge urgent"> {t('bk.voided')}: {l.entry!.voided!.reason}</span>}</td>
+                  <td>{details(l, t)}{l.entry && l.entry.files > 0 && <span className="muted"> · 📎 {l.entry.files}</span>}{off && <span className="badge urgent"> {l.entry ? `${t('bk.voided')}: ${l.entry.voided!.reason}` : `${t('stl.undone')}: ${l.settlement!.undone!.reason}`}</span>}</td>
                   <td dir="ltr">{l.reference ?? ''}</td>
                   <td className="num" dir="ltr">{l.in ? money(l.in) : ''}</td>
                   <td className="num" dir="ltr">{l.out ? money(l.out) : ''}</td>
@@ -171,6 +173,7 @@ function details(l: Line, t: ReturnType<typeof useT>['t']): string {
   if (l.entry) return [l.what === 'TRANSFER' ? (l.out ? t('bk.movedOut') : t('bk.movedIn')) : l.entry.category ?? kind, l.entry.purpose].filter(Boolean).join(' · ');
   const method = l.method && l.method !== 'CASH' ? t(`pay.m.${l.method}` as Key) : null;
   if (l.what === 'HANDOVER_IN') return [kind, l.doc ? t('bk.receivedBy', { n: l.doc }) : null, l.note].filter(Boolean).join(' · ');
+  if (l.settlement) return [kind, l.what === 'SETTLED_OUT' ? t('bk.settledArrived', { a: money(l.settlement.received) }) : t('bk.settledTaken', { a: money(l.settlement.gross) }), t('bk.settledFee', { a: money(l.settlement.fee) }), l.note].filter(Boolean).join(' · ');
   return [kind, l.doc, method, l.note].filter(Boolean).join(' · ');
 }
 

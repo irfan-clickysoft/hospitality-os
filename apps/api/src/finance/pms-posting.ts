@@ -9,6 +9,7 @@ import { parse } from '../common/validate.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { BookPostingService } from './book-posting.js';
+import { CardSettlementPosting } from './card-settlements.js';
 import { FinanceService } from './finance.js';
 
 type Trx = Transaction<DB>;
@@ -20,13 +21,13 @@ export const DEFAULT_MAP: Record<string, { code: string; label: string }> = {
   GUEST_LEDGER: { code: '1250', label: 'What in-house guests owe (guest ledger)' }, ADVANCE: { code: '2100', label: 'Money guests paid before it was earned (advances)' },
   CASH: { code: '1010', label: 'Cash received' }, PETTY: { code: '1040', label: 'Petty cash' }, SHORTOVER: { code: '5210', label: 'Cash shortages and excesses' }, CARD: { code: '2130', label: 'Card payments (until the bank settles)' }, WALLET: { code: '2130', label: 'Wallet payments (until settled)' }, BANK_TRANSFER: { code: '1800', label: 'Bank transfers to an account not yet mapped' },
   COMMISSION_EXPENSE: { code: '5120', label: 'Commission to online travel agents and agents (expense)' }, COMMISSION_PAYABLE: { code: '2020', label: 'Commission owed to online travel agents and agents' },
-  SECURITY_DEPOSIT: { code: '2110', label: 'Security deposits held for guests (to be handed back)' },
+  SECURITY_DEPOSIT: { code: '2110', label: 'Security deposits held for guests (to be handed back)' }, CARD_FEE: { code: '5130', label: 'Fees the bank or gateway keeps when it pays out card and wallet money' },
   AR: { code: '1200', label: 'Billed to a company (receivable)' }, OTA: { code: '1210', label: 'Billed to an online travel agent (receivable)' }, TAX: { code: '2140', label: 'Tax charged to guests' }, WHT: { code: '1310', label: 'Tax withheld by a company paying us' },
   'REV:ROOM': { code: '4010', label: 'Room charges' }, 'REV:ROOM_EXTRAS': { code: '4030', label: 'Extra person, bed, meals' }, 'REV:FNB': { code: '4060', label: 'Food and beverage' }, 'REV:FNB_DIGITAL': { code: '4060', label: 'Food and beverage (paid digitally)' },
   'REV:LAUNDRY': { code: '4040', label: 'Laundry' }, 'REV:TRANSPORT_OWNED': { code: '4070', label: 'Transport (our vehicle)' }, 'REV:TRANSPORT_THIRDPARTY': { code: '4070', label: 'Transport (hired)' }, 'REV:MINIBAR': { code: '4080', label: 'Minibar' },
   'REV:MISC': { code: '4080', label: 'Miscellaneous' }, 'REV:HALL': { code: '4080', label: 'Conference room hire' }, 'REV:CANCEL_FEE': { code: '4090', label: 'Late cancellation fees' }, 'REV:NOSHOW_FEE': { code: '4090', label: 'No-show fees' }, 'REV:DEFAULT': { code: '4080', label: 'Any other charge' },
 };
-const KEY = /^(GUEST_LEDGER|ADVANCE|SECURITY_DEPOSIT|COMMISSION_EXPENSE|COMMISSION_PAYABLE|CASH|PETTY|SHORTOVER|CARD|WALLET|BANK_TRANSFER|AR|OTA|TAX|WHT|REV:[A-Z_]+|PAYACC:[0-9a-f-]{36})$/;
+const KEY = /^(GUEST_LEDGER|ADVANCE|SECURITY_DEPOSIT|COMMISSION_EXPENSE|COMMISSION_PAYABLE|CARD_FEE|CASH|PETTY|SHORTOVER|CARD|WALLET|BANK_TRANSFER|AR|OTA|TAX|WHT|REV:[A-Z_]+|PAYACC:[0-9a-f-]{36})$/;
 const Enable = z.object({ from: date }).strict();
 const MapIn = z.object({ account: z.string().regex(/^[0-9]{4,8}$/).nullable() }).strict();
 const RangeQ = z.object({ from: date, to: date });
@@ -36,7 +37,8 @@ interface PRow { id: string; property_id: string; folio_id: string; posting_type
 /** Turns what the PMS already records into balanced ledger entries, in the same transaction, once per source event. A failure never blocks the hotel: it goes to the exceptions list. */
 @Injectable()
 export class PmsPostingService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(FinanceService) private readonly fin: FinanceService, @Inject(BookPostingService) private readonly books: BookPostingService) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(FinanceService) private readonly fin: FinanceService, @Inject(BookPostingService) private readonly books: BookPostingService,
+    @Inject(CardSettlementPosting) private readonly cards: CardSettlementPosting) {}
 
   async enabledFrom(trx: Trx): Promise<string | null> { return this.from(trx); }
   private async from(trx: Trx): Promise<string | null> { return (await trx.selectFrom('gl_settings').select('pms_posting_from').executeTakeFirst())?.pms_posting_from ?? null; }
@@ -181,7 +183,7 @@ export class PmsPostingService {
       const pa = await trx.selectFrom('payment_account').select(['id', 'name', 'bank_name', 'status']).where('status', '=', 'ACTIVE').orderBy('name').execute();
       const open = await trx.selectFrom('finance_exception').select(sql<number>`count(*)::int`.as('n')).where('status', '=', 'OPEN').executeTakeFirstOrThrow();
       return {
-        enabledFrom: s.pms_posting_from ?? null, openExceptions: open.n, booksWaiting: await this.books.waiting(trx),
+        enabledFrom: s.pms_posting_from ?? null, openExceptions: open.n, booksWaiting: await this.books.waiting(trx), settlementsWaiting: await this.cards.waiting(trx),
         mappings: Object.entries(DEFAULT_MAP).map(([key, d]) => ({ key, label: d.label, account: by.get(key)?.code ?? null, accountName: by.get(key)?.name ?? null })),
         paymentAccounts: pa.map((x) => ({ key: `PAYACC:${x.id}`, label: `${x.name}${x.bank_name ? ` (${x.bank_name})` : ''}`, account: by.get(`PAYACC:${x.id}`)?.code ?? null, accountName: by.get(`PAYACC:${x.id}`)?.name ?? null })),
       };
@@ -244,6 +246,7 @@ export class PmsPostingService {
         try {
           if (x.source_module === 'PMS_FOLIO') { const p = await trx.selectFrom('folio_posting').select(['id', 'property_id', 'folio_id', 'posting_type', 'txn_code', 'description', 'amount_minor', 'business_date', 'reverses_posting_id', 'parent_posting_id', 'payment_id']).where('id', '=', x.source_event_id).executeTakeFirst() as PRow | undefined; if (p) await this.postFolio(trx, p); }
           else if (x.source_module.startsWith('BOOK_')) await this.books.retryOne(trx, x.source_module, x.source_event_id);
+          else if (x.source_module.startsWith('CARD_SETTLEMENT')) await this.cards.retryOne(trx, x.source_module, x.source_event_id);
           else if (x.source_module === 'PMS_AR_RECEIPT') { await trx.updateTable('finance_exception').set({ status: 'RESOLVED', resolved_at: new Date() } as never).where('id', '=', x.id).execute(); await this.onCompanyReceipt(trx, x.source_event_id); continue; }
           await trx.updateTable('finance_exception').set({ status: 'RESOLVED', resolved_at: new Date() } as never).where('id', '=', x.id).execute();
           await sql`RELEASE SAVEPOINT pms_retry`.execute(trx); fixed++;
@@ -253,8 +256,9 @@ export class PmsPostingService {
         }
       }
       const booksPosted = await this.books.catchUp(trx);          // book entries made before posting was switched on, or that never reached the list
-      await this.audit.record(trx, { action: 'finance.pms.retry', resourceType: 'finance_exception', resourceId: 'batch', after: { tried: open.length, fixed, booksPosted } });
-      return { tried: open.length, fixed, booksPosted };
+      const settlementsPosted = await this.cards.catchUp(trx);    // card settlements likewise
+      await this.audit.record(trx, { action: 'finance.pms.retry', resourceType: 'finance_exception', resourceId: 'batch', after: { tried: open.length, fixed, booksPosted, settlementsPosted } });
+      return { tried: open.length, fixed, booksPosted, settlementsPosted };
     });
   }
   /** Guest-folio money in the PMS against the same money in the ledger, for a period. They should agree. */

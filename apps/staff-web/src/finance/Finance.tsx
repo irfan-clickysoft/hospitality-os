@@ -194,7 +194,7 @@ export function FinPeriods() {
 }
 
 interface PmsMap { key: string; label: string; account: string | null; accountName: string | null }
-interface PmsStatus { enabledFrom: string | null; openExceptions: number; booksWaiting?: number; mappings: PmsMap[]; paymentAccounts: PmsMap[] }
+interface PmsStatus { enabledFrom: string | null; openExceptions: number; booksWaiting?: number; settlementsWaiting?: number; mappings: PmsMap[]; paymentAccounts: PmsMap[] }
 interface PmsRec { pmsEntries: number; postedEntries: number; pmsNet: string; ledgerNet: string; difference: string; agrees: boolean; openExceptions: number; from: string; to: string }
 interface PmsExc { id: string; module: string; reason: string; attempts: number }
 
@@ -225,6 +225,9 @@ export function FinPosting() {
           <p className={rec.agrees ? 'okbox' : 'warnbox'} role="status">{rec.agrees ? t('fin.reconOk', { n: rec.pmsEntries }) : t('fin.reconBad', { d: fmt(rec.difference), a: rec.pmsEntries, b: rec.postedEntries })}</p></div>)}
       {!!st.enabledFrom && !!st.booksWaiting && st.booksWaiting > exc.filter((x) => x.module.startsWith('BOOK_')).length && (
         <div className="card inner stack"><h3>{t('led.booksWaiting', { n: st.booksWaiting })}</h3><p className="muted small">{t('led.booksWaitingHelp')}</p>
+          {setup && <div className="actions"><button className="primary" disabled={busy} onClick={async () => { if (await run(() => withStepUp(() => api('POST', '/v1/finance/pms/retry')))) void load(); }}>{t('led.postNow')}</button></div>}</div>)}
+      {!!st.enabledFrom && !!st.settlementsWaiting && st.settlementsWaiting > exc.filter((x) => x.module.startsWith('CARD_SETTLEMENT')).length && (
+        <div className="card inner stack"><h3>{t('stl.ledgerWaitingN', { n: st.settlementsWaiting })}</h3><p className="muted small">{t('led.booksWaitingHelp')}</p>
           {setup && <div className="actions"><button className="primary" disabled={busy} onClick={async () => { if (await run(() => withStepUp(() => api('POST', '/v1/finance/pms/retry')))) void load(); }}>{t('led.postNow')}</button></div>}</div>)}
       {exc.length > 0 && (
         <div className="card inner stack"><h3>{t('fin.exceptions')} ({exc.length})</h3><p className="muted small">{t('fin.exceptionsHelp')}</p>
