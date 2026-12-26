@@ -1,7 +1,7 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { brandShades } from '../lib/brand-color.js';
 import { GIcon } from '../pages/guest/icons.js';
-import { isCallUs, pageApi, type Booked, type BranchPage, type CallUs, type Guest, type Hold, type Offer, type Offers, type Pay, type Search, type Summary } from './api.js';
+import { isCallUs, pageApi, stopOffers, type Booked, type BranchPage, type CallUs, type Guest, type Hold, type Offer, type Offers, type Pay, type Search, type Summary } from './api.js';
 import { BookedView, CallUsView, EndedView } from './Done.js';
 import { DetailsForm, HoldBar, Review, StayCard } from './Checkout.js';
 import { addressOf, firstSearch, holdTokens, keep, kept } from './flow.js';
@@ -20,14 +20,51 @@ type Step =
 /** Refusals that end the hold's use: the guest searches again, told why. */
 const SEARCH_AGAIN = new Set(['RESIDENCY_CHANGED', 'NOT_SELLABLE', 'QUOTE_INVALID', 'NOT_AVAILABLE', 'SAME_DAY_CLOSED', 'DATE_CLOSED', 'TOO_LONG', 'CALL_US']);
 
-/** A branch's public booking page: /book/<business>/<branch>. */
+/** A branch's public booking page: /book/<business>/<branch>. And /book/stop-offers, where the link in a booking email leads. */
 export function BookingPage() {
   const addr = useMemo(() => addressOf(window.location.pathname), []);
+  if (window.location.pathname.replace(/\/+$/, '') === '/book/stop-offers') return <Guard><StopOffers /></Guard>;
   return <Guard>{addr ? <Loaded business={addr.business} branch={addr.branch} /> : <Empty kind="NOT_FOUND" />}</Guard>;
 }
 
+/**
+ * The way out of offers in every booking email (CHM-NOT-002). The link only opens this screen: a mail program that checks links
+ * by opening them must not stop the guest's offers for them, so it takes one press here.
+ */
+function StopOffers() {
+  const { t, locale, setLocale } = useWords();
+  const token = useMemo(() => new URLSearchParams(window.location.search).get('t') ?? '', []);
+  const [state, setState] = useState<{ k: 'ask' } | { k: 'busy' } | { k: 'done'; business: string } | { k: 'failed'; code: string }>({ k: 'ask' });
+  const stop = async () => {
+    setState({ k: 'busy' });
+    try { const r = await stopOffers(token); setState({ k: 'done', business: r.business }); } catch (e) { setState({ k: 'failed', code: troubleOf(e).code }); }
+  };
+  const c = brandShades(null);
+  const style = { '--bp': c.solid, '--on-bp': c.onSolid, '--bp-ink': c.text, '--bp-ink-dark': c.textDark } as CSSProperties;
+  const failed = state.k === 'failed' ? (state.code === 'NOT_FOUND' || state.code === 'VALIDATION_FAILED' ? t('stop.bad') : state.code === 'OFFLINE' ? t('offline') : state.code === 'RATE_LIMITED' ? t('busy') : t('generic')) : null;
+  return (
+    <div className="bp" style={style}>
+      <header className="bp-top">
+        <p className="bp-brand" />
+        <button type="button" className="bp-lang" onClick={() => setLocale(locale === 'ur' ? 'en' : 'ur')} lang={locale === 'ur' ? 'en' : 'ur'} aria-label={t('langName')}><GIcon name="globe" size={20} />{t('lang')}</button>
+      </header>
+      <main className="bp-empty">
+        <h1>{t('stop.title')}</h1>
+        {state.k === 'done' ? <p role="status">{t('stop.done', { business: state.business })}</p>
+          : !token ? <p role="alert">{t('stop.bad')}</p>
+          : <>
+            <p>{t('stop.ask')}</p>
+            {failed && <p role="alert">{failed}</p>}
+            <button type="button" className="bp-primary" disabled={state.k === 'busy'} onClick={() => void stop()}>{state.k === 'busy' ? t('stop.busy') : t('stop.button')}</button>
+            <p className="bp-muted">{t('stop.still')}</p>
+          </>}
+      </main>
+    </div>
+  );
+}
+
 function Loaded({ business, branch }: { business: string; branch: string }) {
-  const { t } = useWords(); const trouble = useTrouble();
+  const { t, locale } = useWords(); const trouble = useTrouble();
   const a = useMemo(() => pageApi(business, branch), [business, branch]);
   const [page, setPage] = useState<BranchPage | null>(null); const [failed, setFailed] = useState<string | null>(null);
   const [step, setStep] = useState<Step>({ k: 'search' }); const [search, setSearch] = useState<Search | null>(null); const [found, setFound] = useState<Offers | null>(null);
@@ -93,7 +130,7 @@ function Loaded({ business, branch }: { business: string; branch: string }) {
     if (step.k !== 'review') return;
     setBusy(true); setNotice(null);
     try {
-      const r = await a.confirm(step.token, pay, step.summary.total);
+      const r = await a.confirm(step.token, pay, step.summary.total, locale);
       if (isCallUs(r)) { store({ search: search ?? undefined }); setStep({ k: 'call', call: r }); return; }
       store({ booked: r }); setStep({ k: 'booked', booked: r });
     } catch (e) { held(troubleOf(e)); } finally { setBusy(false); }

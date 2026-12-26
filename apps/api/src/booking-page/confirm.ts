@@ -33,7 +33,9 @@ export const GuestBody = z.object({
   arrivalTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 14:30').nullish(),
   offers: z.boolean().default(false),
 }).strict();
-export const ConfirmBody = z.object({ pay: z.enum(['AT_HOTEL', 'TRANSFER']), total: z.string().trim().regex(/^\d{1,12}(\.\d{1,2})?$/, 'the total shown, like 23000.00') }).strict();
+export const ConfirmBody = z.object({ pay: z.enum(['AT_HOTEL', 'TRANSFER']), total: z.string().trim().regex(/^\d{1,12}(\.\d{1,2})?$/, 'the total shown, like 23000.00'),
+  /** The language the guest used on the page: their emails are written in it (step 5). */
+  language: z.enum(['en', 'ur']).default('en') }).strict();
 type Guest = { name: string; phone: string; email: string; nationality: string; requests: string | null; arrivalTime: string | null; offers: boolean };
 type Priced = Array<{ line: { line_no: number; room_type_id: string; rate_plan_id: string; arrival: string; departure: string; adults: number; children: number; residency: string; subtotal_minor: string };
   residency: Residency; price: Extract<Awaited<ReturnType<RatesService['pagePrice']>>, { sellable: true }> }>;
@@ -130,7 +132,7 @@ export class BookingConfirmService {
       if (why) return this.callBack(trx, at, h, g, why);
       throw e;
     }
-    await trx.updateTable('booking_hold').set({ status: 'CONVERTED', reservation_id: made.id, ended_at: new Date(now), ...NO_GUEST }).where('id', '=', h.id).execute();
+    await trx.updateTable('booking_hold').set({ status: 'CONVERTED', reservation_id: made.id, ended_at: new Date(now), language: i.language, ...NO_GUEST }).where('id', '=', h.id).execute();
     if (g.offers) await trx.insertInto('guest_consent').values({ tenant_id: currentTenant().tenantId, guest_id: made.guest.id, kind: 'OFFERS', source: 'BOOKING_PAGE', reservation_id: made.id, words: OFFERS_WORDS, given_at: new Date(now) }).execute();
     return { ...(await this.answer(trx, at, made.id)), replayed: false };
   }

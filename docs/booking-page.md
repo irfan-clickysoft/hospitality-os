@@ -1,6 +1,6 @@
 # Booking page: each branch's own page where guests book
 
-**Status, 26 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Steps 1 to 4 are built: the server, and the page a guest books on at `/book/<business>/<branch>` (see below). The page is OFF for every branch, so nothing is public yet, and there is no screen to turn it on until step 6.** Until step 5 there is no confirmation email: the booking number and the link to the guest's page are shown only on the screen.
+**Status, 26 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Steps 1 to 5 are built: the server, the page a guest books on at `/book/<business>/<branch>`, and the emails a guest gets after booking (see below). The page is OFF for every branch, so nothing is public yet, and there is no screen to turn it on until step 6.**
 
 This is the "microsite" for each branch. It is one page per branch that shows the branch and takes bookings. There is also one page for all branches. It is Phase 1 of the roadmap (tasks P1-07 to P1-14 in [K §K.4](channel-manager/K-roadmap.md); P1-06 is not part of it). The requirements are written already, and this plan does not repeat them:
 
@@ -270,8 +270,8 @@ Each step is a pull request of its own. The page stays **off** for every branch 
     - the accessibility check (axe-core, WCAG 2.2 AA) passes at 14 points, in English (light and dark), Urdu (dark) and on the guest page;
     - the page breaks no Content-Security-Policy rule.
   - To know:
-    - **Until step 5 there is no email.** The booking number and the guest page link stay on the screen for that tab. A guest who closes it without noting them must call the hotel, which finds the booking by the mobile number.
-    - The cancellation rule is written by the server in English only. In Urdu it is shown with an "In English" label.
+    - ~~Until step 5 there is no email.~~ Step 5 sends the booking number and the guest page link by email.
+    - ~~The cancellation rule is written by the server in English only.~~ Since step 5 the server writes it in Urdu too, and the page shows the Urdu.
     - The page's Urdu is a first draft. It wants checking by a native speaker, with the offers words from step 3.
     - A search that ends in "call us" offers the phone and WhatsApp, not the call-back form of B-10. Only the cases found at booking make a call-back request.
     - Urdu was checked in dark mode only, and English in light and dark. Both use the same styles.
@@ -283,6 +283,51 @@ Each step is a pull request of its own. The page stays **off** for every branch 
 - Templates in English and Urdu, in the language the guest booked in.
 - Offers only to guests who ticked the box, with a way out in every email (CHM-NOT-002).
 - WhatsApp stays a link the desk sends, as today.
+- **Built, 26 December 2026:**
+  - **Four emails**, each at most once per booking, and only for bookings made on the page (the desk tells its own guests, as today):
+
+    | Email | When | What it says |
+    |---|---|---|
+    | Booked | every web booking | confirmed, or (transfer) booked and waiting for the money: the account in full, the amount, the deadline at the hotel's time, the booking number as the reference |
+    | Reminder | once, 6 hours before a transfer's deadline | the same account and amount; "already sent it? send the receipt from your booking page" |
+    | Confirmed | a transfer booking confirmed later (the money was checked, or the desk confirmed it) | now confirmed, what was paid and what is left |
+    | Lapsed | the transfer did not come in time | the rooms are no longer held, nothing was charged; call or WhatsApp the hotel if money was sent; a link to book again |
+
+    Every email also carries the stay (dates with check-in and check-out times, rooms and guests, the total with tax), the link to the guest's own booking page, the hotel's address, phone, WhatsApp and map, and the cancellation and no-show rules (Booked and Confirmed).
+  - **Language:** the page now sends the guest's language with the booking (`language` on confirm, kept on `booking_hold.language`). Each email is written in it. Urdu emails run right to left with Latin digits, as on the page.
+  - **How they go:** the booking emails are the outbox's first reader (`booking-page-emails`), for `ReservationCreated`, `ReservationConfirmed` and `OptionExpired`. The reader only notes a row in `booking_email` (migration 0130), in the same transaction as the event's receipt, so an event read twice notes one email.
+    - A job, `booking-emails`, runs every 15 seconds. It notes the reminders that are due, then sends what waits.
+    - Each row is marked SENDING before it goes to the mail service. A server that stops at that moment leaves it unsent rather than sending it twice.
+    - The email is written from the booking as it is when it goes. One that no longer fits (a booking cancelled before its confirmation went, a reminder after the money came) is SKIPPED with the reason.
+    - Nothing is lost silently: email switched off, a blocked address, a guest with no usable address, or an email that could not go within 6 hours each leave the row SKIPPED with the reason in words, for the manager's screen in step 6. A failure from the mail service leaves it FAILED. The hourly limit leaves it waiting for the next round.
+  - **The reminder** goes 6 hours before the deadline. It does not go within 6 hours of booking, nor in the last hour before the deadline. It does not go when money was paid, a transfer waits to be checked, or the guest sent a receipt (the same test that keeps the hold from expiring).
+  - **The way out of offers (CHM-NOT-002):** every email ends with the guest's choice.
+    - A guest who did not tick the box is told that no offers will come.
+    - A guest who ticked it gets a signed link to `/book/stop-offers`. The link only opens a screen: one press there takes back every yes to offers that guest gave the business, and notes it in the audit log. It takes a press because some mail programs open every link to check it.
+    - The link has no end date: a way out must keep working. It names only the business and the guest, and is signed so nobody can stop another guest's offers.
+  - **Urdu rules:** `policyWordsUr` in `@hos/rates` writes the cancellation, no-show and advance rules in Urdu. The page now shows them, in place of the English with an "In English" label.
+  - **Tests:** `apps/api/test/booking-emails.test.ts` (12 tests) uses a stand-in mail service and covers:
+    - the confirmation, once, with the guest page link that opens;
+    - the transfer email in Urdu with the account in full;
+    - no email for a desk booking;
+    - the reminder's timing, none after a slip, and none in the last hour;
+    - Confirmed after the money is checked, and Lapsed with a way to book again;
+    - the stop link stops only that guest's offers, a changed link stops nothing, and pressing twice answers the same;
+    - email off, and an email that waited too long;
+    - escaping, only web addresses as links, and the Urdu reading order.
+  - The browser test (`e2e/bookingpage.mjs`) reads the emails from the API's local mail file (`MAIL_DEV_OUTBOX`, which now keeps the HTML too). It ran behind Caddy as in step 4:
+    - both guests got theirs in their language, the English one with the account in full;
+    - the accessibility check passes on both emails and on the stop-offers screen;
+    - opening the Urdu guest's link stops nothing by itself, and one press stops their offers;
+    - the booking still takes 25 s and 90 kB on slow 3G.
+  - **How the emails look:** the hotel's name as the heading, then the letter, the stay in a shaded box, the account in a second box, and the links by name. They are one column, at most 560 px wide, and long addresses wrap. In Urdu a line that mixes English and Urdu, such as "1 × Deluxe (2 بالغ)", reads right to left with its brackets in place; a number, an IBAN or a bank's name is kept whole.
+  - To know:
+    - **Replies go to one address for the whole system** (`MAIL_REPLY_TO`), not to the branch. The email's sender name is the branch's name. A reply-to address per branch is not built.
+    - The links need `PUBLIC_BASE_URL`. Without it the emails carry no links; the way out then says to tell the hotel.
+    - No offer emails exist yet. The consent and the way out are ready for when they do.
+    - Changes made at the desk (new dates, a cancellation) send nothing from here, as today.
+    - The Urdu of the emails and of the rules is a first draft, for a native speaker to check with the page's.
+    - Times in Urdu read "11:00 AM", as on Pakistani receipts.
 
 ### Step 6: the manager's screen and Setup check
 - *Administration → Booking page*, per branch:

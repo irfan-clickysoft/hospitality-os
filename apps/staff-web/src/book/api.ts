@@ -3,7 +3,7 @@ import { api } from '../api/client.js';
 /** What the public booking page API answers (apps/api/src/booking-page). Amounts are decimal strings in the branch's currency. */
 export interface Photo { kind: 'IMAGE' | 'VIDEO'; url: string; caption: string | null }
 export interface Bilingual { en: string | null; ur: string | null }
-export interface Policy { cancellation: string; noShow: string; deposit: string }
+export interface Policy { cancellation: string; noShow: string; deposit: string; /** The same in Urdu. */ ur?: { cancellation: string; noShow: string; deposit: string } }
 export interface BranchPage {
   business: { name: string; address: string };
   branch: { code: string; name: string; city: string | null; address: string | null; phone: string | null; landline: string | null; whatsapp: string | null; mapsUrl: string | null;
@@ -57,8 +57,11 @@ export function pageApi(business: string, branch: string) {
     read: (token: string) => api<Hold>('GET', hold(token)),
     release: (token: string) => api<void>('DELETE', hold(token)),
     details: (token: string, g: Guest) => api<(Hold & { summary: Summary }) | CallUs>('PATCH', `${hold(token)}/guest`, g),
-    confirm: (token: string, pay: Pay, total: string) => api<(Booked & { replayed: boolean }) | CallUs>('POST', `${hold(token)}/confirm`, { pay, total }),
+    confirm: (token: string, pay: Pay, total: string, language: 'en' | 'ur') => api<(Booked & { replayed: boolean }) | CallUs>('POST', `${hold(token)}/confirm`, { pay, total, language }),
   };
 }
 export type PageApi = ReturnType<typeof pageApi>;
 export const isCallUs = (x: object): x is CallUs => (x as CallUs).status === 'CALL_US';
+
+/** The link in a booking email that stops offers: one press takes back every yes to offers the guest gave that business. */
+export const stopOffers = (token: string) => api<{ stopped: true; business: string }>('POST', '/v1/public-offers/stop', { token });

@@ -89,6 +89,10 @@ export const en = {
   'e.VALIDATION_FAILED': 'Check what you entered.',
   'e.MIXED_STAYS': 'All rooms of one booking are for the same dates. Book other dates separately.',
   'footer': 'Booking with {business}. Prices include tax.',
+  // the link in a booking email that stops offers
+  'stop.title': 'Stop offers', 'stop.ask': 'Press the button to stop all offers from this hotel group. Emails about your bookings still come.',
+  'stop.button': 'Stop offers', 'stop.busy': 'Stopping…', 'stop.done': 'Done. {business} will not send you offers any more.',
+  'stop.still': 'You will still get emails about your own bookings.', 'stop.bad': 'This link is not valid. To stop offers, tell the hotel.',
 } as const;
 export type Key = keyof typeof en;
 
@@ -179,4 +183,7 @@ export const ur: Record<Key, string> = {
   'e.VALIDATION_FAILED': 'جو لکھا ہے اسے دیکھ لیں۔',
   'e.MIXED_STAYS': 'ایک بُکنگ کے سب کمرے ایک ہی تاریخوں کے لیے ہوتے ہیں۔ دوسری تاریخیں الگ سے بُک کریں۔',
   'footer': '{business} کے ساتھ بُکنگ۔ قیمتوں میں ٹیکس شامل ہے۔',
+  'stop.title': 'پیشکشیں بند کریں', 'stop.ask': 'اس ہوٹل گروپ کی تمام پیشکشیں بند کرنے کے لیے بٹن دبائیں۔ آپ کی بُکنگ سے متعلق ای میلز آتی رہیں گی۔',
+  'stop.button': 'پیشکشیں بند کریں', 'stop.busy': 'بند ہو رہی ہیں…', 'stop.done': 'ہو گیا۔ {business} اب آپ کو پیشکشیں نہیں بھیجے گا۔',
+  'stop.still': 'آپ کو اپنی بُکنگ سے متعلق ای میلز ملتی رہیں گی۔', 'stop.bad': 'یہ لنک درست نہیں۔ پیشکشیں بند کرنے کے لیے ہوٹل کو بتائیں۔',
 };

@@ -156,6 +156,7 @@ async function toDetails(page, { arrival, nights = 2, lang = 'en' }) {
   await page.getByLabel(/^پورا نام/).fill('Bilal Ahmed');
   await page.getByLabel(/^موبائل نمبر/).fill('03005550148');
   await page.getByLabel(/^ای میل/).fill('bilal.web@example.com');
+  await page.locator('.bp-offers input[type="checkbox"]').check();                                  // yes to offers: the emails must then show the way out
   await audit(page, 'Urdu dark · details');
   await page.getByRole('button', { name: 'آگے' }).click();
   await page.getByRole('heading', { name: 'دیکھیں اور تصدیق کریں' }).waitFor({ timeout: 30_000 });
@@ -200,6 +201,38 @@ async function toDetails(page, { arrival, nights = 2, lang = 'en' }) {
   await audit(page, 'English · no page');
   await ctx.close();
 }
+
+// ── 4. the emails (step 5): read from the API's local mail file, as the test system sends no email ──
+if (process.env.MAIL_DEV_OUTBOX) {
+  const mails = () => { try { return readFileSync(process.env.MAIL_DEV_OUTBOX, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+  const waitFor = async (to) => { for (let i = 0; i < 60; i++) { const m = mails().find((x) => x.to === to); if (m) return m; await new Promise((r) => setTimeout(r, 1000)); } return null; };
+  const en = await waitFor('ayesha.web@example.com'); const ur = await waitFor('bilal.web@example.com');
+  check('the English guest got the booking email', !!en, 'nothing in the mail file after 60 s');
+  check('the Urdu guest got theirs in Urdu', !!ur && /بُکنگ|بُک ہو گیا/.test(ur.subject) && ur.html?.includes('dir="rtl"'), ur?.subject);
+  if (en) check('…with the account in full and the booking number as the reference', !/waiting for your transfer/.test(en.subject) || (en.text.includes('Account number: 0101-0102345678') && en.text.includes('IBAN: PK71 MEZN 0001 0101 0234 5678')), en.text.slice(0, 400));
+  if (en) check('…and, with no yes to offers, says none will come', /You did not ask for offers/.test(en.text));
+  const ctx = await browser.newContext({ ...devices['Pixel 5'] }); const page = await ctx.newPage(); watch(page);
+  for (const [m, name] of [[en, 'email-en'], [ur, 'email-ur']]) {
+    if (!m?.html) continue;
+    await page.setContent(m.html); await page.screenshot({ path: `${shots}/booking-page-${name}.png`, fullPage: true });
+    await audit(page, `the ${name === 'email-en' ? 'English' : 'Urdu'} email`);
+  }
+  const link = ur && /(https?:\/\/\S+\/book\/stop-offers\?t=\S+)/.exec(ur.text)?.[1];
+  check('the Urdu guest, who said yes to offers, has a link to stop them', !!link, ur?.text.slice(-400));
+  if (link) {
+    const u = new globalThis.URL(link);
+    await page.goto(`${BASE}${u.pathname}${u.search}`); await page.getByRole('heading', { name: 'Stop offers' }).waitFor({ timeout: 30_000 });
+    const yes = () => psql("SELECT count(*) FROM guest_consent c JOIN guest g ON g.id = c.guest_id WHERE g.email = 'bilal.web@example.com' AND c.kind = 'OFFERS' AND c.withdrawn_at IS NULL");
+    check('opening the link stops nothing by itself (a mail program may open links)', yes() === '1');
+    await audit(page, 'English · stop offers');
+    await page.getByRole('button', { name: 'Stop offers' }).click();
+    await page.getByText(/will not send you offers any more/).waitFor({ timeout: 30_000 });
+    check('one press stops the offers', yes() === '0');
+    await audit(page, 'English · offers stopped');
+    await page.screenshot({ path: `${shots}/booking-page-7-offers-stopped.png` });
+  }
+  await ctx.close();
+} else console.log('SKIP the emails: start the API with MAIL_DEV_OUTBOX, MAIL_FROM and PUBLIC_BASE_URL to check them');
 
 for (const url of photos) await owner.del(url);
 check('the page broke no Content-Security-Policy rule', !refused.length, refused.join(' | '));

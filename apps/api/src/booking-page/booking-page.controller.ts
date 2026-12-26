@@ -7,6 +7,7 @@ import { RateLimiter } from '../identity/rate-limiter.js';
 import { businessDate } from '../property-setup/schemas.js';
 import { BookingPageService, NO_PAGE } from './booking-page.service.js';
 import { BookingConfirmService, ConfirmBody, GuestBody } from './confirm.js';
+import { BookingEmails } from './email-sender.js';
 import { BookingHoldService, HoldBody, HoldToken } from './holds.js';
 import { ChangeSettings, OfferSearch, PageAddress } from './schemas.js';
 
@@ -102,5 +103,18 @@ export class PublicBookingPageController {
     const r = HoldToken.safeParse(t);
     if (!r.success) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This hold was not found. Search again.' });
     return r.data;
+  }
+}
+
+const StopBody = z.object({ token: z.string().trim().min(10).max(300) }).strict();
+/** The way out of offers in every booking email (CHM-NOT-002): the link opens /book/stop-offers, whose one button posts here. */
+@Controller('v1/public-offers')
+export class PublicOffersController {
+  constructor(@Inject(BookingEmails) private readonly emails: BookingEmails, @Inject(RateLimiter) private readonly limiter: RateLimiter) {}
+  @Public() @Post('stop') @HttpCode(200)
+  stop(@Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store').header('X-Robots-Tag', 'noindex').header('Referrer-Policy', 'no-referrer');
+    if (!this.limiter.allow(`offers-stop:${req.ip}`, 30, 600_000)) throw new HttpException({ code: 'RATE_LIMITED', message: 'Too many tries. Wait a few minutes and try again.' }, 429);
+    return this.emails.stopOffers(parse(StopBody, body ?? {}).token, req.ip);
   }
 }

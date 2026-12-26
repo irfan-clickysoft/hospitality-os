@@ -2,7 +2,7 @@ import { ConflictException, HttpException, Inject, Injectable, NotFoundException
 import { sql, type Kysely, type Transaction } from 'kysely';
 import { resolveTenantBySlug, type DB } from '@hos/db';
 import { Money, addDays, civilDateIn, diffDays, zonedToUtcMs } from '@hos/domain-types';
-import { policyWords, type CancellationRule, type DepositRule, type NoShowRule } from '@hos/rates';
+import { policyWords, policyWordsUr, type CancellationRule, type DepositRule, type NoShowRule } from '@hos/rates';
 import { AuditService } from '../audit/audit.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { DB_APP } from '../db/db.module.js';
@@ -70,6 +70,9 @@ export function closedFor(p: { timezone: string; business_date: string }, s: Set
 }
 
 /** Where a page is: the business, its branch and its settings. */
+/** A rate plan's rules in words: English, with the Urdu alongside for a guest reading in Urdu. */
+const bothWords = (r: Parameters<typeof policyWords>[0], currency: string) => ({ ...policyWords(r, currency), ur: policyWordsUr(r, currency) });
+
 export interface Place { tenantId: string; propertyId: string; slug: string; settings: Settings }
 
 /**
@@ -240,7 +243,7 @@ export class BookingPageService {
         amenities: ams.filter((a) => a.room_type_id === t.id).map((a) => ({ en: a.name_en, ur: a.name_ur, category: a.category })),
         media: media.filter((m) => m.room_type_id === t.id).map((m) => ({ kind: m.kind, url: mediaUrl(tenantId, m.file_name, ''), caption: m.caption })) })),
       rules: { list: rules.list, text: rules.text }, terms: p.terms_text,
-      policy: usual ? policyWords({ cancellationRule: usual.cancellation_rule as CancellationRule | null, noShowRule: usual.no_show_rule as NoShowRule | null, depositRule: usual.deposit_rule as DepositRule | null }, p.currency) : null,
+      policy: usual ? bothWords({ cancellationRule: usual.cancellation_rule as CancellationRule | null, noShowRule: usual.no_show_rule as NoShowRule | null, depositRule: usual.deposit_rule as DepositRule | null }, p.currency) : null,
       booking: { firstDate: today > p.business_date ? today : p.business_date, lastDate: addDays(today, BOOK_AHEAD_DAYS), maxRooms: s.max_rooms, maxNights: s.max_nights, holdMinutes: s.hold_minutes,
         sameDayUntil: hhmm(s.same_day_until), payAtHotel: s.pay_at_hotel, bankTransfer: s.bank_transfer && s.transfer_account ? { payWithinHours: s.transfer_hours, onlyIfArrivalInDays: s.transfer_min_days } : null },
     };
@@ -293,7 +296,7 @@ export class BookingPageService {
         perNight: o.nights.map((n) => ({ date: n.date, amount: dec(n.totalMinor, cur) })),
         beforeTax: dec(o.subtotalMinor, cur), taxes: o.taxes.map((t) => ({ name: t.code, percent: t.rateBp / 100, amount: dec(t.taxMinor, cur) })), tax: dec(o.taxMinor, cur), total: dec(total, cur),
         deposit: o.depositDueMinor > 0n ? dec(o.depositDueMinor, cur) : null,
-        policy: policyWords({ cancellationRule: o.policy.cancellationRule, noShowRule: o.policy.noShowRule, depositRule: o.policy.depositRule }, cur),
+        policy: bothWords({ cancellationRule: o.policy.cancellationRule, noShowRule: o.policy.noShowRule, depositRule: o.policy.depositRule }, cur),
         pay: { atHotel: s.pay_at_hotel, bankTransfer: transfer },
         priceToken: o.quoteToken, sort: total,
       };

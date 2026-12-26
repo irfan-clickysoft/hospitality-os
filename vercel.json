@@ -6,6 +6,7 @@
   "outputDirectory": "apps/staff-web/dist",
   "rewrites": [
     { "source": "/book/:business/:branch", "destination": "/book.html" },
+    { "source": "/book/stop-offers", "destination": "/book.html" },
     { "source": "/((?!v1/|assets/|book/).*)", "destination": "/index.html" }
   ]
 }

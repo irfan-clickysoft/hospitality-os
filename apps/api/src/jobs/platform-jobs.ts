@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { sql, type Kysely } from 'kysely';
 import type { DB } from '@hos/db';
 import { CLOCK, type ClockLike } from '../common/clock.js';
+import { BookingEmails } from '../booking-page/email-sender.js';
 import { BookingHoldService } from '../booking-page/holds.js';
 import { DB_ADMIN } from '../db/db.module.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -33,11 +34,12 @@ export class PlatformJobs {
     @Inject(JobRunner) runner: JobRunner, @Inject(DB_ADMIN) private readonly admin: Kysely<DB> | null, @Inject(TenantDb) private readonly tdb: TenantDb, @Inject(CLOCK) private readonly clock: ClockLike,
     @Inject(OutboxRelay) private readonly relay: OutboxRelay, @Inject(ReservationsService) private readonly res: ReservationsService, @Inject(InventoryService) private readonly inv: InventoryService,
     @Inject(OperationsService) private readonly ops: OperationsService, @Inject(OwnerDigestScheduler) digest: OwnerDigestScheduler, @Inject(OnlinePaymentScheduler) online: OnlinePaymentScheduler,
-    @Inject(MailService) private readonly mail: MailService, @Inject(RevenueProtectScheduler) rp: RevenueProtectScheduler, @Inject(BookingHoldService) private readonly webHolds: BookingHoldService,
+    @Inject(MailService) private readonly mail: MailService, @Inject(RevenueProtectScheduler) rp: RevenueProtectScheduler, @Inject(BookingHoldService) private readonly webHolds: BookingHoldService, @Inject(BookingEmails) bookingEmails: BookingEmails,
   ) {
     runner.add({ name: 'event-relay', everyMs: 5 * SECOND, run: async () => ({ ...(await this.relay.drain()) }) });
     runner.add({ name: 'expire-holds', everyMs: 30 * SECOND, run: () => this.expireHolds() });
     runner.add({ name: 'expire-web-holds', everyMs: 30 * SECOND, run: () => this.expireWebHolds() });
+    runner.add({ name: 'booking-emails', everyMs: 15 * SECOND, run: () => bookingEmails.round() });          // the booking page's emails (docs/booking-page.md, step 5)
     runner.add({ name: 'watch', everyMs: MINUTE, firstMs: MINUTE, run: () => this.watch() });                  // the others first: after a long stop they would all look dead
     if (process.env.ONLINE_PAYMENT_SCHEDULER !== '0') runner.add({ name: 'online-payments', everyMs: 5 * MINUTE, run: () => online.round() });
     if (process.env.REVENUE_PROTECT_SCHEDULER !== '0') runner.add({ name: 'revenue-protect', everyMs: 5 * MINUTE, run: () => rp.round() });

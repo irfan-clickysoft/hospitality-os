@@ -108,8 +108,9 @@ function OfferCard({ page, found, o, busy, onChoose }: { page: BranchPage; found
 }
 
 /** The rule in words. The server words it in English only for now: in Urdu it is marked as English, so it is read out as English. */
-export function Policy({ p, locale }: { p: { cancellation: string; noShow: string; deposit: string }; locale: string }) {
+export function Policy({ p, locale }: { p: { cancellation: string; noShow: string; deposit: string; ur?: { cancellation: string; noShow: string; deposit: string } }; locale: string }) {
   const { t } = useWords();
+  if (locale === 'ur' && p.ur) return <div className="bp-policy"><ul><li>{p.ur.cancellation}</li><li>{p.ur.noShow}</li><li>{p.ur.deposit}</li></ul></div>;
   return <div className="bp-policy">{locale === 'ur' && <p className="bp-muted">{t('rulesInEnglish')}</p>}<ul lang="en" dir="ltr"><li>{p.cancellation}</li><li>{p.noShow}</li><li>{p.deposit}</li></ul></div>;
 }
 
