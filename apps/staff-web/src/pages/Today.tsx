@@ -1,4 +1,5 @@
 import { lazy, useMemo } from 'react';
+import { WakeUpDue } from '../desk/DeskServices.js';
 import { Welcome } from './Help.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
@@ -162,6 +163,7 @@ function DeskToday() {
       </header>
       {stale && <Banner level="ACTION" title={t('state.staleTitle')}>{t('state.staleText')}</Banner>}
       {d?.closing && <ClosingBanner bd={d.businessDate} c={d.closing} />}
+      <WakeUpDue />
       {inbox.data && inbox.data.summary.blockers > 0 && can('management.view') && <Banner level="BLOCKER" title={t('today.mgrBlockers', { n: inbox.data.summary.blockers })} action={<Link className="button" to="/inbox">{t('shell.openInbox')}</Link>} />}
       {can('management.view') && <SalesToday />}
       {can('management.view') && <ManagerQueue />}

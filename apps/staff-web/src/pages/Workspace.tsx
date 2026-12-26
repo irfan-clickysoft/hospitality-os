@@ -20,6 +20,7 @@ import { ChangeoverSheet, StayOnSheet } from '../desk/StayOn.js';
 import { EditBookingSheet } from '../desk/EditBooking.js';
 import { OtaReference } from '../desk/OtaReference.js';
 import { AlertsBlock } from '../desk/Alerts.js';
+import { FilesBlock, MessagesBlock, TracesBlock, WakeUpBlock } from '../desk/DeskServices.js';
 import { segName, useSegments } from '../desk/Segments.js';
 import { NewBooking } from '../desk/NewBooking.js';
 import type { Line, ReservationDetail } from '../desk/types.js';
@@ -346,6 +347,10 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
                   {r.penalty.amount.amount !== '0.00' && <Banner level="INFO" title={`${t(r.penalty.reason === 'NO_SHOW' ? 'rs.feeNoShow' : 'rs.feeCancel')}: ${money(r.penalty.amount)}${r.penalty.waived ? ` (${t('rs.waived')})` : ''}`}
                     action={mayWaive(r, can) ? <button onClick={() => setDialog({ kind: 'waive' })}>{t('wf.go')}</button> : undefined} />}
                   <AlertsBlock r={r} onChanged={stay.refresh} />
+                  <MessagesBlock r={r} />
+                  <WakeUpBlock r={r} businessDate={stay.businessDate} />
+                  <TracesBlock r={r} businessDate={stay.businessDate} />
+                  <FilesBlock r={r} />
                   <OtaReference r={r} onSaved={stay.refresh} />
                   <Notes r={r} onSaved={stay.refresh} />
                   <section className="block" aria-labelledby="h-msg"><h2 id="h-msg">{t('ws.messages')}</h2>
