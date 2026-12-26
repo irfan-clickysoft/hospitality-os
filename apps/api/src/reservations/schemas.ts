@@ -34,6 +34,8 @@ export const CreateReservation = z.object({
   notesInternal: text(2000), notesGuest: text(2000), specialRequests: text(2000), expectedArrival: hhmm.optional(),
   /** The booking this one was copied from (same property). The copy is priced afresh and carries no money from it; both histories record the copy. */
   copiedFrom: uuid.optional(),
+  /** Rooms this person held while making the booking (A7): they are given back as the booking takes its own. */
+  holdIds: z.array(uuid).max(10).optional(),
 }).refine((v) => (v.guestId ? 1 : 0) + (v.guest ? 1 : 0) === 1, { message: 'provide either guestId or guest' });
 
 export const UpdateReservation = z.object({ source: z.enum(SOURCES).optional(), expectedArrival: z.union([hhmm, z.literal(''), z.null()]).optional(), notesInternal: text(2000), notesGuest: text(2000), specialRequests: text(2000), externalRef: reference, marketSegment: z.string().trim().min(1).max(30).optional(), version: z.number().int() });

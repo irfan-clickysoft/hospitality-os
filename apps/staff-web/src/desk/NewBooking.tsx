@@ -15,8 +15,10 @@ import { NegotiateBox, negotiationParams, noNegotiation, type Negotiation } from
 import { ApprovalAsk, DiscountReasonField, noWhy, whyBody, type Approval, type DiscountWhy } from './DiscountApproval.js';
 import type { Amount } from './types.js';
 import { autoSegment, segName, useSegments } from './Segments.js';
+import { WaitlistForm } from './Waitlist.js';
 
 interface Option {
+  promo?: { code: string; name: string } | null;
   roomType: { id: string; code: string; name: string }; plan: { id: string; code: string; name: string; mealPlan: string }; roomsLeft: number; bookable: boolean; reasons: Array<{ code: string; message: string }>;
   nights: Array<{ date: string; total: string; discountPct: number; discount: string; payable: string }>; totalExTax: Amount; taxes?: Array<{ code: string; ratePercent: number; tax: Amount }>; taxTotal?: Amount; totalIncTax?: Amount; depositDue: Amount; policy: Parameters<typeof policyLines>[1]; quoteToken: string | null; discount: unknown;
 }
@@ -50,6 +52,7 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
   const [neg, setNeg] = useState<Negotiation>(noNegotiation); const [nightPct, setNightPct] = useState<Record<string, string>>({});
   const [why, setWhy] = useState<DiscountWhy>(noWhy); const [discApproval, setDiscApproval] = useState<Approval | null>(null);
   const key = useMemo(newKey, []);
+  const [promo, setPromo] = useState(''); const [holds, setHolds] = useState<Array<{ id: string; expiresAt: string }>>([]); const [waiting, setWaiting] = useState(false); const [waitDone, setWaitDone] = useState(false);
   const { busy, problem, run, clear } = useAction();
   const withStepUp = useStepUp();
   const lastBook = useState<{ g: { guestId?: string; guest?: Record<string, unknown> } } | null>(null);
@@ -65,10 +68,10 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
 
   const pct = (v: string) => Math.min(100, Math.max(0, Number(v) || 0));
   const quoteCore = () => ({ arrival, departure, adults, children, channel: CHANNEL[source], residency: foreign ? 'NON_RESIDENT' : 'RESIDENT', ...(companyId ? { companyId } : {}), ...(initial.roomTypeId ? { roomTypeId: initial.roomTypeId } : {}), ...(groupId ? { groupId } : {}),
-    ...agreedBody() });
+    ...(promo.trim() ? { promoCode: promo.trim().toUpperCase() } : {}), ...agreedBody() });
   const quoteBody = () => ({ ...quoteCore(), ...(discApproval?.status === 'APPROVED' ? { approvalId: discApproval.id } : {}) });
   const negActive = Object.keys(negotiationParams(neg, arrival)).length > 0;
-  const discountOn = rooms.some((r) => Number(r.o.discount ? (r.o.discount as { amount?: string }).amount ?? 0 : 0) > 0);
+  const discountOn = rooms.some((r) => !r.o.promo && Number(r.o.discount ? (r.o.discount as { amount?: string }).amount ?? 0 : 0) > 0);     // a promotion code brings its own reason
   /** The same ways to give a special price as at the walk-in desk: a percentage off, an amount off or an agreed price, for the whole stay or only the first night. A percentage for particular nights is the alternative; the server works out the exact figures. */
   const agreedBody = (): Record<string, unknown> => {
     const n = negotiationParams(neg, arrival);
@@ -106,16 +109,32 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
     return () => clearTimeout(h);
   }, [q, step]);
 
+  /** While the guest is being filled in, the picked rooms are held for a few minutes so another desk cannot sell them; going back or closing gives them up (A7). */
+  const releaseHolds = () => { const ids = holds.map((h) => h.id); setHolds([]); for (const id of ids) void api('DELETE', `${base}/holds/${id}`).catch(() => undefined); };
+  const holdRooms = async () => {
+    if (groupId) return true;                                                     // a group's rooms are already held by its block
+    const byType = new Map<string, number>(); for (const r of rooms) byType.set(r.o.roomType.id, (byType.get(r.o.roomType.id) ?? 0) + r.n);
+    const made: Array<{ id: string; expiresAt: string }> = [];
+    const ok = await run(async () => {
+      try { for (const [roomTypeId, n] of byType) made.push(await api<{ id: string; expiresAt: string }>('POST', `${base}/holds`, { roomTypeId, arrival, departure, rooms: n })); return true; }
+      catch (e) { for (const h of made) void api('DELETE', `${base}/holds/${h.id}`).catch(() => undefined); throw e; }
+    });
+    if (ok) setHolds(made);
+    return !!ok;
+  };
+  const renewHolds = async () => { const r = await run(() => Promise.all(holds.map((h) => api<{ id: string; expiresAt: string }>('POST', `${base}/holds/${h.id}/renew`)))); if (r) setHolds(r); };
+  const heldNote = holds.length > 0 && (
+    <p className="okbox small" role="status">{t('hd.held', { time: new Date(holds.reduce((m, h) => (h.expiresAt < m ? h.expiresAt : m), holds[0]!.expiresAt)).toLocaleTimeString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) })} <button className="link small" onClick={renewHolds}>{t('hd.renew')}</button></p>);
   const book = async (g: { guestId?: string; guest?: Record<string, unknown> }, approval?: string) => {
     lastBook[1]({ g });
-    const body = { ...g, source, lines: rooms.flatMap(({ o, n }) => Array.from({ length: n }, () => ({ quoteToken: o.quoteToken! }))), ...(hold ? { hold: holdKind === 'half' ? { minutes: holdHalf * 30 } : holdKind === 'days' ? { days: holdDays } : { untilDate: holdUntil } } : {}), ...(notes.trim() ? { notesInternal: notes.trim() } : {}), ...(ext.trim() ? { externalRef: ext.trim() } : {}), ...(segment ? { marketSegment: segment } : {}), ...(eta ? { expectedArrival: eta } : {}), ...(approval ? { complianceApproval: { reason: approval } } : {}), ...(discountOn ? { discountReason: whyBody(why) } : {}), ...(copyOf ? { copiedFrom: copyOf.id } : {}) };
+    const body = { ...g, source, lines: rooms.flatMap(({ o, n }) => Array.from({ length: n }, () => ({ quoteToken: o.quoteToken! }))), ...(holds.length ? { holdIds: holds.map((h) => h.id) } : {}), ...(hold ? { hold: holdKind === 'half' ? { minutes: holdHalf * 30 } : holdKind === 'days' ? { days: holdDays } : { untilDate: holdUntil } } : {}), ...(notes.trim() ? { notesInternal: notes.trim() } : {}), ...(ext.trim() ? { externalRef: ext.trim() } : {}), ...(segment ? { marketSegment: segment } : {}), ...(eta ? { expectedArrival: eta } : {}), ...(approval ? { complianceApproval: { reason: approval } } : {}), ...(discountOn ? { discountReason: whyBody(why) } : {}), ...(copyOf ? { copiedFrom: copyOf.id } : {}) };
     const call = () => api<NonNullable<typeof result>>('POST', groupId ? `${base}/groups/${groupId}/reservations` : `${base}/reservations`, body, { 'idempotency-key': key });
     const r = await run(() => (approval ? withStepUp(call) : call()));
-    if (r) { setResult(r); setStep('done'); }
+    if (r) { setResult(r); setStep('done'); setHolds([]); }
   };
   const name = guest?.fullName ?? nf.fullName;
   return (
-    <Sheet title={copyOf ? t('cp.title', { no: copyOf.confirmationNo }) : t('bk.new')} onClose={onClose} sticky>
+    <Sheet title={copyOf ? t('cp.title', { no: copyOf.confirmationNo }) : t('bk.new')} onClose={() => { releaseHolds(); onClose(); }} sticky>
       {step === 'search' && (<>
         {copyOf && <p className="muted small">{t('cp.intro')}</p>}
         <div className="grid2"><label>{t('bk.arrival')}<input type="date" value={arrival} min={businessDate} onChange={(e) => setArrival(e.target.value)} dir="ltr" /></label><label>{t('bk.departure')}<input type="date" value={departure} min={addDays(arrival, 1)} onChange={(e) => { if (e.target.value) setNights(Math.min(60, Math.max(1, nightsBetween(arrival, e.target.value)))); }} dir="ltr" /></label></div>
@@ -132,6 +151,7 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
           {segments.data.items.map((s) => <option key={s.code} value={s.code}>{segName(s, locale)}</option>)}</select>
           <span className="muted small">{t('seg.autoHelp')}</span></label>}
         <label className="check"><input type="checkbox" checked={foreign} onChange={(e) => setForeign(e.target.checked)} /> {t('bk.foreign')}</label>
+        {!groupId && <label>{t('pc.enter')} ({t('common.optional')})<input value={promo} maxLength={24} dir="ltr" onChange={(e) => setPromo(e.target.value.toUpperCase())} /></label>}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         <div className="actions"><button className="primary" disabled={busy} onClick={search}>{t('bk.search')}</button></div>
       </>)}
@@ -149,10 +169,13 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
           {(negActive || Object.values(nightPct).some((v) => v !== '')) && <DiscountReasonField value={why} onChange={setWhy} />}
         </fieldset>
         {options.length === 0 && <p className="warnbox">{t('bk.noRooms')}</p>}
+        {options.length === 0 && !groupId && (waitDone ? <p className="okbox" role="status">{t('wl.added')}</p> : waiting
+          ? <WaitlistForm initial={{ arrival, nights, adults, children, foreign, roomTypeId: initial.roomTypeId }} onDone={() => { setWaiting(false); setWaitDone(true); }} onCancel={() => setWaiting(false)} />
+          : <div className="actions"><button onClick={() => setWaiting(true)}>{t('wl.putOn')}</button></div>)}
         {roomsWanted > 1 && options.length > 0 && <p className={roomCount === roomsWanted ? 'okbox' : 'warnbox'} role="status">{t('bk.groupPick', { want: roomsWanted, have: roomCount })}</p>}
         {options.map((o) => (
           <div key={`${o.roomType.id}-${o.plan.id}`} className="card inner stack">
-            <div className="row between"><strong>{o.roomType.name}</strong><span className="muted small">{o.plan.name}</span></div>
+            <div className="row between"><strong>{o.roomType.name}</strong><span className="muted small">{o.plan.name}{o.promo ? <> · <Badge tone="neutral">{t('pc.applied', { code: o.promo.code })}</Badge></> : null}</span></div>
             <div className="row between"><span className="big">{money(o.totalExTax)}</span><Badge tone="neutral">{t('bk.left', { n: o.roomsLeft })}</Badge></div>
             <table className="nighttable small"><thead><tr><th scope="col">{t('bk.night')}</th><th scope="col">{t('bk.rate')}</th><th scope="col">{t('bk.discount')}</th><th scope="col">{t('bk.youCharge')}</th></tr></thead>
               <tbody>{o.nights.map((n) => <tr key={n.date}><th scope="row">{shortDate(n.date, locale)}</th><td dir="ltr">{money({ amount: n.total, currency: o.totalExTax.currency })}</td><td dir="ltr">{n.discountPct > 0 ? `−${n.discountPct}%` : '—'}</td><td dir="ltr"><strong>{money({ amount: n.payable, currency: o.totalExTax.currency })}</strong></td></tr>)}</tbody></table>
@@ -167,13 +190,15 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
             </div>
           </div>
         ))}
-        {roomCount > 0 && <div className="card inner row between"><span><strong>{roomsLabel}</strong><br /><span className="muted small">{money(totalMoney)} {t('d.exTax')}</span></span><button className="primary" disabled={repricing || (discountOn && !why.code)} onClick={() => { setStep('guest'); clear(); }}>{t('bk.continueN', { n: roomCount })}</button></div>}
+        {roomCount > 0 && <div className="card inner row between"><span><strong>{roomsLabel}</strong><br /><span className="muted small">{money(totalMoney)} {t('d.exTax')}</span></span><button className="primary" disabled={repricing || (discountOn && !why.code)} onClick={async () => { clear(); if (await holdRooms()) setStep('guest'); }}>{t('bk.continueN', { n: roomCount })}</button></div>}
+        {options.length > 0 && <ErrorLine code={problem?.code} detail={problem?.detail} />}
         {options.length > 0 && <p className="muted small">{t('bk.groupHint', { max: MAX_ROOMS })}</p>}
         <div className="actions"><button onClick={() => setStep('search')}>{t('common.back')}</button></div>
       </>)}
 
       {step === 'guest' && roomCount > 0 && (<>
         <p className="muted small">{roomsLabel} · {money(totalMoney)}</p>
+        {heldNote}
         {copyOf && (copyOf.guest.residency === 'NON_RESIDENT') === foreign && <div className="actions"><button className="primary" onClick={() => { setGuest(copyOf.guest); setStep('confirm'); clear(); }}>{t('cp.sameGuest', { name: copyOf.guest.fullName })}</button></div>}
         {copyOf && <h3>{t('cp.otherGuest')}</h3>}
         <label>{t('bk.findGuest')}<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('bk.findGuestHint')} autoFocus={!copyOf} /></label>
@@ -182,10 +207,11 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
         <label>{t('ci.name')}<input value={nf.fullName} onChange={(e) => setNf({ ...nf, fullName: e.target.value })} /></label>
         <div className="grid2"><label>{t('bk.phone')}<input value={nf.phone} onChange={(e) => setNf({ ...nf, phone: e.target.value })} dir="ltr" inputMode="tel" /></label><label>{t('ci.nationality')}<input value={nf.nationality} maxLength={2} onChange={(e) => setNf({ ...nf, nationality: e.target.value.toUpperCase() })} dir="ltr" /></label></div>
         {(nf.nationality.trim().toUpperCase() !== 'PK' && nf.nationality.trim() !== '') !== foreign && <p className="warnbox small">{t('bk.residencyMismatch')}</p>}
-        <div className="actions"><button className="primary" disabled={nf.fullName.trim().length < 2 || (nf.nationality.trim().toUpperCase() !== 'PK' && nf.nationality.trim() !== '') !== foreign} onClick={() => { setGuest(null); setStep('confirm'); clear(); }}>{t('bk.useNew')}</button><button onClick={() => setStep('options')}>{t('common.back')}</button></div>
+        <div className="actions"><button className="primary" disabled={nf.fullName.trim().length < 2 || (nf.nationality.trim().toUpperCase() !== 'PK' && nf.nationality.trim() !== '') !== foreign} onClick={() => { setGuest(null); setStep('confirm'); clear(); }}>{t('bk.useNew')}</button><button onClick={() => { releaseHolds(); setStep('options'); }}>{t('common.back')}</button></div>
       </>)}
 
       {step === 'confirm' && roomCount > 0 && (<>
+        {heldNote}
         <div className="card inner"><strong>{guest ? guest.fullName : nf.fullName}</strong><p className="muted small">{roomsLabel} · {shortDate(arrival, locale)} → {shortDate(departure, locale)} · <strong>{money(totalMoney)}</strong> {t('d.exTax')}</p></div>
         <label className="check"><input type="checkbox" checked={hold} onChange={(e) => setHold(e.target.checked)} /> {t('bk.hold')}</label>
         {hold && (

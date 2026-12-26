@@ -24,6 +24,8 @@ import { AlertsService } from './alerts.js';
 import { SegmentsService } from './segments.js';
 import { QuoteSigner } from '../rates/quote-signer.js';
 import { RatesService } from '../rates/rates.service.js';
+import { SalesControlsService } from '../rates/sales-controls.js';
+import { HoldsService } from './holds.js';
 import { TermsService } from '../revenue-protect/terms.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { resolveHolds } from '../night-audit/late-arrivals.js';
@@ -61,6 +63,8 @@ export class ReservationsService {
     @Inject(TenantDb) private readonly tdb: TenantDb,
     @Inject(InventoryService) private readonly inv: InventoryService,
     @Inject(RatesService) private readonly rates: RatesService,
+    @Inject(SalesControlsService) private readonly sales: SalesControlsService,
+    @Inject(HoldsService) private readonly holds: HoldsService,
     @Inject(QuoteSigner) private readonly signer: QuoteSigner,
     @Inject(GuestsService) private readonly guests: GuestsService,
     @Inject(FolioService) private readonly folios: FolioService,
@@ -172,7 +176,7 @@ export class ReservationsService {
       }
       verified.push({ claims, quote, discountMinor, nightCuts });
     }
-    if (verified.some((v) => v.discountMinor > 0n && !v.claims.approvalId) && !i.discountReason) throw new UnprocessableEntityException({ code: 'DISCOUNT_REASON_REQUIRED', message: 'Say why the discount is given.' });
+    if (verified.some((v) => v.discountMinor > 0n && !v.claims.approvalId && !v.claims.promoId) && !i.discountReason) throw new UnprocessableEntityException({ code: 'DISCOUNT_REASON_REQUIRED', message: 'Say why the discount is given.' });
     const first = verified[0]!.claims;
     if (verified.some((v) => v.claims.channel !== first.channel || v.claims.residency !== first.residency || (v.claims.companyId ?? null) !== (first.companyId ?? null))) {
       throw new UnprocessableEntityException({ code: 'MIXED_QUOTES', message: 'All rooms in one reservation must come from the same channel, residency and company' });
@@ -192,7 +196,11 @@ export class ReservationsService {
     const cctx = { propertyId, stage: 'BOOKING' as const, nationality: guest!.nationality ?? null, residency: first.residency as 'RESIDENT' | 'NON_RESIDENT', guests: Math.max(...verified.map((v) => v.claims.adults + v.claims.children)), nights: Math.max(...verified.map((v) => nightsOf(v.claims.arrival, v.claims.departure).length)), businessDate: p.business_date };
     const enforced = await this.compliance.enforce(trx, cctx, userId, null, i.complianceApproval);
 
-    // 3. take the inventory atomically (rolls back everything if any night is full)
+    // 3. take the inventory atomically (rolls back everything if any night is full); rooms this person held while making it are given back first (A7)
+    if (i.holdIds?.length) await this.holds.consume(trx, propertyId, userId, i.holdIds);
+    const promoIds = [...new Set(verified.map((v) => v.claims.promoId).filter((x): x is string => !!x))];
+    if (promoIds.length > 1) throw new UnprocessableEntityException({ code: 'MIXED_QUOTES', message: 'One booking can use one promotion code' });
+    const promo = promoIds[0] ? await this.sales.usePromo(trx, propertyId, promoIds[0], p.business_date) : null;
     const hold = !!i.hold; const newId = randomUUID();
     for (const v of verified) await this.takeInventory(trx, propertyId, newId, { room_type_id: v.claims.roomTypeId, arrival: v.claims.arrival, departure: v.claims.departure }, hold ? 'held' : 'reserved');
 
@@ -223,7 +231,7 @@ export class ReservationsService {
       external_ref: i.externalRef ?? null, company_id: first.companyId ?? null, residency: first.residency as 'RESIDENT' | 'NON_RESIDENT', currency: p.currency, option_expires_at: optionExpiresAt,
       guarantee_type: guaranteeType, at_risk: needsGuarantee, guarantee_deadline: needsGuarantee && terms.dueAt ? new Date(terms.dueAt) : confirmOnPayment ? optionExpiresAt : null,
       deposit_required_minor: needsGuarantee || guaranteeType === 'COMPANY' || confirmOnPayment ? depositTotal.toString() : '0', confirm_on_payment: confirmOnPayment, notes_internal: i.notesInternal ?? null, notes_guest: i.notesGuest ?? null,
-      special_requests: i.specialRequests ?? null, expected_arrival: i.expectedArrival ?? null, created_by: userId,
+      special_requests: i.specialRequests ?? null, expected_arrival: i.expectedArrival ?? null, created_by: userId, promo_code_id: promo?.id ?? null,
     } as never).returningAll().executeTakeFirstOrThrow();
 
     await this.terms.record(trx, { propertyId, reservationId: res.id, reason: 'BOOKED', terms, requirement, userId });
@@ -233,6 +241,7 @@ export class ReservationsService {
       let disc: { code: string | null; note: string | null; approvedBy: string | null; approvedAt: Date | null; approvalId: string | null } = { code: null, note: null, approvedBy: null, approvedAt: null, approvalId: null };
       if (v.discountMinor > 0n) {
         disc = { code: i.discountReason?.code ?? null, note: i.discountReason?.note ?? null, approvedBy: null, approvedAt: null, approvalId: null };
+        if (c.promoId && promo) disc = { code: 'PROMO', note: `Promotion ${promo.code}`, approvedBy: null, approvedAt: null, approvalId: null };
         if (c.approvalId) {
           const ap = await consumeApproval(trx, c.approvalId, userId);
           if (!ap) throw new HttpException({ code: 'APPROVAL_INVALID', message: 'The manager’s approval for this discount can no longer be used (used up, expired or withdrawn). Ask again.' }, 409);

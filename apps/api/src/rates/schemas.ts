@@ -19,6 +19,8 @@ const planBase = z.object({
   extraBed: money.default('0'), extraAdultMeal: money.default('0'), extraChildMeal: money.default('0'),
   cancellationRule: hoursRule.nullish(), noShowRule: noShow.nullish(), depositRule: deposit.nullish(),
   validFrom: businessDate.nullish(), validTo: businessDate.nullish(), sortOrder: z.number().int().default(0),
+  /** Only quoted when a promotion code that opens it is given (A7). */
+  promoOnly: z.boolean().optional(),
   derive: z.discriminatedUnion('type', [
     z.object({ parentPlanId: uuid, type: z.literal('PERCENT'), value: z.number().int().min(-9000).max(100000), roundTo: money.default('1') }),   // basis points: 2500 = +25%
     z.object({ parentPlanId: uuid, type: z.literal('FIXED'), value: z.string().regex(/^-?\d{1,9}(\.\d{1,2})?$/), roundTo: money.default('1') }),
@@ -62,6 +64,8 @@ export const QuoteRequest = z.object({
   nightPrices: z.array(z.object({ date: businessDate, price: z.string().regex(/^\d{1,9}(\.\d{1,2})?$/, 'amount like 9000') })).max(90).default([]),
   /** A manager's approval for a discount above what you may give; it only fits the same dates, guests, room and discount. */
   approvalId: uuid.optional(),
+  /** A promotion code: opens the plans it names, at its discount (A7). */
+  promoCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{3,24}$/, 'A promotion code is 3 to 24 letters or digits').optional(),
 }).refine((v) => v.departure > v.arrival, 'departure must be after arrival')
   .refine((v) => [v.discountAmount ? 1 : 0, v.agreedTotal ? 1 : 0, v.nightPrices.length > 0 ? 1 : 0, v.discountPct > 0 || v.nightDiscounts.length > 0 ? 1 : 0].reduce((a, b) => a + b, 0) <= 1, 'Give the discount as a percentage, per night, an amount off, or an agreed price — one of them');
 
