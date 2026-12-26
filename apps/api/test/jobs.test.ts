@@ -127,7 +127,7 @@ describe('background jobs', () => {
   });
 
   it('the platform’s own jobs are all there and none runs by itself in tests', () => {
-    expect(app.get(JobRunner).list().map((j) => j.name)).toEqual(['event-relay', 'expire-holds', 'watch', 'online-payments', 'owner-digest', 'inventory-check', 'event-cleanup']);
+    expect(app.get(JobRunner).list().map((j) => j.name)).toEqual(['event-relay', 'expire-holds', 'watch', 'online-payments', 'revenue-protect', 'owner-digest', 'inventory-check', 'event-cleanup']);
   });
 
   it('every one of them runs with the rights the platform connection has', async () => {

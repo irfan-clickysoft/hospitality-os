@@ -44,6 +44,9 @@ importers:
       '@hos/rates':
         specifier: workspace:*
         version: link:../../packages/rates
+      '@hos/revenue-protect':
+        specifier: workspace:*
+        version: link:../../packages/revenue-protect
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
         version: 1.32.2(zod@4.6.7)
@@ -131,6 +134,12 @@ importers:
   packages/domain-types: {}
 
   packages/rates:
+    dependencies:
+      '@hos/domain-types':
+        specifier: workspace:*
+        version: link:../domain-types
+
+  packages/revenue-protect:
     dependencies:
       '@hos/domain-types':
         specifier: workspace:*
