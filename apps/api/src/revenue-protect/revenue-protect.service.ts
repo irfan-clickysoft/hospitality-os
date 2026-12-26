@@ -377,7 +377,7 @@ export class RevenueProtectService {
             OR EXISTS (SELECT 1 FROM rp_task k WHERE k.tenant_id = ${t} AND k.reservation_id = dep.reservation_id AND k.status = 'DONE' AND k.done_at < dep.created_at AND (k.done_by IS NOT NULL OR k.done_how = 'EMAIL')))::int AS bookings_after_follow_up
         FROM dep`.execute(trx)).rows[0]!;
       const ns = (await sql<{ no_shows: number; fees: string; waived: string }>`
-        SELECT count(*)::int AS no_shows, coalesce(sum(r.penalty_minor) FILTER (WHERE NOT r.penalty_waived), 0)::text AS fees, coalesce(sum(r.penalty_minor) FILTER (WHERE r.penalty_waived), 0)::text AS waived
+        SELECT count(*)::int AS no_shows, coalesce(sum(r.penalty_minor - r.penalty_waived_minor), 0)::text AS fees, coalesce(sum(r.penalty_waived_minor), 0)::text AS waived
         FROM reservation r WHERE r.tenant_id = ${t} AND r.property_id = ${propertyId} AND r.status = 'NO_SHOW' AND r.penalty_reason = 'NO_SHOW'
           AND (SELECT min(l.arrival) FROM reservation_room l WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id) BETWEEN ${period.from}::date AND ${period.to}::date`.execute(trx)).rows[0]!;
       const work = (await sql<{ contacts: number; tasks_done: number; emails: number; promised: number; promised_kept: number }>`

@@ -339,6 +339,81 @@ describe('cancellation fees on the folio', () => {
   });
 });
 
+describe('waiving a fee that was already charged', () => {
+  const waive = (w: any, id: string, h: any, reason = 'Goodwill: flight cancelled') => call('POST', u(w, `reservations/${id}/waive-fee`), h, { reason });
+  const sales = async (w: any) => (await ok(call('GET', u(w, 'sales-summary'), O))).sales;
+  const late = async (w: any) => {                                                                     // cancelled the day before arrival: the first night is charged
+    const b = await book(w, { arrival: '2026-11-02', departure: '2026-11-04' });
+    await ok(call('POST', u(w, `reservations/${b.id}/cancel`), O, { reason: 'Guest cancelled' }));
+    return b;
+  };
+
+  it('a manager takes it off the bill with its tax; the desk cannot; it is waived once and the booking says so', async () => {
+    const w = await sunset(); await setBd(w, '2026-11-01'); testClock.set(zonedToUtcMs('2026-11-01', '10:00', 'Asia/Karachi'));
+    const b = await late(w); const desk = await staff(w, 'front_desk_agent'); const mgr = await staff(w, 'property_admin');
+    const res = async () => ok(call('GET', u(w, `reservations/${b.id}`), O));
+    expect((await res()).penalty).toMatchObject({ amount: { amount: '12000.00' }, waived: false, onBill: { amount: '12000.00' } });
+    await code(waive(w, b.id, desk.hm), 403, 'PERMISSION_DENIED');
+    await code(waive(w, b.id, mgr.h), 403, 'MFA_REQUIRED');
+    await code(waive(w, b.id, mgr.hm, 'no'), 400, 'VALIDATION_FAILED');
+    const r = await ok(waive(w, b.id, mgr.hm));
+    expect(r).toMatchObject({ waived: { amount: '12000.00' }, balance: { amount: '0.00' } });
+    expect(r.reservation.penalty).toMatchObject({ amount: { amount: '12000.00' }, waived: true, onBill: { amount: '0.00' } });
+    // all of it is waived as an amount too, so what was charged reads nothing everywhere that counts it (the Day Review, the guest page, OTA claims)
+    expect(r.reservation.penalty).toMatchObject({ waivedAmount: { amount: '12000.00' }, charged: { amount: '0.00' } });
+    const day = (await ok(call('GET', `/v1/properties/${w.pid}/day-review?date=2026-11-01`, O))).cancelled.find((c: any) => c.reservationId === b.id);
+    expect(day).toMatchObject({ penalty: { amount: '0.00' }, waived: { amount: '12000.00' } });
+    expect(r.reservation.status).toBe('CANCELLED');
+    expect(r.reservation.history.at(-1)).toMatchObject({ action: 'FEE_WAIVED', reason: 'Goodwill: flight cancelled', details: { amount: { amount: '12000.00' } } });
+    expect((await folio(w, b)).postings.map((p: any) => [p.type, p.txnCode, p.amount.amount])).toEqual([['CHARGE', 'CANCEL_FEE', '12000.00'], ['REVERSAL', 'CANCEL_FEE', '-12000.00']]);
+    await code(waive(w, b.id, mgr.hm), 409, 'NO_FEE_TO_WAIVE');
+    // reinstated and cancelled late again: it is charged afresh, and is no longer waived
+    await ok(call('POST', u(w, `reservations/${b.id}/reinstate`), O, { reason: 'Coming after all' }));
+    await ok(call('POST', u(w, `reservations/${b.id}/cancel`), O, { reason: 'Not coming' }));
+    expect((await res()).penalty).toMatchObject({ waived: false, onBill: { amount: '12000.00' }, waivedAmount: { amount: '0.00' }, charged: { amount: '12000.00' } });
+    expect(await check(w)).toEqual([]);
+  });
+
+  it('what the guest paid of it becomes credit, also on a closed bill; a discount given on it goes back with it', async () => {
+    const w = await sunset(); await setBd(w, '2026-11-01'); testClock.set(zonedToUtcMs('2026-11-01', '10:00', 'Asia/Karachi'));
+    await openCash(w);
+    const b = await late(w); const f = await folio(w, b);
+    await ok(call('POST', u(w, `folios/${f.folio.id}/postings/${f.postings[0].id}/discount`), OM, { pct: 50, code: 'NEGOTIATED', reason: 'Half, as agreed' }), 201);
+    expect((await ok(call('GET', u(w, `reservations/${b.id}`), O))).penalty.onBill.amount).toBe('6000.00');
+    await ok(pay(w, b, { method: 'CASH', amount: '6000' }), 201);
+    await adminDb.updateTable('folio').set({ status: 'CLOSED', closed_at: new Date() } as never).where('id', '=', f.folio.id).execute();
+    const r = await ok(waive(w, b.id, OM));
+    expect(r).toMatchObject({ waived: { amount: '6000.00' }, balance: { amount: '-6000.00' } });
+    expect((await folio(w, b)).folio.status).toBe('OPEN');                                            // so that it can be refunded
+    expect(await check(w)).toEqual([]);
+  });
+
+  it('not while a booking site has been asked for it', async () => {
+    const w = await sunset(); await setBd(w, '2026-11-01'); testClock.set(zonedToUtcMs('2026-11-01', '10:00', 'Asia/Karachi'));
+    const b = await book(w, { arrival: '2026-11-02', departure: '2026-11-04', source: 'OTA_BOOKING_COM' });
+    await ok(call('POST', u(w, `reservations/${b.id}/cancel`), O, { reason: 'Guest cancelled' }));
+    const c = await ok(call('POST', u(w, `reservations/${b.id}/ota-claim`), { ...OM, 'idempotency-key': `waive-${b.id}` }, { kind: 'LATE_CANCELLATION' }), 201);
+    await code(waive(w, b.id, OM), 409, 'FEE_MOVED');
+    await ok(call('POST', u(w, `ota-receivables/${c.claim.id}/void`), OM, { reason: 'We are not claiming it' }));
+    await ok(waive(w, b.id, OM));
+    expect((await folio(w, b)).folio.balance.amount).toBe('0.00');
+    expect(await check(w)).toEqual([]);
+  });
+
+  it('the day\'s sales show these charges apart from food and other charges, and a waived one no longer counts', async () => {
+    const w = await sunset(); await setBd(w, '2026-11-01'); testClock.set(zonedToUtcMs('2026-11-01', '10:00', 'Asia/Karachi'));
+    const b = await late(w); const c = await late(w);
+    expect(await sales(w)).toMatchObject({ other: { amount: '0.00' }, fees: { amount: '24000.00' }, total: { amount: '24000.00' } });
+    await ok(waive(w, b.id, OM));
+    expect(await sales(w)).toMatchObject({ other: { amount: '0.00' }, fees: { amount: '12000.00' }, total: { amount: '12000.00' } });
+    const f = (await folio(w, c)).folio.id; await ok(call('POST', u(w, `folios/${f}/charges`), O, { txnCode: 'LAUNDRY', amount: '500', description: 'Laundry' }), 201);
+    expect(await sales(w)).toMatchObject({ other: { amount: '500.00' }, fees: { amount: '12000.00' }, total: { amount: '12500.00' } });
+    const flash = await ok(call('GET', `/v1/properties/${w.pid}/insights/flash`, O));
+    const row = (m: string) => flash.rows.find((x: any) => x.metric === m)?.today;
+    expect([row('of which food and other'), row('of which cancellation and no-show charges')]).toEqual(['500.00', '12000.00']);
+  });
+});
+
 describe('cashier sessions', () => {
   it('a drawer that opens with different cash than the last drawer at that desk left needs a reason, and the manager is told', async () => {
     const w = await sunset(); await setBd(w, '2026-11-05');

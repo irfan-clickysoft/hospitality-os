@@ -13,7 +13,7 @@ import { ComplianceNotes, type Hit } from '../desk/ComplianceBits.js';
 import { InvoicePanel } from '../desk/Invoices.js';
 import { AskOnlinePanel, DepositButtons, useOnline, type OnlineRequest } from '../desk/OnlineDeposit.js';
 import { PaymentSheet } from '../desk/PaymentSheet.js';
-import { CancelSheet, FolioPanel, PaymentFixSheet, PostingFixSheet } from '../desk/ReservationParts.js';
+import { CancelSheet, FolioPanel, PaymentFixSheet, PostingFixSheet, WaiveFeeSheet, mayWaive } from '../desk/ReservationParts.js';
 import { StayDiscountSheet } from '../desk/StayDiscount.js';
 import { ExtendStaySheet } from '../desk/ExtendStay.js';
 import { ChangeoverSheet, StayOnSheet } from '../desk/StayOn.js';
@@ -33,7 +33,7 @@ import { useStay, type Changed, type Stay } from './useStay.js';
 import { bookingLink } from '../lib/booking-link.js';
 
 const minorOf = (a: { amount: string }) => Math.round(parseFloat(a.amount) * 100);
-type Dialog = null | { kind: 'pay' | 'deposit' | 'charge' | 'void' | 'refund' | 'cancel' | 'noshow' | 'staydiscount' | 'extend' | 'stayon' | 'changeover' | 'edit' | 'pdiscount' | 'reverse' | 'askonline'; request?: OnlineRequest; paymentId?: string; postingId?: string; lineId?: string };
+type Dialog = null | { kind: 'pay' | 'deposit' | 'charge' | 'void' | 'refund' | 'cancel' | 'noshow' | 'staydiscount' | 'extend' | 'stayon' | 'changeover' | 'edit' | 'pdiscount' | 'reverse' | 'waive' | 'askonline'; request?: OnlineRequest; paymentId?: string; postingId?: string; lineId?: string };
 
 /** "Hira checked this guest in at 23:41" in words, for the conflict banner. */
 export function ConflictBanner({ stay }: { stay: Stay }) {
@@ -317,7 +317,8 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
                   <section className="block" aria-labelledby="h-stay"><h2 id="h-stay">{t('ws.stayRooms')}</h2>
                     <ul className="plain">{r.lines.map((l) => <LineCard key={l.id} stay={stay} l={l} openPanel={openPanel} openDialog={setDialog} />)}</ul></section>
                   {r.guarantee.atRisk && !stay.blockers.some((b) => b.code === 'AT_RISK') && <Banner level="ACTION" title={t('rs.atRisk')} action={deposit}>{t('rs.depositNeeded')}: {money(r.guarantee.depositRequired)}</Banner>}
-                  {r.penalty.amount.amount !== '0.00' && <Banner level="INFO" title={`${t('rs.penalty')}: ${money(r.penalty.amount)}${r.penalty.waived ? ` (${t('rs.waived')})` : r.penalty.waivedAmount && r.penalty.waivedAmount.amount !== '0.00' ? ` (${t('rs.partlyWaived', { amount: money(r.penalty.waivedAmount) })})` : ''}`} />}
+                  {r.penalty.amount.amount !== '0.00' && <Banner level="INFO" title={`${t(r.penalty.reason === 'NO_SHOW' ? 'rs.feeNoShow' : 'rs.feeCancel')}: ${money(r.penalty.amount)}${r.penalty.waived ? ` (${t('rs.waived')})` : r.penalty.waivedAmount && r.penalty.waivedAmount.amount !== '0.00' ? ` (${t('rs.partlyWaived', { amount: money(r.penalty.waivedAmount) })})` : ''}`}
+                    action={mayWaive(r, can) ? <button onClick={() => setDialog({ kind: 'waive' })}>{t('wf.go')}</button> : undefined} />}
                   <OtaReference r={r} onSaved={stay.refresh} />
                   <Notes r={r} onSaved={stay.refresh} />
                   <section className="block" aria-labelledby="h-msg"><h2 id="h-msg">{t('ws.messages')}</h2>
@@ -344,6 +345,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
       {r && dialog?.kind === 'askonline' && online.data && <AskOnlinePanel reservationId={r.id} online={online.data} request={dialog.request} onDone={() => { online.reload(); stay.refresh(); }} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'charge' && stay.folio.data?.folio && <ChargeSheet folioId={stay.folio.data.folio.id} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {r && (dialog?.kind === 'cancel' || dialog?.kind === 'noshow') && <CancelSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId) ?? line ?? undefined} noShow={dialog.kind === 'noshow'} onDone={stay.refresh} onClose={() => setDialog(null)} />}
+      {r && dialog?.kind === 'waive' && <WaiveFeeSheet r={r} balance={stay.folio.data?.folio?.balance ?? null} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'edit' && r.lines.find((l) => l.id === dialog.lineId) && <EditBookingSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId)!} businessDate={stay.businessDate} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'extend' && r.lines.find((l) => l.id === dialog.lineId) && <ExtendStaySheet reservationId={r.id} line={r.lines.find((l) => l.id === dialog.lineId)!} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'stayon' && r.lines.find((l) => l.id === dialog.lineId) && <StayOnSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId)!} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}

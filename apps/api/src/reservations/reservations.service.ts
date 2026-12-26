@@ -283,7 +283,8 @@ export class ReservationsService {
       id: res.id, confirmationNo: res.confirmation_no, status: res.status, source: res.source, channel: res.channel, marketSegment: res.market_segment, externalRef: res.external_ref, companyId: res.company_id,
       residency: res.residency, guest: { id: guest.id, fullName: guest.full_name, phone: guest.phone, email: guest.email, nationality: guest.nationality, vip: guest.vip },
       guarantee: { type: res.guarantee_type, atRisk: res.at_risk, deadline: res.guarantee_deadline, depositRequired: fmt(res.deposit_required_minor, cur), depositPaid: fmt(res.deposit_paid_minor, cur), reconfirmedAt: res.reconfirmed_at },
-      optionExpiresAt: res.option_expires_at, penalty: { amount: fmt(res.penalty_minor, cur), reason: res.penalty_reason, waived: res.penalty_waived, waivedAmount: fmt(res.penalty_waived_minor, cur), charged: fmt(BigInt(res.penalty_minor) - BigInt(res.penalty_waived_minor), cur) },
+      optionExpiresAt: res.option_expires_at, penalty: { amount: fmt(res.penalty_minor, cur), reason: res.penalty_reason, waived: res.penalty_waived, waivedAmount: fmt(res.penalty_waived_minor, cur), charged: fmt(BigInt(res.penalty_minor) - BigInt(res.penalty_waived_minor), cur),
+        onBill: fmt(BigInt(res.penalty_minor) > 0n ? await this.folios.penaltyOnBill(trx, id) : 0n, cur) },
       notes: { internal: res.notes_internal, guest: res.notes_guest, specialRequests: res.special_requests }, expectedArrival: res.expected_arrival ? String(res.expected_arrival).slice(0, 5) : null, totalExTax: fmt(total, cur), version: res.version, createdAt: res.created_at, cancelledAt: res.cancelled_at, cancelReason: res.cancel_reason,
       lines: lines.map((l) => {
         const a = assigns.filter((x) => x.assignment_ref === l.id);
@@ -439,6 +440,21 @@ export class ReservationsService {
   async noShow(propertyId: string, id: string, userId: string, i: z.infer<typeof S.NoShow>) {
     if (i.waiveFee) { await this.requirePermission(userId, 'reservation.waive_fee', propertyId); await this.requireFreshMfa(); }
     return this.tdb.tx(async (trx) => { const r = await this.transition(trx, propertyId, id, 'NO_SHOW', { reason: i.reason, lineIds: i.lineIds, waive: i.waiveFee, userId, code: i.code ?? 'DID_NOT_ARRIVE', initiator: i.initiator }); return { ...r, reservation: await this.detail(trx, propertyId, id) }; });
+  }
+  /** Waives a cancellation or no-show fee that was already charged, such as one the night audit put on the bill. (Waiving it while cancelling is `waiveFee` above.) */
+  async waiveCharged(propertyId: string, id: string, userId: string, i: z.infer<typeof S.WaiveFee>) {
+    await this.requireFreshMfa();
+    return this.tdb.tx(async (trx) => {
+      const { res } = await this.load(trx, propertyId, id, true);
+      const w = await this.folios.waivePenalties(trx, propertyId, id, userId, i.reason);
+      await trx.updateTable('reservation').set({ penalty_waived: true, penalty_waived_minor: sql`penalty_minor` as never, version: sql`version + 1` as never }).where('id', '=', id).execute();   // every fee on the booking came off: all of it is waived (penalty_waived_minor = penalty_minor)
+      const amount = fmt(w.off, w.currency);
+      await this.history(trx, propertyId, id, { action: 'FEE_WAIVED', reason: i.reason, details: { amount } });
+      await this.audit.record(trx, { action: 'reservation.waive_fee', resourceType: 'reservation', resourceId: id, propertyId, before: { penalty: res.penalty_minor, waived: res.penalty_waived, onBill: w.off.toString() },
+        after: { waived: true, balance: w.balance.toString() }, reasonCode: 'FEE_WAIVED', note: i.reason });
+      await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType: 'ReservationFeeWaived', propertyId, payload: { reservationId: id, confirmationNo: res.confirmation_no, folioId: w.folioId, amountMinor: w.off.toString(), currency: w.currency, reason: i.reason } });
+      return { waived: amount, balance: fmt(w.balance, w.currency), reservation: await this.detail(trx, propertyId, id) };
+    });
   }
   async reinstate(propertyId: string, id: string, userId: string, i: z.infer<typeof S.Reinstate>) {
     return this.tdb.tx(async (trx) => { await this.transition(trx, propertyId, id, 'REINSTATE', { reason: i.reason, userId }); return this.detail(trx, propertyId, id); });
