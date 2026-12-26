@@ -104,7 +104,7 @@ function RequestRow({ q, via, canCheck, onMessage, onChanged }: { q: OnlineReque
       {q.remindedAt ? <span className="muted">{t(`op.reminded.${q.remindedHow}` as Key, { who: q.remindedBy ?? '—', when: at(q.remindedAt) })}</span> : q.status === 'OPEN' && q.toldAt && q.remindAt && (q.waitingFor === 'REMIND' ? <strong>{t('op.remindNow')}</strong> : <span className="muted">{t('op.remindAt', { when: at(q.remindAt) })}</span>)}
       {q.status === 'PAID' && q.providerRef && <span className="muted">{t('op.ref', { via: name })} <bdi dir="ltr">{q.providerRef}</bdi></span>}
       {q.review && <HeldMoney q={q} via={name} onChanged={onChanged} />}
-      {q.startedAt && !canCheck && q.status !== 'PAID' && !q.review && <span className="muted">{t('op.lookUp', { via: name })} <bdi dir="ltr">{q.ref}</bdi></span>}
+      {q.startedAt && (!canCheck || problem?.code === 'GATEWAY_UNREACHABLE') && q.status !== 'PAID' && !q.review && <span className="muted">{t('op.lookUp', { via: name })} <bdi dir="ltr">{q.ref}</bdi></span>}
       {said && (q.status === 'PAID') === ['RECORDED', 'SEEN'].includes(said) && <p className={said === 'RECORDED' ? 'ok' : ''} role="status">{t(`op.out.${said}` as Key, { via: name })}</p>}
       {take && q.status !== 'PAID' && (q.status === 'OPEN' || (q.startedAt && canCheck)) && (
         <div className="actions">

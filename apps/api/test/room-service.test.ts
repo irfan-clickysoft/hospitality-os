@@ -173,8 +173,11 @@ describe('room service from the guest’s booking link', () => {
     await ok(call('POST', G(g.t, `orders/${mine[0].id}/cancel`), {}));
     await code(place(g.t, { lines: [{ menuItemId: cake }] }), 409, 'TOO_MANY_ORDERS');
 
-    // once the guest has checked out the orders stay on the page, but no more can be placed
-    await ok(call('POST', u(w, `reservations/${g.b.id}/rooms/${g.b.line}/check-out`), OM, { balanceReason: 'test: settled elsewhere', reason: 'Plans changed' }));
+    // the guest does not leave with orders still open: the desk says what became of each. Then the orders stay on the page, but no more can be placed
+    const leave = () => call('POST', u(w, `reservations/${g.b.id}/rooms/${g.b.line}/check-out`), OM, { balanceReason: 'test: settled elsewhere', reason: 'Plans changed' });
+    const open = (await code(leave(), 409, 'FOOD_OPEN')).food as Array<{ id: string }>; expect(open.map((x) => x.id).sort()).toEqual([st.id, ...mine.slice(1).map((x: any) => x.id)].sort());
+    for (const x of open) await ok(call('POST', R(w, `fnb/orders/${x.id}/at-check-out`), O, x.id === st.id ? { had: true } : { had: false, reason: 'the guest left first' }));
+    await ok(leave());
     const p = (await page(g.t)).roomService;
     expect(p.canOrder).toBe(false); expect(p.orders.length).toBeGreaterThan(0);
     await code(call('GET', G(g.t, 'menu'), {}), 409, 'NOT_IN_HOUSE');
@@ -214,5 +217,13 @@ describe('room service from the guest’s booking link', () => {
     const v = (await ok(call('GET', R(w, `menu-items/${d}`), O))).version;
     await ok(call('PATCH', R(w, `menu-items/${d}`), O, { name: 'Masala fries', version: v }));
     expect(await ok(call('GET', R(w, `menu-items/${d}`), O))).toMatchObject({ name: 'Masala fries', availability: 'SOLD_OUT', dietary: ['VEGETARIAN'], maxQuantity: 5 });
+  });
+
+  it('what waits for the head chef, or was refused, stays between the staff; the guest sees it once it is approved', async () => {
+    const w = await sunset(); const g = await guestIn(w); await g.checkIn(); const cook = await staff(w, 'kitchen_cook'); const stay = (await ok(call('GET', R(w, 'fnb/in-house'), O))).items[0].reservationRoomId as string;
+    const ask = (name: string) => ok(call('POST', R(w, 'fnb/orders'), cook.h, { reservationRoomId: stay, lines: [{ name, price: '350' }] }), 201);
+    const seen = async () => (await ok(call('GET', G(g.t, 'orders'), {}))).items.map((x: any) => `${x.lines[0].name} ${x.status}`);
+    const yes = await ask('Khichdi'); const no = await ask('Lobster'); expect(await seen()).toEqual([]);
+    await ok(call('POST', R(w, `fnb/orders/${yes.id}/approve`), O)); await ok(call('POST', R(w, `fnb/orders/${no.id}/refuse`), O, { reason: 'We have none' })); expect(await seen()).toEqual(['Khichdi NEW']);
   });
 });

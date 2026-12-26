@@ -203,6 +203,26 @@ describe('a guest who stays on after their group', () => {
     await code(call('GET', u(w, `reservations/${next.id}/rooms/${next.lines[0].id}/stay-on-preview?departure=2026-11-14`), O), 422, 'NOT_A_GROUP_BOOKING');
   });
 
+  it('takes kitchen orders that were not handed over yet along to their own booking, and charges them there; what the guest already had is put on the group stay’s bill first', async () => {
+    const { w, b, line } = await inGroup();
+    const own = (await ok(call('POST', line('stay-on'), O, { departure: '2026-11-14' }), 201)).reservation; const F = (tail: string) => u(w, `fnb/${tail}`);
+    for (const day of ['2026-11-10', '2026-11-11']) { at(day, '23:30'); await ok(call('POST', u(w, 'night-audit/runs'), O, {})); }
+    at('2026-11-12', '10:00'); const dish = await ok(call('POST', F('menu'), O, { category: 'Mains', name: 'Halwa puri', price: '700' }), 201);
+    const order = (quantity: number) => ok(call('POST', F('orders'), O, { reservationRoomId: b.line, lines: [{ menuItemId: dish.id, quantity }] }), 201);
+    const had = await order(1); const coming = await order(2); await ok(call('POST', F(`orders/${coming.id}/prepare`), O, {}));
+    await ok(call('POST', F(`orders/${had.id}/at-check-out`), O, { had: true }));
+    const folio = (await ok(call('GET', u(w, `reservations/${b.id}/folio`), O))).folio; await ok(call('POST', u(w, 'cashier/sessions'), O, { openingFloat: '0' }), 201);
+    await ok(call('POST', u(w, `folios/${folio.id}/payments`), O, { method: 'CASH', amount: folio.balance.amount }, key()), 201);
+    await ok(call('POST', line('changeover'), O, {}));
+    expect((await ok(call('GET', F(`reservations/${b.id}/orders`), O))).items.map((o: any) => o.id)).toEqual([had.id]);
+    expect((await ok(call('GET', F(`reservations/${own.id}/orders`), O))).items).toEqual([expect.objectContaining({ id: coming.id, status: 'PREPARING', room: '101' })]);
+    // the kitchen goes on with it as before, and it lands on the bill that is still open
+    await ok(call('POST', F(`orders/${coming.id}/ready`), O, {})); await ok(call('POST', F(`orders/${coming.id}/deliver`), O, {}));
+    const food = async (id: string) => (await ok(call('GET', u(w, `reservations/${id}/folio`), O))).postings.filter((p: any) => p.txnCode === 'FNB').map((p: any) => p.amount.amount);
+    expect(await food(b.id)).toEqual(['700.00']); expect(await food(own.id)).toEqual(['1400.00']); expect(await issues(w)).toEqual([]);
+    expect((await ok(call('GET', u(w, 'folio-check'), O))).ok).toBe(true);
+  });
+
   it('moves onto their own booking on the last group day in one step, in the same room, with the same people', async () => {
     const { w, b, line } = await inGroup();
     const own = (await ok(call('POST', line('stay-on'), O, { departure: '2026-11-14' }), 201)).reservation;

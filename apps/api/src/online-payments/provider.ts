@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 /** The hotel's keys at the gateway, opened only for the moment they are used. */
 export interface GatewayCredentials { environment: Environment; merchantId: string; securedKey: string }
 export type Environment = 'SANDBOX' | 'LIVE';
+export type Contact = 'email' | 'phone';
 
 export interface CheckoutRequest {
   /** Our order number. The gateway must send it back with every answer. */
@@ -28,6 +29,8 @@ export interface PaymentProvider {
   readonly name: string;
   /** False while a part is not built: no request can then be made and no guest is sent to it. */
   readonly ready: boolean;
+  /** What it refuses to take a payment without. Where the booking has none, the guest is asked for it before they pay. */
+  readonly needs?: readonly Contact[];
   /** Opens a payment at the gateway. */
   startCheckout(c: GatewayCredentials, r: CheckoutRequest): Promise<Checkout>;
   /** Reads what the gateway sent us. Null when it cannot be proved to come from the gateway: nothing in it is then believed. */
@@ -36,6 +39,8 @@ export interface PaymentProvider {
   acknowledge?(c: GatewayCredentials, body: unknown, at: Date): Record<string, unknown>;
   /** Asks the gateway what became of an order, for when its message never arrives. Null when it does not know the order. Left out where a gateway has no such thing: nobody is then offered to ask it. */
   fetchStatus?(c: GatewayCredentials, ref: string): Promise<PaymentResult | null>;
+  /** Its test system cannot be asked, only the live one. */
+  readonly statusOnlyLive?: boolean;
 }
 
 export const PAYMENT_PROVIDERS = Symbol('PAYMENT_PROVIDERS');

@@ -96,6 +96,12 @@ describe('food and beverage and stock reports', () => {
     const ct = await ok(call('GET', R(k.w, `insights/fnb-items${q}&group=category`), O)); expect(ct.rows[0].what).toBe('Mains');
     const od = await ok(call('GET', R(k.w, `insights/fnb-orders${q}`), O)); expect(od.rows).toHaveLength(2); expect(od.rows.find((x: any) => x.status === 'Delivered')).toBeTruthy();
     const op = await ok(call('GET', R(k.w, `insights/fnb-orders${q}&view=open`), O)); expect(op.rows).toHaveLength(1); expect(o2.id).toBeTruthy();
+    // a cook's charge that waited hours for the head chef: open until then, never "delayed", because the guest already had it
+    const cook = await addUser(T.tenantId, `cook${++n}@fnb-reports.test`); await assignRole(T.tenantId, cook, 'kitchen_cook', 'PROPERTY', k.w.pid); const view = async (v: string) => (await ok(call('GET', R(k.w, `insights/fnb-orders${q}&view=${v}`), O))).rows.map((x: any) => x.status);
+    const fruit = await ok(call('POST', R(k.w, 'fnb/charges'), as(T.tenantId, cook), { reservationRoomId: stay.reservationRoomId, name: 'Extra plate of fruit', price: '450' }, key()), 201);
+    await adminDb.updateTable('fnb_order').set({ created_at: new Date(Date.now() - 5 * 3_600_000) } as never).where('id', '=', fruit.id).execute(); expect(await view('open')).toEqual(expect.arrayContaining(['To approve'])); expect(await view('delayed')).not.toContain('To approve');
+    await ok(call('POST', R(k.w, `fnb/orders/${fruit.id}/approve`), O)); expect(await view('delayed')).not.toContain('Delivered');
+    await adminDb.updateTable('fnb_order').set({ created_at: new Date(), delivered_at: new Date(), business_date: '2030-01-01' } as never).where('id', '=', fruit.id).execute();   // out of the figures checked below
     const m = await ok(call('GET', R(k.w, 'insights/recipe-margin'), O)); expect(m.rows).toHaveLength(1); expect(m.rows[0]).toMatchObject({ dish: 'Chicken Karahi', price: '185000', cost: '19750', profit: '165250', margin: 89.3 });
     const st = await ok(call('GET', R(k.w, 'insights/stock-on-hand'), O)); expect(st.rows.map((x: any) => x.name)).toEqual(['Chicken', 'Cooking oil', 'Tomato']);
     const mv = await ok(call('GET', R(k.w, `insights/stock-movements${q}`), O)); expect(mv.rows.map((x: any) => x.what)).toEqual(expect.arrayContaining(['Received', 'Used in sales', 'Waste', 'Count adjustment']));

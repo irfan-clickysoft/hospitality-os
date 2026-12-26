@@ -76,6 +76,16 @@ export const SECTIONS: Section[] = [
     { id: 'cashbook', label: 'bk.cashBook', show: any('books.view'), Page: L(() => import('../finance/Books.js'), 'CashBook') },
     { id: 'pettyreport', label: 'pc.report', show: any('books.view'), Page: L(() => import('../finance/Petty.js'), 'PettyReport') },
   ] },
+  { id: 'protect', path: '/protect', label: 'rvp.nav', icon: 'lock', show: any('revenue_protect.view'), tabs: [
+    { id: 'attention', label: 'rvp.tab.attention', show: any('revenue_protect.view'), Page: L(() => import('../protect/Work.js'), 'Attention') },
+    { id: 'followup', label: 'rvp.tab.followUp', show: any('revenue_protect.follow_up'), Page: L(() => import('../protect/Work.js'), 'FollowUp') },
+    { id: 'noshows', label: 'rvp.tab.noShows', show: any('revenue_protect.view'), Page: L(() => import('../protect/Work.js'), 'NoShows') },
+    { id: 'cases', label: 'rvp.tab.cases', show: any('revenue_protect.view'), Page: L(() => import('../protect/Work.js'), 'OtaCases') },
+    { id: 'dashboard', label: 'rvp.tab.dashboard', show: any('revenue_protect.report'), Page: L(() => import('../protect/Manage.js'), 'Dashboard') },
+    { id: 'policies', label: 'rvp.tab.policies', show: any('revenue_protect.view'), Page: L(() => import('../protect/Manage.js'), 'Policies') },
+    { id: 'capabilities', label: 'rvp.tab.capabilities', show: any('revenue_protect.view'), Page: L(() => import('../protect/Manage.js'), 'Capabilities') },
+    { id: 'settings', label: 'rvp.tab.settings', show: any('revenue_protect.view'), Page: L(() => import('../protect/Manage.js'), 'Settings') },
+  ] },
   { id: 'finance', path: '/finance', label: 'fin.nav', icon: 'card', show: any('finance.view', 'books.view', 'refund.approve'), tabs: [
     { id: 'dashboard', label: 'fin.dashboard', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinDashboard') },
     { id: 'bankbook', label: 'bk.bankBook', show: any('books.view'), Page: L(() => import('../finance/Books.js'), 'BankBook') },

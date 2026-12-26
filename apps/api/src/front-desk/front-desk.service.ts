@@ -11,6 +11,7 @@ import { SecretBox } from '../common/secret-box.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { residencyOf } from '../guests/schemas.js';
 import { FolioService, fmt } from '../folio/folio.service.js';
+import { foodChangesRoom, foodFollows, foodList, openFood } from '../fnb/open-food.js';
 import { chargedUntil, leavingChoices, leavingDates } from '../folio/leaving-date.js';
 import { openRefundTotal } from '../folio/refund-request-view.js';
 import { HousekeepingService } from '../housekeeping/housekeeping.service.js';
@@ -243,6 +244,8 @@ export class FrontDeskService {
       if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
       nextStatus(line.status, 'UNDO_CHECK_IN');
       if (line.checked_in_business_date !== p.business_date) throw fail(422, 'TOO_LATE', 'A check-in can only be undone on the day it happened');
+      const food = await openFood(trx, id, lineId, true); const all = [...food.toApprove, ...food.open];       // otherwise the kitchen cooks for a room with nobody in it
+      if (all.length) throw fail(409, 'FOOD_ON_THE_WAY', `The kitchen still has an order for this room: ${foodList(all)}. Cancel it under Kitchen, or mark it as delivered, and then undo the check-in.`, { food: all });
       await this.res.transition(trx, propertyId, id, 'UNDO_CHECK_IN', { reason, lineIds: [lineId], userId });
       await this.folios.reverseNightsFromIn(trx, propertyId, id, lineId, line.arrival, userId, `Check-in undone: ${reason}`);   // only after a reopened day: a night the audit already charged
       await trx.updateTable('room_assignment').set({ status: 'ASSIGNED' }).where('assignment_ref', '=', lineId).where('status', '=', 'IN_HOUSE').execute();
@@ -273,8 +276,9 @@ export class FrontDeskService {
       const line = lines.find((l) => l.id === lineId);
       if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
       const s = await this.shortStay(trx, propertyId, line as never, p.business_date, (await leavingDates(trx, propertyId, [lineId], this.clock.now())).get(lineId)!);
-      if (!s.eligible) return { eligible: false, rule: s.rule };
-      return { eligible: true, rule: s.rule, hoursStayed: Math.round(s.hours * 10) / 10, night: fmt(s.total, s.currency), default: s.rule ? 'RULE' : 'FULL_NIGHT',
+      const food = await openFood(trx, id, lines.some((l) => l.id !== lineId && l.status === 'CHECKED_IN') ? lineId : null);
+      if (!s.eligible) return { eligible: false, rule: s.rule, foodToApprove: food.toApprove, foodOpen: food.open };
+      return { eligible: true, rule: s.rule, foodToApprove: food.toApprove, foodOpen: food.open, hoursStayed: Math.round(s.hours * 10) / 10, night: fmt(s.total, s.currency), default: s.rule ? 'RULE' : 'FULL_NIGHT',
         options: [...(s.rule ? [{ mode: 'RULE', percent: s.percent, charge: fmt(share(s.total, s.percent), s.currency) }] : []), { mode: 'FULL_NIGHT', percent: 100, charge: fmt(s.total, s.currency) }] };
     });
   }
@@ -283,7 +287,7 @@ export class FrontDeskService {
   async checkOut(propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.CheckOut>) {
     return this.tdb.tx((trx) => this.checkOutIn(trx, propertyId, id, lineId, userId, i));
   }
-  /** `continuing`: the guest stays in the room on a booking of their own (a stay-on after a group), so there is no late check-out fee and the room is not marked for cleaning. */
+  /** `continuing`: the guest stays in the room on a booking of their own (a stay-on after a group), so there is no late check-out fee, the room is not marked for cleaning, and food still on its way goes with them. */
   private async checkOutIn(trx: Trx, propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.CheckOut>, continuing = false) {
     {
       const p = await this.res.prop(trx, propertyId);
@@ -292,6 +296,10 @@ export class FrontDeskService {
       const line = lines.find((l) => l.id === lineId);
       if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
       nextStatus(line.status, 'CHECK_OUT');
+      // food goes on the bill when it is handed over; once the guest has left and the bill is closed, nobody can put it there
+      const food = await openFood(trx, id, lines.some((l) => l.id !== lineId && l.status === 'CHECKED_IN') ? lineId : null, true);
+      if (food.toApprove.length) throw fail(409, 'FOOD_TO_APPROVE', `${foodList(food.toApprove)} from the kitchen still waits for approval. The head chef or a manager approves or refuses it first, or it is cancelled under Kitchen.`, { food: food.toApprove });
+      if (food.open.length && !continuing) throw fail(409, 'FOOD_OPEN', `${foodList(food.open)} from the kitchen is not on the bill yet. Say at check-out whether the guest had it, or cancel it under Kitchen.`, { food: food.open });
       // the day the guest leaves: until the night audit is run the business date is still yesterday's, and last night belongs on the bill all the same
       let leaves = continuing ? bd : (await leavingDates(trx, propertyId, [lineId], this.clock.now())).get(lineId)!;
       const lastNight = leaves; const choices = leavingChoices(leaves, bd, line);
@@ -372,7 +380,7 @@ export class FrontDeskService {
   // ───────────── in-house room move ─────────────
   /** The dates of a room the guest has left: up to the day they left it, and never less than the one night it was theirs. */
   private until(date: string) { return sql`daterange(lower(stay_range), GREATEST(lower(stay_range) + 1, ${date}::date))`; }
-  /** Closes the old room's occupancy (keeping the history) and opens the new one from today until `to`. */
+  /** Closes the old room's occupancy (keeping the history) and opens the new one from today until `to`. Food still on its way goes to the new room. */
   private async rehouse(trx: Trx, propertyId: string, lineId: string, assignmentId: string, target: { id: string; number: string }, bd: string, to: string) {
     await trx.updateTable('room_assignment').set({ status: 'ENDED', ended_at: new Date(this.clock.now()), end_reason: 'ROOM_MOVE', stay_range: this.until(bd) as never }).where('id', '=', assignmentId).execute();
     try {
@@ -382,6 +390,7 @@ export class FrontDeskService {
       if ((e as { code?: string }).code === '23P01') throw fail(409, 'ROOM_NOT_FREE', `Room ${target.number} is booked by someone else during this stay`);
       throw e;
     }
+    await foodChangesRoom(trx, lineId, target.number);
   }
   async moveRoom(propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.MoveRoom>) {
     return this.tdb.tx(async (trx) => {
@@ -811,9 +820,10 @@ export class FrontDeskService {
       if (!people.length) throw fail(422, 'REGISTRATION_INCOMPLETE', 'Nobody is registered on the group booking. Check the guest in to their own booking by hand.');
       await this.checkOutIn(trx, propertyId, id, lineId, userId, {}, true);
       const flags = await this.checkInIn(trx, propertyId, next.reservation_id, next.id, userId, { roomId: room.room_id, occupants: people, purposeOfVisit: line.purpose_of_visit, allowNotReady: false, complianceApproval: i.complianceApproval, continuing: true });
+      const orders = await foodFollows(trx, lineId, { reservationId: next.reservation_id, lineId: next.id, folioId: (await this.folios.ensureGuestFolio(trx, propertyId, next.reservation_id)).id });
       await this.res.history(trx, propertyId, id, { lineId, action: 'MOVED_TO_OWN_BOOKING', reason: `Checked out of the group and continues in room ${room.number} on ${next.confirmation_no}`, details: { reservationId: next.reservation_id, confirmationNo: next.confirmation_no } });
-      await this.res.history(trx, propertyId, next.reservation_id, { lineId: next.id, action: 'CONTINUES_GROUP_STAY', reason: `Continues the group stay of ${res.confirmation_no} in room ${room.number}`, details: { reservationId: id, confirmationNo: res.confirmation_no } });
-      await this.audit.record(trx, { action: 'frontdesk.changeover', resourceType: 'reservation', resourceId: next.reservation_id, propertyId, after: { from: res.confirmation_no, to: next.confirmation_no, room: room.number, people: people.length } });
+      await this.res.history(trx, propertyId, next.reservation_id, { lineId: next.id, action: 'CONTINUES_GROUP_STAY', reason: `Continues the group stay of ${res.confirmation_no} in room ${room.number}`, details: { reservationId: id, confirmationNo: res.confirmation_no, ...(orders.length ? { orders } : {}) } });
+      await this.audit.record(trx, { action: 'frontdesk.changeover', resourceType: 'reservation', resourceId: next.reservation_id, propertyId, after: { from: res.confirmation_no, to: next.confirmation_no, room: room.number, people: people.length, ...(orders.length ? { orders } : {}) } });
       return { groupBooking: await this.res.detail(trx, propertyId, id), reservation: await this.res.detail(trx, propertyId, next.reservation_id), checkIn: flags };
     });
   }
