@@ -1,7 +1,9 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpException, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpException, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res, StreamableFile } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { Public, RequirePermission } from '../authz/decorators.js';
+import { MAX_DOCUMENT, readUpload } from '../common/upload.js';
 import { parse } from '../common/validate.js';
+import { MAX_IMAGE } from '../media/media.service.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { ApplyBody, GuestChangesService, PreviewBody, RoomsQuery, SendBody } from './changes.js';
@@ -92,6 +94,8 @@ export class GuestRequestsController {
 
   @Get('properties/:propertyId/reservations/:reservationId/guest-link') @RequirePermission('reservation.view', P)
   link(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string) { return this.svc.tokenFor(p, r); }
+  @Post('properties/:propertyId/reservations/:reservationId/guest-link/renew') @HttpCode(200) @RequirePermission('reservation.modify', P)
+  renew(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string) { return this.svc.renewToken(p, r); }
 
   @Get('properties/:propertyId/guest-requests') @RequirePermission('reservation.view', P)
   list(@Param('propertyId', uuid()) p: string, @Query() q: unknown) { return this.svc.list(p, parse(S.ListRequests, q)); }
@@ -104,12 +108,6 @@ export class GuestRequestsController {
   apply(@Param('propertyId', uuid()) p: string, @Param('requestId', uuid()) id: string, @Body() body: unknown) { return this.changes.apply(p, id, currentTenant().actorId!, parse(ApplyBody, body ?? {})); }
 }
 
-const upload = async (req: FastifyRequest) => {
-  if (!req.isMultipart()) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Send the file as an upload' });
-  const part = await req.file(); if (!part) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'No file was sent' });
-  const fields: Record<string, string> = {}; for (const [k, v] of Object.entries(part.fields ?? {})) { const x = v as { value?: unknown }; if (x && typeof x.value === 'string') fields[k] = x.value; }
-  return { data: await part.toBuffer(), fields };
-};
 
 /** The guest's side, on the private booking link. */
 @Controller('v1/guest/booking/:token/pre-checkin')
@@ -124,8 +122,8 @@ export class GuestPreCheckinController {
   @Public() @Post('files') @HttpCode(201)
   async add(@Param('token') token: string, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     reply.header('Cache-Control', 'no-store');
-    const { data, fields } = await upload(req);
-    return this.portal.withToken(token, (id) => this.svc.addFile(id, data, fields));
+    // the link is checked before the file is read: nobody without one gets an upload held in memory
+    return this.portal.withToken(token, async (id) => { const { data, fields } = await readUpload(req, MAX_DOCUMENT); return this.svc.addFile(id, data, fields); });
   }
   @Public() @Delete('files/:fileId')
   remove(@Param('token') token: string, @Param('fileId', new ParseUUIDPipe()) fileId: string, @Res({ passthrough: true }) reply: FastifyReply) {
@@ -184,8 +182,7 @@ export class GuestProblemsController {
   @Public() @Post(':caseId/photos') @HttpCode(201)
   async addPhoto(@Param('token') token: string, @Param('caseId', new ParseUUIDPipe()) caseId: string, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     reply.header('Cache-Control', 'no-store');
-    const { data } = await upload(req);
-    return this.portal.withToken(token, (id) => this.svc.addPhoto(id, caseId, data));
+    return this.portal.withToken(token, async (id) => this.svc.addPhoto(id, caseId, (await readUpload(req, MAX_IMAGE)).data));
   }
   @Public() @Get(':caseId/photos/:photoId')
   async photo(@Param('token') token: string, @Param('caseId', new ParseUUIDPipe()) caseId: string, @Param('photoId', new ParseUUIDPipe()) photoId: string, @Res({ passthrough: true }) reply: FastifyReply) {

@@ -334,10 +334,12 @@ export class BooksService {
   /** A wrong entry is not changed or deleted: it is voided with a reason, stays visible, and stops counting. Both halves of a move go together. */
   async void(userId: string, id: string, i: z.infer<typeof VoidIn>) {
     return this.tdb.tx(async (trx) => {
-      const e = await trx.selectFrom('book_entry').selectAll().where('id', '=', id).executeTakeFirst(); if (!e) throw err(404, 'NOT_FOUND', 'No such entry');
+      const first = await trx.selectFrom('book_entry').select(['transfer_id']).where('id', '=', id).executeTakeFirst(); if (!first) throw err(404, 'NOT_FOUND', 'No such entry');
+      // the entry, with every side of a move between books, locked in one order: a second void, or a change of head, waits and then sees this one
+      const all = await trx.selectFrom('book_entry').selectAll().where(first.transfer_id ? 'transfer_id' : 'id', '=', first.transfer_id ?? id).orderBy('id').forUpdate().execute();
+      const e = all.find((x) => x.id === id)!;
       if (e.book === 'PETTY') throw err(409, 'WRONG_BOOK', 'Petty cash entries are voided from the petty cash screen');
       if (e.voided_at) throw err(409, 'ALREADY_VOIDED', 'This entry is already voided');
-      const all = e.transfer_id ? await trx.selectFrom('book_entry').selectAll().where('transfer_id', '=', e.transfer_id).execute() : [e];
       if (all.some((x) => x.book === 'PETTY')) throw err(409, 'PETTY_ISSUE', 'This money went into petty cash. Undo the issue from Petty Cash, so the branch’s petty cash is corrected too');
       await this.scope.assert('books.record', all.map((x) => x.property_id));
       await trx.updateTable('book_entry').set({ voided_by: userId, voided_at: sql`now()`, void_reason: i.reason } as never).where('id', 'in', all.map((x) => x.id)).where('voided_at', 'is', null).execute();
@@ -350,11 +352,11 @@ export class BooksService {
   /** The expense head (ledger account) of an expense or other receipt is corrected; if it is already in the ledger, a journal moves it. Works for petty cash entries too. */
   async setAccount(userId: string, id: string, i: z.infer<typeof AccountIn>) {
     return this.tdb.tx(async (trx) => {
-      const e = await trx.selectFrom('book_entry').select(['id', 'seq', 'book', 'kind', 'direction', 'property_id', 'transfer_id', 'gl_account_id', 'category', 'voided_at']).where('id', '=', id).executeTakeFirst(); if (!e) throw err(404, 'NOT_FOUND', 'No such entry');
+      const e = await trx.selectFrom('book_entry').select(['id', 'seq', 'book', 'kind', 'direction', 'property_id', 'transfer_id', 'gl_account_id', 'category', 'voided_at']).where('id', '=', id).forUpdate().executeTakeFirst(); if (!e) throw err(404, 'NOT_FOUND', 'No such entry');
       if (e.voided_at) throw err(409, 'ALREADY_VOIDED', 'This entry is voided');
       if (e.kind === 'TRANSFER') throw err(409, 'NOT_FOR_TRANSFER', 'A move between books has no expense head: it goes from one money account to the other');
       await this.scope.assert('books.record', [e.property_id]);
-      const to = await this.posting.check(trx, i.accountId);
+      const to = await this.posting.check(trx, i.accountId);      // the entry is locked: two changes at once take turns, so the second moves the amount from where the first put it
       if (e.gl_account_id === to.id) return { id, account: { code: to.code, name: to.name } };
       const was = e.gl_account_id ? await trx.selectFrom('gl_account').select(['code', 'name']).where('id', '=', e.gl_account_id).executeTakeFirst() : undefined;
       // a category that was just the old account's name follows the account

@@ -316,6 +316,27 @@ describe('cancellation fees on the folio', () => {
     expect((await folio(w, b2)).folio).toBeNull();
     expect(await check(w)).toEqual([]);
   });
+
+  it('a party with one room’s fee charged and another’s waived: the booking says how much was waived, as the bill does', async () => {
+    const w = await sunset(); await setBd(w, '2026-11-01'); testClock.set(zonedToUtcMs('2026-11-01', '10:00', 'Asia/Karachi'));
+    const q = (await call('POST', u(w, 'quotes'), O, { arrival: '2026-11-02', departure: '2026-11-04', adults: 2, channel: 'PHONE' })).json();
+    const tok = q.options.find((x: any) => x.plan.code === 'BAR').quoteToken;
+    const g = await ok(call('POST', '/v1/guests', O, { fullName: `Party ${++n}`, phone: `0300${String(4600000 + n).slice(-7)}`, nationality: 'PK' }), 201);
+    const r = await ok(call('POST', u(w, 'reservations'), O, { guestId: g.id, source: 'PHONE', lines: [{ quoteToken: tok }, { quoteToken: tok }] }, key()), 201);
+    const a = await ok(call('POST', u(w, `reservations/${r.id}/cancel`), O, { reason: 'Room A off', lineIds: [r.lines[0].id] }));
+    const fee = a.penalty.amount as string;
+    expect(a.reservation.penalty).toMatchObject({ amount: { amount: fee }, waived: false, waivedAmount: { amount: '0.00' }, charged: { amount: fee } });
+    const b = await ok(call('POST', u(w, `reservations/${r.id}/cancel`), OM, { reason: 'Room B off, goodwill', lineIds: [r.lines[1].id], waiveFee: true }));
+    const twice = (Number(fee) * 2).toFixed(2);
+    expect(b.reservation.penalty).toMatchObject({ amount: { amount: twice }, waived: false, waivedAmount: { amount: fee }, charged: { amount: fee } });
+    const f = await folio(w, { id: r.id });
+    expect(f.postings.filter((p: any) => p.txnCode === 'CANCEL_FEE').map((p: any) => p.amount.amount)).toEqual([fee]);       // the bill: one fee
+    expect(f.folio.balance.amount).toBe(fee);
+    // reinstating both takes it all back
+    await ok(call('POST', u(w, `reservations/${r.id}/reinstate`), O, { reason: 'Party back on' }));
+    expect((await ok(call('GET', u(w, `reservations/${r.id}`), O))).penalty).toMatchObject({ amount: { amount: '0.00' }, waived: false, waivedAmount: { amount: '0.00' } });
+    expect(await check(w)).toEqual([]);
+  });
 });
 
 describe('cashier sessions', () => {

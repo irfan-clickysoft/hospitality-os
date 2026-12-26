@@ -222,6 +222,13 @@ function LineCard({ stay, l, openPanel, openDialog }: { stay: Stay; l: Line; ope
 }
 
 /** A finished action stays on the page as a card. Undo is offered only where the system allows it. */
+/** Cuts off the guest's booking link (sent to the wrong number, or passed on) and makes a new one for the next message. */
+function NewGuestLink({ reservationId }: { reservationId: string }) {
+  const { t } = useT(); const { property } = useAuth(); const a = useAction(); const [done, setDone] = useState(false);
+  if (done) return <p className="small" role="status">{t('ws.newLinkDone')}</p>;
+  return <InlineConfirm trigger={t('ws.newLink')} consequence={t('ws.newLinkWhat')} confirmLabel={t('ws.newLink')} busy={a.busy} error={<ErrorLine code={a.problem?.code} detail={a.problem?.detail} />}
+    onConfirm={() => void a.run(() => api('POST', `/v1/properties/${property!.id}/reservations/${reservationId}/guest-link/renew`)).then((x) => { if (x) setDone(true); })} />;
+}
 function Done({ stay, kind, dismiss }: { stay: Stay; kind: string; dismiss: () => void }) {
   const { t, locale } = useT();
   const { property, can } = useAuth();
@@ -310,12 +317,13 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
                   <section className="block" aria-labelledby="h-stay"><h2 id="h-stay">{t('ws.stayRooms')}</h2>
                     <ul className="plain">{r.lines.map((l) => <LineCard key={l.id} stay={stay} l={l} openPanel={openPanel} openDialog={setDialog} />)}</ul></section>
                   {r.guarantee.atRisk && !stay.blockers.some((b) => b.code === 'AT_RISK') && <Banner level="ACTION" title={t('rs.atRisk')} action={deposit}>{t('rs.depositNeeded')}: {money(r.guarantee.depositRequired)}</Banner>}
-                  {r.penalty.amount.amount !== '0.00' && <Banner level="INFO" title={`${t('rs.penalty')}: ${money(r.penalty.amount)}${r.penalty.waived ? ` (${t('rs.waived')})` : ''}`} />}
+                  {r.penalty.amount.amount !== '0.00' && <Banner level="INFO" title={`${t('rs.penalty')}: ${money(r.penalty.amount)}${r.penalty.waived ? ` (${t('rs.waived')})` : r.penalty.waivedAmount && r.penalty.waivedAmount.amount !== '0.00' ? ` (${t('rs.partlyWaived', { amount: money(r.penalty.waivedAmount) })})` : ''}`} />}
                   <OtaReference r={r} onSaved={stay.refresh} />
                   <Notes r={r} onSaved={stay.refresh} />
                   <section className="block" aria-labelledby="h-msg"><h2 id="h-msg">{t('ws.messages')}</h2>
                     {r.guest.phone ? <p><a className="button" href={`tel:${r.guest.phone}`}><Icon name="user" size={16} /> {t('ws.call')}</a></p> : <Banner level="ACTION" title={t('ws.noPhone')}>{t('ws.noPhoneText')}</Banner>}
                     <details className="block"><summary>{t('wa.title')}</summary><GuestMessagePicker reservationId={r.id} /></details>
+                    {can('reservation.modify') && <NewGuestLink reservationId={r.id} />}
                     <p className="muted small">{t('ws.messagesNote')}</p></section>
                   <section className="block" aria-labelledby="h-tasks"><h2 id="h-tasks">{t('ws.tasks')}</h2>
                     {comp.data && <ComplianceNotes hits={comp.data.hits.map((h) => ({ name: h.rule, action: h.action, message: h.message, approved: h.approved }))} />}

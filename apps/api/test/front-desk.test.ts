@@ -869,6 +869,13 @@ describe('day review', () => {
     const b = await book(w, { arrival: '2026-11-05', departure: '2026-11-06' }); await ok(checkIn(w, b, '102'));
     const c = await book(w, { arrival: '2026-11-20', departure: '2026-11-22' });
     await ok(call('POST', `/v1/properties/${w.pid}/reservations/${c.id}/cancel`, O, { reason: 'Guest changed plans' }));
+    // a party of two: one room is cancelled, the booking stays
+    const q2 = await ok(call('POST', `/v1/properties/${w.pid}/quotes`, O, { arrival: '2026-11-25', departure: '2026-11-28', adults: 2, children: 0 }));
+    const tok = q2.options.find((x: any) => x.roomType.code === 'STD' && x.plan.code === 'BAR').quoteToken;
+    const pg = await ok(call('POST', '/v1/guests', O, { fullName: `Party ${++n}`, phone: `0300${String(2600000 + n).slice(-7)}`, nationality: 'PK' }), 201);
+    const party = await ok(call('POST', `/v1/properties/${w.pid}/reservations`, O, { guestId: pg.id, source: 'PHONE', lines: [{ quoteToken: tok }, { quoteToken: tok }] }, { 'idempotency-key': `dr-${++n}-${Date.now()}` }), 201);
+    const one = await ok(call('POST', `/v1/properties/${w.pid}/reservations/${party.id}/cancel`, O, { reason: 'One room dropped', lineIds: [party.lines[1].id] }));
+    expect(one.reservation).toMatchObject({ status: 'CONFIRMED', cancelledAt: null, cancelReason: null });
     await setBd(w, '2026-11-06');
     await ok(call('POST', url(w, b.id, b.line, 'check-out'), OM, { balanceReason: 'test: settled elsewhere' }));
     const day = (d: string) => call('GET', `/v1/properties/${w.pid}/day-review?date=${d}`, O);
@@ -878,9 +885,16 @@ describe('day review', () => {
     expect(d5.sales.rooms.amount).toBe('24000.00'); expect(d5.waitingForVerification).toBeNull();                               // two rooms at 12,000 that night
     const d6 = await ok(day('2026-11-06'));
     expect(d6.counts).toMatchObject({ arrived: 0, left: 1, inHouse: 1 }); expect(d6.left[0].confirmationNo).toBe(b.res.confirmationNo);
-    // the cancellation is on the day it was made (in the branch's own time)
-    const when = await adminDb.selectFrom('reservation').select(sql<string>`(cancelled_at AT TIME ZONE 'Asia/Karachi')::date::text`.as('d')).where('id', '=', c.id).executeTakeFirstOrThrow();
-    if (when.d <= '2026-11-06') expect((await ok(day(when.d))).cancelled.map((x: any) => x.confirmationNo)).toContain(c.res.confirmationNo);
+    // cancellations are on the business day they were made, whatever the clock said; one room of a party is that room, not the booking
+    expect(d5.cancelled).toEqual([
+      expect.objectContaining({ confirmationNo: c.res.confirmationNo, rooms: 1, ofRooms: 1, reason: 'Guest changed plans', arrival: '2026-11-20', departure: '2026-11-22' }),
+      expect.objectContaining({ confirmationNo: party.confirmationNo, rooms: 1, ofRooms: 2, reason: 'One room dropped' }),
+    ]);
+    expect(d5.counts.cancelled).toBe(2); expect(d6.cancelled).toEqual([]);
+    // the last room going cancels the booking
+    const last = await ok(call('POST', `/v1/properties/${w.pid}/reservations/${party.id}/cancel`, O, { reason: 'Whole party off', lineIds: [party.lines[0].id] }));
+    expect(last.reservation).toMatchObject({ status: 'CANCELLED', cancelReason: 'Whole party off' }); expect(last.reservation.cancelledAt).toBeTruthy();
+    expect((await ok(day('2026-11-06'))).cancelled).toEqual([expect.objectContaining({ confirmationNo: party.confirmationNo, rooms: 1, ofRooms: 2, reason: 'Whole party off' })]);
     expect((await day('2026-11-07')).json().code).toBe('FUTURE_DATE');
     const fd = await addUser(T.tenantId, `fdr${++n}@fd.test`); await assignRole(T.tenantId, fd, 'front_desk_agent', 'PROPERTY', w.pid);
     expect((await call('GET', `/v1/properties/${w.pid}/day-review?date=2026-11-05`, as(T.tenantId, fd))).statusCode).toBe(403);

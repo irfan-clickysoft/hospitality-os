@@ -37,7 +37,8 @@ const open = async (email, viewport = { width: 1280, height: 800 }) => {
 const go = async (page, hash) => { await page.evaluate((h) => { window.location.hash = h; }, hash); await page.waitForTimeout(700); };
 const at = (page) => page.evaluate(() => window.location.hash.slice(1));
 const shot = (page, n) => (process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/kitchen-${n}.png` }) : null);
-const axe = async (page, n) => { await page.evaluate(AXE); const v = await page.evaluate(() => window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa'] }).then((r) => r.violations.map((x) => `${x.id}: ${x.nodes[0].html.slice(0, 120)}`))); check(`accessible: ${n}`, v.length === 0, v.join(' | ')); };
+// axe measures what a person reads: a sheet still fading in has text at part opacity, so entrance animations finish first (looping ones, such as a spinner, never do)
+const axe = async (page, n) => { await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {})))); await page.evaluate(AXE); const v = await page.evaluate(() => window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa'] }).then((r) => r.violations.map((x) => `${x.id}: ${x.nodes[0].html.slice(0, 120)}`))); check(`accessible: ${n}`, v.length === 0, v.join(' | ')); };
 const menu = async (page) => (await mainNav(page).getByRole('link').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').replace(/ \d+$/, '').trim());
 
 try {
@@ -116,7 +117,10 @@ try {
 
   // the head chef: the same three places, and the prices
   const chef = await open(CHEF); const cm = await menu(chef); check('the head chef has the same three places', cm.join('|') === 'Orders|Menu|Recipes & stock', cm.join(', ')); await go(chef, '/menu'); await chef.getByRole('button', { name: `Kitchen ${stamp}` }).click();
-  const theirs = chef.locator('.card', { hasText: `Naan ${stamp}` }).last(); await theirs.getByRole('button', { name: 'Edit' }).click(); const ed = chef.getByRole('dialog').last(); await ed.getByLabel('Price', { exact: false }).first().fill('120'); await ed.getByRole('button', { name: 'Save', exact: true }).first().click();
+  // the dish arrives late (a slow connection): its form is shown only once it has, so what the head chef types is not replaced by the dish arriving
+  const slowDish = /\/menu-items\/[0-9a-f-]+$/; await chef.route(slowDish, async (r) => { if (r.request().method() === 'GET') await new Promise((ok) => setTimeout(ok, 1500)); await r.continue(); });
+  const theirs = chef.locator('.card', { hasText: `Naan ${stamp}` }).last(); await theirs.getByRole('button', { name: 'Edit' }).click(); const ed = chef.getByRole('dialog').last(); const priceBox = ed.getByLabel('Price', { exact: false }).first();
+  await priceBox.waitFor(); check('a dish is shown before it can be changed', await priceBox.inputValue() === '100.00', await priceBox.inputValue()); await priceBox.fill('120'); await ed.getByRole('button', { name: 'Save', exact: true }).first().click(); await chef.unroute(slowDish);
   let price; for (let i = 0; i < 20 && price !== '120.00'; i++) { await chef.waitForTimeout(300); price = (await mgr.get(`${P}/fnb/menu`)).items.find((x) => x.name === `Naan ${stamp}`)?.price.amount; } check('the head chef changes a price', price === '120.00', price); check('nothing was refused to the head chef', chef.refused.length === 0, [...new Set(chef.refused)].join(', ')); await chef.context().close();
 
   // a helper: carries the food, does not accept, price or change the menu

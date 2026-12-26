@@ -58,7 +58,7 @@ export class OtaService {
   }
   private async claimIn(trx: Trx, propertyId: string, reservationId: string, userId: string, i: z.infer<typeof S.ClaimFee>) {
     const p = await this.folios.property(trx, propertyId);
-    const res = await trx.selectFrom('reservation as r').innerJoin('guest as g', 'g.id', 'r.guest_id').select(['r.id', 'r.source', 'r.external_ref', 'r.confirmation_no', 'r.penalty_minor', 'g.full_name']).where('r.id', '=', reservationId).where('r.property_id', '=', propertyId).executeTakeFirst();
+    const res = await trx.selectFrom('reservation as r').innerJoin('guest as g', 'g.id', 'r.guest_id').select(['r.id', 'r.source', 'r.external_ref', 'r.confirmation_no', 'r.penalty_minor', 'r.penalty_waived_minor', 'g.full_name']).where('r.id', '=', reservationId).where('r.property_id', '=', propertyId).executeTakeFirst();
     if (!res) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Reservation not found' });
     if (!['OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER'].includes(res.source)) throw fail(422, 'NOT_AN_OTA_BOOKING', 'Only a booking that came from an OTA can be claimed from the OTA');
     const folio = await this.folios.ensureGuestFolio(trx, propertyId, reservationId);
@@ -66,7 +66,7 @@ export class OtaService {
     if (f.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed');
     const balance = BigInt(f.balance_minor);
     if (balance <= 0n) throw fail(422, 'NOTHING_TO_CLAIM', 'There is nothing owing on this bill');
-    const penalty = BigInt(res.penalty_minor);
+    const penalty = BigInt(res.penalty_minor) - BigInt(res.penalty_waived_minor);          // the fee charged, not one waived
     const amount = i.amount ? Money.parse(i.amount, f.currency).minor : penalty > 0n && penalty <= balance ? penalty : balance;
     if (amount <= 0n) throw fail(422, 'AMOUNT_INVALID', 'The amount must be more than zero');
     if (amount > balance) throw fail(422, 'AMOUNT_TOO_LARGE', 'That is more than the bill', { balance: fmt(balance, f.currency) });

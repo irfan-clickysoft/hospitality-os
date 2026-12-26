@@ -84,6 +84,7 @@ export const en = {
   'rs.optionUntil': 'Held until',
   'rs.penalty': 'Fee',
   'rs.waived': 'waived',
+  'rs.partlyWaived': '{amount} of it waived',
   'rs.confirmOption': 'Confirm this held booking',
   'src.WALK_IN': 'Walk-in',
   'src.PHONE': 'Phone',

@@ -10,6 +10,8 @@ type Status = 'loading' | 'out' | 'mfa' | 'in';
 
 interface Auth {
   status: Status; me: Me | null; properties: Property[]; property: Property | null; setPropertyId: (id: string) => void; offlineBoot: boolean; refreshProperties: () => Promise<void>;
+  /** Reads the signed-in person again, e.g. once they have set up their authenticator app (`mfaEnabled`). */
+  refreshMe: () => Promise<void>;
   can: (permission: string) => boolean;
   login: (tenant: string, email: string, password: string) => Promise<void>; verifyMfa: (code: string) => Promise<void>; logout: () => Promise<void>; setLocale: (l: Locale) => void;
 }
@@ -62,7 +64,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const setLocale = useCallback((l: Locale) => { api('POST', '/v1/auth/locale', { locale: l }).catch(() => undefined); }, []);
 
   const refreshProperties = useCallback(async () => { const props = (await api<{ items: Property[] }>('GET', '/v1/me/properties')).items; setProperties(props); }, []);
-  const value = useMemo<Auth>(() => ({ status, me, properties, property, setPropertyId, offlineBoot, refreshProperties, can, login, verifyMfa, logout, setLocale }), [status, me, properties, property, setPropertyId, offlineBoot, refreshProperties, can, login, verifyMfa, logout, setLocale]);
+  const refreshMe = useCallback(async () => { const m = await api<Me>('GET', '/v1/auth/me'); setCsrf(m.csrfToken); setMe(m); const c = readCache(); if (c) writeCache({ ...c, me: m }); }, []);
+  const value = useMemo<Auth>(() => ({ status, me, properties, property, setPropertyId, offlineBoot, refreshProperties, refreshMe, can, login, verifyMfa, logout, setLocale }), [status, me, properties, property, setPropertyId, offlineBoot, refreshProperties, refreshMe, can, login, verifyMfa, logout, setLocale]);
   return <AuthCtx.Provider value={value}><LocaleProvider initial={me?.user.locale} onChange={setLocale}>{children}</LocaleProvider></AuthCtx.Provider>;
 }
 

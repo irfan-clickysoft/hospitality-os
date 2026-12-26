@@ -13,7 +13,7 @@ interface Day extends Sales {
   date: string; businessDate: string; closed: boolean;
   counts: { arrived: number; left: number; inHouse: number; sellable: number; occupancyPct: number; noShows: number; cancelled: number; booked: number };
   arrived: Line[]; left: Line[]; noShows: Line[];
-  cancelled: Array<{ reservationId: string; confirmationNo: string; guest: string; arrival: string; departure: string; reason: string | null; penalty: Amount }>;
+  cancelled: Array<{ reservationId: string; confirmationNo: string; guest: string; arrival: string; departure: string; rooms: number; ofRooms: number; reason: string | null; penalty: Amount }>;
   booked: { bookings: number; rooms: number; nights: number; value: Amount; bySource: Array<{ source: string; bookings: number; value: Amount }> };
 }
 
@@ -56,7 +56,7 @@ export function DayReview() {
           <section className="stack" aria-label={t('dy.cancelled')}><h3>{t('dy.cancelled')} <span className="muted">({d.data.cancelled.length})</span></h3>
             {d.data.cancelled.length === 0 ? <p className="muted small">{t('dy.none')}</p> : <ul className="plain rows">{d.data.cancelled.map((c) => (
               <li key={c.reservationId} className="row between"><Link to={`/reservations/${c.reservationId}`}><strong>{c.guest}</strong> <span className="muted small">{c.confirmationNo}</span></Link>
-                <span className="muted small">{[`${shortDate(c.arrival, locale)} → ${shortDate(c.departure, locale)}`, c.reason, Number(c.penalty.amount) > 0 ? t('dy.penalty', { amount: money(c.penalty) }) : null].filter(Boolean).join(' · ')}</span></li>))}</ul>}
+                <span className="muted small">{[`${shortDate(c.arrival, locale)} → ${shortDate(c.departure, locale)}`, c.rooms < c.ofRooms ? t('dy.someRooms', { n: c.rooms, of: c.ofRooms }) : null, c.reason, Number(c.penalty.amount) > 0 ? t('dy.penalty', { amount: money(c.penalty) }) : null].filter(Boolean).join(' · ')}</span></li>))}</ul>}
           </section>
         </div>
         <section className="stack" aria-label={t('dy.bookedTitle')}><h3>{t('dy.bookedTitle')}</h3>

@@ -240,7 +240,7 @@ export class PettyService {
   /** A wrong entry is voided with a reason while it is still open; once it is in a summary that was sent, it waits for the summary to come back. */
   async void(userId: string, id: string, i: z.infer<typeof VoidIn>) {
     return this.tdb.tx(async (trx) => {
-      const e = await trx.selectFrom('book_entry').selectAll().where('id', '=', id).where('book', '=', 'PETTY').executeTakeFirst(); if (!e) throw err(404, 'NOT_FOUND', 'No such entry');
+      const e = await trx.selectFrom('book_entry').selectAll().where('id', '=', id).where('book', '=', 'PETTY').forUpdate().executeTakeFirst(); if (!e) throw err(404, 'NOT_FOUND', 'No such entry');
       await this.scope.assert('pettycash.keep', [e.property_id]);
       if (e.voided_at) throw err(409, 'ALREADY_VOIDED', 'This entry is already voided');
       if (e.kind === 'TRANSFER') throw err(409, 'PETTY_ISSUE', 'This is an issue of petty cash; finance undoes it');

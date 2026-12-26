@@ -62,7 +62,8 @@ export class IdentityService {
         }
         const mfa = await trx.selectFrom('user_mfa_totp').select('confirmed_at').where('user_id', '=', user.id).executeTakeFirst();
         const state = mfa?.confirmed_at ? 'PENDING_MFA' as const : 'ACTIVE' as const;
-        await trx.updateTable('staff_user').set({ failed_login_count: 0, locked_until: null, last_login_at: new Date(now) }).where('id', '=', user.id).execute();
+        // the right password alone does not wipe out wrong second-factor codes (else signing in again would give a fresh run of guesses): the count clears once the code is right too
+        await trx.updateTable('staff_user').set({ ...(state === 'ACTIVE' ? { failed_login_count: 0 } : {}), locked_until: null, last_login_at: new Date(now) }).where('id', '=', user.id).execute();
         const s = await this.sessions.create(trx, tenant.id, user.id, state, meta);
         await this.audit.record(trx, { action: 'auth.login', resourceType: 'user_session', resourceId: s.sessionId, note: state === 'PENDING_MFA' ? 'password ok; awaiting second factor' : undefined });
         return { token: s.token, csrfToken: s.csrfToken, state, user: { id: user.id, email: user.email, fullName: user.full_name, locale: user.preferred_locale } };
@@ -72,11 +73,24 @@ export class IdentityService {
     return outcome;
   }
 
-  /** Completes login (PENDING_MFA) or step-up (ACTIVE) with a TOTP or recovery code. Failures are counted per session. */
+  /**
+   * Completes login (PENDING_MFA) or step-up (ACTIVE) with a TOTP or recovery code. Failures are counted per session (five end it) and, while signing in,
+   * also on the account, together with wrong passwords: a new session does not bring a fresh run of guesses. At the lockout threshold the account is
+   * locked as for wrong passwords and every sign-in still waiting for its code ends. A step-up on a signed-in session counts per session only, so a
+   * mistyped code cannot lock the person out of their own account.
+   */
   async verifyMfa(s: { tenantId: string; userId: string; sessionId: string }, code: string, meta: ClientMeta): Promise<boolean> {
     return this.inTenant(s.tenantId, s.userId, meta, async (trx) => {
       const row = await trx.selectFrom('user_mfa_totp').selectAll().where('user_id', '=', s.userId).where('confirmed_at', 'is not', null).executeTakeFirst();
       if (!row) throw new BadRequestException({ code: 'MFA_NOT_ENROLLED', message: 'Enrol in two-factor authentication first' });
+      // one check at a time per person: codes tried in parallel sessions are counted one after another, never side by side
+      const user = await trx.selectFrom('staff_user').select(['failed_login_count', 'locked_until']).where('id', '=', s.userId).forUpdate().executeTakeFirstOrThrow();
+      const signingIn = (await trx.selectFrom('user_session').select('state').where('id', '=', s.sessionId).executeTakeFirst())?.state === 'PENDING_MFA';
+      const now = Date.now();
+      if (signingIn && user.locked_until !== null && new Date(user.locked_until).getTime() > now) {
+        await this.audit.record(trx, { action: 'auth.mfa_while_locked', resourceType: 'user_session', resourceId: s.sessionId });
+        return false;
+      }
       const trimmed = code.trim();
       let ok = false;
       const step = this.totp.check(this.box.open(row.secret_enc, aad(s.tenantId, s.userId)), trimmed);
@@ -90,11 +104,21 @@ export class IdentityService {
       }
       if (ok) {
         await trx.updateTable('user_session').set({ state: 'ACTIVE', mfa_verified_at: sql`now()` as never, mfa_failed_count: 0 }).where('id', '=', s.sessionId).execute();
+        if (signingIn && user.failed_login_count > 0) await trx.updateTable('staff_user').set({ failed_login_count: 0 }).where('id', '=', s.userId).execute();
         await this.audit.record(trx, { action: 'auth.mfa_verified', resourceType: 'user_session', resourceId: s.sessionId });
       } else {
         const sess = await trx.updateTable('user_session').set((eb) => ({ mfa_failed_count: eb('mfa_failed_count', '+', 1) })).where('id', '=', s.sessionId).returning('mfa_failed_count').executeTakeFirst();
         if (sess && sess.mfa_failed_count >= this.cfg.mfaMaxFailures) await this.sessions.revoke(trx, s.sessionId);
         await this.audit.record(trx, { action: 'auth.mfa_failed', resourceType: 'user_session', resourceId: s.sessionId });
+        if (signingIn) {
+          const count = user.failed_login_count + 1;
+          const lock = count >= this.cfg.lockoutThreshold;
+          await trx.updateTable('staff_user').set({ failed_login_count: lock ? 0 : count, ...(lock ? { locked_until: new Date(now + this.cfg.lockoutMinutes * 60_000) } : {}) }).where('id', '=', s.userId).execute();
+          if (lock) {
+            await this.sessions.revokePendingForUser(trx, s.userId);
+            await this.audit.record(trx, { action: 'auth.account_locked', resourceType: 'staff_user', resourceId: s.userId, note: 'too many wrong second-factor codes' });
+          }
+        }
       }
       return ok;
     });

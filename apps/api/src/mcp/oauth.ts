@@ -14,13 +14,14 @@ import { TenantDb } from '../db/tenant-db.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
 import { newToken, parseToken, randomUrlToken } from '../identity/tokens.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
-import { currentTenant } from '../tenancy/tenant-context.js';
+import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { ConnectionsService, SCOPES } from './connections.service.js';
 import { mcpUrl } from './mcp.controller.js';
 import type { Scope } from './reach.js';
 
-/** The public address of this installation: the issuer, and the base of every address below. */
-export const baseUrl = () => (process.env.PUBLIC_BASE_URL ?? 'https://stay360.sunsetbb.com').replace(/\/$/, '');
+import { baseUrl } from './base-url.js';
+export { baseUrl };
+const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const S256 = (verifier: string) => createHash('sha256').update(verifier).digest('base64url');
 class OAuthError extends Error { constructor(readonly error: string, readonly description: string, readonly status = 400) { super(description); } }
 
@@ -79,12 +80,15 @@ export class OAuthService implements OnModuleInit {
     return { client_id, client_name: i.client_name, redirect_uris: i.redirect_uris, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none', client_id_issued_at: Math.floor(Date.now() / 1000) };
   }
 
-  /** Checks the request and parks it for the manager to approve; returns where to send the browser. Errors before the redirect address is trusted are shown, never redirected. */
-  async authorize(q: Record<string, string | undefined>): Promise<{ redirect?: string; error?: string }> {
+  /** Checks the request and parks it for the manager to approve; returns where to send the browser. Errors are shown here, never redirected. */
+  async authorize(q: Record<string, string | undefined>): Promise<{ redirect?: string; error?: string; back?: string }> {
     const client = q.client_id ? await this.db.selectFrom('oauth_client').selectAll().where('client_id', '=', q.client_id).executeTakeFirst() : undefined;
     if (!client) return { error: 'This app is not registered.' };
     if (!q.redirect_uri || !client.redirect_uris.includes(q.redirect_uri)) return { error: 'The return address does not match what the app registered.' };
-    const back = (error: string, description: string) => { const u = new URL(q.redirect_uri!); u.searchParams.set('error', error); u.searchParams.set('error_description', description); if (q.state) u.searchParams.set('state', q.state); u.searchParams.set('iss', baseUrl()); return { redirect: u.toString() }; };
+    // anyone may register an app with any https address, so a request that fails here is not sent there by itself: the page says what is
+    // wrong and offers the way back, for the person to follow if they meant to (an automatic redirect would let this server bounce
+    // anyone to any address)
+    const back = (error: string, description: string) => { const u = new URL(q.redirect_uri!); u.searchParams.set('error', error); u.searchParams.set('error_description', description); if (q.state) u.searchParams.set('state', q.state); u.searchParams.set('iss', baseUrl()); return { error: description, back: u.toString() }; };
     if (q.response_type !== 'code') return back('unsupported_response_type', 'Only response_type=code');
     if (q.code_challenge_method !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(q.code_challenge ?? '')) return back('invalid_request', 'PKCE with S256 is required');
     if (q.resource && q.resource.replace(/\/$/, '') !== mcpUrl()) return back('invalid_target', 'This server only issues tokens for its MCP address');
@@ -151,12 +155,13 @@ export class OAuthService implements OnModuleInit {
     const verifier = s('code_verifier');
     if (!parsed || !verifier || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) throw new OAuthError('invalid_grant', 'code and code_verifier are required');
     if (s('resource') && s('resource')!.replace(/\/$/, '') !== mcpUrl()) throw new OAuthError('invalid_target', 'Tokens are only for the MCP address');
-    return withTenant(this.db, parsed.tenantId, async (trx) => {
+    const out = await withTenant(this.db, parsed.tenantId, async (trx) => {
       const c = await trx.selectFrom('oauth_code').selectAll().where('code_hash', '=', parsed.hash).forUpdate().executeTakeFirst();
       if (!c) throw new OAuthError('invalid_grant', 'Unknown code');
       if (c.used_at) {       // a code used twice: whoever holds it should not have it; cut the connection's tokens
         await trx.updateTable('integration_token').set({ revoked_at: sql`now()` as never }).where('connection_id', '=', c.connection_id).where('revoked_at', 'is', null).execute();
-        throw new OAuthError('invalid_grant', 'The code was already used');
+        await runWithTenant({ tenantId: parsed.tenantId }, () => this.audit.record(trx, { action: 'integration.code_reuse', resourceType: 'integration_connection', resourceId: c.connection_id, reasonCode: 'TOKEN_REUSE' }));
+        return 'REUSED' as const;      // refused below, once the tokens are cut: refusing in here would roll the cut back
       }
       if (new Date(c.expires_at).getTime() <= Date.now()) throw new OAuthError('invalid_grant', 'The code has expired');
       if (c.client_id !== clientId || c.redirect_uri !== s('redirect_uri')) throw new OAuthError('invalid_grant', 'The code was issued to another app or return address');
@@ -166,6 +171,8 @@ export class OAuthService implements OnModuleInit {
       await this.db.updateTable('oauth_client').set({ last_used_at: sql`now()` as never }).where('client_id', '=', clientId).execute();
       return { ...(await this.connections.issueTokens(trx, parsed.tenantId, c.connection_id)), scope: scopes.join(' ') };
     });
+    if (out === 'REUSED') throw new OAuthError('invalid_grant', 'The code was already used');
+    return out;
   }
 }
 
@@ -197,7 +204,8 @@ export class OAuthController {
     const r = await this.svc.authorize(q);
     if (r.redirect) return reply.redirect(r.redirect, 302);
     return reply.code(400).header('content-type', 'text/html; charset=utf-8').header('Cache-Control', 'no-store')
-      .send(`<!doctype html><meta charset="utf-8"><title>Stay360</title><body style="font-family:system-ui;max-width:32rem;margin:4rem auto;padding:0 1rem"><h1>This connection cannot continue</h1><p>${(r.error ?? '').replace(/[<>&"]/g, '')}</p><p>Start again from the app you were connecting.</p></body>`);
+      .send(`<!doctype html><meta charset="utf-8"><title>Stay360</title><body style="font-family:system-ui;max-width:32rem;margin:4rem auto;padding:0 1rem"><h1>This connection cannot continue</h1><p>${esc(r.error ?? '')}</p>${
+        r.back ? `<p>If you were connecting an app, you can tell it so: <a href="${esc(r.back)}" rel="noreferrer">go back to ${esc(new URL(r.back).host)}</a>.</p>` : '<p>Start again from the app you were connecting.</p>'}</body>`);
   }
 
   @Public() @Post('token')

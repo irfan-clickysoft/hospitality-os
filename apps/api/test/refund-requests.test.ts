@@ -146,6 +146,82 @@ describe('refund requests', () => {
     await code(ask(b, g.paymentId, { kind: 'VOID', reason: 'Late' }), 409, 'USE_REFUND');
   });
 
+  it('the guest’s credit is given back once: not by a request and a direct refund, nor by two requests on two payments of the bill', async () => {
+    const b = await branch();
+    const OM = as(T.tenantId, T.ownerUserId, { mfa: true });
+    await ok(call('POST', u(b, 'cashier/sessions'), b.desk.h, { openingFloat: '0' }), 201);
+    const g = await guestPaidInFull(b);
+    const extra = await ok(call('POST', u(b, `reservations/${g.id}/payments`), b.desk.h, { method: 'CASH', amount: '2000' }, key()), 201);   // 2,000 more than the stay
+    await setBd(b, '2026-11-08');
+    const r = await ok(ask(b, extra.payment.id, { kind: 'REFUND', amount: '2000', reason: 'Paid too much' }), 201);
+    const out = await ok(call('POST', u(b, `reservations/${g.id}/rooms/${g.line}/check-out`), b.desk.h, { reason: 'Leaving' }));
+    expect(out.checkOut.refundPending).toEqual({ amount: '2000.00', currency: 'PKR' });
+    expect((await folio(b, g.id)).folio.balance.amount).toBe('-2000.00');
+
+    // the same 2,000 again: on the other payment of the bill, or straight from a manager, while the request is open
+    const twice = await code(ask(b, g.paymentId, { kind: 'REFUND', amount: '2000', reason: 'Paid too much' }), 409, 'REFUND_EXCEEDS_CREDIT');
+    expect(twice).toMatchObject({ creditLeft: { amount: '0.00' }, requests: [r.no] });
+    const direct = { amount: '2000', reason: 'Paid too much', method: 'BANK_TRANSFER', counterparty: 'HBL 1234' };
+    await code(call('POST', u(b, `payments/${g.paymentId}/refund`), OM, direct, key()), 409, 'REFUND_EXCEEDS_CREDIT');
+    await code(call('POST', u(b, `payments/${extra.payment.id}/refund`), OM, { ...direct, amount: '1' }, key()), 409, 'REFUND_EXCEEDS_CREDIT');
+
+    // the request is paid once, and the bill closes at zero
+    await ok(call('POST', `/v1/refund-requests/${r.id}/approve`, b.finance.hm, {}));
+    expect(await ok(call('POST', `/v1/refund-requests/${r.id}/pay-cash`, b.desk.h))).toMatchObject({ status: 'DONE' });
+    const f = await folio(b, g.id);
+    expect(f.folio).toMatchObject({ status: 'CLOSED', balance: { amount: '0.00' } });
+    const refunded = await adminDb.selectFrom('payment').select('amount_minor').where('folio_id', '=', f.folio.id).where('kind', '=', 'REFUND').where('status', 'in', ['CAPTURED', 'PENDING_VERIFICATION']).execute();
+    expect(refunded.map((x) => String(x.amount_minor))).toEqual(['200000']);
+  });
+
+  it('a direct refund made first leaves nothing for a request; a request is checked again when it is approved and when it is paid', async () => {
+    const b = await branch();
+    const OM = as(T.tenantId, T.ownerUserId, { mfa: true });
+    await ok(call('POST', u(b, 'cashier/sessions'), b.desk.h, { openingFloat: '0' }), 201);
+    const g = await guestPaidInFull(b);
+    const extra = await ok(call('POST', u(b, `reservations/${g.id}/payments`), b.desk.h, { method: 'CASH', amount: '10000' }, key()), 201);
+    const fid = (await folio(b, g.id)).folio.id as string;
+    await ok(call('POST', u(b, `folios/${fid}/charges`), O, { txnCode: 'MISC', amount: '30000', description: 'Two nights' }), 201);   // 46,000 paid, 30,000 charged: 16,000 in credit
+    // a bank refund waiting to be checked holds its part of the credit, even though it is on another payment
+    await ok(call('POST', u(b, `payments/${extra.payment.id}/refund`), OM, { amount: '10000', reason: 'Paid twice', method: 'BANK_TRANSFER', counterparty: 'HBL 1234' }, key()), 201);
+    await code(ask(b, g.paymentId, { kind: 'REFUND', amount: '7000', reason: 'More' }), 409, 'REFUND_EXCEEDS_CREDIT');
+    const a = await ok(ask(b, g.paymentId, { kind: 'REFUND', amount: '6000', reason: 'The rest' }), 201);
+    await ok(call('POST', `/v1/refund-requests/${a.id}/cancel`, b.desk.h, {}));
+    const r = await ok(ask(b, g.paymentId, { kind: 'REFUND', amount: '6000', reason: 'The rest' }), 201);
+    // something is charged before finance looks: the credit is no longer there to give back
+    await ok(call('POST', u(b, `folios/${fid}/charges`), O, { txnCode: 'MISC', amount: '1000', description: 'Laundry' }), 201);
+    await code(call('POST', `/v1/refund-requests/${r.id}/approve`, b.finance.hm, {}), 409, 'REFUND_EXCEEDS_CREDIT');
+    await ok(call('POST', `/v1/refund-requests/${r.id}/cancel`, b.desk.h, {}));
+    const s = await ok(ask(b, g.paymentId, { kind: 'REFUND', amount: '5000', reason: 'The rest, less laundry' }), 201);
+    await ok(call('POST', `/v1/refund-requests/${s.id}/approve`, b.finance.hm, {}));
+    await ok(call('POST', u(b, `folios/${fid}/charges`), O, { txnCode: 'MISC', amount: '500', description: 'Water' }), 201);   // charged after approval, before the cash is handed over
+    await code(call('POST', `/v1/refund-requests/${s.id}/pay-cash`, b.desk.h), 409, 'REFUND_EXCEEDS_CREDIT');
+  });
+
+  it('once the guest has left on a refund, taking it back is a check-out with a balance: the desk cannot, a manager can with a reason', async () => {
+    const b = await branch();
+    await ok(call('POST', u(b, 'cashier/sessions'), b.desk.h, { openingFloat: '0' }), 201);
+    const g = await guestPaidInFull(b);
+    await setBd(b, '2026-11-07');
+    const r = await ok(ask(b, g.paymentId, { kind: 'REFUND', amount: '12000', reason: 'Left early' }), 201);
+    await ok(call('POST', u(b, `reservations/${g.id}/rooms/${g.line}/check-out`), b.desk.h, { reason: 'Left early' }));
+    await code(call('POST', `/v1/refund-requests/${r.id}/cancel`, b.desk.hm, { note: 'Changed my mind' }), 403, 'GUEST_LEFT');
+    expect((await folio(b, g.id)).requests.map((x: any) => x.status)).toEqual(['REQUESTED']);
+
+    // a manager's own request: the permission, a fresh second factor and a reason
+    const c = await branch();
+    await ok(call('POST', u(c, 'cashier/sessions'), c.desk.h, { openingFloat: '0' }), 201);
+    const g2 = await guestPaidInFull(c);
+    await setBd(c, '2026-11-07');
+    const m = await ok(ask(c, g2.paymentId, { kind: 'REFUND', amount: '12000', reason: 'Left early' }, c.gm.h), 201);
+    await ok(call('POST', u(c, `reservations/${g2.id}/rooms/${g2.line}/check-out`), c.gm.h, { reason: 'Left early' }));
+    await code(call('POST', `/v1/refund-requests/${m.id}/cancel`, c.gm.h, { note: 'Guest donates it' }), 403, 'MFA_REQUIRED');
+    await code(call('POST', `/v1/refund-requests/${m.id}/cancel`, c.gm.hm, {}), 422, 'NOTE_REQUIRED');
+    expect(await ok(call('POST', `/v1/refund-requests/${m.id}/cancel`, c.gm.hm, { note: 'Guest asked us to keep it for next stay' }))).toMatchObject({ status: 'CANCELLED' });
+    const flagged = await adminDb.selectFrom('audit_log').select(['action', 'reason_code', 'note']).where('actor_id', '=', c.gm.id).where('action', '=', 'frontdesk.checkout_with_balance').execute();
+    expect(flagged).toEqual([{ action: 'frontdesk.checkout_with_balance', reason_code: 'CHECKOUT_WITH_BALANCE', note: 'Guest asked us to keep it for next stay' }]);
+  });
+
   it('finance sees and decides only the branches it covers', async () => {
     const a = await branch(); const b = await branch();
     await ok(call('POST', u(b, 'cashier/sessions'), b.desk.h, { openingFloat: '0' }), 201);

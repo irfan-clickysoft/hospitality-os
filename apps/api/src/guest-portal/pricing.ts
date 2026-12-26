@@ -28,7 +28,7 @@ export class GuestPricing {
   /** A cancelled booking: the fee, if one was charged, what the guest had paid, and what is owed either way. */
   async closed(trx: Trx, r: Selectable<DB['reservation']>) {
     if (r.company_id) return null;
-    const m = await this.money(trx, r, []); const fee = r.penalty_waived ? 0n : BigInt(r.penalty_minor);
+    const m = await this.money(trx, r, []); const fee = BigInt(r.penalty_minor) - BigInt(r.penalty_waived_minor);     // what was charged, not what was waived
     if (fee === 0n && m.paid === 0n && m.balance === 0n) return null;
     return { fee: fee > 0n ? fmt(fee, r.currency) : null, paid: fmt(m.paid, r.currency), owed: m.balance > 0n ? fmt(m.balance, r.currency) : null, refund: m.balance < 0n ? fmt(-m.balance, r.currency) : null };
   }

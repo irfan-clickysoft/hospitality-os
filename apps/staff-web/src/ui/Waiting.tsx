@@ -37,7 +37,6 @@ function CodeFirst({ onDone }: { onDone: () => void }) {
       {none ? (<>
         <p>{t('wait.noApp')}</p>
         <div className="actions"><button className="primary" onClick={() => setSetup(true)}>{t('wait.setUp')}</button><button onClick={onDone}>{t('common.retry')}</button></div>
-        {setup && <Account onClose={() => { setSetup(false); onDone(); }} />}
       </>) : (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); void verify(); }}>
           <p>{t('wait.code')}</p>
@@ -45,6 +44,8 @@ function CodeFirst({ onDone }: { onDone: () => void }) {
           <ErrorLine code={err} />
           <div className="actions"><button className="primary" disabled={busy || code.trim().length < 6}>{t('login.mfaSubmit')}</button></div>
         </form>)}
+      {/* outside the "no app yet" branch: once the app is confirmed the account is read again and that branch goes, but the window stays to show the recovery codes */}
+      {setup && <Account onClose={() => { setSetup(false); onDone(); }} />}
     </section>
   );
 }

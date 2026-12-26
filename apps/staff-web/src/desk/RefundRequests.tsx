@@ -3,6 +3,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
+import { useStepUp } from '../lib/stepup.js';
 import { money, shortDate } from '../lib/format.js';
 import { useAuth } from '../state.js';
 import { Badge, ErrorLine, Sheet } from '../ui/kit.js';
@@ -53,9 +54,10 @@ export function RefundRequestList({ items, onChanged }: { items: RefundRequest[]
 
 function RequestRow({ q, onChanged }: { q: RefundRequest; onChanged: () => void }) {
   const { t, locale } = useT(); const { can } = useAuth();
-  const { busy, problem, run } = useAction();
-  const [withdrawing, setWithdrawing] = useState(false);
-  const act = async (path: string, body?: unknown) => { if (await run(() => api('POST', `/v1/refund-requests/${q.id}/${path}`, body))) onChanged(); };
+  const { busy, problem, run } = useAction(); const withStepUp = useStepUp();
+  const [withdrawing, setWithdrawing] = useState(false); const [why, setWhy] = useState('');
+  // once the guest has left on this refund, taking it back is a check-out with a balance: the server asks for step-up and a reason
+  const act = async (path: string, body?: unknown) => { if (await run(() => withStepUp(() => api('POST', `/v1/refund-requests/${q.id}/${path}`, body)))) onChanged(); };
   const payOut = q.status === 'APPROVED' && q.kind === 'REFUND' && q.method === 'CASH' && can('refund.request');
   return (
     <li className="card inner small stack rq-row">
@@ -72,7 +74,8 @@ function RequestRow({ q, onChanged }: { q: RefundRequest; onChanged: () => void 
           {payOut && <button className="primary" disabled={busy} onClick={() => void act('pay-cash')}>{t('rq.payOut', { amount: money(q.amount) })}</button>}
           {q.mine && isOpenRequest(q) && (!withdrawing
             ? <button className="link" disabled={busy} onClick={() => setWithdrawing(true)}>{t('rq.withdraw')}</button>
-            : <><button className="danger" disabled={busy} onClick={() => void act('cancel', {})}>{t('rq.withdrawNow')}</button><button disabled={busy} onClick={() => setWithdrawing(false)}>{t('common.cancel')}</button></>)}
+            : <><input aria-label={t('rq.withdrawWhy')} placeholder={t('rq.withdrawWhy')} value={why} maxLength={500} onChange={(e) => setWhy(e.target.value)} />
+              <button className="danger" disabled={busy} onClick={() => void act('cancel', why.trim() ? { note: why.trim() } : {})}>{t('rq.withdrawNow')}</button><button disabled={busy} onClick={() => setWithdrawing(false)}>{t('common.cancel')}</button></>)}
         </div>)}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
     </li>

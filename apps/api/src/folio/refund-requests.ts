@@ -23,6 +23,7 @@ const ANY = { anyScope: true } as const;
 const P = { scope: (req: any) => ({ propertyId: req.params.propertyId }) };
 const id = () => new ParseUUIDPipe();
 const METHODS = ['CASH', 'BANK_TRANSFER', 'CARD_SLIP', 'WALLET'] as const;
+const FRESH_MFA_MS = 15 * 60_000;                                                       // as for every other second-factor decision
 
 const RequestIn = z.object({
   kind: z.enum(['REFUND', 'VOID']),
@@ -86,6 +87,7 @@ export class RefundRequestsService {
         if (amount <= 0n) throw err(422, 'AMOUNT_INVALID', 'The amount must be more than zero', { field: 'amount' });
         const left = await this.payments.refundableLeft(trx, pay.id);
         if (amount > left) throw err(422, 'REFUND_TOO_LARGE', `Only ${fmt(left, folio.currency).amount} of this payment can still be refunded`, { refundable: fmt(left, folio.currency) });
+        await this.payments.assertWithinCredit(trx, folio, amount, 'ALL');               // two requests, or a request and a direct refund, never give the same credit back twice
         method = (i.method ?? pay.method) as PaymentMethod;
         counterparty = i.counterparty?.trim() || null;
         if (method !== 'CASH' && !counterparty) throw err(422, 'COUNTERPARTY_REQUIRED', 'Enter the guest’s account or wallet the refund is sent to', { field: 'counterparty' });
@@ -124,6 +126,8 @@ export class RefundRequestsService {
         await this.payments.voidIn(trx, r.property_id, r.payment_id, userId, `${r.reason} (${requestNo(r.seq)})`);
         await trx.updateTable('refund_request').set({ status: 'DONE', decided_by: userId, decided_at: now, decision_note: i.note || null, done_by: userId, done_at: now }).where('id', '=', r.id).execute();
       } else {
+        const folio = await this.folios.folioRow(trx, r.property_id, r.folio_id, true);
+        await this.payments.assertWithinCredit(trx, folio, BigInt(r.amount_minor), 'APPROVED', r.id);   // the credit may have been refunded or charged since it was asked for
         await trx.updateTable('refund_request').set({ status: 'APPROVED', decided_by: userId, decided_at: now, decision_note: i.note || null }).where('id', '=', r.id).execute();
       }
       await this.audit.record(trx, { action: r.kind === 'VOID' ? 'payment.void_approved' : 'payment.refund_approved', resourceType: 'payment', resourceId: r.payment_id, propertyId: r.property_id, after: { request: requestNo(r.seq), amount: r.amount_minor }, note: i.note });
@@ -143,16 +147,38 @@ export class RefundRequestsService {
       return this.one(trx, r.id, userId);
     });
   }
-  /** The person who asked takes it back (the guest changed their mind, the amount was wrong). */
+  /**
+   * The person who asked takes it back (the guest changed their mind, the amount was wrong).
+   * Once the guest has left on the strength of this refund, taking it back leaves them gone with money owed to them: that is a check-out with a
+   * balance, so it needs the same authority (the permission, a fresh second factor and a reason) and is recorded as one.
+   */
   async cancel(userId: string, requestId: string, i: z.infer<typeof NoteIn>) {
     return this.tdb.tx(async (trx) => {
       const r = await this.lock(trx, requestId);
       if (r.requested_by !== userId) throw err(403, 'NOT_YOURS', 'Only the person who asked can withdraw it. Finance can turn it down.');
       if (r.status !== 'REQUESTED' && r.status !== 'APPROVED') throw err(409, 'REQUEST_CLOSED', 'This request is already closed');
+      const left = r.kind === 'REFUND' ? await this.leftOnCredit(trx, r.property_id, r.folio_id) : null;
+      if (left) {
+        if (!(await this.can(userId, 'folio.checkout_with_balance', r.property_id))) throw err(403, 'GUEST_LEFT', 'The guest has already left on this refund. Finance can turn it down, or a manager can withdraw it.');
+        const m = currentTenant().mfaVerifiedAt;
+        if (!m || this.clock.now() - m.getTime() > FRESH_MFA_MS) throw err(403, 'MFA_REQUIRED', 'Verify your second factor (step-up) to perform this action');
+        if (!i.note || i.note.length < 3) throw err(422, 'NOTE_REQUIRED', 'The guest has left: say why their credit is not to be given back', { field: 'note' });
+        await this.audit.record(trx, { action: 'frontdesk.checkout_with_balance', resourceType: 'reservation', resourceId: left.reservationId, propertyId: r.property_id, after: { balance: left.balance.toString(), request: requestNo(r.seq), refundWithdrawn: true }, reasonCode: 'CHECKOUT_WITH_BALANCE', note: i.note });
+        await this.outbox.publish(trx, { aggregateType: 'folio', aggregateId: r.folio_id, eventType: 'CheckedOutWithBalance', propertyId: r.property_id, payload: { folioId: r.folio_id, reservationId: left.reservationId, balanceMinor: left.balance.toString(), currency: r.currency, reason: i.note } });
+      }
       await trx.updateTable('refund_request').set({ status: 'CANCELLED', decided_by: userId, decided_at: new Date(this.clock.now()), decision_note: i.note || 'Withdrawn' }).where('id', '=', r.id).execute();
       await this.audit.record(trx, { action: 'payment.refund_withdrawn', resourceType: 'payment', resourceId: r.payment_id, propertyId: r.property_id, after: { request: requestNo(r.seq) }, note: i.note });
       return this.one(trx, r.id, userId);
     });
+  }
+
+  /** A guest's bill still in credit after everyone on the booking has left (nobody in the house or still to come): what the guest is owed. */
+  private async leftOnCredit(trx: Trx, propertyId: string, folioId: string): Promise<{ reservationId: string; balance: bigint } | null> {
+    const f = await this.folios.folioRow(trx, propertyId, folioId, true);
+    if (f.status !== 'OPEN' || !f.reservation_id || BigInt(f.balance_minor) >= 0n) return null;
+    const lines = await trx.selectFrom('reservation_room').select('status').where('reservation_id', '=', f.reservation_id).execute();
+    if (!lines.some((l) => l.status === 'CHECKED_OUT') || lines.some((l) => ['CHECKED_IN', 'CONFIRMED', 'OPTION'].includes(l.status))) return null;
+    return { reservationId: f.reservation_id, balance: BigInt(f.balance_minor) };
   }
 
   // ───────────── pay ─────────────

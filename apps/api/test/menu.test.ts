@@ -115,6 +115,12 @@ describe('outlets and menus', () => {
     // the price is the head chef's and the manager's
     await ok(call('PATCH', R(w, `menu-items/${d.id}`), chef.h, { price: '750', version: (await now()).version })); await ok(call('PATCH', R(w, `menu-items/${d.id}`), gm.h, { price: '800', version: (await now()).version }));
     expect(await now()).toMatchObject({ price: { amount: '800.00' }, limitedQuantity: 3 });
+
+    // two people at once: a change made against an older copy is refused, not saved over the other one (the dish editor sends the version it loaded)
+    const seen = (await now()).version;
+    await ok(call('PATCH', R(w, `menu-items/${d.id}`), cook.h, { availability: 'SOLD_OUT', limitedQuantity: null, version: seen }));
+    await code(call('PATCH', R(w, `menu-items/${d.id}`), chef.h, { price: '900', version: seen }), 412, 'VERSION_CONFLICT');
+    expect(await now()).toMatchObject({ price: { amount: '800.00' }, availability: 'SOLD_OUT' });
   });
 
   it('an order uses the size price, adds option prices, keeps removals, and enforces the rules', async () => {
