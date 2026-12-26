@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { canAssignRole, decide, holdsAnywhere, type AuthzRequest, type Decision, type Grant, type Limits, type ResourceScope, type RoleAssignmentRequest } from '@hos/auth';
 import { TenantDb } from '../db/tenant-db.js';
 
@@ -47,6 +47,14 @@ export class AuthorizationService {
 
   async holdsAnywhere(userId: string, permission: string): Promise<boolean> {
     return holdsAnywhere(await this.loadGrants(userId), permission);
+  }
+
+  /**
+   * Naming a company on a quote, quotation, walk-in, group or room hire is for people who may see companies: the company then gets its rates and can
+   * be billed for the stay. The desk still bills the company a booking already has (see the bill-to-company rule), but does not choose one.
+   */
+  async requireCompanyChoice(userId: string): Promise<void> {
+    if (!(await this.holdsAnywhere(userId, 'company.view'))) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Only someone who may see companies can choose a company for a booking', permission: 'company.view' });
   }
 
   async check(userId: string, req: AuthzRequest): Promise<Decision> {

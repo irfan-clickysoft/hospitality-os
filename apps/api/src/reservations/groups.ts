@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { DB } from '@hos/db';
 import { addDays, nightsOf } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
+import { AuthorizationService } from '../authz/authorization.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { parse } from '../common/validate.js';
@@ -63,6 +64,7 @@ export class GroupsService {
   constructor(
     @Inject(TenantDb) private readonly tdb: TenantDb, @Inject(InventoryService) private readonly inv: InventoryService, @Inject(ReservationsService) private readonly res: ReservationsService,
     @Inject(QuoteSigner) private readonly signer: QuoteSigner, @Inject(IdempotencyService) private readonly idem: IdempotencyService, @Inject(AuditService) private readonly audit: AuditService, @Inject(CLOCK) private readonly clock: ClockLike,
+    @Inject(AuthorizationService) private readonly authz: AuthorizationService,
   ) {}
 
   /** Rooms of a type that are free to hold each night (not sold, not held by anyone, not out of order). */
@@ -93,6 +95,7 @@ export class GroupsService {
     return id;
   }
   async create(propertyId: string, userId: string, i: z.infer<typeof GroupIn>) {
+    if (i.companyId) await this.authz.requireCompanyChoice(userId);       // the group's company is billed for it and gets its rates
     return this.tdb.tx(async (trx) => {
       const p = await this.res.prop(trx, propertyId); const first = i.blocks.map((b) => planOf(b).arrival).sort()[0]!;
       if (i.cutoffDate < p.business_date) throw err(422, 'GROUP_CUTOFF_PAST', 'The cutoff date cannot be in the past');

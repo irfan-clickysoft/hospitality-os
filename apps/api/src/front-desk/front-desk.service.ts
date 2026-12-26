@@ -454,6 +454,7 @@ export class FrontDeskService {
   // ───────────── walk-in: price → book → check in, in one transaction ─────────────
   async walkIn(propertyId: string, userId: string, key: string, i: z.infer<typeof S.WalkIn>) {
     await this.res.requirePermission(userId, 'reservation.create', propertyId);
+    if (i.companyId) await this.authz.requireCompanyChoice(userId);
     const hash = hashRequest('POST', `/v1/properties/${propertyId}/front-desk/walk-ins`, i);
     return this.tdb.tx(async (trx) => {
       const r = await this.idem.run(trx, key, hash, async () => ({ statusCode: 201, body: await this.walkInIn(trx, propertyId, userId, i) }));

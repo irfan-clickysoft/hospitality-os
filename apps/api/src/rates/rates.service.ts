@@ -334,6 +334,12 @@ export class RatesService {
   }
 
   // ───────── quotes (search) ─────────
+  /** A quote somebody asked for. A company they name must be one they may choose; re-pricing what a booking or quotation already has calls quote() directly. */
+  async quoteAsked(propertyId: string, userId: string, i: z.infer<typeof S.QuoteRequest>) {
+    if (i.companyId) await this.authz.requireCompanyChoice(userId);
+    return this.quote(propertyId, userId, i);
+  }
+
   async quote(propertyId: string, userId: string, i: z.infer<typeof S.QuoteRequest>) {
     const stayDates = nightsOf(i.arrival, i.departure, 90);
     const nightPrices = i.nightPrices ?? [];
