@@ -24,7 +24,13 @@ const hashOf = (token: string) => createHash('sha256').update(token).digest('hex
 export const HoldBody = z.object({ rooms: z.array(z.object({ priceToken: z.string().min(20).max(4000) }).strict()).min(1).max(10) }).strict();
 export const HoldToken = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 
-interface HoldRow { id: string; property_id: string; status: string; expires_at: Date; currency: string }
+export interface HoldRow { id: string; property_id: string; status: string; expires_at: Date; currency: string; reservation_id: string | null; callback_id: string | null; ended_at: Date | null;
+  guest_name: string | null; guest_phone: string | null; guest_email: string | null; guest_nationality: string | null; requests: string | null; arrival_time: string | null; offers: boolean }
+/** The guest's details on a hold, cleared once it ends. */
+export const NO_GUEST = { guest_name: null, guest_phone: null, guest_email: null, guest_nationality: null, requests: null, arrival_time: null, offers: false } as const;
+/** The words of the offers box, kept with the guest's yes. */
+export const OFFERS_WORDS = 'Send me offers and news from this hotel by WhatsApp, SMS or email. I can ask you to stop at any time.';
+export const OFFERS_WORDS_UR = 'مجھے اس ہوٹل کی پیشکشیں اور خبریں واٹس ایپ، ایس ایم ایس یا ای میل پر بھیجیں۔ میں کسی بھی وقت بند کروا سکتا/سکتی ہوں۔';
 
 /**
  * The booking page's hold: the rooms a visitor chose are taken from sale for a few minutes while they give their details (docs/booking-page.md,
@@ -77,7 +83,7 @@ export class BookingHoldService {
       for (const c of claims) await this.inv.hold(trx, { propertyId, roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, rooms: 1, ref: { type: 'booking_hold', id: hold.id } });
     } catch (e) { if (e instanceof AvailabilityError || e instanceof HorizonError) throw TAKEN(); throw e; }
     await this.withinShare(trx, propertyId, types, first.arrival, first.departure);
-    return { token, ...(await this.view(trx, { id: hold.id, property_id: propertyId, status: 'ACTIVE', expires_at: expiresAt, currency: p.currency })) };
+    return { token, ...(await this.view(trx, { id: hold.id, property_id: propertyId, status: 'ACTIVE', expires_at: expiresAt, currency: p.currency, reservation_id: null, callback_id: null, ended_at: null, ...NO_GUEST })) };
   }
 
   /** After the hold: on no night may open web holds take more than their share of the room type's rooms. The nights are locked, so this holds across servers. */
@@ -93,8 +99,8 @@ export class BookingHoldService {
     if (over.rows.length) throw fail(409, 'ROOMS_BUSY', 'Other guests are booking these rooms right now. Try again in a few minutes, or call us.');
   }
 
-  /** What the page shows of a hold: its rooms, dates and prices, and how long it has left. */
-  private async view(trx: Trx, h: HoldRow) {
+  /** What the page shows of a hold: its rooms, dates and prices, how long it has left, and the details the guest has given so far. */
+  async view(trx: Trx, h: HoldRow) {
     const lines = await trx.selectFrom('booking_hold_line as l').innerJoin('room_type as t', (j) => j.onRef('t.tenant_id', '=', 'l.tenant_id').onRef('t.id', '=', 'l.room_type_id'))
       .innerJoin('rate_plan as r', (j) => j.onRef('r.tenant_id', '=', 'l.tenant_id').onRef('r.id', '=', 'l.rate_plan_id'))
       .select(['l.line_no', 'l.room_type_id', 't.name as room', 'r.name as price', 'r.meal_plan', 'l.arrival', 'l.departure', 'l.adults', 'l.children', 'l.subtotal_minor', 'l.deposit_minor'])
@@ -105,11 +111,14 @@ export class BookingHoldService {
       status: h.status === 'ACTIVE' && ended ? 'EXPIRED' : h.status, expiresAt: h.expires_at.toISOString(), secondsLeft: ended ? 0 : Math.ceil((h.expires_at.getTime() - now) / 1000), currency: h.currency,
       rooms: lines.map((l) => ({ roomType: { id: l.room_type_id, name: l.room }, price: { name: l.price, meals: l.meal_plan }, arrival: l.arrival, departure: l.departure, adults: l.adults, children: l.children,
         beforeTax: dec(l.subtotal_minor), deposit: BigInt(l.deposit_minor) > 0n ? dec(l.deposit_minor) : null })),
+      guest: h.guest_name ? { fullName: h.guest_name, phone: h.guest_phone, email: h.guest_email, nationality: h.guest_nationality, requests: h.requests, arrivalTime: h.arrival_time ? String(h.arrival_time).slice(0, 5) : null, offers: h.offers } : null,
+      offersWords: { en: OFFERS_WORDS, ur: OFFERS_WORDS_UR },
     };
   }
 
-  private async find(trx: Trx, propertyId: string, token: string, lock = false) {
-    let q = trx.selectFrom('booking_hold').select(['id', 'property_id', 'status', 'expires_at', 'currency']).where('token_hash', '=', hashOf(token)).where('property_id', '=', propertyId);
+  async find(trx: Trx, propertyId: string, token: string, lock = false) {
+    let q = trx.selectFrom('booking_hold').select(['id', 'property_id', 'status', 'expires_at', 'currency', 'reservation_id', 'callback_id', 'ended_at', 'guest_name', 'guest_phone', 'guest_email', 'guest_nationality', 'requests', 'arrival_time', 'offers'])
+      .where('token_hash', '=', hashOf(token)).where('property_id', '=', propertyId);
     if (lock) q = q.forUpdate();
     const h = await q.executeTakeFirst();
     if (!h) throw GONE();
@@ -124,12 +133,16 @@ export class BookingHoldService {
     if (h.status === 'ACTIVE') await this.end(trx, h, 'RELEASED');
   }
 
-  /** Gives the hold's rooms back and closes it. The caller has locked the hold. */
-  private async end(trx: Trx, h: { id: string; property_id: string }, status: 'RELEASED' | 'EXPIRED') {
+  /** Gives the hold's rooms back to sale; the hold itself is left as it is. The caller has locked the hold. */
+  async giveBack(trx: Trx, h: { id: string; property_id: string }) {
     const lines = await trx.selectFrom('booking_hold_line').select(['room_type_id', 'arrival', 'departure']).where('hold_id', '=', h.id).orderBy('line_no').execute();
     if (lines.length) await this.inv.lockNights(trx, h.property_id, lines.map((l) => l.room_type_id), lines.map((l) => l.arrival).sort()[0]!, lines.map((l) => l.departure).sort()[lines.length - 1]!);
     for (const l of lines) await this.inv.releaseHold(trx, { propertyId: h.property_id, roomTypeId: l.room_type_id, arrival: l.arrival, departure: l.departure, rooms: 1, ref: { type: 'booking_hold', id: h.id } });
-    await trx.updateTable('booking_hold').set({ status, ended_at: new Date(this.clock.now()) }).where('id', '=', h.id).execute();
+  }
+  /** Gives the hold's rooms back and closes it, forgetting the guest's details. The caller has locked the hold. */
+  private async end(trx: Trx, h: { id: string; property_id: string }, status: 'RELEASED' | 'EXPIRED') {
+    await this.giveBack(trx, h);
+    await trx.updateTable('booking_hold').set({ status, ended_at: new Date(this.clock.now()), ...NO_GUEST }).where('id', '=', h.id).execute();
   }
 
   /**

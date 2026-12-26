@@ -39,7 +39,7 @@ function zoneOffsetMs(tz: string, at: number) {
   return Date.UTC(+x.year!, +x.month! - 1, +x.day!, +x.hour!, +x.minute!, +x.second!) - Math.floor(at / 1000) * 1000;
 }
 /** The instant a date ends in the property's own clock (midnight at the start of the next day). */
-function endOfDateIn(tz: string, date: string) {
+export function endOfDateIn(tz: string, date: string) {
   const guess = Date.parse(`${addDays(date, 1)}T00:00:00Z`);
   return guess - zoneOffsetMs(tz, guess - zoneOffsetMs(tz, guess));
 }
@@ -141,7 +141,8 @@ export class ReservationsService {
     });
   }
 
-  async createIn(trx: Trx, propertyId: string, userId: string, i: z.infer<typeof S.CreateReservation>) {
+  /** `userId` is null for a booking nobody at the hotel made: the booking page's (its history then shows no staff member). */
+  async createIn(trx: Trx, propertyId: string, userId: string | null, i: z.infer<typeof S.CreateReservation>) {
     const p = await this.prop(trx, propertyId);
     if (p.status !== 'LIVE') throw new UnprocessableEntityException({ code: 'PROPERTY_NOT_LIVE', message: 'This property is not live yet' });
     const now = this.clock.now();
@@ -223,7 +224,7 @@ export class ReservationsService {
       if (v.discountMinor > 0n) {
         disc = { code: i.discountReason?.code ?? null, note: i.discountReason?.note ?? null, approvedBy: null, approvedAt: null, approvalId: null };
         if (c.approvalId) {
-          const ap = await consumeApproval(trx, c.approvalId, userId);
+          const ap = userId ? await consumeApproval(trx, c.approvalId, userId) : undefined;      // a manager's approval is for the person who asked for it
           if (!ap) throw new HttpException({ code: 'APPROVAL_INVALID', message: 'The manager’s approval for this discount can no longer be used (used up, expired or withdrawn). Ask again.' }, 409);
           disc = { code: i.discountReason?.code ?? ap.code, note: i.discountReason?.note ?? ap.note, approvedBy: ap.decided_by, approvedAt: ap.decided_at, approvalId: ap.id };
         }
@@ -236,7 +237,7 @@ export class ReservationsService {
         ...(v.discountMinor > 0n ? { discount_code: disc.code, discount_note: disc.note, discount_given_by: userId, discount_approved_by: disc.approvedBy, discount_approved_at: disc.approvedAt, discount_approval_id: disc.approvalId } : {}),
       } as never).returning('id').executeTakeFirstOrThrow()).id;
       await this.insertNights(trx, propertyId, lineId, q.nights.map((n) => ({ date: n.date, source: n.source, room: n.roomMinor, extras: n.totalMinor - n.roomMinor })), v.discountMinor, v.nightCuts);
-      await this.history(trx, propertyId, res.id, { lineId, action: 'CREATE', from: null, to: status, details: { roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, total: fmt(q.subtotalMinor - v.discountMinor, p.currency).amount } });
+      await this.history(trx, propertyId, res.id, { lineId, action: 'CREATE', from: null, to: status, reason: userId ? null : 'Booked by the guest on the website', details: { roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, total: fmt(q.subtotalMinor - v.discountMinor, p.currency).amount } });
     }
     await this.audit.record(trx, { action: 'reservation.create', resourceType: 'reservation', resourceId: res.id, propertyId, after: { confirmationNo, status, source: i.source, lines: verified.length, guestId: guest!.id } });
     await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationCreated', propertyId, businessDate: p.business_date, payload: {

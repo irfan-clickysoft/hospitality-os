@@ -8,6 +8,7 @@ import { CLOCK, type ClockLike } from '../common/clock.js';
 import { DB_APP } from '../db/db.module.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { mediaUrl } from '../media/media.service.js';
+import { usableAt } from '../payment-accounts/payment-accounts.service.js';
 import { forGuests } from '../property-setup/features.js';
 import { readGuestInfo, rulesForGuests } from '../property-setup/guest-info.js';
 import { RatesService } from '../rates/rates.service.js';
@@ -23,10 +24,12 @@ const CACHE_MS = 30_000, CACHE_MAX = 2_000, BOOK_AHEAD_DAYS = 365;
 export interface Settings {
   state: 'OFF' | 'TEST' | 'ON' | 'PAUSED'; hidden_plan_ids: string[]; hold_minutes: number; pay_at_hotel: boolean; bank_transfer: boolean; transfer_hours: number; transfer_min_days: number;
   same_day_until: string | null; max_rooms: number; max_nights: number; welcome: string | null; welcome_ur: string | null; direct_benefit: string | null; direct_benefit_ur: string | null; version: number;
+  /** Not a setting: whether Finance has chosen a bank account this branch's guests can pay into by transfer (change 6). Without one, transfer is not offered. */
+  transfer_account: boolean;
 }
 /** The settings of a branch that has never saved any: the founder's defaults of 26 December 2026 (B-2, B-7, B-8, B-9). */
 const DEFAULTS: Settings = { state: 'OFF', hidden_plan_ids: [], hold_minutes: 15, pay_at_hotel: true, bank_transfer: true, transfer_hours: 24, transfer_min_days: 2, same_day_until: '18:00',
-  max_rooms: 3, max_nights: 30, welcome: null, welcome_ur: null, direct_benefit: null, direct_benefit_ur: null, version: 0 };
+  max_rooms: 3, max_nights: 30, welcome: null, welcome_ur: null, direct_benefit: null, direct_benefit_ur: null, version: 0, transfer_account: false };
 
 const hhmm = (t: string | null) => (t ? String(t).slice(0, 5) : null);
 const dec = (m: bigint, cur: string) => Money.ofMinor(m, cur).toDecimalString();
@@ -34,8 +37,23 @@ const plain = (s: Settings) => ({ state: s.state, hiddenPlanIds: s.hidden_plan_i
   transferMinDays: s.transfer_min_days, sameDayUntil: hhmm(s.same_day_until), maxRooms: s.max_rooms, maxNights: s.max_nights, welcome: s.welcome, welcomeUr: s.welcome_ur,
   directBenefit: s.direct_benefit, directBenefitUr: s.direct_benefit_ur, version: s.version });
 
+/**
+ * The bank account this branch's guests pay into by transfer, in full, if Finance has chosen one and it can still take their money: a bank
+ * account, open, used at this branch, in the branch's currency, with a title and an account number or IBAN to type. Otherwise null.
+ */
+export async function transferAccountOf(trx: Trx, propertyId: string) {
+  const a = await trx.selectFrom('guest_bank_account as g').innerJoin('payment_account', (j) => j.onRef('payment_account.tenant_id', '=', 'g.tenant_id').onRef('payment_account.id', '=', 'g.payment_account_id'))
+    .innerJoin('property as p', (j) => j.onRef('p.tenant_id', '=', 'g.tenant_id').onRef('p.id', '=', 'g.property_id'))
+    .select(['payment_account.id', 'payment_account.name', 'payment_account.bank_name', 'payment_account.account_title', 'payment_account.account_number', 'payment_account.iban', 'payment_account.branch',
+      'payment_account.kind', 'payment_account.status', 'payment_account.currency', 'p.currency as property_currency', usableAt(propertyId).as('usable')])
+    .where('g.property_id', '=', propertyId).executeTakeFirst();
+  if (!a || a.kind !== 'BANK' || a.status !== 'ACTIVE' || a.currency !== a.property_currency || !a.usable || !a.account_title || !(a.account_number || a.iban)) return null;
+  return { id: a.id, bank: a.bank_name ?? a.name, branch: a.branch, title: a.account_title, accountNumber: a.account_number, iban: a.iban };
+}
+
+
 /** Bank transfer only when there is time for the money to arrive (B-7). */
-export const transferOk = (s: Settings, arrival: string, today: string) => s.bank_transfer && diffDays(arrival, today) >= s.transfer_min_days;
+export const transferOk = (s: Settings, arrival: string, today: string) => s.bank_transfer && s.transfer_account && diffDays(arrival, today) >= s.transfer_min_days;
 
 /**
  * Why a stay cannot be booked on the page right now, or null if it can: the same rules for the search and for a hold. The answer names no
@@ -73,7 +91,7 @@ export class BookingPageService {
 
   private async settingsOf(trx: Trx, propertyId: string): Promise<Settings> {
     const r = await trx.selectFrom('booking_page').selectAll().where('property_id', '=', propertyId).executeTakeFirst();
-    return (r ?? DEFAULTS) as Settings;
+    return { ...((r ?? DEFAULTS) as Settings), transfer_account: !!(await transferAccountOf(trx, propertyId)) };
   }
   /** The prices the page shows: its public prices, less those the manager left off. */
   async shownPlans(trx: Trx, propertyId: string, s: Settings) { return (await this.publicPlans(trx, propertyId)).filter((x) => !s.hidden_plan_ids.includes(x.id)); }
@@ -95,7 +113,9 @@ export class BookingPageService {
       const p = await this.branchOf(trx, propertyId); const s = await this.settingsOf(trx, propertyId);
       const slug = (await trx.selectFrom('tenant').select('slug').where('id', '=', currentTenant().tenantId).executeTakeFirstOrThrow()).slug;
       const plans = await this.publicPlans(trx, propertyId);
+      const acct = await transferAccountOf(trx, propertyId);
       return { ...plain(s), address: `/book/${slug}/${p.code.toLowerCase()}`, branchLive: p.status === 'LIVE',
+        transferAccount: acct ? { id: acct.id, bank: acct.bank, title: acct.title, last4: (acct.accountNumber ?? acct.iban ?? '').slice(-4) } : null,
         prices: plans.map((x) => ({ id: x.id, name: x.name, meals: x.meal_plan, residency: x.residency, shown: !s.hidden_plan_ids.includes(x.id) })) };
     });
   }
@@ -114,6 +134,8 @@ export class BookingPageService {
         ...(i.welcome !== undefined && { welcome: i.welcome }), ...(i.welcomeUr !== undefined && { welcome_ur: i.welcomeUr }),
         ...(i.directBenefit !== undefined && { direct_benefit: i.directBenefit }), ...(i.directBenefitUr !== undefined && { direct_benefit_ur: i.directBenefitUr }) };
       if (!next.pay_at_hotel && !next.bank_transfer) throw new ConflictException({ code: 'NO_WAY_TO_PAY', message: 'Leave at least one way to pay: at the hotel or by bank transfer.' });
+      if (next.state === 'ON' && !next.pay_at_hotel && !(await transferAccountOf(trx, propertyId)))
+        throw new ConflictException({ code: 'NO_WAY_TO_PAY', message: 'Guests could not pay: paying at the hotel is off and Finance has not chosen the bank account they transfer to.' });
       const plans = await this.publicPlans(trx, propertyId);
       const unknown = next.hidden_plan_ids.filter((id) => !plans.some((x) => x.id === id) && !before.hidden_plan_ids.includes(id));
       if (unknown.length) throw new ConflictException({ code: 'NOT_A_PUBLIC_PRICE', message: 'Only this branch\'s public prices can be left off its page.' });
@@ -130,6 +152,41 @@ export class BookingPageService {
     });
     this.forget(currentTenant().tenantId, propertyId);
     return this.settings(propertyId);
+  }
+
+  /**
+   * The bank account this branch's guests are shown in full to pay into by transfer, and the accounts that could be chosen: Finance's choice
+   * (B-7, change 6). An account that cannot take guests' money (closed, not used at this branch, another currency, no number) cannot be chosen.
+   */
+  async transferAccount(propertyId: string) {
+    return this.tdb.tx(async (trx) => {
+      await this.branchOf(trx, propertyId);
+      const chosen = await transferAccountOf(trx, propertyId);
+      const choices = await trx.selectFrom('payment_account').select(['id', 'name', 'bank_name', 'account_title', 'owner_type', sql<string | null>`coalesce(last4, right(account_number, 4), right(iban, 4))`.as('last4')])
+        .where('kind', '=', 'BANK').where('status', '=', 'ACTIVE').where(usableAt(propertyId)).where('account_title', 'is not', null)
+        .where((eb) => eb.or([eb('account_number', 'is not', null), eb('iban', 'is not', null)])).orderBy('name').execute();
+      return { chosen, choices: choices.map((a) => ({ id: a.id, name: a.name, bank: a.bank_name ?? a.name, title: a.account_title, owner: a.owner_type, last4: a.last4 })) };
+    });
+  }
+  async chooseTransferAccount(propertyId: string, paymentAccountId: string | null) {
+    await this.tdb.tx(async (trx) => {
+      await this.branchOf(trx, propertyId);
+      const before = await trx.selectFrom('guest_bank_account').select('payment_account_id').where('property_id', '=', propertyId).forUpdate().executeTakeFirst();
+      if (paymentAccountId === null) {
+        const s = await this.settingsOf(trx, propertyId);
+        if (s.state === 'ON' && !s.pay_at_hotel) throw new ConflictException({ code: 'NO_WAY_TO_PAY', message: 'The page takes payment by transfer only. Allow paying at the hotel, or choose another account, first.' });
+        await trx.deleteFrom('guest_bank_account').where('property_id', '=', propertyId).execute();
+      } else {
+        await trx.insertInto('guest_bank_account').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, payment_account_id: paymentAccountId, chosen_by: currentTenant().actorId ?? null, chosen_at: new Date(this.clock.now()) })
+          .onConflict((oc) => oc.columns(['tenant_id', 'property_id']).doUpdateSet({ payment_account_id: paymentAccountId, chosen_by: currentTenant().actorId ?? null, chosen_at: new Date(this.clock.now()) })).execute()
+          .catch((e: { code?: string }) => { if (e.code === '23503') throw new NotFoundException({ code: 'NOT_FOUND', message: 'Payment account not found' }); throw e; });
+        if (!(await transferAccountOf(trx, propertyId))) throw new ConflictException({ code: 'ACCOUNT_NOT_USABLE',
+          message: 'Guests cannot pay into this account: it must be an open bank account used at this branch, in its currency, with the account title and the account number or IBAN filled in.' });
+      }
+      await this.audit.record(trx, { action: 'booking_page.transfer_account', resourceType: 'booking_page', resourceId: propertyId, propertyId, before: { paymentAccountId: before?.payment_account_id ?? null }, after: { paymentAccountId } });
+    });
+    this.forget(currentTenant().tenantId, propertyId);
+    return this.transferAccount(propertyId);
   }
 
   // ───────── public: the page and its prices ─────────
@@ -185,7 +242,7 @@ export class BookingPageService {
       rules: { list: rules.list, text: rules.text }, terms: p.terms_text,
       policy: usual ? policyWords({ cancellationRule: usual.cancellation_rule as CancellationRule | null, noShowRule: usual.no_show_rule as NoShowRule | null, depositRule: usual.deposit_rule as DepositRule | null }, p.currency) : null,
       booking: { firstDate: today > p.business_date ? today : p.business_date, lastDate: addDays(today, BOOK_AHEAD_DAYS), maxRooms: s.max_rooms, maxNights: s.max_nights, holdMinutes: s.hold_minutes,
-        sameDayUntil: hhmm(s.same_day_until), payAtHotel: s.pay_at_hotel, bankTransfer: s.bank_transfer ? { payWithinHours: s.transfer_hours, onlyIfArrivalInDays: s.transfer_min_days } : null },
+        sameDayUntil: hhmm(s.same_day_until), payAtHotel: s.pay_at_hotel, bankTransfer: s.bank_transfer && s.transfer_account ? { payWithinHours: s.transfer_hours, onlyIfArrivalInDays: s.transfer_min_days } : null },
     };
   }
 
@@ -208,7 +265,7 @@ export class BookingPageService {
     const closed = closedFor(p, s, i.arrival, i.departure, now);
     if (closed) answer = callUs(closed.code, closed.message);
     else {
-      const key = `${tenantId}:${propertyId}:${s.version}:${i.arrival}:${i.departure}:${i.adults}:${i.children}:${i.abroad ? 1 : 0}`;
+      const key = `${tenantId}:${propertyId}:${s.version}:${s.transfer_account ? 1 : 0}:${i.arrival}:${i.departure}:${i.adults}:${i.children}:${i.abroad ? 1 : 0}`;
       const hit = this.cache.get(key);
       if (hit && now - hit.at < CACHE_MS) answer = hit.value as typeof answer;
       else {

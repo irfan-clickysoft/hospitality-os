@@ -1,6 +1,6 @@
 # Booking page: each branch's own page where guests book
 
-**Status, 26 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Steps 1 and 2 are built (server only): see below. The page is OFF for every branch, so nothing is public yet.** Until step 4 there is still no page where a new guest can search and book. Every public address today needs a link to a booking, quotation or rate proposal that already exists.
+**Status, 26 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Steps 1, 2 and 3 are built (server only): see below. The page is OFF for every branch, so nothing is public yet.** Until step 4 there is still no page where a new guest can search and book. Every public address today needs a link to a booking, quotation or rate proposal that already exists.
 
 This is the "microsite" for each branch. It is one page per branch that shows the branch and takes bookings. There is also one page for all branches. It is Phase 1 of the roadmap (tasks P1-07 to P1-14 in [K §K.4](channel-manager/K-roadmap.md); P1-06 is not part of it). The requirements are written already, and this plan does not repeat them:
 
@@ -89,9 +89,13 @@ This plan says how to build them on the code as it is now, in which order, and w
 2. **The room-count check must count web holds.** `checkInvariants()` expects `held` to equal the OPTION booking lines. Without this change, every web hold would show as a fault in the hourly check, in Setup check and in the night audit.
    *Done in step 2:* `held` is now the OPTION lines plus the rooms of open web holds.
 3. **A booking without a staff member.** `createIn()` takes a staff user. A web booking has none: its history says *Website*. Payments and online-payment requests require a staff member in the database; this only matters for online payment later.
+   *Done in step 3:* `createIn()` and the compliance check take no user. The booking's first history line has no staff member and reads *Booked by the guest on the website*. A discount approval still needs the person who asked for it.
 4. **No other guest's details in a public answer.** On a phone or email match, guest creation answers with up to five other guests' names, phones and emails (`DUPLICATE_GUEST`, `guests/guests.service.ts`). That is right for the desk and must never happen on a public route. A web booking makes a new guest record each time, and the desk sees the possible match. Checks against the *do not rent* list are made silently (B-10).
+   *Done in step 3:* the web booking's guest is created with `allowDuplicate`, so the duplicate check, and its list of other guests, is never reached from the page. A test proves that a phone and email already on file are neither shown nor in the way.
 5. **A slip the guest sent keeps the hold.** Today only payments keep a hold from expiring, not slips (`hold-money.ts`). A transfer sent on time must not lapse because nobody has entered it yet. The hold is kept and goes to the desk's inbox.
+   *Done in step 3:* `holdHasMoney` also counts a slip the guest sent that nobody has dealt with yet (`SUBMITTED`).
 6. **Full bank details for transfers** on the guest page and in the message, only for the account marked for it (B-7). Today the page deliberately shows only the bank's name and the last four digits (`guest-portal/pricing.ts`).
+   *Done in step 3:* Finance chooses one account per branch (`guest_bank_account`, right `finance.setup`). Only an open bank account used at the branch, in its currency, with the title and the account number or IBAN filled in, can be chosen. The guest page lists it first and in full; every other account keeps the last four digits only. Without a chosen account, transfer is not offered.
 7. **Search without a staff member and without flooding.** `RatesService.quote()` is written for staff:
    - it needs a user
    - it shows every price plan and the reasons a plan cannot be sold
@@ -164,6 +168,43 @@ Each step is a pull request of its own. The page stays **off** for every branch 
 - Revenue Protect decides deposit and guarantee as for any booking. The page shows its answer before the guest confirms.
 - Changes 3 to 6 above. The cases in B-10 end in a call-back request, never in an error that names the reason.
 - **Done when:** one confirm request sent twice makes one booking. A residency or price change is shown to the guest. A transfer verified by two staff confirms the booking without anyone pressing *Confirm*.
+- **Built, 26 December 2026.** What there is now:
+  - Migration `0129_booking_confirm.sql`:
+    - the guest's details on the hold, cleared when the hold ends;
+    - `guest_consent` for the yes to offers, with the words agreed to;
+    - `guest_bank_account`, the account each branch's guests transfer to;
+    - a hold's new end, `CALL_BACK`.
+  - `PATCH …/holds/:token/guest` takes full name, mobile, email, nationality, requests, arrival time and the offers box. No ID number (B-6). The answer is the hold with a summary:
+    - the stay priced again for the guest's nationality, with tax;
+    - whether that differs from what they chose, and why;
+    - for each way to pay, the advance asked and by when.
+    The advance is found by making the booking and undoing it, so it is exactly what *Confirm* would give.
+  - `POST …/holds/:token/confirm` with `{ pay: AT_HOTEL | TRANSFER, total }`. The total is the one the guest last saw; any other total is refused with `PRICE_CHANGED` and the new summary, so a price is never charged without being shown. In one transaction it:
+    - locks the hold;
+    - prices the stay again;
+    - gives back the hold's rooms;
+    - books with `createIn()` as source *Website*;
+    - closes the hold as `CONVERTED`.
+  - The answer carries the confirmation number, the rooms, and the advance with the account in full and the booking number to quote. It also carries the guest page link.
+  - **The hold is the idempotency key** (a change from the plan's separate key). The hold row is locked, so a second confirm, at the same moment or later, answers with the same booking (`replayed: true`) and never makes a second. This works for an hour; after that, the guest page has the booking.
+  - **Pay at hotel** gives a CONFIRMED booking. Where Revenue Protect asks for an advance, the booking is at risk with its deadline, as for any booking.
+  - **Bank transfer** gives an OPTION that confirms itself once the advance is in. Its deadline is the page's 24 hours, but never past the end of the day before arrival.
+    - Recorded as a deposit and verified by a second person, the transfer confirms the booking with no one pressing *Confirm*.
+    - Where Revenue Protect asks no advance, there is nothing to wait for, and the booking is confirmed at once.
+  - **Nationality:** a price only for Pakistani guests or only for guests from abroad answers `RESIDENCY_CHANGED`: search again. A price for everyone is priced again for the guest's nationality and shown as changed.
+  - **B-10:** a *do not rent* match on mobile or email, or a compliance rule that blocks or needs approval, ends the hold as `CALL_BACK`.
+    - It makes a call-back request for the desk with the guest's details and, for staff only, why.
+    - The rooms go back to sale.
+    - The guest gets the same words in every case: we will call you; nothing is booked or charged.
+  - Staff: `GET` and `PUT /v1/properties/:id/booking-page/transfer-account` (`property.view`, and `finance.setup` with a fresh second factor). The settings show the chosen account by its last four digits. The page cannot be ON with paying at the hotel off and no account chosen (`NO_WAY_TO_PAY`).
+  - Tests: `apps/api/test/booking-confirm.test.ts`. Three safeguards were broken on purpose to check the tests notice:
+    - without the lock on the hold, a double confirm fails;
+    - without the slip rule, the booking lapses;
+    - with the duplicate check, another guest's details appear in the public answer.
+  - To know:
+    - the words of the offers box are in English and Urdu in the code (`OFFERS_WORDS`); the Urdu wants checking by a native speaker before step 5;
+    - the guest page's server answer now carries the chosen account in full, but its screen still lists accounts only in the slip form, by the last four digits. Showing the full number on that screen is part of step 4;
+    - a web booking makes a new guest record each time, so a returning guest who books on the page gets a second record. Change 4 says the desk sees the possible match: that is not built yet, and there is no way to merge two guest records today.
 
 ### Step 4: the page itself (web)
 - Its own entry in the web app, so a guest downloads only the booking page. Today a guest page also loads the staff app's styles and its whole dictionary. Real addresses under `/book/`: the web server needs one more rule.

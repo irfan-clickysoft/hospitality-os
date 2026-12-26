@@ -384,6 +384,22 @@ export class RatesService {
     return { currency: cur, businessDate: p.business_date, status: p.status, options };
   }
 
+  /**
+   * One room of the booking page priced again just before it is booked, for the guest's own residency: today's price with tax and a fresh
+   * signed token, as publicOffers gives it, but without counting rooms (the page's hold already has them). Not sellable: the reasons.
+   */
+  async pagePrice(trx: Trx, propertyId: string, planId: string, r: { roomTypeId: string; arrival: string; departure: string; adults: number; children: number; residency: 'RESIDENT' | 'NON_RESIDENT' }) {
+    const { quote: q, currency } = await this.priceOne(trx, propertyId, planId, { ...r, extraBeds: 0, channel: 'DIRECT', companyId: null });
+    if (q.reasons.length || !q.sellable) return { sellable: false as const, reasons: q.reasons.map((x) => x.code) };
+    const tax = await this.taxOfStay(trx, propertyId, r.residency, q.nights, q.nights.map(() => 0n));
+    const nightsHash = Buffer.from(q.nights.map((n) => `${n.date}:${n.totalMinor}`).join('|')).toString('base64url').slice(0, 64);
+    return {
+      sellable: true as const, currency, subtotalMinor: q.subtotalMinor, taxMinor: tax.total, taxes: tax.byCode.map((e) => ({ code: e.code, rateBp: e.rateBp, taxMinor: e.taxMinor })), depositDueMinor: q.depositDueMinor, policy: q.policy,
+      quoteToken: this.signer.sign({ propertyId, planId, roomTypeId: r.roomTypeId, arrival: r.arrival, departure: r.departure, adults: r.adults, children: r.children, extraBeds: 0, channel: 'DIRECT', residency: r.residency,
+        companyId: null, currency, subtotalMinor: q.subtotalMinor.toString(), discountPct: 0, discountApproved: true, depositDueMinor: q.depositDueMinor.toString(), nightsHash }, 900, this.clock.now()),
+    };
+  }
+
   // ───────── quotes (search) ─────────
   async quote(propertyId: string, userId: string, i: z.infer<typeof S.QuoteRequest>) {
     const stayDates = nightsOf(i.arrival, i.departure, 90);

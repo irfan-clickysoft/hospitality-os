@@ -22,6 +22,9 @@ beforeAll(async () => {
   H = await hotel(app, T, { depositNights: 1 }); other = await hotel(app, X);
   const code = (await adminDb.selectFrom('property').select('code').where('id', '=', H.pid).executeTakeFirstOrThrow()).code.toLowerCase();
   page = `/v1/public/bp-sunset/${code}`;
+  // the account guests transfer to, as Finance chooses it: without one, transfer is not offered (step 3)
+  const acct = (await H.ok(H.call('POST', '/v1/payment-accounts', { kind: 'BANK', name: 'Meezan', bankName: 'Meezan Bank', accountTitle: 'Sunset BnB', accountNumber: '0101-0102345678', ownerType: 'COMPANY' }, H.OM), 201)).id;
+  await H.ok(H.call('PUT', H.u('booking-page/transfer-account'), { paymentAccountId: acct }, H.OM));
   // what the branch tells guests who have booked, and prices that are not for the public
   await adminDb.updateTable('property').set({ guest_info: JSON.stringify({ wifi: [{ label: 'Rooms', network: 'Sunset-Guest', password: 'wifi-SECRET-42' }], whatsapp: '+92 300 1112223' }) as never }).where('id', '=', H.pid).execute();
   const plan = async (body: Record<string, unknown>) => (await H.ok(H.call('POST', H.u('rate-plans'), { residency: 'ANY', ...body }))).id as string;
