@@ -8,6 +8,7 @@ import { useAuth, useLive } from '../state.js';
 import { ErrorLine, Sheet } from '../ui/kit.js';
 import { ApprovalBox } from './ComplianceBits.js';
 import { DiscountReasonField, noWhy, whyBody, type DiscountWhy } from './DiscountApproval.js';
+import { OpenFood, type OpenOrder } from './OpenFood.js';
 import type { Amount, Line, ReservationDetail } from './types.js';
 
 interface Preview {
@@ -85,12 +86,15 @@ export function StayOnSheet({ r, line, onDone, onClose }: { r: ReservationDetail
 /**
  * On the last day of the group booking: the guest is checked out of the group booking and into their own booking in one step, in the same room.
  * Housekeeping is not asked to clean the room and the guest keeps the key; the people registered on the group booking are carried over.
+ * Kitchen orders that nobody marked as handed over go with the guest, unless the desk puts them on the group booking's bill here.
  */
 export function ChangeoverSheet({ r, line, businessDate, onDone, onClose }: { r: ReservationDetail; line: Line; businessDate: string; onDone: () => void; onClose: () => void }) {
-  const { t, locale } = useT(); const { property } = useAuth();
+  const { t, locale } = useT(); const { property, can } = useAuth();
   const next = line.stayOn!;
   const [done, setDone] = useState<{ id: string; confirmationNo: string; room: string } | null>(null);
   const { busy, problem, run } = useAction();
+  const pre = useLive<{ foodOpen?: OpenOrder[] }>(can('frontdesk.check_out') && !done ? `/v1/properties/${property!.id}/reservations/${r.id}/rooms/${line.id}/check-out-preview` : null, 15_000);
+  const orders = (pre.data?.foodOpen ?? []).filter((o) => o.room === line.assignedRoom?.number);   // only this room's go with the guest
   const go = async (complianceReason?: string) => {
     const out = await run(() => api<{ reservation: ReservationDetail }>('POST', `/v1/properties/${property!.id}/reservations/${r.id}/rooms/${line.id}/changeover`, complianceReason ? { complianceApproval: { reason: complianceReason } } : {}));
     // the room is read from the guest's own booking: the group booking, now checked out, no longer holds one
@@ -107,6 +111,7 @@ export function ChangeoverSheet({ r, line, businessDate, onDone, onClose }: { r:
         <p className="muted small">{t('cv.bill')}</p>
         {early && <p className="warnbox">{t('cv.onDay', { date: shortDate(line.departure, locale) })}</p>}
         {onHold && <p className="warnbox">{t('cv.hold', { no: next.confirmationNo })} <Link to={`/reservations/${next.reservationId}`}>{t('so.openIt', { no: next.confirmationNo })}</Link></p>}
+        <OpenFood items={orders} title={t('cv.foodTitle')} busy={busy} run={run} onChanged={pre.reload}>{t('cv.food', { no: next.confirmationNo })}</OpenFood>
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         {problem?.code === 'BALANCE_DUE' && <p className="small">{t('cv.balance')}{r.group && <> <Link to="/reservations?tab=groups">{t('grp.title')}</Link></>}</p>}
         <ApprovalBox problem={problem} busy={busy} onApprove={(reason) => void go(reason)} />

@@ -114,6 +114,15 @@ describe('role templates', () => {
   it('whoever runs a kitchen can change its menu and prices, except the cook', () => {
     for (const r of ROLE_TEMPLATES) expect(r.permissions.includes('menu.manage'), r.key).toBe(r.permissions.includes('fnb.manage') && r.key !== 'kitchen_cook');
   });
+  it('Revenue Protect: the desk follows up and records OTA steps; only managers publish policies, waive advances and approve an OTA cancellation', () => {
+    const has = (k: string, p: string) => ROLE_TEMPLATES.find((x) => x.key === k)!.permissions.includes(p);
+    for (const k of ['front_desk_agent', 'reservation_agent']) { expect(has(k, 'revenue_protect.follow_up'), k).toBe(true); expect(has(k, 'revenue_protect.ota_case'), k).toBe(true); }
+    for (const p of ['revenue_protect.policy_publish', 'revenue_protect.exception', 'revenue_protect.ota_approve']) {
+      expect(SENSITIVE_PERMISSIONS.has(p), p).toBe(true);
+      expect(ROLE_TEMPLATES.filter((r) => r.permissions.includes(p)).map((r) => r.key).sort(), p).toEqual(['general_manager', 'group_gm', 'group_owner', 'property_admin']);
+    }
+    for (const r of ROLE_TEMPLATES) if (r.permissions.some((p) => p.startsWith('revenue_protect.'))) expect(r.permissions, r.key).toContain('revenue_protect.view');
+  });
   it('gate security cannot see guest financials or full reservation data', () => {
     const r = ROLE_TEMPLATES.find((x) => x.key === 'gate_security')!;
     expect(r.permissions).not.toContain('reservation.view');

@@ -12,6 +12,7 @@ import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { PaymentAccountsService } from '../payment-accounts/payment-accounts.service.js';
 import { FolioService, fmt, type Trx } from './folio.service.js';
+import { PaymentHooks } from './payment-hooks.js';
 import { openRefundTotal } from './refund-request-view.js';
 import type * as S from './schemas.js';
 import { loadVoidFacts } from './void-facts.js';
@@ -30,6 +31,7 @@ export class PaymentsService {
     @Inject(AuthorizationService) private readonly authz: AuthorizationService,
     @Inject(PaymentAccountsService) private readonly accounts: PaymentAccountsService,
     @Inject(CLOCK) private readonly clock: ClockLike,
+    @Inject(PaymentHooks) private readonly hooks: PaymentHooks,
   ) {}
 
   async row(trx: Trx, propertyId: string, id: string, lock = false) {
@@ -149,6 +151,7 @@ export class PaymentsService {
     }
     await trx.updateTable('reservation').set({ ...set, version: sql`version + 1` as never } as never).where('id', '=', reservationId).execute();
     if (secured) await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: reservationId, eventType: 'GuaranteeSecured', propertyId, payload: { reservationId, confirmationNo: res.confirmation_no, depositPaidMinor: paid.toString() } });
+    if (res.status === 'OPTION' && required > 0n && paid >= required) await this.hooks.advancePaid(trx, propertyId, reservationId);      // a hold waiting for its advance confirms itself (Revenue Protect)
   }
 
   // ───────────── verify (maker–checker) ─────────────

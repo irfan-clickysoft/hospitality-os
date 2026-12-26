@@ -15,6 +15,7 @@ import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { callbackUrl, GatewayMerchantsService, publicBase } from './merchants.service.js';
 import { findRef, newRef, type Checkout, type Contact, type PaymentResult } from './provider.js';
 import type * as S from './schemas.js';
+import { TermsService } from '../revenue-protect/terms.service.js';
 
 const fail = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
 const OPEN = ['CONFIRMED', 'OPTION', 'CHECKED_IN'];
@@ -43,6 +44,7 @@ export class OnlinePaymentsService {
     @Inject(TenantDb) private readonly tdb: TenantDb, @Inject(DB_ADMIN) private readonly admin: Kysely<DB> | null, @Inject(GatewayMerchantsService) private readonly merchants: GatewayMerchantsService,
     @Inject(FolioService) private readonly folios: FolioService, @Inject(PaymentsService) private readonly payments: PaymentsService, @Inject(AuditService) private readonly audit: AuditService,
     @Inject(OutboxService) private readonly outbox: OutboxService, @Inject(RateLimiter) private readonly limiter: RateLimiter, @Inject(CLOCK) private readonly clock: ClockLike,
+    @Inject(TermsService) private readonly terms: TermsService,
   ) {}
   private now() { return new Date(this.clock.now()); }
 
@@ -109,6 +111,9 @@ export class OnlinePaymentsService {
   private async createIn(trx: Trx, propertyId: string, reservationId: string, i: NewRequest) {
     const res = await this.booking(trx, reservationId, propertyId);
     if (!(i.automatic ? ['CONFIRMED'] : OPEN).includes(res.status)) throw fail(409, 'BOOKING_CLOSED', 'This booking is no longer open');
+    // the OTA's own rules and the booking's terms come first: never ask for money the OTA takes, where its contract forbids it, or before free cancellation ends (Revenue Protect)
+    const may = await this.terms.mayAsk(trx, reservationId);
+    if (!may.ok) throw new HttpException({ code: may.code, message: may.message, ...(may.from ? { from: may.from } : {}) }, 409);
     const gw = await this.merchants.forProperty(trx, propertyId, res.currency);
     if (gw.why) throw new HttpException({ code: 'ONLINE_PAYMENT_UNAVAILABLE', message: 'Online payment is not switched on for this branch', why: gw.why }, 409);
     const mine = await trx.selectFrom('online_payment_request').selectAll().where('reservation_id', '=', reservationId).where((e) => e.or([e('status', '=', 'OPEN'), e.and([e('review_reason', 'is not', null), e('reviewed_at', 'is', null)])])).forUpdate().execute();
