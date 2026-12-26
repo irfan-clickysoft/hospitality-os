@@ -1,0 +1,550 @@
+id,area_no,area,section,user_priority,feature,status,score,evidence,gap_action,phase,tier,size
+01.01,1,1. Product ecosystem,A. Core PMS,P1,OPERA Cloud PMS -> Stay360 PMS,Requires improvement,75,"In production for Sunset BnB (3 branches): reservations, rack, front desk, folio, cashier, housekeeping, night audit, tax, invoices","Close the PMS gaps in areas 2-18 (packages, billing windows, multi-currency, profile merge, waitlist)",Phase 1,Core,XL
+01.02,1,1. Product ecosystem,A. Core PMS,P1,OPERA Cloud Central -> Stay360 Central,Partially completed,50,"Tenant-wide guests and companies, portfolio reports (insights/portfolio), Central Bookings Manager role","Cross-property search and booking screen, brand-level policies, config copy between properties",Phase 2,Enterprise,L
+01.03,1,1. Product ecosystem,A. Core PMS,P1,OPERA Cloud Distribution -> Stay360 Connect,Missing,0,"Blueprint only (docs/channel-manager, ""no production code written""); foundations P1-01..P1-05 live since 23 Dec 2026","Channel layer per blueprint K: Phase 0-3 = 4,620 h to four live OTAs",Phase 1,Core,XL
+01.04,1,1. Product ecosystem,A. Core PMS,P1,OPERA Sales & Event Mgmt -> Stay360 Events,Partially completed,50,"Quotations, rate proposals, conference room hires (spaces)","Leads, opportunities, activities, BEO, catering and event packages",Phase 2,Optional,XL
+01.05,1,1. Product ecosystem,A. Core PMS,P1,OPERA Cloud Loyalty -> Stay360 Engage,Missing,0,No loyalty tables or screens,"Points, tiers, rewards, member rates",Phase 2,Optional,L
+01.06,1,1. Product ecosystem,A. Core PMS,P1,OPERA Guest Engagement -> Stay360 Engage,Missing,0,No offer or upsell engine,Pre-arrival and in-stay offers on the guest page,Phase 2,Optional,M
+01.07,1,1. Product ecosystem,A. Core PMS,P1,OPERA Reporting & Analytics -> Stay360 Intelligence,Requires improvement,75,"~90 reports (insights/*), scheduled e-mail delivery, portfolio comparison, owner digest","Report builder, PDF layouts, BI connector",Phase 2,Core,M
+01.08,1,1. Product ecosystem,A. Core PMS,P1,OPERA Mobile Guest Experience -> Stay360 Guest,Partially completed,50,"Guest booking page PWA: pre-check-in, room service, requests, changes, payments (guest-portal, guest-app)","Self check-out, upsell offers, mobile key",Phase 2,Core,L
+01.09,1,1. Product ecosystem,A. Core PMS,P1,Oracle Payments -> Stay360 Pay,Partially completed,50,"PayFast deposits built and sandbox-tested, staging only (online-payments, docs/payfast.md); offline tenders live","Finish PayFast testing (owner decides go-live); JazzCash, Easypaisa, card acquiring",Phase 1,Core,L
+01.10,1,1. Product ecosystem,A. Core PMS,P1,OHIP -> Stay360 API,Partially completed,50,"MCP server + OAuth 2.1 for an approved AI voice agent, read-only (mcp/*); outbox relay live","Partner REST API, API keys, webhooks/event subscriptions, developer docs",Phase 2,Enterprise,L
+01.11,1,1. Product ecosystem,A. Core PMS,P1,MICROS Simphony -> Stay360 POS,Partially completed,50,"Kitchen menus, outlets, modifiers, orders posted to the room bill on delivery (fnb, menu)","Restaurant tables, walk-in covers paid at the counter, printed KOT",Phase 3,Optional,L
+02.01,2,2. Management dashboard,A. Core PMS,P1,Customizable dashboard,Missing,0,Today and Management layouts are fixed,"Let each user pin, hide and order cards",Phase 3,Optional,M
+02.02,2,2. Management dashboard,A. Core PMS,P1,Role-based dashboard views,Completed,100,"Today differs by role: desk queue, housekeeper rooms, technician repairs (workday.service, slice 38)",,Done,Core,
+02.03,2,2. Management dashboard,A. Core PMS,P1,Today's arrivals,Completed,100,"GET /properties/:id/today, Today page",,Done,Core,
+02.04,2,2. Management dashboard,A. Core PMS,P1,Today's departures,Completed,100,Today page and rack counts,,Done,Core,
+02.05,2,2. Management dashboard,A. Core PMS,P1,In-house guests,Completed,100,"Today page, in-house report",,Done,Core,
+02.06,2,2. Management dashboard,A. Core PMS,P1,Expected occupancy,Completed,100,Management: next 14 days; forecast report,,Done,Core,
+02.07,2,2. Management dashboard,A. Core PMS,P1,Current occupancy,Completed,100,"Management ""today live""; rack counts",,Done,Core,
+02.08,2,2. Management dashboard,A. Core PMS,P1,Available rooms,Completed,100,Rack per-type availability (front-desk rack),,Done,Core,
+02.09,2,2. Management dashboard,A. Core PMS,P1,Room status summary,Completed,100,Housekeeping board; room-status report,,Done,Core,
+02.10,2,2. Management dashboard,A. Core PMS,P1,VIP arrivals,Completed,100,VIP flag shown in Today arrivals (workday.service); guest-preferences report,,Done,Core,
+02.11,2,2. Management dashboard,A. Core PMS,P1,Reservation statistics,Completed,100,"Management overview, sales summary, booking pace",,Done,Core,
+02.12,2,2. Management dashboard,A. Core PMS,P1,Room revenue,Completed,100,Night-audit daily snapshot (daily_property_stats),,Done,Core,
+02.13,2,2. Management dashboard,A. Core PMS,P1,Total revenue,Completed,100,"revenue-summary report, daily_revenue_line",,Done,Core,
+02.14,2,2. Management dashboard,A. Core PMS,P1,Average Daily Rate (ADR),Completed,100,"Night-audit snapshot, management overview",,Done,Core,
+02.15,2,2. Management dashboard,A. Core PMS,P1,RevPAR,Completed,100,"Night-audit snapshot, management overview",,Done,Core,
+02.16,2,2. Management dashboard,A. Core PMS,P1,Operational alerts,Completed,100,Alerts bell and Inbox derived from records; Setup check; alarm e-mail,,Done,Core,
+02.17,2,2. Management dashboard,A. Core PMS,P1,Quick-access shortcuts,Completed,100,Command palette (Ctrl K),,Done,Core,
+02.18,2,2. Management dashboard,A. Core PMS,P1,Multi-property performance visibility,Completed,100,Management group + per property; portfolio reports,,Done,Core,
+03.01,3,3. Property configuration,A. Core PMS,P1,Hotel and property setup,Completed,100,"Property wizard, setup status, go-live (property-setup)",,Done,Core,
+03.02,3,3. Property configuration,A. Core PMS,P1,Multi-property configuration,Completed,100,Tenant > legal entity > property model; Properties tab,,Done,Core,
+03.03,3,3. Property configuration,A. Core PMS,P1,Hotel chain management,Partially completed,50,brand table exists but unused; tenants provisioned by CLI only,"Brand entity in use, self-service tenant sign-up, platform admin console",Phase 2,Enterprise,L
+03.04,3,3. Property configuration,A. Core PMS,P1,Building and floor configuration,Completed,100,"building, floor tables; Rooms tab by floor",,Done,Core,
+03.05,3,3. Property configuration,A. Core PMS,P1,Room categories,Completed,100,room_type with occupancy limits and media,,Done,Core,
+03.06,3,3. Property configuration,A. Core PMS,P1,Room numbers,Completed,100,"Rooms tab: add, renumber, retire",,Done,Core,
+03.07,3,3. Property configuration,A. Core PMS,P1,Room characteristics,Completed,100,"Accessible/smoking flags, notes, amenities",,Done,Core,
+03.08,3,3. Property configuration,A. Core PMS,P1,Bed types,Partially completed,50,Free-text bed_config on the room type,"Structured bed types per room (twin/double/king), used in assignment and OTA mapping",Phase 2,Core,S
+03.09,3,3. Property configuration,A. Core PMS,P1,Room amenities,Completed,100,"Tenant amenity catalogue, room-type amenities",,Done,Core,
+03.10,3,3. Property configuration,A. Core PMS,P1,Connecting rooms,Completed,100,Connecting rooms on room records,,Done,Core,
+03.11,3,3. Property configuration,A. Core PMS,P1,Accessible rooms,Completed,100,Accessible flag on rooms,,Done,Core,
+03.12,3,3. Property configuration,A. Core PMS,P1,Property policies,Completed,100,"House rules list, terms, registration rules (0108, 0048)",,Done,Core,
+03.13,3,3. Property configuration,A. Core PMS,P1,Check-in and checkout policies,Completed,100,"Check-in time, early/late timing-fee rule (0052), short-stay rule (0039)",,Done,Core,
+03.14,3,3. Property configuration,A. Core PMS,P1,Currency configuration,Partially completed,50,One currency per property (property.currency),Multi-currency display and settlement (see area 15),Phase 2,Enterprise,L
+03.15,3,3. Property configuration,A. Core PMS,P1,Tax configuration,Completed,100,"Tax codes, versions approved by a second person, jurisdictions (FBR, SRB)",,Done,Core,
+03.16,3,3. Property configuration,A. Core PMS,P1,Language configuration,Requires improvement,75,English and Urdu (RTL) throughout staff and guest pages; translation export/import scripts,Add Arabic for the Middle East; per-property default language,Phase 2,Core,M
+03.17,3,3. Property configuration,A. Core PMS,P1,Business date configuration,Completed,100,Business date moves only through night audit,,Done,Core,
+03.18,3,3. Property configuration,A. Core PMS,P1,Custom fields,Missing,0,None,"Tenant-defined fields on bookings, guests and companies",Phase 3,Enterprise,M
+03.19,3,3. Property configuration,A. Core PMS,P1,Configurable workflows,Partially completed,50,"Rule engines: compliance, charge review, payment policies, deposit, timing and short-stay rules, approval limits",General workflow/approval builder,Phase 3,Enterprise,L
+03.20,3,3. Property configuration,A. Core PMS,P1,Property-specific operating rules,Completed,100,"Per-property inspection setting, desk discount limits, deposit rules, house rules",,Done,Core,
+04.01,4,4. Reservation management,A. Core PMS,P1,Individual reservations,Completed,100,"reservations module: idempotent create, signed quotes, state machine",,Done,Core,
+04.02,4,4. Reservation management,A. Core PMS,P1,Group reservations,Completed,100,"Groups, blocks, rooming list, master bill (0074, 0078)",,Done,Core,
+04.03,4,4. Reservation management,A. Core PMS,P1,Corporate reservations,Completed,100,"Company on booking, corporate plans, bill to company",,Done,Core,
+04.04,4,4. Reservation management,A. Core PMS,P1,Travel agency reservations,Partially completed,50,Source TRAVEL_AGENT and AGENT-audience plans; no agency profile,"Travel-agent profile linked to bookings, rates and commission",Phase 2,Optional,M
+04.05,4,4. Reservation management,A. Core PMS,P1,Walk-in reservations,Completed,100,"Walk-in: price, book, check in atomically",,Done,Core,
+04.06,4,4. Reservation management,A. Core PMS,P1,Multiple-room reservations,Completed,100,Reservation header + room lines,,Done,Core,
+04.07,4,4. Reservation management,A. Core PMS,P1,Shared-room reservations,Partially completed,50,Several guests per room line (stay_guest),"Share-with: separate guest records, rate split and bills on one room",Phase 2,Optional,M
+04.08,4,4. Reservation management,A. Core PMS,P1,Day-use reservations,Partially completed,50,Short-stay pricing tiers applied at check-out (0039),Bookable day-use product (same-day arrival/departure) in booking and availability,Phase 2,Optional,M
+04.09,4,4. Reservation management,A. Core PMS,P1,Recurring stays,Missing,0,None,Repeat a booking pattern (weekly crew/corporate stays),Phase 3,Optional,S
+04.10,4,4. Reservation management,A. Core PMS,P1,Reservation modifications,Completed,100,"Extend, shorten, upgrade, occupancy, keep-rate (modifyIn)",,Done,Core,
+04.11,4,4. Reservation management,A. Core PMS,P1,Reservation cancellations,Completed,100,Cancel with policy fee and reasons (0053),,Done,Core,
+04.12,4,4. Reservation management,A. Core PMS,P1,Reservation reinstatement,Completed,100,Reinstate reverses fee and tax,,Done,Core,
+04.13,4,4. Reservation management,A. Core PMS,P1,Waitlist management,Missing,0,No waitlist status,Waitlist with automatic offer when a room frees up,Phase 1,Core,M
+04.14,4,4. Reservation management,A. Core PMS,P1,No-show management,Completed,100,Night-audit no-shows with fee; Revenue Protect no-show review,,Done,Core,
+04.15,4,4. Reservation management,A. Core PMS,P1,Reservation duplication,Missing,0,None,Copy a booking (new dates or guest),Phase 1,Core,S
+04.16,4,4. Reservation management,A. Core PMS,P1,Reservation confirmation letters,Completed,100,"Confirmation message, templates, e-mail via SES (messages, mail)",,Done,Core,
+04.17,4,4. Reservation management,A. Core PMS,P1,Booking source tracking,Requires improvement,75,"source/channel are fixed CHECK lists; Expedia, Trip.com fall into OTA_OTHER (audit AUD-D06)",Channel catalogue table mapped to reporting source,Phase 1,Core,M
+04.18,4,4. Reservation management,A. Core PMS,P1,Market segmentation,Partially completed,50,reservation.market_segment exists and reports read it; booking screen never sets it,"Segment list per tenant, required at booking, defaulted from source/rate",Phase 1,Core,S
+04.19,4,4. Reservation management,A. Core PMS,P1,Special requests,Completed,100,special_requests on booking and from guest page,,Done,Core,
+04.20,4,4. Reservation management,A. Core PMS,P1,Reservation notes,Completed,100,Internal and guest notes,,Done,Core,
+04.21,4,4. Reservation management,A. Core PMS,P1,Reservation alerts,Partially completed,50,Compliance rules can note/warn at booking and check-in; at-risk flag,Free alerts per booking that pop at check-in/check-out,Phase 1,Core,S
+04.22,4,4. Reservation management,A. Core PMS,P1,Deposit requirements,Completed,100,"Rate-plan deposit rule, payment policies, payment terms per booking",,Done,Core,
+04.23,4,4. Reservation management,A. Core PMS,P1,Cancellation policies,Completed,100,"Policy snapshot, measured to property check-in time",,Done,Core,
+04.24,4,4. Reservation management,A. Core PMS,P1,Guarantee requirements,Completed,100,"guarantee_type, guarantee deadline, at-risk flag; card guarantees deliberately off",,Done,Core,
+04.25,4,4. Reservation management,A. Core PMS,P1,Room upgrades,Completed,100,Modify (upgrade) and move with price preview,,Done,Core,
+04.26,4,4. Reservation management,A. Core PMS,P1,Package reservations,Missing,0,Meal plan on rate plan only,Packages (area 9),Phase 2,Core,L
+04.27,4,4. Reservation management,A. Core PMS,P1,Reservation history,Completed,100,Immutable reservation_history; reservation-audit report,,Done,Core,
+05.01,5,5. Room availability and inventory,A. Core PMS,P1,Real-time room availability,Completed,100,Availability engine with atomic per-night counters (inventory),,Done,Core,
+05.02,5,5. Room availability and inventory,A. Core PMS,P1,Room availability calendar,Completed,100,"Rack (rooms x 14 days), rate calendar",,Done,Core,
+05.03,5,5. Room availability and inventory,A. Core PMS,P1,Availability by room category,Completed,100,Per-type availability,,Done,Core,
+05.04,5,5. Room availability and inventory,A. Core PMS,P1,Availability by date range,Completed,100,GET /availability,,Done,Core,
+05.05,5,5. Room availability and inventory,A. Core PMS,P1,Room allocation,Completed,100,Assignment guarded by exclusion constraint,,Done,Core,
+05.06,5,5. Room availability and inventory,A. Core PMS,P1,Room blocking,Completed,100,"room_block, planned closures (closures.ts)",,Done,Core,
+05.07,5,5. Room availability and inventory,A. Core PMS,P1,Group room allotments,Completed,100,group_block_night with cut-off release,,Done,Core,
+05.08,5,5. Room availability and inventory,A. Core PMS,P1,Inventory restrictions,Completed,100,rate_restriction per plan and room type,,Done,Core,
+05.09,5,5. Room availability and inventory,A. Core PMS,P1,Overbooking controls,Requires improvement,75,overbook_limit per type and night; no oversold worklist or walk procedure (audit B),Oversold worklist and walk procedure before OTA import,Phase 1,Core,M
+05.10,5,5. Room availability and inventory,A. Core PMS,P1,Sell limits,Partially completed,50,Overbooking limits only,Sell limits per rate plan and per channel,Phase 1,Core,M
+05.11,5,5. Room availability and inventory,A. Core PMS,P1,Out-of-order rooms,Completed,100,OOO blocks with oversell protection; from work orders,,Done,Core,
+05.12,5,5. Room availability and inventory,A. Core PMS,P1,Out-of-service rooms,Completed,100,OOS blocks; planned closures,,Done,Core,
+05.13,5,5. Room availability and inventory,A. Core PMS,P1,Room inventory forecasting,Completed,100,"forecast, overbooking-risk and booking-pace reports",,Done,Core,
+05.14,5,5. Room availability and inventory,A. Core PMS,P1,Group inventory management,Completed,100,"Blocks, pickup, release; inventory events since P1-04",,Done,Core,
+05.15,5,5. Room availability and inventory,A. Core PMS,P1,Room assignment recommendations,Partially completed,50,Walk-in picks a clean room; move panel groups rooms by readiness,"Suggest rooms for arrivals from preferences, readiness and stay length",Phase 2,Core,M
+05.16,5,5. Room availability and inventory,A. Core PMS,P1,Room type availability,Completed,100,Per-type counters,,Done,Core,
+05.17,5,5. Room availability and inventory,A. Core PMS,P1,Inventory distribution across channels,Missing,0,No channel allotments or buffers,Channel allotments/buffers (blueprint F.3.6),Phase 1,Core,L
+06.01,6,6. Front desk management,A. Core PMS,P1,Arrival management,Completed,100,Today arrivals queue ordered by blockers,,Done,Core,
+06.02,6,6. Front desk management,A. Core PMS,P1,Departure management,Completed,100,Today departures; check-out with balance gate,,Done,Core,
+06.03,6,6. Front desk management,A. Core PMS,P1,In-house guest management,Completed,100,"In-house list, reservation workspace",,Done,Core,
+06.04,6,6. Front desk management,A. Core PMS,P1,Individual check-in,Completed,100,Check-in with readiness rules and registration card,,Done,Core,
+06.05,6,6. Front desk management,A. Core PMS,P1,Group check-in,Partially completed,50,Rooming list; rooms checked in one by one,Check in a whole group or selected rooms in one step,Phase 1,Core,S
+06.06,6,6. Front desk management,A. Core PMS,P1,Walk-in check-in,Completed,100,One-step walk-in,,Done,Core,
+06.07,6,6. Front desk management,A. Core PMS,P1,Early check-in,Completed,100,Timing fees (0052),,Done,Core,
+06.08,6,6. Front desk management,A. Core PMS,P1,Late checkout,Completed,100,Timing fees (0052),,Done,Core,
+06.09,6,6. Front desk management,A. Core PMS,P1,Advance room assignment,Completed,100,Assign/unassign room lines,,Done,Core,
+06.10,6,6. Front desk management,A. Core PMS,P1,Automatic room assignment,Partially completed,50,Auto-pick for walk-ins only,Batch auto-assign for tomorrow's arrivals,Phase 1,Core,M
+06.11,6,6. Front desk management,A. Core PMS,P1,Guest registration,Completed,100,"CNIC/NICOP/passport validated, encrypted at rest",,Done,Core,
+06.12,6,6. Front desk management,A. Core PMS,P1,Registration card generation,Completed,100,"Printable card, IDs masked unless permitted",,Done,Core,
+06.13,6,6. Front desk management,A. Core PMS,P1,Digital registration,Completed,100,Online pre-check-in (0093) and on-screen signature (0048),,Done,Core,
+06.14,6,6. Front desk management,A. Core PMS,P1,Room changes,Completed,100,Move with history and reason,,Done,Core,
+06.15,6,6. Front desk management,A. Core PMS,P1,Room upgrades,Completed,100,Upgrade with price preview,,Done,Core,
+06.16,6,6. Front desk management,A. Core PMS,P1,Stay extensions,Completed,100,"Extend, including into another room",,Done,Core,
+06.17,6,6. Front desk management,A. Core PMS,P1,Guest identification records,Completed,100,"Encrypted IDs, step-up MFA to view",,Done,Core,
+06.18,6,6. Front desk management,A. Core PMS,P1,Accompanying guest records,Completed,100,"stay_guest, guardians for minors (0033)",,Done,Core,
+06.19,6,6. Front desk management,A. Core PMS,P1,Room key integration,Requires integration,0,None,Door-lock interface (keycard encode at check-in),Phase 3,Optional,M
+06.20,6,6. Front desk management,A. Core PMS,P1,Check-in queue management,Completed,100,"Today queue, expected arrival time (0044)",,Done,Core,
+06.21,6,6. Front desk management,A. Core PMS,P1,Guest messages,Missing,0,No message log for in-house guests,"Take and deliver messages for guests, with read receipts",Phase 1,Core,S
+06.22,6,6. Front desk management,A. Core PMS,P1,Wake-up calls,Missing,0,None,Wake-up call list with reminders (later PBX),Phase 1,Core,S
+06.23,6,6. Front desk management,A. Core PMS,P1,Express checkout,Missing,0,Bill visible on guest page; no self check-out,Self check-out from guest page when balance is zero,Phase 2,Core,M
+06.24,6,6. Front desk management,A. Core PMS,P1,Group checkout,Partially completed,50,Group master bill; rooms checked out one by one,Group check-out in one step,Phase 1,Core,S
+06.25,6,6. Front desk management,A. Core PMS,P1,Checkout reversal,Partially completed,50,Folio reopen; undo check-in same day only,Undo check-out (back to in-house) with permission,Phase 1,Core,S
+07.01,7,7. Guest profile and CRM,A. Core PMS,P1,Individual guest profiles,Completed,100,"guest: phone, email, nationality, residency, notes; trigram search",,Done,Core,
+07.02,7,7. Guest profile and CRM,A. Core PMS,P1,Corporate profiles,Completed,100,"company: NTN/STRN, credit, terms, status",,Done,Core,
+07.03,7,7. Guest profile and CRM,A. Core PMS,P1,Travel agent profiles,Missing,0,No agent entity,"Travel-agent profile (IATA, commission, contacts)",Phase 2,Optional,M
+07.04,7,7. Guest profile and CRM,A. Core PMS,P1,Group profiles,Partially completed,50,reservation_group with contact; not reusable,Reusable group/organiser profile,Phase 3,Optional,S
+07.05,7,7. Guest profile and CRM,A. Core PMS,P1,Contact profiles,Partially completed,50,One contact on company and group,Several contacts per company with roles,Phase 2,Optional,S
+07.06,7,7. Guest profile and CRM,A. Core PMS,P1,Guest photographs,Missing,0,ID files only (pre-check-in),Optional guest photo with consent,Phase 3,Optional,S
+07.07,7,7. Guest profile and CRM,A. Core PMS,P1,Identification information,Completed,100,"Encrypted, masked, keyed hash matching",,Done,Core,
+07.08,7,7. Guest profile and CRM,A. Core PMS,P1,Nationality information,Completed,100,"ISO nationality, residency",,Done,Core,
+07.09,7,7. Guest profile and CRM,A. Core PMS,P1,Stay history,Completed,100,Stay count and last stay on profile; repeat-guests report,,Done,Core,
+07.10,7,7. Guest profile and CRM,A. Core PMS,P1,Spending history,Partially completed,50,Spend per folio only,Lifetime revenue and spend by type on profile,Phase 1,Core,S
+07.11,7,7. Guest profile and CRM,A. Core PMS,P1,Guest preferences,Partially completed,50,Free-text notes,"Structured preference codes (pillow, floor, diet)",Phase 1,Core,M
+07.12,7,7. Guest profile and CRM,A. Core PMS,P1,Room preferences,Missing,0,None structured,Room preference codes used by assignment,Phase 1,Core,S
+07.13,7,7. Guest profile and CRM,A. Core PMS,P1,VIP classification,Partially completed,50,Boolean VIP (drives cleaning priority),VIP levels with amenities and alerts,Phase 1,Core,S
+07.14,7,7. Guest profile and CRM,A. Core PMS,P1,Membership details,Missing,0,None,With loyalty (area 23),Phase 2,Optional,S
+07.15,7,7. Guest profile and CRM,A. Core PMS,P1,Guest notes,Completed,100,Profile notes,,Done,Core,
+07.16,7,7. Guest profile and CRM,A. Core PMS,P1,Special instructions,Completed,100,Special requests and notes per booking,,Done,Core,
+07.17,7,7. Guest profile and CRM,A. Core PMS,P1,Profile relationships,Partially completed,50,Guardian link for minors,Guest-company and family links,Phase 2,Optional,S
+07.18,7,7. Guest profile and CRM,A. Core PMS,P1,Duplicate profile management,Partially completed,50,Duplicate warning by phone/email/ID; data-quality report,Duplicate finder across the tenant,Phase 1,Core,S
+07.19,7,7. Guest profile and CRM,A. Core PMS,P1,Profile merging,Missing,0,None,Merge two profiles with history and audit,Phase 1,Core,M
+07.20,7,7. Guest profile and CRM,A. Core PMS,P1,Communication preferences,Missing,0,No consent or opt-out record (P1-13 planned),"Consent split: service vs marketing, per channel",Phase 1,Core,S
+07.21,7,7. Guest profile and CRM,A. Core PMS,P1,Negotiated rates,Completed,100,"Company-restricted plans, rate proposals",,Done,Core,
+07.22,7,7. Guest profile and CRM,A. Core PMS,P1,Centralized guest profiles across properties,Completed,100,guest is tenant-wide,,Done,Core,
+08.01,8,8. Rate and pricing management,B. Revenue and commercial,P1,Standard room rates,Completed,100,rate_plan + rate_base; Rates screen,,Done,Core,
+08.02,8,8. Rate and pricing management,B. Revenue and commercial,P1,Seasonal pricing,Completed,100,rate_season with maker-checker (0087),,Done,Core,
+08.03,8,8. Rate and pricing management,B. Revenue and commercial,P1,Weekend pricing,Completed,100,Weekend price and weekend days per property,,Done,Core,
+08.04,8,8. Rate and pricing management,B. Revenue and commercial,P1,Corporate rates,Completed,100,CORPORATE audience plans tied to companies,,Done,Core,
+08.05,8,8. Rate and pricing management,B. Revenue and commercial,P1,Negotiated rates,Completed,100,"Company plans, rate proposals",,Done,Core,
+08.06,8,8. Rate and pricing management,B. Revenue and commercial,P1,Travel agent rates,Partially completed,50,AGENT audience plans tied to company records,Tie to travel-agent profiles,Phase 2,Optional,S
+08.07,8,8. Rate and pricing management,B. Revenue and commercial,P1,Promotional rates,Partially completed,50,Derived plans and discount reasons,Promo codes with validity and caps (needed by booking engine),Phase 1,Core,M
+08.08,8,8. Rate and pricing management,B. Revenue and commercial,P1,Membership rates,Missing,0,None,With loyalty,Phase 2,Optional,S
+08.09,8,8. Rate and pricing management,B. Revenue and commercial,P1,Group rates,Partially completed,50,Group rooms priced by ordinary plans; no group-level rate,Negotiated rate on the group block,Phase 1,Core,S
+08.10,8,8. Rate and pricing management,B. Revenue and commercial,P1,Package rates,Missing,0,None,With packages (area 9),Phase 2,Core,M
+08.11,8,8. Rate and pricing management,B. Revenue and commercial,P1,Occupancy-based pricing rules,Partially completed,50,Extra adult/child prices; no rules on hotel occupancy,Rules that move price with occupancy thresholds,Phase 2,Optional,M
+08.12,8,8. Rate and pricing management,B. Revenue and commercial,P1,Length-of-stay pricing,Missing,0,LOS restrictions only,LOS discounts (e.g. 7+ nights),Phase 2,Optional,S
+08.13,8,8. Rate and pricing management,B. Revenue and commercial,P1,Adult and child pricing,Completed,100,extra_adult / extra_child,,Done,Core,
+08.14,8,8. Rate and pricing management,B. Revenue and commercial,P1,Extra-person charges,Completed,100,Extra person and mattress prices,,Done,Core,
+08.15,8,8. Rate and pricing management,B. Revenue and commercial,P1,Derived rates,Completed,100,Derived plans +/- % or fixed with rounding (packages/rates),,Done,Core,
+08.16,8,8. Rate and pricing management,B. Revenue and commercial,P1,Rate calendars,Completed,100,rate-calendar API and screen,,Done,Core,
+08.17,8,8. Rate and pricing management,B. Revenue and commercial,P1,Rate availability,Completed,100,Quote search with signed tokens,,Done,Core,
+08.18,8,8. Rate and pricing management,B. Revenue and commercial,P1,Rate restrictions,Completed,100,rate_restriction,,Done,Core,
+08.19,8,8. Rate and pricing management,B. Revenue and commercial,P1,Minimum length of stay,Completed,100,min_los on plan and restriction,,Done,Core,
+08.20,8,8. Rate and pricing management,B. Revenue and commercial,P1,Maximum length of stay,Completed,100,max_los,,Done,Core,
+08.21,8,8. Rate and pricing management,B. Revenue and commercial,P1,Closed-to-arrival,Completed,100,closed_to_arrival,,Done,Core,
+08.22,8,8. Rate and pricing management,B. Revenue and commercial,P1,Closed-to-departure,Completed,100,closed_to_departure,,Done,Core,
+08.23,8,8. Rate and pricing management,B. Revenue and commercial,P1,Stop-sell controls,Completed,100,stop_sell,,Done,Core,
+08.24,8,8. Rate and pricing management,B. Revenue and commercial,P1,Discount management,Completed,100,"Reasons, desk limit 10%, manager approvals (0054, 0115)",,Done,Core,
+08.25,8,8. Rate and pricing management,B. Revenue and commercial,P1,Rate override permissions,Completed,100,"reservation.override_rate, >30% guard, second approver",,Done,Core,
+08.26,8,8. Rate and pricing management,B. Revenue and commercial,P1,Revenue management system integration,Requires integration,0,None,RMS interface or Stay360 Revenue (Priority 2),Phase 2,Optional,L
+09.01,9,9. Packages and additional services,B. Revenue and commercial,P2,Room with breakfast,Partially completed,50,meal_plan BREAKFAST on rate plan; no component posting,Package engine with breakfast component,Phase 2,Core,M
+09.02,9,9. Packages and additional services,B. Revenue and commercial,P2,Half-board packages,Partially completed,50,meal_plan HALF_BOARD,Package component,Phase 2,Core,S
+09.03,9,9. Packages and additional services,B. Revenue and commercial,P2,Full-board packages,Partially completed,50,meal_plan FULL_BOARD,Package component,Phase 2,Core,S
+09.04,9,9. Packages and additional services,B. Revenue and commercial,P2,All-inclusive packages,Missing,0,None,Package type,Phase 3,Optional,S
+09.05,9,9. Packages and additional services,B. Revenue and commercial,P2,Airport transfer packages,Missing,0,"Transport charge codes exist, not packaged",Transfer component,Phase 2,Optional,S
+09.06,9,9. Packages and additional services,B. Revenue and commercial,P2,Promotional packages,Missing,0,None,Package with validity window,Phase 2,Optional,S
+09.07,9,9. Packages and additional services,B. Revenue and commercial,P2,Honeymoon packages,Missing,0,None,Package template,Phase 3,Optional,S
+09.08,9,9. Packages and additional services,B. Revenue and commercial,P2,Meal allowances,Missing,0,None,Allowance with consumption against it,Phase 3,Optional,M
+09.09,9,9. Packages and additional services,B. Revenue and commercial,P2,Package inclusions,Missing,0,None,Inclusion list per package,Phase 2,Core,S
+09.10,9,9. Packages and additional services,B. Revenue and commercial,P2,Package exclusions,Missing,0,None,Exclusion list per package,Phase 2,Core,S
+09.11,9,9. Packages and additional services,B. Revenue and commercial,P2,Additional service charges,Completed,100,"Manual charges with codes (laundry, transport, minibar, misc)",,Done,Core,
+09.12,9,9. Packages and additional services,B. Revenue and commercial,P2,Extra bed charges,Completed,100,Extra bed/mattress pricing,,Done,Core,
+09.13,9,9. Packages and additional services,B. Revenue and commercial,P2,Package consumption tracking,Missing,0,None,Track used vs unused components,Phase 2,Optional,M
+09.14,9,9. Packages and additional services,B. Revenue and commercial,P2,Package revenue allocation,Missing,0,"Tax engine notes ""component allocation not yet built""",Split package price to revenue/tax codes,Phase 2,Core,M
+09.15,9,9. Packages and additional services,B. Revenue and commercial,P2,Fixed and recurring charges,Partially completed,50,Nightly room posting only,"Fixed charges per night/stay (parking, cot)",Phase 1,Core,S
+09.16,9,9. Packages and additional services,B. Revenue and commercial,P2,Add-on services,Partially completed,50,Room service via guest page and kitchen,Bookable add-ons at booking,Phase 2,Optional,M
+09.17,9,9. Packages and additional services,B. Revenue and commercial,P2,Upgrade offers,Missing,0,None,Paid upgrade offers (area 24),Phase 2,Optional,M
+10.01,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Centralized channel management,Missing,0,"No channel entity (audit B: ""no distribution layer at all"")","Channel catalogue, connections, credentials (blueprint F.3)",Phase 1,Core,L
+10.02,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Online travel agency connectivity,Requires integration,0,None; provider route recommended (blueprint D),"Signed connectivity provider; Agoda, Airbnb, Expedia, Booking.com (K Phase 3)",Phase 1,Core,XL
+10.03,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Global Distribution System connectivity,Requires integration,0,None,"Through the provider, for corporate/agent business",Phase 3,Enterprise,L
+10.04,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Direct booking channel connectivity,Missing,0,No public search/book endpoint (P1-07 not built),"Booking engine (K Phase 1: 1,180 h)",Phase 1,Core,XL
+10.05,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Room inventory synchronization,Missing,0,"Outbox relay and movement ledger live (P1-03, P1-04); no channel sender",Outbound ARI sender,Phase 1,Core,L
+10.06,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Rate synchronization,Missing,0,None,Outbound rates,Phase 1,Core,M
+10.07,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Availability synchronization,Missing,0,None,Outbound availability,Phase 1,Core,M
+10.08,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Reservation delivery,Missing,0,Staff re-key OTA bookings; importExternal() not built (AUD-D04),"Inbound import at channel price, de-duplicated",Phase 1,Core,L
+10.09,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Reservation modifications,Missing,0,None from channels,Inbound modify,Phase 1,Core,M
+10.10,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Cancellation synchronization,Missing,0,None from channels,Inbound cancel,Phase 1,Core,M
+10.11,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Room category mapping,Missing,0,None,Mapping with validation gate,Phase 1,Core,M
+10.12,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Rate plan mapping,Missing,0,None,Mapping with validation gate,Phase 1,Core,M
+10.13,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Channel-specific pricing,Missing,0,None,Markup/discount/rounding per channel,Phase 1,Core,M
+10.14,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Channel-specific restrictions,Missing,0,"Restrictions are per plan, not per channel",Per-channel restrictions and cut-off,Phase 1,Core,M
+10.15,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Inventory allocation,Missing,0,None,Channel allotments and buffers,Phase 2,Core,M
+10.16,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Multi-property distribution,Missing,0,None,One connection per property under one tenant,Phase 2,Enterprise,M
+10.17,10,10. Channel manager and distribution,B. Revenue and commercial,P1,Distribution configuration,Partially completed,50,rate_plan.channels coarse eligibility; channel payment profiles (Revenue Protect),Per-OTA eligibility and settings,Phase 1,Core,S
+11.01,11,11. Corporate and travel agency management,B. Revenue and commercial,P2,Corporate account creation,Completed,100,"Companies tab, import from Excel (0016)",,Done,Core,
+11.02,11,11. Corporate and travel agency management,B. Revenue and commercial,P2,Travel agency management,Missing,0,No agency entity; agencies kept as a booking source,"Agency profiles with IATA, contacts, commission",Phase 2,Optional,M
+11.03,11,11. Corporate and travel agency management,B. Revenue and commercial,P2,Corporate contracts and negotiated rates,Completed,100,"Rate proposals in the company format, company-restricted plans (0047)",,Done,Core,
+11.04,11,11. Corporate and travel agency management,B. Revenue and commercial,P2,Company-specific billing instructions,Partially completed,50,Bill-to-company done by hand at the desk,Standing billing instructions per company (feeds routing),Phase 2,Core,M
+11.05,11,11. Corporate and travel agency management,B. Revenue and commercial,P2,Corporate credit arrangements,Completed,100,"Credit limit, terms, hold, override with MFA",,Done,Core,
+11.06,11,11. Corporate and travel agency management,B. Revenue and commercial,P2,Company production statistics,Completed,100,"Revenue by company (management, companies items)",,Done,Core,
+11.07,11,11. Corporate and travel agency management,B. Revenue and commercial,P2,Agency production statistics,Partially completed,50,Only by source TRAVEL_AGENT,Production per agency,Phase 2,Optional,S
+11.08,11,11. Corporate and travel agency management,B. Revenue and commercial,P2,Agent commission management,Partially completed,50,"Commission per booking source, not per agency (0077)",Commission per agency and per rate,Phase 2,Optional,M
+11.09,11,11. Corporate and travel agency management,B. Revenue and commercial,P2,Commission calculation,Requires improvement,75,Accrual on completed stays; nothing on cancellation/no-show fees (AUD-D07),Commission on fees; capture at import,Phase 2,Core,S
+11.10,11,11. Corporate and travel agency management,B. Revenue and commercial,P2,Commission payment processing,Completed,100,"Settlements, statement print and CSV",,Done,Core,
+11.11,11,11. Corporate and travel agency management,B. Revenue and commercial,P2,Non-commissionable rates,Missing,0,None,Flag per rate plan,Phase 2,Optional,S
+11.12,11,11. Corporate and travel agency management,B. Revenue and commercial,P2,Company contacts,Partially completed,50,One contact per company,Several contacts with roles,Phase 2,Optional,S
+11.13,11,11. Corporate and travel agency management,B. Revenue and commercial,P2,Account relationships,Missing,0,None,Parent/subsidiary accounts with roll-up,Phase 3,Enterprise,S
+11.14,11,11. Corporate and travel agency management,B. Revenue and commercial,P2,Booking source tracking,Requires improvement,75,Fixed source list (AUD-D06),Channel catalogue (see area 4),Phase 1,Core,M
+11.15,11,11. Corporate and travel agency management,B. Revenue and commercial,P2,Corporate revenue reporting,Completed,100,"Revenue by company, receivables ageing",,Done,Core,
+12.01,12,12. Housekeeping management,C. Housekeeping and operations,P1,Housekeeping dashboard,Completed,100,Board with workload and averages (Slice 9),,Done,Core,
+12.02,12,12. Housekeeping management,C. Housekeeping and operations,P1,Daily cleaning schedules,Completed,100,"Daily stay-over, arrival-prep and deep-clean tasks",,Done,Core,
+12.03,12,12. Housekeeping management,C. Housekeeping and operations,P1,Room attendant assignments,Completed,100,Supervisor assignment,,Done,Core,
+12.04,12,12. Housekeeping management,C. Housekeeping and operations,P1,Housekeeping task sheets,Completed,100,My Rooms per attendant; board,,Done,Core,
+12.05,12,12. Housekeeping management,C. Housekeeping and operations,P1,Automatic task allocation,Missing,0,Credits per task exist; assignment is manual,"Auto-balance tasks by credits, floor and skill",Phase 1,Core,M
+12.06,12,12. Housekeeping management,C. Housekeeping and operations,P1,Manual task allocation,Completed,100,tasks/assign,,Done,Core,
+12.07,12,12. Housekeeping management,C. Housekeeping and operations,P1,Room cleaning priorities,Completed,100,"Urgent if arriving today, most urgent for VIP",,Done,Core,
+12.08,12,12. Housekeeping management,C. Housekeeping and operations,P1,Departure room cleaning,Completed,100,Check-out clean queued on vacate,,Done,Core,
+12.09,12,12. Housekeeping management,C. Housekeeping and operations,P1,Stayover room cleaning,Completed,100,Generated daily,,Done,Core,
+12.10,12,12. Housekeeping management,C. Housekeeping and operations,P1,Turndown service,Partially completed,50,Can be raised as an on-demand task,Turndown task type and evening schedule,Phase 2,Optional,S
+12.11,12,12. Housekeeping management,C. Housekeeping and operations,P1,Cleaning status updates,Completed,100,"Start, finish, put back, guest declined",,Done,Core,
+12.12,12,12. Housekeeping management,C. Housekeeping and operations,P1,Supervisor inspections,Completed,100,Optional inspection with rework,,Done,Core,
+12.13,12,12. Housekeeping management,C. Housekeeping and operations,P1,Housekeeping credits and workload allocation,Completed,100,Credit weights per task type; workload on board,,Done,Core,
+12.14,12,12. Housekeeping management,C. Housekeeping and operations,P1,Room discrepancies,Missing,0,None,Sleep/skip check: housekeeping vs front-desk status,Phase 1,Core,S
+12.15,12,12. Housekeeping management,C. Housekeeping and operations,P1,Do Not Disturb status,Completed,100,DND per room,,Done,Core,
+12.16,12,12. Housekeeping management,C. Housekeeping and operations,P1,Guest service requests,Completed,100,"Guest-page requests, on-demand tasks",,Done,Core,
+12.17,12,12. Housekeeping management,C. Housekeeping and operations,P1,Mobile housekeeping updates,Completed,100,Offline-capable PWA in English and Urdu,,Done,Core,
+12.18,12,12. Housekeeping management,C. Housekeeping and operations,P1,Room readiness tracking,Completed,100,Ready rules block check-in into dirty rooms,,Done,Core,
+12.19,12,12. Housekeeping management,C. Housekeeping and operations,P1,Housekeeping productivity reporting,Completed,100,"housekeeping-progress report, board averages",,Done,Core,
+12.20,12,12. Housekeeping management,C. Housekeeping and operations,P1,Room status: Vacant Clean,Completed,100,hk_status CLEAN + no stay,,Done,Core,
+12.21,12,12. Housekeeping management,C. Housekeeping and operations,P1,Room status: Vacant Dirty,Completed,100,hk_status DIRTY + no stay,,Done,Core,
+12.22,12,12. Housekeeping management,C. Housekeeping and operations,P1,Room status: Occupied Clean,Completed,100,hk_status CLEAN + in-house stay,,Done,Core,
+12.23,12,12. Housekeeping management,C. Housekeeping and operations,P1,Room status: Occupied Dirty,Completed,100,hk_status DIRTY + in-house stay,,Done,Core,
+12.24,12,12. Housekeeping management,C. Housekeeping and operations,P1,Room status: Inspected,Completed,100,hk_status INSPECTED,,Done,Core,
+12.25,12,12. Housekeeping management,C. Housekeeping and operations,P1,Room status: Pickup,Missing,0,"Statuses are CLEAN, DIRTY, CLEANING, INSPECTED",Optional PICKUP status,Phase 2,Optional,S
+12.26,12,12. Housekeeping management,C. Housekeeping and operations,P1,Room status: Out of Order,Completed,100,OOO block,,Done,Core,
+12.27,12,12. Housekeeping management,C. Housekeeping and operations,P1,Room status: Out of Service,Completed,100,OOS block,,Done,Core,
+13.01,13,13. Maintenance management,C. Housekeeping and operations,P1,Maintenance request creation,Completed,100,"Work orders, from housekeeping reports too (0017)",,Done,Core,
+13.02,13,13. Maintenance management,C. Housekeeping and operations,P1,Room-specific maintenance,Completed,100,Work order per room,,Done,Core,
+13.03,13,13. Maintenance management,C. Housekeeping and operations,P1,Maintenance issue classification,Completed,100,"Category (plumbing, electrical ...), priority, corrective/preventive kind",,Done,Core,
+13.04,13,13. Maintenance management,C. Housekeeping and operations,P1,Maintenance task assignment,Completed,100,Technician or vendor (0030),,Done,Core,
+13.05,13,13. Maintenance management,C. Housekeeping and operations,P1,Maintenance remarks,Completed,100,Notes on an unchangeable history,,Done,Core,
+13.06,13,13. Maintenance management,C. Housekeeping and operations,P1,Maintenance status tracking,Completed,100,"Start, wait for parts, done, verify, reopen",,Done,Core,
+13.07,13,13. Maintenance management,C. Housekeeping and operations,P1,Room blocking for repairs,Completed,100,Room taken out of order in the same step,,Done,Core,
+13.08,13,13. Maintenance management,C. Housekeeping and operations,P1,Out-of-order management,Completed,100,"OOO tied to the job, released on verification",,Done,Core,
+13.09,13,13. Maintenance management,C. Housekeeping and operations,P1,Out-of-service management,Completed,100,OOS blocks and planned closures,,Done,Core,
+13.10,13,13. Maintenance management,C. Housekeeping and operations,P1,Maintenance completion updates,Completed,100,"Done with note, cost; checked by someone else",,Done,Core,
+13.11,13,13. Maintenance management,C. Housekeeping and operations,P1,Mobile maintenance requests,Completed,100,"Staff PWA, photos (0037)",,Done,Core,
+13.12,13,13. Maintenance management,C. Housekeeping and operations,P1,Room maintenance history,Completed,100,"repeat-faults, room-downtime, work-order-times reports",,Done,Core,
+14.01,14,14. Guest services and concierge,C. Housekeeping and operations,P1,Guest requests,Completed,100,Requests from guest page; staff queue (0027),,Done,Core,
+14.02,14,14. Guest services and concierge,C. Housekeeping and operations,P1,Department-specific instructions,Partially completed,50,Compliance tasks and shift handover items,Traces: dated instructions per department on a booking,Phase 1,Core,M
+14.03,14,14. Guest services and concierge,C. Housekeeping and operations,P1,Guest messages,Missing,0,None,Message log for in-house guests (see area 6),Phase 1,Core,S
+14.04,14,14. Guest services and concierge,C. Housekeeping and operations,P1,Service follow-ups,Completed,100,Cases with guest notification and resolution; service-recovery report,,Done,Core,
+14.05,14,14. Guest services and concierge,C. Housekeeping and operations,P1,Wake-up calls,Missing,0,None,See area 6,Phase 1,Core,S
+14.06,14,14. Guest services and concierge,C. Housekeeping and operations,P1,Transportation arrangements,Partially completed,50,Transport charge codes with tax treatment,"Pickup/drop booking with time, driver and charge",Phase 2,Optional,S
+14.07,14,14. Guest services and concierge,C. Housekeeping and operations,P1,Arrival instructions,Completed,100,"Guest info, map, house rules on booking page",,Done,Core,
+14.08,14,14. Guest services and concierge,C. Housekeeping and operations,P1,Departure instructions,Partially completed,50,House rules and terms only,Departure message template before check-out,Phase 2,Core,S
+14.09,14,14. Guest services and concierge,C. Housekeeping and operations,P1,Guest preferences,Partially completed,50,Free-text notes,Structured preferences (area 7),Phase 1,Core,S
+14.10,14,14. Guest services and concierge,C. Housekeeping and operations,P1,Special occasion notes,Partially completed,50,Free-text notes,Occasion dates on profile with reminders,Phase 2,Optional,S
+14.11,14,14. Guest services and concierge,C. Housekeeping and operations,P1,VIP handling,Partially completed,50,VIP flag drives priority and reports,VIP levels and amenity workflow,Phase 1,Core,S
+14.12,14,14. Guest services and concierge,C. Housekeeping and operations,P1,Internal departmental communication,Completed,100,"Shift handover (0056), Inbox",,Done,Core,
+14.13,14,14. Guest services and concierge,C. Housekeeping and operations,P1,Scheduled reminders,Partially completed,50,"Callbacks, Revenue Protect tasks",General dated reminders (traces),Phase 1,Core,S
+14.14,14,14. Guest services and concierge,C. Housekeeping and operations,P1,Task follow-ups,Completed,100,"Revenue Protect tasks, compliance tasks, handover acknowledgement",,Done,Core,
+15.01,15,15. Billing and cashiering,D. Finance and accounting,P1,Guest folio management,Completed,100,Append-only folio ledger (0009),,Done,Core,
+15.02,15,15. Billing and cashiering,D. Finance and accounting,P1,Multiple billing windows,Missing,0,One folio per reservation,Billing windows (2-8) per stay,Phase 1,Core,L
+15.03,15,15. Billing and cashiering,D. Finance and accounting,P1,Split billing,Partially completed,50,Bill-to-company moves part of a balance; group transfers to master,Split by charge type into windows,Phase 1,Core,M
+15.04,15,15. Billing and cashiering,D. Finance and accounting,P1,Company billing,Completed,100,Bill to company within credit limit,,Done,Core,
+15.05,15,15. Billing and cashiering,D. Finance and accounting,P1,Guest billing,Completed,100,Guest folio,,Done,Core,
+15.06,15,15. Billing and cashiering,D. Finance and accounting,P1,Room charge posting,Completed,100,"Nightly, idempotent",,Done,Core,
+15.07,15,15. Billing and cashiering,D. Finance and accounting,P1,Additional charge posting,Completed,100,Manual and kitchen charges,,Done,Core,
+15.08,15,15. Billing and cashiering,D. Finance and accounting,P1,Charge transfers,Partially completed,50,Group transfers; food follows guest to new room (#239),Transfer any charge between folios/stays,Phase 1,Core,S
+15.09,15,15. Billing and cashiering,D. Finance and accounting,P1,Charge adjustments,Completed,100,"Corrections by reversal only, limit-checked",,Done,Core,
+15.10,15,15. Billing and cashiering,D. Finance and accounting,P1,Discounts,Completed,100,Limit-checked with approvals,,Done,Core,
+15.11,15,15. Billing and cashiering,D. Finance and accounting,P1,Refunds,Completed,100,Capped at paid; second approver; refund requests (0104),,Done,Core,
+15.12,15,15. Billing and cashiering,D. Finance and accounting,P1,Advance payments,Completed,100,Deposits before arrival,,Done,Core,
+15.13,15,15. Billing and cashiering,D. Finance and accounting,P1,Deposit management,Completed,100,Deposits secure bookings; security deposits (0076),,Done,Core,
+15.14,15,15. Billing and cashiering,D. Finance and accounting,P1,Payment receipts,Completed,100,Receipts and slips (0038),,Done,Core,
+15.15,15,15. Billing and cashiering,D. Finance and accounting,P1,Multiple payment methods,Completed,100,"Cash, card slip, wallet, bank transfer; payment accounts registry",,Done,Core,
+15.16,15,15. Billing and cashiering,D. Finance and accounting,P1,Multiple currency handling,Missing,0,One currency per property,Foreign-currency payments with FX snapshot,Phase 2,Optional,L
+15.17,15,15. Billing and cashiering,D. Finance and accounting,P1,Foreign currency exchange,Missing,0,None,Exchange at the cashier with rate table,Phase 2,Optional,M
+15.18,15,15. Billing and cashiering,D. Finance and accounting,P1,Cashier opening,Completed,100,Cashier sessions,,Done,Core,
+15.19,15,15. Billing and cashiering,D. Finance and accounting,P1,Cashier closing,Completed,100,Blind close,,Done,Core,
+15.20,15,15. Billing and cashiering,D. Finance and accounting,P1,Cashier reconciliation,Completed,100,Variance review by another manager; cash safe; handover receipts,,Done,Core,
+15.21,15,15. Billing and cashiering,D. Finance and accounting,P1,Paid-out transactions,Partially completed,50,Cash refunds and petty cash,"Paid-out on a guest bill (taxi, purchases)",Phase 1,Core,S
+15.22,15,15. Billing and cashiering,D. Finance and accounting,P1,Credit card authorizations,Requires integration,0,No card gateway; card slips recorded by hand,Card acquiring with pre-authorisation (PCI scope),Phase 2,Core,L
+15.23,15,15. Billing and cashiering,D. Finance and accounting,P1,Folio history,Completed,100,Immutable postings,,Done,Core,
+15.24,15,15. Billing and cashiering,D. Finance and accounting,P1,Invoice generation,Completed,100,"Gapless numbers per legal entity, credit notes",,Done,Core,
+15.25,15,15. Billing and cashiering,D. Finance and accounting,P1,Tax calculation,Requires improvement,75,"FBR/SRB matrix with maker-checker; no tax-inclusive pricing, exemption certificates or package splits","Tax-inclusive prices, exemptions, package splits",Phase 2,Core,M
+15.26,15,15. Billing and cashiering,D. Finance and accounting,P1,Settlement management,Completed,100,Check-out refuses a balance unless overridden,,Done,Core,
+15.27,15,15. Billing and cashiering,D. Finance and accounting,P1,Automatic billing routing,Missing,0,None,Routing instructions by charge code to company/guest windows,Phase 1,Core,L
+16.01,16,16. Accounts receivable,D. Finance and accounting,P2,Corporate credit accounts,Completed,100,Companies with credit (0013),,Done,Core,
+16.02,16,16. Accounts receivable,D. Finance and accounting,P2,Direct billing,Completed,100,Bill to company,,Done,Core,
+16.03,16,16. Accounts receivable,D. Finance and accounting,P2,Credit limits,Completed,100,Limit with manager override,,Done,Core,
+16.04,16,16. Accounts receivable,D. Finance and accounting,P2,Customer invoices,Completed,100,Invoices to company with NTN/STRN,,Done,Core,
+16.05,16,16. Accounts receivable,D. Finance and accounting,P2,Outstanding invoices,Completed,100,Company items and statement,,Done,Core,
+16.06,16,16. Accounts receivable,D. Finance and accounting,P2,Partial payments,Completed,100,Receipts settle oldest first or named,,Done,Core,
+16.07,16,16. Accounts receivable,D. Finance and accounting,P2,Payment allocation,Completed,100,Allocation incl. withholding tax certificates,,Done,Core,
+16.08,16,16. Accounts receivable,D. Finance and accounting,P2,Account statements,Completed,100,"Printable, shareable link (0040)",,Done,Core,
+16.09,16,16. Accounts receivable,D. Finance and accounting,P2,Accounts receivable aging,Completed,100,Not due / 1-30 / 31-60 / 61-90 / 90+,,Done,Core,
+16.10,16,16. Accounts receivable,D. Finance and accounting,P2,Outstanding balance tracking,Completed,100,Receivables in management overview,,Done,Core,
+16.11,16,16. Accounts receivable,D. Finance and accounting,P2,Payment reminders,Partially completed,50,Statement can be e-mailed by hand,Automatic reminders before/after due date,Phase 2,Core,S
+16.12,16,16. Accounts receivable,D. Finance and accounting,P2,Account adjustments,Partially completed,50,Billings can be voided; no write-off or credit note on account,Write-offs and account credit notes,Phase 2,Core,S
+16.13,16,16. Accounts receivable,D. Finance and accounting,P2,Credit restrictions,Completed,100,On hold / limit,,Done,Core,
+16.14,16,16. Accounts receivable,D. Finance and accounting,P2,Invoice history,Completed,100,Invoice register,,Done,Core,
+16.15,16,16. Accounts receivable,D. Finance and accounting,P2,Account reconciliation,Completed,100,"Unallocated receipts, bank reconciliation (0067)",,Done,Core,
+16.16,16,16. Accounts receivable,D. Finance and accounting,P2,Collection reporting,Completed,100,"receivables-ageing, outstanding reports",,Done,Core,
+17.01,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,Reservation guarantee policies,Completed,100,"Payment policies with simulator (Revenue Protect, 0124)",,Done,Core,
+17.02,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,Mandatory deposit rules,Completed,100,Deposit rule per plan and branch policy,,Done,Core,
+17.03,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,Percentage-based deposits,Completed,100,deposit_rule PERCENT,,Done,Core,
+17.04,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,Fixed deposit amounts,Completed,100,deposit_rule FIXED,,Done,Core,
+17.05,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,Deposit due dates,Completed,100,"dueWithinHours, guarantee deadline",,Done,Core,
+17.06,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,Advance payment recording,Completed,100,Deposits on the bill,,Done,Core,
+17.07,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,Deposit refunds,Completed,100,"Refund, not cancel (#223)",,Done,Core,
+17.08,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,Deposit ledger,Completed,100,Deposits held in night-audit snapshot,,Done,Core,
+17.09,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,Cancellation deadlines,Completed,100,Measured to property check-in time,,Done,Core,
+17.10,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,Cancellation penalties,Completed,100,"From policy snapshot, taxed (slice 34)",,Done,Core,
+17.11,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,Automatic cancellation penalty posting,Completed,100,Posted as charge; deposit offsets,,Done,Core,
+17.12,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,No-show processing,Completed,100,Night-audit step,,Done,Core,
+17.13,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,No-show charge posting,Completed,100,No-show fee with tax,,Done,Core,
+17.14,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,Deposit forfeiture handling,Completed,100,Held deposit offsets fees,,Done,Core,
+17.15,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,Cancellation reporting,Completed,100,"cancellations report, reasons (0053)",,Done,Core,
+17.16,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,Online deposit collection (PayFast),Partially completed,50,"Ask, pay, guarantee, auto-ask + reminder built; staging only (docs/payfast.md)",Go-live when the owner signs off PayFast testing,Phase 1,Core,S
+17.17,17,"17. Deposit, cancellation and no-show management",D. Finance and accounting,P1,Fee recovery from OTAs,Completed,100,"OTA claims with ageing, disputes, write-off (0015)",,Done,Core,
+18.01,18,18. Night audit and end-of-day,D. Finance and accounting,P1,Business date management,Completed,100,Compare-and-set date roll,,Done,Core,
+18.02,18,18. Night audit and end-of-day,D. Finance and accounting,P1,End-of-day processing,Completed,100,Resumable ordered steps (night-audit.service),,Done,Core,
+18.03,18,18. Night audit and end-of-day,D. Finance and accounting,P1,Unresolved arrival checks,Completed,100,Pending arrivals as warnings,,Done,Core,
+18.04,18,18. Night audit and end-of-day,D. Finance and accounting,P1,Pending departure checks,Completed,100,Overdue departures need override,,Done,Core,
+18.05,18,18. Night audit and end-of-day,D. Finance and accounting,P1,No-show processing,Completed,100,Step with fee,,Done,Core,
+18.06,18,18. Night audit and end-of-day,D. Finance and accounting,P1,Open cashier verification,Completed,100,Open sessions can never be skipped,,Done,Core,
+18.07,18,18. Night audit and end-of-day,D. Finance and accounting,P1,Automatic room charge posting,Completed,100,Step: post the night,,Done,Core,
+18.08,18,18. Night audit and end-of-day,D. Finance and accounting,P1,Package charge posting,Missing,0,No packages,With packages (area 9),Phase 2,Core,S
+18.09,18,18. Night audit and end-of-day,D. Finance and accounting,P1,Tax posting,Completed,100,Step catches up tax,,Done,Core,
+18.10,18,18. Night audit and end-of-day,D. Finance and accounting,P1,Financial ledger balancing,Completed,100,Ledger and inventory invariant checks,,Done,Core,
+18.11,18,18. Night audit and end-of-day,D. Finance and accounting,P1,Revenue calculations,Completed,100,Daily revenue lines,,Done,Core,
+18.12,18,18. Night audit and end-of-day,D. Finance and accounting,P1,Occupancy calculations,Completed,100,Snapshot,,Done,Core,
+18.13,18,18. Night audit and end-of-day,D. Finance and accounting,P1,Daily statistics,Completed,100,Immutable daily snapshot,,Done,Core,
+18.14,18,18. Night audit and end-of-day,D. Finance and accounting,P1,Financial report generation,Completed,100,Night-audit reports by date,,Done,Core,
+18.15,18,18. Night audit and end-of-day,D. Finance and accounting,P1,Accounting exports,Partially completed,50,Auto-posting to the built-in GL (pms-posting); no export to external ERP,Export/connector to external ERP (see area 30),Phase 3,Enterprise,M
+18.16,18,18. Night audit and end-of-day,D. Finance and accounting,P1,Business date advancement,Completed,100,"Only through night audit; close early, reopen day (0086, 0091)",,Done,Core,
+18.17,18,18. Night audit and end-of-day,D. Finance and accounting,P1,Automated processing sequences,Partially completed,50,Steps run in order but a person starts the run,Scheduled automatic run with pre-check gating,Phase 2,Optional,S
+19.01,19,19. Group and block management,"E. Sales, events and banquets",P2,Group reservations,Completed,100,reservation_group (0074),,Done,Core,
+19.02,19,19. Group and block management,"E. Sales, events and banquets",P2,Group room blocks,Completed,100,group_block_night,,Done,Core,
+19.03,19,19. Group and block management,"E. Sales, events and banquets",P2,Corporate delegations,Completed,100,Group with company,,Done,Core,
+19.04,19,19. Group and block management,"E. Sales, events and banquets",P2,Wedding accommodation,Completed,100,Groups with blocks,,Done,Core,
+19.05,19,19. Group and block management,"E. Sales, events and banquets",P2,Tour group management,Completed,100,Groups with blocks and rooming list,,Done,Core,
+19.06,19,19. Group and block management,"E. Sales, events and banquets",P2,Conference accommodation,Completed,100,Groups plus conference room hires,,Done,Core,
+19.07,19,19. Group and block management,"E. Sales, events and banquets",P2,Group rate management,Partially completed,50,No rate on the group or block,Group-level negotiated rate,Phase 1,Core,S
+19.08,19,19. Group and block management,"E. Sales, events and banquets",P2,Rooming list management,Completed,100,Rooming list import with preview,,Done,Core,
+19.09,19,19. Group and block management,"E. Sales, events and banquets",P2,Group room assignment,Completed,100,Group room plan (GroupPlan),,Done,Core,
+19.10,19,19. Group and block management,"E. Sales, events and banquets",P2,Block allocation,Completed,100,Blocks by room type and night,,Done,Core,
+19.11,19,19. Group and block management,"E. Sales, events and banquets",P2,Room pickup tracking,Completed,100,group-pickup report,,Done,Core,
+19.12,19,19. Group and block management,"E. Sales, events and banquets",P2,Cut-off dates,Completed,100,cutoff_date with release in night audit,,Done,Core,
+19.13,19,19. Group and block management,"E. Sales, events and banquets",P2,Release of unused inventory,Completed,100,"Cut-off, manual release; inventory events (P1-04)",,Done,Core,
+19.14,19,19. Group and block management,"E. Sales, events and banquets",P2,Group deposits,Completed,100,Master bill takes payments,,Done,Core,
+19.15,19,19. Group and block management,"E. Sales, events and banquets",P2,Group billing,Completed,100,"Master bill, transfers, invoices (0078, 0079)",,Done,Core,
+19.16,19,19. Group and block management,"E. Sales, events and banquets",P2,Master accounts,Completed,100,MASTER folio,,Done,Core,
+19.17,19,19. Group and block management,"E. Sales, events and banquets",P2,Group revenue forecasting,Partially completed,50,Pickup report; no group revenue forecast,Group forecast in forecast report,Phase 2,Optional,S
+20.01,20,20. Sales CRM and pipeline,"E. Sales, events and banquets",P2,Sales lead management,Missing,0,None,Leads with source and owner,Phase 2,Optional,M
+20.02,20,20. Sales CRM and pipeline,"E. Sales, events and banquets",P2,Opportunity management,Missing,0,None,Opportunities with stage and value,Phase 2,Optional,M
+20.03,20,20. Sales CRM and pipeline,"E. Sales, events and banquets",P2,Corporate account management,Completed,100,Companies,,Done,Core,
+20.04,20,20. Sales CRM and pipeline,"E. Sales, events and banquets",P2,Sales activities,Missing,0,None,"Calls, visits, e-mails logged per account",Phase 2,Optional,S
+20.05,20,20. Sales CRM and pipeline,"E. Sales, events and banquets",P2,Follow-up reminders,Partially completed,50,"Quotation seen/mark, callbacks",Activity reminders per salesperson,Phase 2,Optional,S
+20.06,20,20. Sales CRM and pipeline,"E. Sales, events and banquets",P2,Sales appointments,Missing,0,None,Appointments with calendar,Phase 3,Optional,S
+20.07,20,20. Sales CRM and pipeline,"E. Sales, events and banquets",P2,Proposal generation,Completed,100,"Quotations and rate proposals with online page and seen tracking (0045, 0047)",,Done,Core,
+20.08,20,20. Sales CRM and pipeline,"E. Sales, events and banquets",P2,Contract management,Partially completed,50,Rate proposals; no contract lifecycle,"Contract validity, renewal, signature",Phase 2,Optional,M
+20.09,20,20. Sales CRM and pipeline,"E. Sales, events and banquets",P2,Sales pipeline,Partially completed,50,quotation-pipeline report,Pipeline board by stage,Phase 2,Optional,S
+20.10,20,20. Sales CRM and pipeline,"E. Sales, events and banquets",P2,Sales forecasting,Missing,0,None,Weighted pipeline forecast,Phase 3,Optional,S
+20.11,20,20. Sales CRM and pipeline,"E. Sales, events and banquets",P2,Salesperson performance,Missing,0,None,Production per salesperson,Phase 2,Optional,S
+20.12,20,20. Sales CRM and pipeline,"E. Sales, events and banquets",P2,Lead assignment,Missing,0,None,Assignment rules,Phase 3,Enterprise,S
+20.13,20,20. Sales CRM and pipeline,"E. Sales, events and banquets",P2,Lost business tracking,Completed,100,Quote denials and lost-business report (0058),,Done,Core,
+20.14,20,20. Sales CRM and pipeline,"E. Sales, events and banquets",P2,Business conversion reporting,Partially completed,50,Quotation convert to booking,Conversion by source and salesperson,Phase 2,Optional,S
+20.15,20,20. Sales CRM and pipeline,"E. Sales, events and banquets",P2,Multi-property sales management,Partially completed,50,Companies tenant-wide; quotations per property,Group-wide accounts with property production,Phase 3,Enterprise,S
+21.01,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Wedding management,Missing,0,Rooms via groups only,"Event record tying rooms, venue, catering and billing",Phase 2,Optional,L
+21.02,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Conference management,Partially completed,50,"Conference room hires (spaces, 0021)",Event record with agenda and resources,Phase 2,Optional,M
+21.03,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Meeting room reservations,Completed,100,"Hourly, half-day, full-day prices; changeover; no double booking",,Done,Core,
+21.04,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Banquet hall reservations,Partially completed,50,Any space can be hired; no capacity or setup styles,Capacity per setup style,Phase 2,Optional,S
+21.05,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Function space availability,Completed,100,Space calendar refuses overlaps,,Done,Core,
+21.06,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Event calendar,Completed,100,Space bookings calendar,,Done,Core,
+21.07,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Event scheduling,Completed,100,Change time/price type before the hire,,Done,Core,
+21.08,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Venue selection,Partially completed,50,Pick a space; no capacity matching,Suggest spaces by size and setup,Phase 3,Optional,S
+21.09,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Seating arrangements,Missing,0,None,"Setup styles (theatre, classroom, banquet)",Phase 3,Optional,S
+21.10,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Event packages,Missing,0,None,Per-person event packages,Phase 2,Optional,M
+21.11,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Catering menus,Missing,0,Kitchen menus exist; not for events,Event menus priced per head,Phase 2,Optional,M
+21.12,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Food and beverage requirements,Missing,0,None,F&B lines on the event,Phase 2,Optional,S
+21.13,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Equipment requirements,Missing,0,None,Equipment lines and stock,Phase 3,Optional,S
+21.14,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Audiovisual requirements,Missing,0,None,AV lines,Phase 3,Optional,S
+21.15,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Event resource management,Missing,0,None,Resources with availability,Phase 3,Optional,M
+21.16,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Banquet Event Orders (BEO),Missing,0,None,Printable BEO per event,Phase 2,Optional,M
+21.17,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Event deposits,Completed,100,Own bill takes deposits (slice 23),,Done,Core,
+21.18,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Event billing,Completed,100,To a stay or own bill; invoices; bill to company (slice 24),,Done,Core,
+21.19,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Event revenue forecasting,Missing,0,None,Forecast from confirmed/tentative events,Phase 3,Optional,S
+21.20,21,"21. Events, weddings and banquets","E. Sales, events and banquets",P2,Event profitability analysis through reporting,Partially completed,50,HALL revenue code in revenue reports,Event P&L with F&B cost,Phase 3,Optional,S
+22.01,22,22. Digital guest experience,F. Guest experience and loyalty,P2,Online pre-registration,Completed,100,Pre-check-in with ID upload (0093),,Done,Core,
+22.02,22,22. Digital guest experience,F. Guest experience and loyalty,P2,Mobile-friendly guest journey,Completed,100,"Installable guest booking page, English/Urdu (#220)",,Done,Core,
+22.03,22,22. Digital guest experience,F. Guest experience and loyalty,P2,Pre-arrival guest information,Completed,100,"Guest info, house rules, map, FAQ",,Done,Core,
+22.04,22,22. Digital guest experience,F. Guest experience and loyalty,P2,Digital registration,Completed,100,Pre-check-in and signature,,Done,Core,
+22.05,22,22. Digital guest experience,F. Guest experience and loyalty,P2,Guest preference collection,Partially completed,50,Requests and special requests from the page,Preference form feeding profile codes,Phase 2,Core,S
+22.06,22,22. Digital guest experience,F. Guest experience and loyalty,P2,Digital check-in workflows,Partially completed,50,Pre-check-in; desk still checks in,Self check-in when room ready and paid,Phase 2,Optional,M
+22.07,22,22. Digital guest experience,F. Guest experience and loyalty,P2,Room upgrade offers,Missing,0,None,Upgrade offers on the guest page,Phase 2,Optional,M
+22.08,22,22. Digital guest experience,F. Guest experience and loyalty,P2,Additional service offers,Partially completed,50,Room-service menu on guest page (0095),"Offers for transfers, late checkout, extras",Phase 2,Optional,M
+22.09,22,22. Digital guest experience,F. Guest experience and loyalty,P2,Digital communications,Partially completed,50,E-mail via SES; WhatsApp click-to-chat templates,"WhatsApp Business API, SMS (area 30)",Phase 1,Core,M
+22.10,22,22. Digital guest experience,F. Guest experience and loyalty,P2,Mobile checkout workflows,Missing,0,None,Self check-out (area 6),Phase 2,Core,M
+22.11,22,22. Digital guest experience,F. Guest experience and loyalty,P2,Integration with digital room keys,Requires integration,0,None,Mobile key provider,Phase 3,Enterprise,M
+22.12,22,22. Digital guest experience,F. Guest experience and loyalty,P2,Integration with self-service kiosks,Requires integration,0,None,Kiosk interface,Phase 3,Enterprise,M
+22.13,22,22. Digital guest experience,F. Guest experience and loyalty,P2,Contactless payment integrations,Requires integration,0,PayFast on staging; QR for bank/wallet accounts,"Live online payments, wallets (Priority 3)",Phase 1,Core,M
+23.01,23,23. Loyalty and membership,F. Guest experience and loyalty,P2,Loyalty program creation,Missing,0,None,Programme setup,Phase 2,Optional,M
+23.02,23,23. Loyalty and membership,F. Guest experience and loyalty,P2,Membership enrollment,Missing,0,None,Enrol from desk or guest page,Phase 2,Optional,S
+23.03,23,23. Loyalty and membership,F. Guest experience and loyalty,P2,Membership numbers,Missing,0,None,Member numbers,Phase 2,Optional,S
+23.04,23,23. Loyalty and membership,F. Guest experience and loyalty,P2,Membership tiers,Missing,0,None,Tiers with qualification,Phase 2,Optional,S
+23.05,23,23. Loyalty and membership,F. Guest experience and loyalty,P2,Points earning,Missing,0,None,Earning rules,Phase 2,Optional,M
+23.06,23,23. Loyalty and membership,F. Guest experience and loyalty,P2,Points redemption,Missing,0,None,Redemption as payment/discount,Phase 2,Optional,M
+23.07,23,23. Loyalty and membership,F. Guest experience and loyalty,P2,Reward management,Missing,0,None,Reward catalogue,Phase 2,Optional,S
+23.08,23,23. Loyalty and membership,F. Guest experience and loyalty,P2,Member-exclusive rates,Missing,0,None,Member rate plans,Phase 2,Optional,S
+23.09,23,23. Loyalty and membership,F. Guest experience and loyalty,P2,Membership benefits,Missing,0,None,Benefits per tier,Phase 2,Optional,S
+23.10,23,23. Loyalty and membership,F. Guest experience and loyalty,P2,Tier qualification,Missing,0,None,Qualification job,Phase 2,Optional,S
+23.11,23,23. Loyalty and membership,F. Guest experience and loyalty,P2,Membership history,Missing,0,None,Points ledger,Phase 2,Optional,S
+23.12,23,23. Loyalty and membership,F. Guest experience and loyalty,P2,Stay-based rewards,Missing,0,None,Rule type,Phase 2,Optional,S
+23.13,23,23. Loyalty and membership,F. Guest experience and loyalty,P2,Spending-based rewards,Missing,0,None,Rule type,Phase 2,Optional,S
+23.14,23,23. Loyalty and membership,F. Guest experience and loyalty,P2,Member recognition across properties,Partially completed,50,Tenant-wide guest with stay count; repeat-guests report,Member badge at all branches,Phase 2,Optional,S
+23.15,23,23. Loyalty and membership,F. Guest experience and loyalty,P2,Loyalty reporting,Missing,0,None,Liability and activity reports,Phase 2,Optional,S
+24.01,24,24. Guest engagement and upselling,F. Guest experience and loyalty,P2,Pre-arrival offers,Missing,0,None,Offer engine on guest page,Phase 2,Optional,M
+24.02,24,24. Guest engagement and upselling,F. Guest experience and loyalty,P2,Check-in upselling,Missing,0,None,Upgrade prompt at the desk,Phase 2,Optional,S
+24.03,24,24. Guest engagement and upselling,F. Guest experience and loyalty,P2,Room upgrade offers,Missing,0,None,Paid upgrade offers,Phase 2,Optional,S
+24.04,24,24. Guest engagement and upselling,F. Guest experience and loyalty,P2,Personalized offers,Missing,0,None,Offers by profile and segment,Phase 3,Optional,M
+24.05,24,24. Guest engagement and upselling,F. Guest experience and loyalty,P2,In-stay offers,Missing,0,None,In-stay offers on guest page,Phase 3,Optional,S
+24.06,24,24. Guest engagement and upselling,F. Guest experience and loyalty,P2,Additional service promotions,Partially completed,50,Room-service menu,Promotions with validity,Phase 2,Optional,S
+24.07,24,24. Guest engagement and upselling,F. Guest experience and loyalty,P2,Targeted guest offers,Missing,0,None,Targeting rules,Phase 3,Optional,M
+24.08,24,24. Guest engagement and upselling,F. Guest experience and loyalty,P2,Ancillary revenue opportunities,Partially completed,50,"Room service, conference hires, timing fees",Ancillary catalogue,Phase 2,Optional,S
+24.09,24,24. Guest engagement and upselling,F. Guest experience and loyalty,P2,Offer performance tracking,Missing,0,None,Offer conversion report,Phase 3,Optional,S
+25.01,25,25. Management reports,G. Reporting and BI,P2,Occupancy reports,Completed,100,"Daily, historical, forecast",,Done,Core,
+25.02,25,25. Management reports,G. Reporting and BI,P2,Revenue reports,Completed,100,"Room, total revenue; no package revenue (no packages)",,Done,Core,
+25.03,25,25. Management reports,G. Reporting and BI,P2,"Performance (ADR, RevPAR, occupancy %)",Completed,100,"Snapshots, flash, scorecard",,Done,Core,
+25.04,25,25. Management reports,G. Reporting and BI,P2,Reservation reports,Completed,100,"New bookings, cancellations, no-shows, tentative",,Done,Core,
+25.05,25,25. Management reports,G. Reporting and BI,P2,Front desk reports,Completed,100,"Arrivals, departures, in-house, walk-ins, room moves",,Done,Core,
+25.06,25,25. Management reports,G. Reporting and BI,P2,Housekeeping reports,Completed,100,"Room status, progress, history",,Done,Core,
+25.07,25,25. Management reports,G. Reporting and BI,P2,Financial reports,Completed,100,"Cashier, payments, P&L, balance sheet, cash flow",,Done,Core,
+25.08,25,25. Management reports,G. Reporting and BI,P2,Receivables reports,Completed,100,"Ageing, outstanding",,Done,Core,
+25.09,25,25. Management reports,G. Reporting and BI,P2,Corporate reports,Completed,100,Revenue by company,,Done,Core,
+25.10,25,25. Management reports,G. Reporting and BI,P2,Travel agent reports,Partially completed,50,By source only; commission statements,Per-agency production,Phase 2,Optional,S
+25.11,25,25. Management reports,G. Reporting and BI,P2,Market segment reports,Partially completed,50,Reports group by segment but it is never captured,Capture segment (area 4),Phase 1,Core,S
+25.12,25,25. Management reports,G. Reporting and BI,P2,Distribution reports,Partially completed,50,"Revenue by source, commission-net, portfolio-channels",Per-channel production and cost after channel manager,Phase 2,Core,S
+25.13,25,25. Management reports,G. Reporting and BI,P2,Guest reports,Completed,100,"Repeat guests, preferences, foreign register, ID compliance",,Done,Core,
+25.14,25,25. Management reports,G. Reporting and BI,P2,Group reports,Completed,100,"Group pickup, rooming list",,Done,Core,
+25.15,25,25. Management reports,G. Reporting and BI,P2,Event reports,Partially completed,50,HALL revenue only,Event revenue and pipeline,Phase 3,Optional,S
+25.16,25,25. Management reports,G. Reporting and BI,P2,Forecasting reports,Completed,100,"Forecast, forecast accuracy, pace",,Done,Core,
+26.01,26,26. Reporting capabilities,G. Reporting and BI,P2,Customizable dashboards,Missing,0,Fixed layouts,User-pinned report cards,Phase 3,Optional,M
+26.02,26,26. Reporting capabilities,G. Reporting and BI,P2,Historical reporting,Completed,100,"historical report, snapshots",,Done,Core,
+26.03,26,26. Reporting capabilities,G. Reporting and BI,P2,Operational reporting,Completed,100,~90 reports in reporting centre,,Done,Core,
+26.04,26,26. Reporting capabilities,G. Reporting and BI,P2,Scheduled reports,Completed,100,Report schedules (0051),,Done,Core,
+26.05,26,26. Reporting capabilities,G. Reporting and BI,P2,Automated email reports,Completed,100,Deliveries after day close; owner digest (0085),,Done,Core,
+26.06,26,26. Reporting capabilities,G. Reporting and BI,P2,Report exports,Completed,100,CSV with formula-injection defence,,Done,Core,
+26.07,26,26. Reporting capabilities,G. Reporting and BI,P2,Printable reports,Partially completed,50,"Print views for invoices, statements, receipts; no PDF report layouts",PDF layouts for key reports,Phase 2,Core,S
+26.08,26,26. Reporting capabilities,G. Reporting and BI,P2,Multi-property reporting,Completed,100,Portfolio reports,,Done,Core,
+26.09,26,26. Reporting capabilities,G. Reporting and BI,P2,Financial analysis,Completed,100,"P&L by branch, budget vs actual",,Done,Core,
+26.10,26,26. Reporting capabilities,G. Reporting and BI,P2,Revenue trend analysis,Completed,100,"Historical, pace",,Done,Core,
+26.11,26,26. Reporting capabilities,G. Reporting and BI,P2,Comparative performance analysis,Completed,100,portfolio-comparison,,Done,Core,
+26.12,26,26. Reporting capabilities,G. Reporting and BI,P2,Management summaries,Completed,100,"Flash, owner pack, day review, daily e-mail",,Done,Core,
+26.13,26,26. Reporting capabilities,G. Reporting and BI,P2,Business intelligence dashboards,Partially completed,50,Management and finance dashboards,Report builder or BI connector,Phase 2,Enterprise,M
+27.01,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Central reservation office,Partially completed,50,Central Bookings Manager role; bookings made per property,CRS screen: search and book across branches,Phase 1,Core,L
+27.02,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Centralized guest database,Completed,100,Tenant-wide guest,,Done,Core,
+27.03,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Centralized corporate profiles,Completed,100,Tenant-wide companies,,Done,Core,
+27.04,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Centralized travel agency profiles,Missing,0,No agency entity,With agency profiles,Phase 2,Optional,S
+27.05,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Cross-property availability,Partially completed,50,Voice agent tool checks all branches; staff switch property,Availability across branches on one screen,Phase 1,Core,M
+27.06,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Cross-property reservations,Partially completed,50,Staff switch property to book,Book another branch from the same screen; move booking between branches,Phase 1,Core,M
+27.07,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Shared rate information,Partially completed,50,Rate plans per property,Group rate templates applied to branches,Phase 2,Enterprise,M
+27.08,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Centralized sales management,Partially completed,50,Companies and proposals tenant-wide,See area 20,Phase 3,Enterprise,S
+27.09,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Centralized configuration,Partially completed,50,"Tax, templates and roles tenant-wide; rooms and rates per property",Copy configuration between properties,Phase 2,Enterprise,M
+27.10,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Brand-level policies,Missing,0,brand table unused,Brand policies inherited by properties,Phase 3,Enterprise,M
+27.11,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Property-level policies,Completed,100,Per-property rules,,Done,Core,
+27.12,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Multi-property user access,Completed,100,Grants scoped to tenant/legal entity/property,,Done,Core,
+27.13,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Centralized loyalty management,Missing,0,No loyalty,With loyalty,Phase 2,Optional,S
+27.14,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Consolidated reporting,Completed,100,Portfolio reports and group management view,,Done,Core,
+27.15,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Cross-property guest recognition,Completed,100,Tenant-wide guest with stays,,Done,Core,
+27.16,27,27. Multi-property and chain management,H. Enterprise and technology,P1,Centralized lead distribution,Missing,0,No leads,With sales CRM,Phase 3,Enterprise,S
+28.01,28,28. User management and security,H. Enterprise and technology,P1,Role-based access control,Completed,100,"20 role templates, deny-by-default guard (packages/auth)",,Done,Core,
+28.02,28,28. User management and security,H. Enterprise and technology,P1,Department-based permissions,Completed,100,Department scope on grants,,Done,Core,
+28.03,28,28. User management and security,H. Enterprise and technology,P1,Property-based permissions,Completed,100,Property scope; 404 for foreign records,,Done,Core,
+28.04,28,28. User management and security,H. Enterprise and technology,P1,Chain-level permissions,Completed,100,Tenant and legal-entity scope,,Done,Core,
+28.05,28,28. User management and security,H. Enterprise and technology,P1,User account management,Completed,100,"Staff tab: invite, roles, disable, reset MFA",,Done,Core,
+28.06,28,28. User management and security,H. Enterprise and technology,P1,Cashier permissions,Completed,100,"cashier.operate, review, handover",,Done,Core,
+28.07,28,28. User management and security,H. Enterprise and technology,P1,Financial transaction permissions,Completed,100,"Limits that require approval, maker-checker",,Done,Core,
+28.08,28,28. User management and security,H. Enterprise and technology,P1,Rate override permissions,Completed,100,"override_rate, rate.approve",,Done,Core,
+28.09,28,28. User management and security,H. Enterprise and technology,P1,Discount permissions,Completed,100,"Desk limit, approvals",,Done,Core,
+28.10,28,28. User management and security,H. Enterprise and technology,P1,Refund permissions,Completed,100,refund.request / refund.approve,,Done,Core,
+28.11,28,28. User management and security,H. Enterprise and technology,P1,Activity logs,Completed,100,"Audit trail, user-activity report",,Done,Core,
+28.12,28,28. User management and security,H. Enterprise and technology,P1,Change history,Completed,100,Append-only audit with before/after,,Done,Core,
+28.13,28,28. User management and security,H. Enterprise and technology,P1,Sensitive information controls,Completed,100,"Encrypted IDs, step-up MFA, sensitive-access report",,Done,Core,
+28.14,28,28. User management and security,H. Enterprise and technology,P1,User authentication,Completed,100,"Argon2id, TOTP MFA, lockout, server sessions, CSRF",,Done,Core,
+28.15,28,28. User management and security,H. Enterprise and technology,P1,Identity management,Partially completed,50,No SSO (SAML/OIDC) for staff; invites handed over by hand; no session list,"SSO, e-mailed invites, session management",Phase 2,Enterprise,M
+28.16,28,28. User management and security,H. Enterprise and technology,P1,Configurable access restrictions,Completed,100,"Validity windows, scoped grants",,Done,Core,
+29.01,29,29. Mobile operations,H. Enterprise and technology,P1,Mobile front desk workflows,Completed,100,Phone layout of every desk screen,,Done,Core,
+29.02,29,29. Mobile operations,H. Enterprise and technology,P1,Mobile housekeeping,Completed,100,"My Rooms, offline queue",,Done,Core,
+29.03,29,29. Mobile operations,H. Enterprise and technology,P1,Mobile room status updates,Completed,100,Status from phone,,Done,Core,
+29.04,29,29. Mobile operations,H. Enterprise and technology,P1,Mobile task assignments,Completed,100,Board on phone,,Done,Core,
+29.05,29,29. Mobile operations,H. Enterprise and technology,P1,Mobile maintenance requests,Completed,100,Report with photos,,Done,Core,
+29.06,29,29. Mobile operations,H. Enterprise and technology,P1,Mobile room inspections,Completed,100,Inspect with rework,,Done,Core,
+29.07,29,29. Mobile operations,H. Enterprise and technology,P1,Mobile guest service workflows,Completed,100,"Requests, cases, gate",,Done,Core,
+29.08,29,29. Mobile operations,H. Enterprise and technology,P1,Tablet-based hotel operations,Completed,100,Responsive desk layout,,Done,Core,
+29.09,29,29. Mobile operations,H. Enterprise and technology,P1,Browser-based access,Completed,100,Installable PWA (docs/mobile-apps.md),,Done,Core,
+30.01,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,OTA platforms,Requires integration,0,None,Via channel provider (area 10),Phase 1,Core,XL
+30.02,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Channel managers,Requires integration,0,None,Own channel layer or interim third-party CM interface,Phase 1,Core,L
+30.03,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Booking engines,Missing,0,No public booking API,Own booking engine (K Phase 1),Phase 1,Core,XL
+30.04,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Payment gateways,Partially completed,50,"PayFast built, staging only","PayFast go-live on owner sign-off; JazzCash, Easypaisa, card acquiring",Phase 1,Core,L
+30.05,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Restaurant POS,Partially completed,50,Built-in kitchen ordering posts to bills,Interface for external POS posting,Phase 3,Optional,M
+30.06,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Accounting ERP,Partially completed,50,Built-in GL; no external export,Export to QuickBooks/Xero/SAP,Phase 3,Enterprise,M
+30.07,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Revenue management,Requires integration,0,None,RMS interface,Phase 2,Optional,M
+30.08,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Door lock systems,Requires integration,0,None,Lock vendor interface,Phase 3,Optional,M
+30.09,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Digital keys,Requires integration,0,None,Mobile key provider,Phase 3,Enterprise,M
+30.10,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Telephone systems,Requires integration,0,None,"PBX interface (call charges, wake-up)",Phase 3,Optional,M
+30.11,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Wi-Fi systems,Requires integration,0,None,Wi-Fi login by room/stay,Phase 3,Optional,S
+30.12,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,IPTV,Requires integration,0,None,IPTV interface,Phase 3,Enterprise,S
+30.13,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Self-service kiosks,Requires integration,0,None,Kiosk interface,Phase 3,Enterprise,M
+30.14,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,CRM platforms,Requires integration,0,None,CRM sync,Phase 3,Enterprise,M
+30.15,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Guest messaging,Requires integration,0,SES e-mail live; WhatsApp click-to-chat only,WhatsApp Business API and SMS gateway,Phase 1,Core,M
+30.16,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Business intelligence,Partially completed,50,"CSV exports, scheduled deliveries",BI connector / read API,Phase 2,Enterprise,M
+30.17,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Minibar systems,Requires integration,0,MINIBAR charge code by hand,Minibar interface,Phase 3,Optional,S
+30.18,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Spa management,Requires integration,0,None,Spa interface,Phase 3,Optional,S
+30.19,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,Parking systems,Requires integration,0,None,Parking interface,Phase 3,Optional,S
+30.20,30,30. APIs and third-party integrations,H. Enterprise and technology,P2,APIs and event streaming (OHIP),Partially completed,50,MCP + OAuth read-only; outbox relay live with no outside subscribers,"Partner REST API, keys, webhooks, docs",Phase 2,Enterprise,L
+31.01,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,WhatsApp reservation management,Requires integration,0,"Click-to-chat and message templates (messages, 0029)","WhatsApp Business API: two-way chat, booking and payment links",Phase 2,Core,L
+31.02,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Automated advance payment collection,Partially completed,50,Auto-ask and one reminder (0116); PayFast staging only,Live once PayFast testing is signed off,Phase 1,Core,S
+31.03,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,"PayFast, JazzCash and Easypaisa integration",Requires integration,0,PayFast built and sandbox-tested; wallets recorded by hand with second-person check,JazzCash and Easypaisa APIs,Phase 2,Core,L
+31.04,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Intelligent no-show prevention,Partially completed,50,"Revenue Protect: payment terms, queue, follow-ups, policy simulator (0124)","Risk score from history, source and lead time",Phase 2,Core,M
+31.05,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,AI reservation assistant,Partially completed,50,"Voice agent via MCP: availability, room types, policies, FAQ, callbacks; read-only",Let the assistant hold and book with a payment link,Phase 2,Optional,L
+31.06,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,AI revenue manager,Missing,0,"Inputs exist: forecast, pace, lost business, budgets",Price recommendations with approval (rate.approve),Phase 3,Optional,XL
+31.07,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,CNIC and passport scanning,Missing,0,Typed IDs with validation; uploads in pre-check-in,OCR/MRZ capture at desk and pre-check-in,Phase 2,Core,M
+31.08,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Local regulatory reporting,Partially completed,50,"Hotel Eye tracking, foreign register, compliance rules, FBR/SRB tax",Police/FIA report formats; filing exports,Phase 2,Core,M
+31.09,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Full accounting and general ledger,Completed,100,"GL, vouchers, periods, TB, P&L, BS, cash flow, year-end (0063-0073)",,Done,Optional,
+31.10,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Expense and vendor management,Completed,100,"Suppliers, bills, payables ageing, expense requests, petty cash, recurring",,Done,Optional,
+31.11,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Procurement management,Partially completed,50,"Expense requests with approval, supplier bills","Purchase orders, goods received, 3-way match",Phase 3,Optional,M
+31.12,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Linen inventory management,Missing,0,None,"Linen par levels, issue/return, loss",Phase 3,Optional,M
+31.13,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Laundry management,Missing,0,LAUNDRY charge code only,Guest laundry tickets and in-house laundry tracking,Phase 3,Optional,M
+31.14,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Kitchen and food inventory,Completed,100,"Stock items, receive/adjust/waste/sale movements, reorder level (0036)",,Done,Optional,
+31.15,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Recipe and food costing,Completed,100,"Recipe versions with approval, cost, recipe-margin report",,Done,Optional,
+31.16,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Staff attendance and payroll,Partially completed,50,Roster shifts and staffing rules (0062),People360 integration for attendance and payroll,Phase 3,Optional,L
+31.17,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Employee KPI and incentives,Partially completed,50,"Scorecard, SLA performance, user activity reports",Incentive rules,Phase 3,Optional,M
+31.18,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Preventive maintenance,Completed,100,"Maintenance schedules, preventive-due report (0037)",,Done,Optional,
+31.19,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Electricity and utility monitoring,Missing,0,None,"Meter readings per branch, cost per occupied room",Phase 3,Optional,S
+31.20,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Owner's mobile dashboard,Completed,100,"Management on phone, owners' daily e-mail, day review",,Done,Core,
+31.21,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Hotel website builder,Partially completed,50,"Branch pictures, facilities, house rules, map on guest page (0107)",Public branch site with booking engine,Phase 2,Optional,L
+31.22,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Guest review management,Partially completed,50,"In-house feedback and service recovery (0059, 0083)",Collect and reply to Google/Booking.com reviews,Phase 3,Optional,M
+31.23,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Competitor rate monitoring,Missing,0,None,Rate-shopping provider,Phase 3,Optional,M
+31.24,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,Property-level profit and loss,Completed,100,"P&L by branch, budget vs actual",,Done,Core,
+31.25,31,31. Stay360 differentiators (your Priority 3),Stay360 differentiators,P3,AI-powered management insights,Partially completed,50,"Rule-based day review, Setup check, inbox, data-quality report",Narrative insights and anomaly alerts,Phase 3,Optional,M
