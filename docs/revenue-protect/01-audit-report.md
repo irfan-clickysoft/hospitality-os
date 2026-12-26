@@ -49,7 +49,7 @@ Done on 24–25 December 2026, from the code on `main` at commit `74d3683`, befo
 
 - Bookings made before Revenue Protect keep working exactly as before. They have no terms row; a test checks this. The one exception (decision D-1): an OTA booking's guest is asked to pay only once the branch has saved that OTA's terms and they allow it.
 - Without a payment policy and without OTA terms, a booking's advance is the rate plan's deposit rule, exactly as before. A test checks this too.
-- The night audit's own no-show step is unchanged. Revenue Protect only advises.
+- The night audit's own no-show step is unchanged, with one later exception: a guaranteed booking whose recorded late-arrival time has not passed is held, not marked a no-show. The audit keeps the room and charges that night on the night itself; if the guest has not come by the next audit, the night is taken off and the no-show fee charged (migration 0125, `apps/api/src/night-audit/late-arrivals.ts`). Otherwise Revenue Protect only advises.
 - The PayFast connection and its review of money that does not fit are reused as they are.
 
 ## 5. Decisions taken from the audit
