@@ -257,6 +257,8 @@ await page.getByText('How is it being settled?').waitFor();
 check('leaving a balance unpaid needs a manager: the front desk is told, not offered a button', await page.getByText('Letting a guest leave with a balance needs a manager').count() === 1 || await page.getByText('Other ways to close this bill').count() === 0);
 
 // second factor, in place: the server asks for a step-up while the move panel is open (the answer is simulated; the prompt must appear inside the panel, not over it)
+// The demo front desk has no authenticator app, so she would be offered to set one up; the test pretends she has one (the prompt checks with the server when it opens).
+await page.route('**/v1/auth/me', async (route) => { const r = await route.fetch(); const j = await r.json(); j.user.mfaEnabled = true; await route.fulfill({ response: r, json: j }); });
 let asked = false;
 await page.route('**/rooms/*/move', async (route) => { if (!asked) { asked = true; await route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'MFA_REQUIRED', detail: 'step-up' }) }); } else await route.continue(); });
 await page.route('**/v1/auth/mfa/verify', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));

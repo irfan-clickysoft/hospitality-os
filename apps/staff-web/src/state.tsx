@@ -10,7 +10,7 @@ type Status = 'loading' | 'out' | 'mfa' | 'in';
 
 interface Auth {
   status: Status; me: Me | null; properties: Property[]; property: Property | null; setPropertyId: (id: string) => void; offlineBoot: boolean; refreshProperties: () => Promise<void>;
-  /** Reads the signed-in person again, e.g. once they have set up their authenticator app (`mfaEnabled`). */
+  /** Reads the signed-in person again (after they set up their authenticator, say), so every screen sees it. */
   refreshMe: () => Promise<void>;
   can: (permission: string) => boolean;
   login: (tenant: string, email: string, password: string) => Promise<void>; verifyMfa: (code: string) => Promise<void>; logout: () => Promise<void>; setLocale: (l: Locale) => void;
