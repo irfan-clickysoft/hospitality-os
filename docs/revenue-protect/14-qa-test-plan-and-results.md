@@ -12,7 +12,7 @@ All results below come from runs on **25 December 2026** in the build environmen
 | Regression | Every test of every package (`pnpm test`, as CI runs it) | Nothing else broke |
 | Staff app | `apps/staff-web` tests | Texts in English and Urdu (same keys, real translations, same placeholders), no screen uses the browser's date, help paths |
 | Browser | `apps/staff-web/e2e/revenueprotect.mjs` | The screens against the running API and demo data, on desktop and phone, in English and Urdu, with axe accessibility checks |
-| Scenarios | `apps/staff-web/e2e/rp-scenarios.mjs` | What the simulator answers for representative Creek and Ramna bookings ([19](19-sunset-pilot-plan.md) § 2) |
+| Scenarios | `apps/staff-web/e2e/rp-scenarios.mjs` | What the simulator answers for representative bookings at Creek, Ramna and Boulevard ([19](19-sunset-pilot-plan.md) § 2) |
 
 ## 2. Results
 
@@ -29,10 +29,10 @@ All results below come from runs on **25 December 2026** in the build environmen
 | API, the two Revenue Protect files in both orders (shuffled with fixed seeds) | 20 tests passed each time |
 | Staff app production build (`vite build`) | Built |
 | Browser test `e2e/revenueprotect.mjs` | **36 checks passed, 0 failed**, two runs in a row on the final code (with decision D-1) |
-| Scenarios `e2e/rp-scenarios.mjs` | Ran at Creek and Ramna; results in [19](19-sunset-pilot-plan.md) § 2 |
-| Pilot query `pilot/baseline.sql` | Ran on the demo data at three branches |
+| Scenarios `e2e/rp-scenarios.mjs` | Ran at Creek, Ramna and Boulevard on the final code (26 December 2026); results in [19](19-sunset-pilot-plan.md) § 2 |
+| Pilot query `pilot/baseline.sql` | Ran on the demo data at all three branches (again on 26 December 2026) |
 
-The typecheck, test, build and browser figures are from the final code, which includes decision D-1 (25 December 2026). The lockfile check, the scenarios and the pilot query were run earlier the same day and not repeated: no dependency changed, and D-1 changes no amount (engine test). The full run made just before it had one failure, fixed as defect 11 below. Before D-1 was built, the same suite measured 142 files and 857 tests passed.
+The typecheck, test, build and browser figures are from the final code, which includes decision D-1 (25 December 2026). The lockfile check was run earlier the same day and not repeated: no dependency changed. The scenarios and the pilot query were run again on 26 December 2026, at all three branches. The full run made just before it had one failure, fixed as defect 11 below. Before D-1 was built, the same suite measured 142 files and 857 tests passed.
 
 What the API tests cover, in short (precedence, ties, amounts, segments and risk weights are tested in the engine): payment terms kept with each booking and versioned; policies from draft to published by a second person, never edited once published; the simulator; payment status; the queue, most at risk first; calls with every outcome; follow-up off until switched on, steps falling due, no duplicates, the gap, a late start keeping only the latest step, payment closing the work, the deadline as a review by a person, and nothing cancelled by the job; automatic reminder emails (only with an address and an open link, outside the gap, once); exceptions with a second factor; OTA profiles and the refusal to ask where the OTA collects, forbids, is unchecked or has no terms saved (decision D-1), by staff, the automatic rule and follow-up; once the terms are saved as allowed, a flexible booking made before still waits for its free cancellation to end, follow-up counts its steps from then, and closes them when the terms forbid it; the hold that confirms itself on payment; each OTA case kind with its required evidence and references, including the nine-step invalid-card case; no-shows; the dashboard; the capability page; plan parts refused with `NOT_IN_PLAN`; refusals for the wrong role, a missing second factor and the same person publishing; one business never seeing another's work; card numbers refused in every text.
 

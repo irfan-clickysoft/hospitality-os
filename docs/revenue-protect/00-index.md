@@ -2,7 +2,7 @@
 
 *Secure bookings. Reduce no-shows. Protect hotel revenue.*
 
-**Status, 25 December 2026:** built and tested on branch `claude/festive-mendel-2bebrb`. **Not deployed, not approved for production, and not tried with a real guest or a real payment.** Read [20 · Release readiness](20-release-readiness.md) first. It says what works, what is staff-assisted, what is not built and what is needed to go live.
+**Status, 26 December 2026:** built and tested on branch `claude/festive-mendel-2bebrb`. **Not deployed, not yet approved for production (decision D-4), and not tried with a real guest or a real payment.** The pilot at Creek, Ramna and Boulevard was approved on 26 December 2026 (D-3); it starts after deployment. Read [20 · Release readiness](20-release-readiness.md) first. It says what works, what is staff-assisted, what is not built and what is needed to go live.
 
 Revenue Protect works inside the existing Stay360 system. It uses the existing bookings, bills, PayFast connection, messages, audit log, rights and background jobs. Nothing was rebuilt: it adds payment terms that stay with each booking, a payment status apart from the booking status, follow-up, a work queue, OTA cases recorded by staff, no-show checks and a dashboard.
 
@@ -30,7 +30,7 @@ The numbers in the brief (section 27) are given in the right-hand column. Files 
 | [16](16-gateway-bank-questionnaire.md) | Questions for the payment provider and the bank | Founder, finance | 16 |
 | [17](17-deployment-and-rollback.md) | Deployment and rollback | Operations | 17 |
 | [18](18-limitations-and-dependencies.md) | Limitations and third-party dependencies | Everyone | 18 |
-| [19](19-sunset-pilot-plan.md) | Sunset BnB pilot (Creek and Ramna) | Founder, managers | 19 |
+| [19](19-sunset-pilot-plan.md) | Sunset BnB pilot (Creek, Ramna and Boulevard) | Founder, managers | 19 |
 | [20](20-release-readiness.md) | Implementation and release readiness | Founder | 20 |
 
 ## Where the code is

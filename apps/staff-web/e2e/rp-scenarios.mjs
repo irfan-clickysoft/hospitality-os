@@ -1,4 +1,4 @@
-// Revenue Protect pilot scenarios: what the simulator answers for representative bookings at Sunset BnB Creek and Ramna, with the published policies
+// Revenue Protect pilot scenarios: what the simulator answers for representative bookings at Sunset BnB Creek, Ramna and Boulevard, with the published policies
 // and with a sample pilot policy tried as a draft. Books nothing, sends nothing; the draft is deleted at the end. Prints a Markdown table.
 // Run it against the API and staff app with the Sunset demo data. Uses the owner's sign-in (all branches) from lib.mjs.
 import { session, addDays } from './lib.mjs';
@@ -6,7 +6,7 @@ import { session, addDays } from './lib.mjs';
 const mgr = await session('owner@sunset.local');
 const props = (await mgr.get('/v1/me/properties')).items;
 const rows = [];
-for (const code of ['CREEK', 'RAMNA']) {
+for (const code of ['CREEK', 'RAMNA', 'BLVD']) {
   const p = props.find((x) => x.code === code || x.name.toUpperCase().endsWith(code)); const P = `/v1/properties/${p.id}`;
   const bd = (await mgr.get(`${P}/today`)).businessDate;
   const rt = (await mgr.get(`${P}/room-types`)).items[0]; const rp = (await mgr.get(`${P}/rate-plans`)).items.find((r) => r.status !== 'RETIRED') ?? (await mgr.get(`${P}/rate-plans`)).items[0];

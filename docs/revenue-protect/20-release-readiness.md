@@ -4,7 +4,7 @@
 
 ## 1. Verdict
 
-**Ready for review and for staging. Not ready for production use with guests** until the founder decides D-2 to D-4 (D-1 was decided on 25 December 2026) ([18](18-limitations-and-dependencies.md) § 2) and the steps in § 5 below are done. The code is complete for what it claims, tested (measured results in [14](14-qa-test-plan-and-results.md)), and changes nothing for existing bookings or branches until a manager uses it.
+**Ready for review and for staging. Not ready for production use with guests** until the founder decides D-2 and D-4 (D-1 was decided on 25 December 2026; the pilot, D-3, was approved on 26 December 2026) ([18](18-limitations-and-dependencies.md) § 2) and the steps in § 5 below are done. The code is complete for what it claims, tested (measured results in [14](14-qa-test-plan-and-results.md)), and changes nothing for existing bookings or branches until a manager uses it.
 
 ## 2. What works, and how it was shown
 
@@ -12,7 +12,7 @@
 |---|---|---|
 | Payment terms kept with each booking, versioned; same policy version on a change | Working | API, database tests |
 | Policies: conditions, requirements, due rules, priority, drafts published by a second person, never changed once published | Working | engine, API, database tests |
-| Simulator | Working | API and browser tests; scenarios for Creek and Ramna ([19](19-sunset-pilot-plan.md) § 2) |
+| Simulator | Working | API and browser tests; scenarios for Creek, Ramna and Boulevard ([19](19-sunset-pilot-plan.md) § 2) |
 | Payment status (17 values, in words) apart from booking status | Working | engine, API tests |
 | Queue, booking view, calls with 8 outcomes, follow-up tasks | Working | API and browser tests |
 | Follow-up job (8 groups, no duplicates, closes itself, deadline is a person's review) | Working; off by default | API tests with the clock moved |
@@ -59,11 +59,11 @@ None of these is shown as working anywhere in the product. The capability page s
 
 ## 5. To go live
 
-1. Founder reviews this branch and decides D-2 to D-4.
+1. Founder reviews this branch and decides D-2 and D-4.
 2. Merge; deploy to staging; run the browser test there.
 3. Receive one notification from PayFast's own server on the test copy ([docs/payfast.md § Trying it](../payfast.md#trying-it)).
 4. Read `developers.booking.com` from a normal network and confirm the Booking.com defaults ([06](06-channel-compliance-matrix.md)).
 5. Back up production; deploy with the owner's approval code.
 6. Per branch: live PayFast keys, OTA profiles, no-show cut-off; train staff ([15](15-staff-sops.md)).
-7. Pilot at Creek and Ramna ([19](19-sunset-pilot-plan.md)), with the baseline taken first.
+7. Pilot at Creek, Ramna and Boulevard (approved, D-3; [19](19-sunset-pilot-plan.md)), with the baseline taken first.
 8. Send the questionnaire ([16](16-gateway-bank-questionnaire.md)) to PayFast and the banks; any card capability waits for their written answers.

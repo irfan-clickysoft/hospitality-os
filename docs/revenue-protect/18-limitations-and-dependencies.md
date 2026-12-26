@@ -26,7 +26,7 @@
 |---|---|---|
 | D-1 | Block payment requests (manual and automatic) to an OTA's guests until the branch has saved that OTA's profile? | **Decided 25 December 2026: yes.** Staff, the automatic rule and follow-up all leave such a guest alone until a manager saves the OTA's terms and they allow it. The settings screen and the deposit-rule screen say so. Save every OTA's profile on day one of the pilot |
 | D-2 | Which businesses get which plan (Basic, Professional, Enterprise), and the prices (in the subscription system, not in code) | No plan rows: every part on |
-| D-3 | Approve the pilot ([19](19-sunset-pilot-plan.md)), including switching follow-up on at Creek and Ramna and sending real payment requests to real guests | Not approved. Nothing is sent to guests by Revenue Protect until a manager switches follow-up on |
+| D-3 | Approve the pilot ([19](19-sunset-pilot-plan.md)), including switching follow-up on and sending real payment requests to real guests | **Approved on 26 December 2026 for Creek, Ramna and Boulevard.** Boulevard was added, so no branch is kept as a comparison ([19](19-sunset-pilot-plan.md) § 4). Nothing is sent to guests until the work is deployed (D-4) and a manager switches follow-up on at a branch |
 | D-4 | Merge and deploy (applies migration 0124 automatically, [17](17-deployment-and-rollback.md)) | Not merged |
 
 ## 3. Third-party dependencies

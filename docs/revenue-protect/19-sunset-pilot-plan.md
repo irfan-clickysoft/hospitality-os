@@ -1,40 +1,45 @@
-# 19 · Sunset BnB pilot: Creek and Ramna
+# 19 · Sunset BnB pilot: Creek, Ramna and Boulevard
 
-**Not approved, not started.** This is the plan. It sends real payment requests to real guests only after the founder approves (decision D-3 in [18](18-limitations-and-dependencies.md)).
+**Approved on 26 December 2026 for Creek, Ramna and Boulevard (decision D-3 in [18](18-limitations-and-dependencies.md)). Not started.** It can start only once this work is merged and deployed (decision D-4, still open) and the week-0 steps in § 6 are done. Nothing is sent to a branch's guests until a manager switches follow-up on there.
 
 ## 1. Aim
 
-Find out, with measured numbers, whether Revenue Protect secures more advances and reduces no-shows at two branches, without upsetting guests or costing staff time. **No result is assumed.** Boulevard keeps working without follow-up and serves as a comparison.
+Find out, with measured numbers, whether Revenue Protect secures more advances and reduces no-shows at the three Sunset BnB branches, Creek, Ramna and Boulevard, without upsetting guests or costing staff time. **No result is assumed.** Boulevard was first planned as a comparison branch without follow-up. It was added to the pilot when the pilot was approved, so no branch is left to compare against (§ 4).
 
 ## 2. Scenarios tried before the pilot
 
-Run on 25 December 2026 with `apps/staff-web/e2e/rp-scenarios.mjs` against the local demo data (the Sunset seed: Standard Room, *Best Available Rate (local)*, PKR 12,000 a night). The simulator was used, so **nothing was booked and nothing was sent**. *Advance today* is with no policy (the rate plan's deposit rule, as now). The right-hand column tries a sample policy as a draft: stays of 5 nights or more pay half, within 24 hours of booking.
+Run with `apps/staff-web/e2e/rp-scenarios.mjs` against the local demo data (the Sunset seed: Standard Room, *Best Available Rate (local)*, PKR 12,000 a night, business date 25 December 2026). It was first run on 25 December 2026 at Creek and Ramna. It was run again on 26 December 2026 at all three branches on the final code, which includes decision D-1; the table is from that run. The simulator was used, so **nothing was booked and nothing was sent**. *Advance today* is with no policy (the rate plan's deposit rule, as now). *Who is asked* is whether the guest may be asked to pay online. The right-hand column tries a sample policy as a draft: stays of 5 nights or more pay half, within 24 hours of booking.
 
-| Branch | Booking | Stay (PKR) | Advance today (PKR) | With the sample policy (PKR) |
-|---|---|---:|---|---|
-| Creek | Phone, 2 nights in 14 days, new guest | 24,000 | 12,000 (rate plan) | 12,000 (rate plan) |
-| Creek | Website, tonight, 1 night | 12,000 | 12,000 (rate plan) | 12,000 (rate plan) |
-| Creek | WhatsApp, 6 nights in 30 days | 72,000 | 12,000 (rate plan) | **36,000 (policy)** |
-| Creek | Phone, 3 rooms, 2 nights in 7 days | 72,000 | 36,000 (rate plan) | 36,000 (rate plan) |
-| Creek | Booking.com, 2 nights in 10 days, no OTA profile saved | 24,000 | 12,000 (rate plan) | 12,000 (rate plan) |
-| Creek | Phone, returning guest, 2 nights in 3 days | 24,000 | 12,000 (rate plan) | 12,000 (rate plan) |
-| Ramna | (the same six bookings) | same | same | same |
+| Branch | Booking | Stay (PKR) | Advance today (PKR) | Who is asked | With the sample policy (PKR) |
+|---|---|---:|---|---|---|
+| Creek | Phone, 2 nights in 14 days, new guest | 24,000 | 12,000 (rate plan) | Guest | 12,000 (rate plan) |
+| Creek | Website, tonight, 1 night | 12,000 | 12,000 (rate plan) | Guest | 12,000 (rate plan) |
+| Creek | WhatsApp, 6 nights in 30 days | 72,000 | 12,000 (rate plan) | Guest | **36,000 (policy)** |
+| Creek | Phone, 3 rooms, 2 nights in 7 days | 72,000 | 36,000 (rate plan) | Guest | 36,000 (rate plan) |
+| Creek | Booking.com, 2 nights in 10 days, no OTA terms saved | 24,000 | 12,000 (rate plan) | **Nobody: taken at the hotel** | 12,000 (rate plan) |
+| Creek | Phone, returning guest, 2 nights in 3 days | 24,000 | 12,000 (rate plan) | Guest | 12,000 (rate plan) |
+| Ramna | (the same six bookings) | same | same | same | same |
+| Boulevard | (the same six bookings) | same | same | same | same |
 
 What this shows:
 
-- The demo rates are the same at both branches, so the answers are too. **Real rates and rules must be entered before the scenarios mean anything.**
+- The demo rates are the same at all three branches, so the answers are too. **Real rates and rules must be entered before the scenarios mean anything.**
 - With no policy, Revenue Protect changes no amount. Only the policy changes the long stay.
-- **A Booking.com booking without an OTA profile keeps the rate plan's advance.** These scenarios were run before decision D-1 (25 December 2026), which changes no amount (engine test) but means that guest is not asked to pay until the branch saves Booking.com's terms and they allow it: the advance is taken at the hotel. So the first pilot step is to save every OTA's profile.
+- **A Booking.com booking without saved OTA terms keeps the rate plan's advance, but its guest is not asked to pay us: the advance is taken at the hotel** (decision D-1). That lasts until the branch saves Booking.com's terms and they allow requests. So the first pilot step is to save every OTA's terms.
 
 ## 3. Baseline
 
-Taken from the live database for each branch, over the **three months before the start**, with [`pilot/baseline.sql`](pilot/baseline.sql) (read-only; run as `hos_admin`):
+Taken from the live database for each of the three branches (`CREEK`, `RAMNA`, `BLVD`) with [`pilot/baseline.sql`](pilot/baseline.sql) (read-only; run as `hos_admin`). It is run twice per branch: over the **three months before the start**, and over **the pilot's weeks one year earlier**, which § 4 uses as the comparison:
 
 ```bash
 psql "$DATABASE_URL_ADMIN" -v branch=CREEK -v from=<start minus 3 months> -v to=<start> -f docs/revenue-protect/pilot/baseline.sql
 ```
 
-The query was run against the demo data on 25 December 2026 to check it works. Creek and Ramna have no bookings there, so it returned zeros. **No real baseline has been taken.** Keep the output of each run with the date.
+```bash
+psql "$DATABASE_URL_ADMIN" -v branch=CREEK -v from=<start minus 1 year> -v to=<end minus 1 year> -f docs/revenue-protect/pilot/baseline.sql
+```
+
+The query was run against the demo data to check it works: first on 25 December 2026, then again at all three branches on 26 December 2026. The demo data has no bookings at any branch in the three months before, so those figures were zeros. Boulevard's demo data has six upcoming bookings, with PKR 88,000 unpaid in the next 7 days. **No real baseline has been taken.** Keep the output of each run with the date.
 
 ## 4. What is measured
 
@@ -54,13 +59,13 @@ The query was run against the demo data on 25 December 2026 to check it works. C
 | Staff time on follow-up | Dashboard *calls and tasks* × a timed sample (time 20 calls in week 1) | Estimate from the desk | ✓ |
 | Booking conversion | Quotations to bookings (existing reports) | ✓ | ✓ |
 
-Boulevard is measured the same way, without follow-up, to see what changed anyway (season, events).
+**There is no comparison branch.** With all three branches in the pilot, a change in these measures cannot be told apart for certain from the season, events or prices. To narrow that, each branch is also compared with the same weeks a year earlier (the second baseline run). Each weekly report says that the comparison is with the past, not with a branch without follow-up.
 
 ## 5. Configuration for the pilot
 
-1. **OTA profiles**, at both branches, from each contract and the extranet's Finance page: Booking.com, Agoda, Airbnb and any other the branch sells through. Write where the contract says it.
+1. **OTA profiles**, at all three branches, from each contract and the extranet's Finance page: Booking.com, Agoda, Airbnb and any other the branch sells through. Write where the contract says it.
 2. **Policies**: none at first (week 1–2: measure with the rate plans only and follow-up). Then, if the branch wants, one or two, tried in the simulator first and published by a second manager.
-3. **Follow-up**: on at Creek and Ramna from week 1, automatic email on, gap 60 minutes, the standard steps. Peak periods for known events.
+3. **Follow-up**: on at Creek, Ramna and Boulevard from week 1, automatic email on, gap 60 minutes, the standard steps. Peak periods for known events.
 4. **No-show**: cut-off and grace per branch.
 5. **Risk**: the defaults.
 6. **Plan**: no plan row (every part on).
@@ -70,10 +75,10 @@ Boulevard is measured the same way, without follow-up, to see what changed anywa
 
 | Week | |
 |---|---|
-| 0 | Founder approves. Baseline taken. Staff trained on the test copy ([15](15-staff-sops.md) § F). OTA profiles saved |
+| 0 | Approved (26 December 2026). Merged and deployed (D-4). Baseline taken at each branch. Staff trained on the test copy ([15](15-staff-sops.md) § F). OTA profiles saved |
 | 1–2 | Follow-up on; rate plans only. Daily check of the queue by each manager |
 | 3–6 | Policies if wanted. Weekly measures |
-| 7 | Compare with the baseline and with Boulevard. Decide: keep, change, stop |
+| 7 | Compare each branch with its baseline and with the same weeks a year earlier. Decide per branch: keep, change, stop |
 
 ## 7. Stop rules
 
@@ -81,4 +86,4 @@ Stop follow-up at a branch at once (Settings → Follow-up → off) if: a guest 
 
 ## 8. Reporting to management
 
-Weekly, one page per branch: the measures of § 4 against the baseline and Boulevard, the open OTA cases, exceptions given (count and reasons), complaints. Written from the dashboard and `baseline.sql`, never estimated.
+Weekly, one page per branch: the measures of § 4 against the baseline and the same weeks a year earlier, the open OTA cases, exceptions given (count and reasons), complaints. Written from the dashboard and `baseline.sql`, never estimated.
