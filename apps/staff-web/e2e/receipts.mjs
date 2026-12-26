@@ -39,7 +39,8 @@ const guest = await (await browser.newContext({ viewport: { width: 390, height: 
 guest.on('pageerror', (e) => { console.log('PAGEERROR', e.message); fail.push('pageerror ' + e.message); });
 await guest.goto(`${BASE}/#/b/${token}`);
 await guest.locator('.bk-foot').waitFor(); const foot = await guest.locator('.bk-foot').innerText();
-check('the foot of the guest’s page carries the hotel’s line, its address and both phone numbers', foot.includes(`Thank you ${stamp}`) && foot.includes(`12 Seaview Road ${stamp}`) && foot.includes('0321 5550001') && foot.includes('021 35550002'));
+const find = await guest.locator('#bk-find').innerText();
+check('the foot of the guest’s page carries the hotel’s line; its address and both phone numbers are under how to find it', foot.includes(`Thank you ${stamp}`) && find.includes(`12 Seaview Road ${stamp}`) && find.includes('0321 5550001') && find.includes('021 35550002'));
 await guest.getByRole('button', { name: 'Send a payment slip' }).click();
 await guest.getByLabel('Amount sent').fill('10000'); await guest.getByLabel('Transfer reference').fill(`IBFT ${stamp}`);
 const from = guest.getByLabel('Which bank or app did you pay from?'); const choices = await from.locator('option').allInnerTexts();

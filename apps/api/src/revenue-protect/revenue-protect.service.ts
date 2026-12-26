@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import type { DB } from '@hos/db';
 import { Money, addDays, zonedToUtcMs } from '@hos/domain-types';
 import { noShowFee } from '@hos/rates';
-import { CAPABILITIES, DEFAULT_RISK, DEFAULT_WORKFLOWS, FEATURES, OUTSTANDING, TIERS, assess, followUpSettings, reviewNoShow, riskSettings, scoreRisk, segmentOf, validateSteps, type AssuranceInput, type FollowUpSettings, type RiskSettings, type TermsSnapshot } from '@hos/revenue-protect';
+import { CAPABILITIES, DEFAULT_RISK, DEFAULT_WORKFLOWS, FEATURES, OUTSTANDING, TIERS, assess, isGuaranteed, followUpSettings, reviewNoShow, riskSettings, scoreRisk, segmentOf, validateSteps, type AssuranceInput, type FollowUpSettings, type RiskSettings, type TermsSnapshot } from '@hos/revenue-protect';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
@@ -283,7 +283,7 @@ export class RevenueProtectService {
             noShowFeeMinor: noShowFee({ nights: nights.filter((n) => n.reservation_room_id === l.id).map((n) => ({ totalMinor: BigInt(n.total_minor) })) as never, subtotalMinor: BigInt(l.total_minor), policy: l.policy as never }) })),
           businessDate: p.business_date, nowMs: this.now(), expectedArrivalMs: r.expected_arrival ? night(r.expected_arrival) : null,
           cutoffMs: night(s.noShow.cutoffTime), graceMinutes: s.noShow.graceMinutes, lateArrivalUntilMs: late?.until ? new Date(late.until).getTime() : null,
-          guaranteed: ['DEPOSIT', 'COMPANY', 'OTA_PREPAID', 'CARD'].includes(r.guarantee_type), depositHeldMinor: BigInt(r.paid), feesPostedMinor: BigInt(r.penalty),
+          guaranteed: isGuaranteed(r.guarantee_type), depositHeldMinor: BigInt(r.paid), feesPostedMinor: BigInt(r.penalty),
           ota: r.source.startsWith('OTA_') ? { source: r.source, reportHours: prof?.noShowReportHours ?? 48, firstCheckInMs: zonedToUtcMs(arrival, p.check_in_time, p.timezone) } : null,
         });
         const openCase = await trx.selectFrom('rp_case').select(['id', 'kind']).where('reservation_id', '=', r.id).where('status', '=', 'OPEN').execute();

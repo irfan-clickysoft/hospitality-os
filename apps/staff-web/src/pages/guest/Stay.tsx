@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { api, ApiError } from '../../api/client.js';
 import { useT } from '../../i18n/index.js';
 import type { Key } from '../../i18n/en.js';
 import { addDays } from '../../lib/format.js';
-import { clock12 } from '../../lib/confirmation.js';
 import { GIcon, type GuestIcon } from './icons.js';
-import { dayMonth, Dialog, errText, Section, Tag } from './kit.js';
+import { dirOf } from '../../lib/own-words.js';
+import { clock, comma, dayMonth, Dialog, errText, Section, Tag, useOwn } from './kit.js';
 import type { Page, StayInfo } from './types.js';
 
 const KINDS = ['AIRPORT_PICKUP', 'AIRPORT_DROP', 'EARLY_CHECKIN', 'LATE_CHECKOUT', 'EXTRA_BED', 'GROUND_FLOOR', 'WHEELCHAIR', 'OTHER'] as const;
@@ -15,34 +15,46 @@ const KIND_ICON: Record<Kind, GuestIcon> = { AIRPORT_PICKUP: 'planeIn', AIRPORT_
 export const hasStayInfo = (s: StayInfo) => !!(s.wifi?.length || s.wifiAtCheckIn || s.mealTimes || s.parking || s.goodToKnow);
 /** What the branch tells its guests: the Wi-Fi (once checked in), meal times, parking and anything good to know. Shown only where filled in. */
 export function StaySection({ s }: { s: StayInfo }) {
-  const { t } = useT(); const [copied, setCopied] = useState<number | null>(null);
+  const { t, locale } = useT(); const own = useOwn(); const [copied, setCopied] = useState<number | null>(null);
   const copy = async (k: number, v: string) => { try { await navigator.clipboard.writeText(v); setCopied(k); } catch { /* the password is on the screen to type */ } };
   const texts = ([['mealTimes', 'meal', s.mealTimes], ['parking', 'parking', s.parking], ['goodToKnow', 'star', s.goodToKnow]] as Array<['mealTimes' | 'parking' | 'goodToKnow', GuestIcon, string | null]>).filter(([, , v]) => !!v);
   return (
     <Section id="bk-stay" icon="bell" title={t('gp.stayInfo')} className="bk-stay">
       {s.wifi && s.wifi.length > 0 && s.wifi.map((w, k) => (
         <div key={k} className="bk-wifi"><span className="bk-ic"><GIcon name="wifi" size={26} /></span>
-          <div><small>{t('gp.wifi')}{w.label ? `, ${w.label}` : ''}</small><strong dir="ltr">{w.network}</strong></div>
+          <div><small>{t('gp.wifi')}{w.label ? <>{comma(locale)}<bdi>{own(w.label)}</bdi></> : ''}</small><strong dir="ltr">{w.network}</strong></div>
           {w.password ? <div className="bk-pass"><small>{t('gp.wifiPassword')}</small><strong dir="ltr">{w.password}</strong></div> : <div><small>{t('gp.wifiOpen')}</small></div>}
           {w.password && <button type="button" className="noprint" onClick={() => void copy(k, w.password!)}><GIcon name={copied === k ? 'tick' : 'copy'} size={18} />{t(copied === k ? 'gp.copied' : 'gp.copy')}</button>}
         </div>))}
       {s.wifiAtCheckIn && <p className="bk-hint"><GIcon name="wifi" size={20} /><span>{t('gp.wifiAtCheckIn')}</span></p>}
-      {texts.length > 0 && <div className="bk-infos">{texts.map(([k, icon, v]) => <div key={k}><GIcon name={icon} /><div><h3>{t(`gp.${k}` as Key)}</h3><p className="pre-line">{v}</p></div></div>)}</div>}
+      {texts.length > 0 && <div className="bk-infos">{texts.map(([k, icon, v]) => <div key={k} className={k}><h3><GIcon name={icon} size={20} />{t(`gp.${k}` as Key)}</h3><Told text={own(v!)} /></div>)}</div>}
     </Section>
   );
 }
 
+/** One thing a line. "Breakfast: 7:30 to 10:30" stands as a name and its time; other lines are points when there are several. */
+function Told({ text }: { text: string }) {
+  const rows = text.split('\n').map((x) => x.replace(/^\s*[-–—•*·▪●]\s+/, '').trim()).filter(Boolean); const pairs = rows.map((x) => /^([^:0-9]{2,28}):\s+(.+)$/.exec(x));
+  if (rows.length > 1 && pairs.every(Boolean)) return <dl className="bk-times">{pairs.map((m, i) => <div key={i}><dt><bdi>{m![1]}</bdi></dt><dd><bdi>{m![2]}</bdi></dd></div>)}</dl>;
+  return rows.length > 1 ? <ul className="bk-list">{rows.map((x, i) => <li key={i} dir={dirOf(x)}>{x}</li>)}</ul> : <p dir={dirOf(rows[0] ?? '')}>{rows[0]}</p>;
+}
+
+/** "Late check-out" may break before check-out, never inside it. */
+const whole = (x: string) => x.split(' ').map((w, i) => <Fragment key={i}>{i > 0 && ' '}{w.includes('-') ? <span className="bk-nobr">{w}</span> : w}</Fragment>);
+
+/** Only of use before the guest is in the room; the front desk is not reminded of them after that. */
+const ARRIVAL = new Set<string>(['AIRPORT_PICKUP', 'EARLY_CHECKIN']);
 /** Things the hotel can arrange, each with a picture, and where every request the guest has sent stands. */
 export function AskSection({ page, token, reload }: { page: Page; token: string; reload: () => void }) {
   const { t, locale } = useT(); const [kind, setKind] = useState<Kind | null>(null); const mine = page.requests.filter((q) => !q.change); const b = page.booking;
   if (!b.canRequest && !mine.length) return null;
   return (
     <Section id="bk-ask" icon="bell" title={b.canRequest ? t('gp.services') : t('gp.yourRequests')} lead={b.canRequest ? t('gp.servicesHint') : undefined} className="bk-ask" noprint={mine.length === 0}>
-      {b.canRequest && <div className="bk-asks noprint">{KINDS.map((k) => <button key={k} type="button" onClick={() => setKind(k)}><GIcon name={KIND_ICON[k]} size={26} />{t(`gp.k.${k}` as Key)}</button>)}</div>}
+      {b.canRequest && <div className="bk-asks noprint">{KINDS.filter((k) => b.status !== 'CHECKED_IN' || !ARRIVAL.has(k)).map((k) => <button key={k} type="button" onClick={() => setKind(k)}><GIcon name={KIND_ICON[k]} size={24} /><span>{whole(t(`gp.k.${k}` as Key))}</span></button>)}</div>}
       {mine.length > 0 && <div>{b.canRequest && <h3>{t('gp.yourRequests')}</h3>}
         <ul className="bk-past">{mine.map((q) => (
           <li key={q.id} className="gb-reqrow"><div className="bk-payhead"><strong className="bk-withicon">{q.kind in KIND_ICON && <GIcon name={KIND_ICON[q.kind as Kind]} size={20} />}{t(`gp.k.${q.kind}` as Key)}</strong><Tag tone={q.status === 'DONE' ? 'ok' : q.status === 'DECLINED' ? 'bad' : 'warn'}>{t(`gp.s.${q.status}` as Key)}</Tag></div>
-            {(q.neededOn || q.note) && <small className="muted">{[q.neededOn ? `${dayMonth(q.neededOn, locale)}${q.neededTime ? ` ${clock12(q.neededTime)}` : ''}` : null, q.flightNo, q.note].filter(Boolean).join(', ')}</small>}
+            {(q.neededOn || q.note) && <small className="muted">{[q.neededOn ? `${dayMonth(q.neededOn, locale)}${q.neededTime ? ` ${clock(q.neededTime, locale)}` : ''}` : null, q.flightNo, q.note].filter(Boolean).join(comma(locale))}</small>}
             {q.staffNote && <p>{q.staffNote}</p>}</li>))}</ul></div>}
       {kind && <Dialog title={t(`gp.k.${kind}` as Key)} onClose={() => setKind(null)}><RequestForm token={token} kind={kind} arrival={b.arrival ?? ''} departure={b.departure ?? ''} onSent={() => { setKind(null); reload(); }} /></Dialog>}
     </Section>

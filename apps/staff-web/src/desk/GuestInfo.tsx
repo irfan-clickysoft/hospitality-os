@@ -53,7 +53,7 @@ function Form({ pid, start, onSaved }: { pid: string; start: Info; onSaved: () =
   return (
     <section className="stack">
       <h2>{t('gi.title')} · {property!.name}</h2>
-      <p className="muted small">{t('gi.intro')}</p>
+      <p className="muted small">{t('gi.intro')} <Link to="/admin?tab=guesturdu">{t('gu.nav')}</Link></p>
       {!mine && <p className="warnbox">{t('gi.readOnly')}</p>}
       <Missing pid={pid} info={start} f={f} />
 

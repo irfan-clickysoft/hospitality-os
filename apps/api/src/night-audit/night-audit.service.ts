@@ -23,6 +23,7 @@ import { CommissionAccrualService } from '../finance/commissions.js';
 import { mapDbError } from '../common/db-errors.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
+import { heldLines, latePromises } from './late-arrivals.js';
 
 type Trx = Transaction<DB>;
 type Kind = (typeof import('./schemas.js'))['EXCEPTION_KINDS'][number];
@@ -83,9 +84,20 @@ export class NightAuditService {
         FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id WHERE l.tenant_id = ${currentTenant().tenantId} AND l.property_id = ${propertyId} AND l.status = 'CHECKED_IN' AND l.departure <= ${bd}::date ORDER BY l.departure`.execute(trx);
       push('DEPARTURE_OVERDUE', 'BLOCKING', true, 'These guests were due to leave. Check them out or extend the stay — otherwise their extra night is not charged.', overdue.rows.map((r) => ({ confirmationNo: r.confirmation_no, room: r.room, departure: r.departure })));
 
-      const pending = await sql<{ confirmation_no: string; arrival: string; guest: string }>`SELECT r.confirmation_no, l.arrival::text AS arrival, g.full_name AS guest FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id
+      // a guaranteed guest who said they will come after the audit is held: the room is kept and tonight charged, not a no-show
+      const promises = await latePromises(trx, propertyId, bd, this.clock.now());
+      const held = promises.filter((x) => x.guaranteed);
+      push('LATE_ARRIVAL_HELD', 'WARNING', false, 'These guaranteed guests said they will arrive late. The audit keeps their room and charges tonight. If they have not come by the next audit, the night is taken off and the no-show fee charged.',
+        held.map((x) => ({ reservationId: x.reservationId, confirmationNo: x.confirmationNo, guest: x.guest, arrival: x.arrival, promisedUntil: x.promisedUntil })));
+      const keep = new Set([...held.map((x) => x.lineId), ...(await heldLines(trx, propertyId, bd))]);
+      const lateUntil = new Map(promises.filter((x) => !x.guaranteed).map((x) => [x.lineId, x.promisedUntil]));
+      const pending = await sql<{ line_id: string; reservation_id: string; confirmation_no: string; arrival: string; guest: string; held_night: boolean }>`SELECT l.id AS line_id, l.reservation_id, r.confirmation_no, l.arrival::text AS arrival, g.full_name AS guest,
+          EXISTS (SELECT 1 FROM late_arrival_hold h WHERE h.tenant_id = l.tenant_id AND h.reservation_room_id = l.id AND h.outcome = 'HELD') AS held_night
+        FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id
         WHERE l.tenant_id = ${currentTenant().tenantId} AND l.property_id = ${propertyId} AND l.status = 'CONFIRMED' AND l.arrival <= ${bd}::date ORDER BY l.arrival, r.confirmation_no`.execute(trx);
-      push('ARRIVAL_PENDING', 'WARNING', false, 'These guests have not arrived. The audit will mark them as no-shows (and charge the no-show fee under their rate). Check in anyone who is here now.', pending.rows.map((r) => ({ confirmationNo: r.confirmation_no, guest: r.guest, arrival: r.arrival })));
+      push('ARRIVAL_PENDING', 'WARNING', false, 'These guests have not arrived. The audit will mark them as no-shows (and charge the no-show fee under their rate). Check in anyone who is here now. A guaranteed guest who said they will come late is held instead: record the time they gave.',
+        pending.rows.filter((r) => !keep.has(r.line_id)).map((r) => ({ reservationId: r.reservation_id, confirmationNo: r.confirmation_no, guest: r.guest, arrival: r.arrival,
+          ...(lateUntil.has(r.line_id) ? { lateUntil: lateUntil.get(r.line_id) } : {}), ...(r.held_night ? { heldNight: true } : {}) })));
 
       const holds = await this.res.paidHoldsRunOut(trx, propertyId);
       push('HOLD_WITH_MONEY', 'WARNING', false, 'These holds have run out, but the guest has paid something, so the rooms are still kept. Confirm the booking, or cancel it and return the money.', holds.map((h) => ({ confirmationNo: h.confirmation_no, guest: h.guest, arrival: h.arrival })));
@@ -191,7 +203,7 @@ export class NightAuditService {
       try {
         if (key === 'CLOSE_DAY') await this.closeDay(propertyId, runId, bd, userId);
         else {
-          const result = await this.runStep(key, propertyId, bd, userId);
+          const result = await this.runStep(key, propertyId, bd, userId, runId);
           await this.tdb.tx((trx) => trx.updateTable('night_audit_step').set({ status: 'DONE', finished_at: new Date(this.clock.now()), result: JSON.stringify(result) }).where('run_id', '=', runId).where('step_key', '=', key).execute());
         }
       } catch (e) {
@@ -210,24 +222,33 @@ export class NightAuditService {
     return this.runView(propertyId, runId);
   }
 
-  private async runStep(key: Exclude<Step, 'CLOSE_DAY'>, propertyId: string, bd: string, userId: string): Promise<Record<string, unknown>> {
+  private async runStep(key: Exclude<Step, 'CLOSE_DAY'>, propertyId: string, bd: string, userId: string, runId: string): Promise<Record<string, unknown>> {
     if (key === 'NO_SHOWS') {
+      // guaranteed late arrivals are held, not marked: decided once, so a resumed step keeps the holds it made even if the promised time has passed since
+      const held = await this.tdb.tx(async (trx) => {
+        for (const x of (await latePromises(trx, propertyId, bd, this.clock.now())).filter((y) => y.guaranteed)) {
+          const made = await trx.insertInto('late_arrival_hold').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, reservation_id: x.reservationId, reservation_room_id: x.lineId, business_date: bd, run_id: runId, promised_until: x.promisedUntil })
+            .onConflict((c) => c.columns(['tenant_id', 'reservation_room_id', 'business_date']).doNothing()).returning('id').executeTakeFirst();
+          if (made) await this.res.history(trx, propertyId, x.reservationId, { lineId: x.lineId, action: 'LATE_ARRIVAL_HELD', reason: 'Night audit: guaranteed late arrival, room kept and the night charged', details: { night: bd, promisedUntil: x.promisedUntil, runId } });
+        }
+        return heldLines(trx, propertyId, bd);
+      });
       const due = await this.tdb.tx((trx) => trx.selectFrom('reservation_room').select(['reservation_id']).where('property_id', '=', propertyId).where('status', '=', 'CONFIRMED').where('arrival', '<=', bd).groupBy('reservation_id').execute());
-      let lines = 0;
+      let lines = 0, reservations = 0;
       for (const r of due) {
         await this.tdb.tx(async (trx) => {
           const { lines: ls } = await this.res.load(trx, propertyId, r.reservation_id, true);
-          const ids = ls.filter((l) => l.status === 'CONFIRMED' && l.arrival <= bd).map((l) => l.id);
+          const ids = ls.filter((l) => l.status === 'CONFIRMED' && l.arrival <= bd && !held.has(l.id)).map((l) => l.id);
           if (!ids.length) return;
           await this.res.transition(trx, propertyId, r.reservation_id, 'NO_SHOW', { reason: 'Night audit: did not arrive', lineIds: ids, userId, code: 'DID_NOT_ARRIVE', initiator: 'SYSTEM' });
-          lines += ids.length;
+          lines += ids.length; reservations++;
         });
       }
-      return { reservations: due.length, lines };
+      return { reservations, lines, ...(held.size ? { lateArrivalsHeld: held.size } : {}) };
     }
     if (key === 'OPTIONS') { const o = await this.res.expireOptions(propertyId); const g = await this.groups.releaseDue(propertyId, bd); const c = await this.commissions.accrueDue(propertyId, bd); return { ...o, ...(g.groups ? { groupsReleased: g.groups, groupRoomNightsReleased: g.roomNights } : {}), ...(c.accrued ? { commissionsAccrued: c.accrued } : {}) }; }
     if (key === 'ROOM_CHARGES') {
-      const lines = await this.tdb.tx((trx) => trx.selectFrom('reservation_room').select(['id', 'reservation_id']).where('property_id', '=', propertyId).where('status', '=', 'CHECKED_IN').where('arrival', '<=', bd).orderBy('id').execute());
+      const lines = await this.tdb.tx((trx) => this.chargeable(trx, propertyId, bd));
       let nights = 0, total = 0n;
       for (let k = 0; k < lines.length; k += BATCH) {
         await this.tdb.tx(async (trx) => {
@@ -239,6 +260,14 @@ export class NightAuditService {
     return this.tdb.tx(async (trx) => { const r = await this.tax.catchUp(trx, propertyId, bd, userId); return { postings: r.postings, taxMinor: r.taxMinor.toString(), configured: (await this.tax.rulesFor(trx, propertyId)).length > 0 }; });   // tax is worked out as each charge is posted; this adds it to anything posted before its rate existed
   }
 
+  /** The room lines whose nights up to `bd` go on the bill tonight: guests in the house, and late arrivals the audit is holding the room for. */
+  private chargeable(trx: Trx, propertyId: string, bd: string) {
+    return trx.selectFrom('reservation_room as l').select(['l.id', 'l.reservation_id']).where('l.property_id', '=', propertyId).where('l.arrival', '<=', bd)
+      .where((eb) => eb.or([eb('l.status', '=', 'CHECKED_IN'), eb.and([eb('l.status', '=', 'CONFIRMED'),
+        eb.exists(eb.selectFrom('late_arrival_hold as h').select('h.id').whereRef('h.reservation_room_id', '=', 'l.id').where('h.business_date', '=', bd).where('h.outcome', '=', 'HELD'))])]))
+      .orderBy('l.id').execute();
+  }
+
   /** One transaction: freeze postings, catch up stragglers, snapshot the day, roll the date, open the next day's inventory and housekeeping. */
   private async closeDay(propertyId: string, runId: string, bd: string, userId: string) {
     await this.tdb.tx(async (trx) => {
@@ -246,8 +275,7 @@ export class NightAuditService {
       if (p.business_date !== bd) throw fail(409, 'STALE_BUSINESS_DATE', 'The business date has already moved on.');
       const open = await trx.selectFrom('cashier_session').select('id').where('property_id', '=', propertyId).where('status', '=', 'OPEN').executeTakeFirst();
       if (open) throw fail(409, 'AUDIT_BLOCKED', 'A cashier session was opened while the audit was running. Close it first.');
-      const lines = await trx.selectFrom('reservation_room').select(['id', 'reservation_id']).where('property_id', '=', propertyId).where('status', '=', 'CHECKED_IN').where('arrival', '<=', bd).execute();
-      for (const l of lines) await this.folios.postRoomNights(trx, propertyId, l, bd, userId);   // guests who checked in after the charge step
+      for (const l of await this.chargeable(trx, propertyId, bd)) await this.folios.postRoomNights(trx, propertyId, l, bd, userId);   // guests who checked in after the charge step
       await this.tax.catchUp(trx, propertyId, bd, userId);
       const prev = await trx.selectFrom('night_audit_run').select('completed_at').where('property_id', '=', propertyId).where('status', '=', 'COMPLETED').orderBy('business_date', 'desc').limit(1).executeTakeFirst();
       const run = await trx.selectFrom('night_audit_run').select('started_at').where('id', '=', runId).executeTakeFirstOrThrow();
@@ -261,7 +289,7 @@ export class NightAuditService {
       const hk = await this.hk.generateIn(trx, propertyId, userId);
       await this.maint.generateDueIn(trx, propertyId, next, userId);                                  // preventive jobs that fall due in the coming days
       const summary = { businessDate: bd, nextBusinessDate: next, roomsSold: snap.roomsSold, roomsAvailable: snap.roomsAvailable, occupancyPct: snap.occupancyBp / 100, roomRevenue: fmt(snap.roomRevenue, p.currency), adr: fmt(snap.adr, p.currency),
-        revPar: fmt(snap.revpar, p.currency), arrivals: snap.arrivals, departures: snap.departures, inHouse: snap.inHouse, noShows: snap.noShows, guestLedger: fmt(snap.guestLedger, p.currency), inventoryDaysAdded: horizon, housekeeping: hk, tax: fmt(snap.tax, p.currency) };
+        revPar: fmt(snap.revpar, p.currency), arrivals: snap.arrivals, departures: snap.departures, inHouse: snap.inHouse, noShows: snap.noShows, ...(snap.lateArrivalsHeld ? { lateArrivalsHeld: snap.lateArrivalsHeld } : {}), guestLedger: fmt(snap.guestLedger, p.currency), inventoryDaysAdded: horizon, housekeeping: hk, tax: fmt(snap.tax, p.currency) };
       await trx.updateTable('night_audit_step').set({ status: 'DONE', finished_at: new Date(this.clock.now()), result: JSON.stringify({ rolledTo: next, ...summary }) }).where('run_id', '=', runId).where('step_key', '=', 'CLOSE_DAY').execute();
       await trx.updateTable('night_audit_run').set({ status: 'COMPLETED', completed_at: new Date(this.clock.now()), updated_at: new Date(this.clock.now()), summary: JSON.stringify(summary), error: null }).where('id', '=', runId).execute();
       await this.audit.record(trx, { action: 'night_audit.complete', resourceType: 'night_audit_run', resourceId: runId, propertyId, after: summary });
@@ -282,6 +310,7 @@ export class NightAuditService {
       AND (h.reservation_room_id IS NULL OR u.reservation_room_id IS NULL OR u.reservation_room_id = h.reservation_room_id))`;
     const counts = (await sql<Record<string, number>>`SELECT
         (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status IN ('CHECKED_IN','CHECKED_OUT') AND arrival <= ${bd}::date AND departure > ${bd}::date) AS sold,
+        (SELECT count(*)::int FROM late_arrival_hold WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${bd}::date AND outcome = 'HELD') AS held,
         (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_in_business_date = ${bd}::date) AS arrivals,
         (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_out_business_date = ${bd}::date) AS departures,
         (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'CHECKED_IN') AS in_house,
@@ -303,7 +332,7 @@ export class NightAuditService {
     const ledger = (await sql<{ owed: string; held: string }>`SELECT coalesce(sum(balance_minor) FILTER (WHERE balance_minor > 0),0)::text AS owed, coalesce(-sum(balance_minor) FILTER (WHERE balance_minor < 0),0)::text AS held
       FROM folio WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'OPEN'`.execute(trx)).rows[0]!;
     const variance = (await sql<{ v: string }>`SELECT coalesce(sum(variance_minor),0)::text AS v FROM cashier_session WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status IN ('CLOSED','REVIEWED') AND opened_business_date = ${bd}::date`.execute(trx)).rows[0]!;
-    const sold = counts.sold ?? 0;
+    const sold = (counts.sold ?? 0) + (counts.held ?? 0);                                     // a room kept for a guaranteed late arrival is sold tonight: its night is on the bill
     const adr = sold > 0 ? (room + BigInt(sold) / 2n) / BigInt(sold) : 0n;
     const revpar = available > 0 ? (room + BigInt(available) / 2n) / BigInt(available) : 0n;
     const occ = available > 0 ? Math.round((sold * 10000) / available) : 0;
@@ -315,6 +344,8 @@ export class NightAuditService {
       arrivals: (await sql`SELECT g.full_name AS guest, r.confirmation_no AS "confirmationNo", r.source FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.checked_in_business_date = ${bd}::date ORDER BY r.confirmation_no`.execute(trx)).rows,
       departures: (await sql`SELECT g.full_name AS guest, r.confirmation_no AS "confirmationNo" FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.checked_out_business_date = ${bd}::date ORDER BY r.confirmation_no`.execute(trx)).rows,
       noShows: (await sql`SELECT DISTINCT g.full_name AS guest, r.confirmation_no AS "confirmationNo" FROM reservation_history h JOIN reservation r ON r.id = h.reservation_id JOIN guest g ON g.id = r.guest_id WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.action = 'NO_SHOW' AND h.occurred_at > ${since} AND ${notUndone}`.execute(trx)).rows,
+      lateArrivalsHeld: (await sql`SELECT g.full_name AS guest, r.confirmation_no AS "confirmationNo", h.promised_until AS "promisedUntil" FROM late_arrival_hold h JOIN reservation r ON r.tenant_id = h.tenant_id AND r.id = h.reservation_id JOIN guest g ON g.id = r.guest_id
+        WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.business_date = ${bd}::date AND h.outcome = 'HELD' ORDER BY r.confirmation_no`.execute(trx)).rows,
       outstandingFolios: (await sql`SELECT f.folio_no AS "folioNo", r.confirmation_no AS "confirmationNo", g.full_name AS guest, f.balance_minor::text AS balance FROM folio f LEFT JOIN reservation r ON r.id = f.reservation_id LEFT JOIN guest g ON g.id = f.guest_id
         WHERE f.tenant_id = ${t} AND f.property_id = ${propertyId} AND f.status = 'OPEN' AND f.balance_minor <> 0 ORDER BY f.balance_minor DESC LIMIT 200`.execute(trx)).rows,
     };
@@ -324,7 +355,7 @@ export class NightAuditService {
       cashier_variance_minor: variance.v, details: JSON.stringify({ ...lists, tax: taxRows.rows.map((r) => ({ code: r.tax_code, postings: r.n, taxable: r.taxable, tax: r.tax })) }), tax_minor: taxTotal.toString() } as never).execute();
     for (const r of taxRows.rows) await trx.insertInto('daily_revenue_line').values({ tenant_id: t, property_id: propertyId, business_date: bd, run_id: runId, txn_code: `TAX:${r.tax_code}`, room_type_id: null, source: null, posting_count: r.n, amount_minor: r.tax } as never).execute();
     for (const r of rev.rows) await trx.insertInto('daily_revenue_line').values({ tenant_id: t, property_id: propertyId, business_date: bd, run_id: runId, txn_code: r.txn_code, room_type_id: r.room_type_id, source: r.source, posting_count: r.n, amount_minor: r.amount } as never).execute();
-    return { roomsSold: sold, roomsAvailable: available, occupancyBp: occ, roomRevenue: room, adr, revpar, arrivals: counts.arrivals ?? 0, departures: counts.departures ?? 0, inHouse: counts.in_house ?? 0, noShows: counts.no_shows ?? 0, guestLedger: BigInt(ledger.owed), tax: taxTotal };
+    return { roomsSold: sold, roomsAvailable: available, occupancyBp: occ, roomRevenue: room, adr, revpar, arrivals: counts.arrivals ?? 0, departures: counts.departures ?? 0, inHouse: counts.in_house ?? 0, noShows: counts.no_shows ?? 0, guestLedger: BigInt(ledger.owed), tax: taxTotal, lateArrivalsHeld: counts.held ?? 0 };
   }
 
   // ───────────── reopening the last closed day ─────────────
@@ -397,6 +428,8 @@ export class NightAuditService {
       await trx.updateTable('night_audit_run').set({ status: 'REOPENED', reopened_at: now, reopened_by: userId, reopen_reason: i.reason, updated_at: now }).where('id', '=', run.id).where('status', '=', 'COMPLETED').execute();
       const lines = await trx.deleteFrom('daily_revenue_line').where('run_id', '=', run.id).executeTakeFirst();
       const stats = await trx.deleteFrom('daily_property_stats').where('run_id', '=', run.id).executeTakeFirst();
+      // the late arrivals this audit held: closing the day again decides afresh (the night it charged stays: held again, it is not charged twice; marked a no-show, it is taken off)
+      await trx.deleteFrom('late_arrival_hold').where('run_id', '=', run.id).where('outcome', '=', 'HELD').execute();
       const back = await trx.updateTable('property').set({ business_date: day, version: sql`version + 1` as never }).where('id', '=', propertyId).where('business_date', '=', next).returning('id').executeTakeFirst();   // compare-and-set
       if (!back) throw fail(409, 'STALE_BUSINESS_DATE', 'The business date has changed. Look again.');
 

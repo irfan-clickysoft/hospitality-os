@@ -222,3 +222,9 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .kt-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .kt-col { display: grid; gap: 10px; align-content: start; min-width: 0; } .kt-col h3 { margin: 0; } .kt-col ul { display: grid; gap: 10px; margin: 0; }
 @media (max-width: 900px) { .kt-board { grid-template-columns: minmax(0, 1fr); } .kt-col.none { display: none; } }
+
+/* The guest page's texts and their Urdu, side by side; on a phone one under the other. */
+.ur-row { display: grid; gap: 6px 20px; padding-block: 12px; border-block-start: 1px solid var(--line); } .ur-row:first-of-type { border-block-start: 0; }
+.ur-row > p { margin: 0; padding-block-start: 10px; overflow-wrap: anywhere; text-align: start; } .ur-row > div { display: grid; gap: 4px; min-inline-size: 0; } .ur-row textarea { inline-size: 100%; resize: vertical; line-height: 1.9; }
+.ur-row .hint:empty { display: none; } .ur-bulk summary { cursor: pointer; min-block-size: 44px; align-content: center; } .ur-bulk ol { margin: 8px 0 4px; padding-inline-start: 24px; display: grid; gap: 18px; } .ur-bulk select { inline-size: auto; max-inline-size: 100%; } .ur-bulk textarea { inline-size: 100%; }
+@media (min-width: 800px) { .ur-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }

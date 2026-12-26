@@ -1,7 +1,9 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError } from '../../api/client.js';
 import { useT, type Locale } from '../../i18n/index.js';
 import type { Key } from '../../i18n/en.js';
+import { clock12 } from '../../lib/confirmation.js';
+import { dirOf, inUrdu, isUrdu, type OwnWords } from '../../lib/own-words.js';
 import { GIcon, type GuestIcon } from './icons.js';
 
 type T = (k: Key, v?: Record<string, string | number>) => string;
@@ -10,6 +12,14 @@ export const fullDate = (d: string, l: Locale) => new Intl.DateTimeFormat(tag(l)
 export const dayMonth = (d: string, l: Locale) => new Intl.DateTimeFormat(tag(l), { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
 export const datePart = (d: string, l: Locale, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(tag(l), { ...o, timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
 export const moment = (iso: string, l: Locale) => new Intl.DateTimeFormat(tag(l), { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+/** What stands between the items of a list: Urdu has its own comma. */
+export const comma = (l: Locale): string => (l === 'ur' ? '، ' : ', ');
+/** A time of day as people say it: "2:00 PM", in Urdu with the part of the day first and "o'clock" after it. */
+export function clock(hhmm: string, l: Locale): string {
+  if (l !== 'ur') return clock12(hhmm);
+  const [h = 0, m = 0] = hhmm.split(':').map(Number); const part = h < 4 ? 'رات' : h < 12 ? 'صبح' : h < 16 ? 'دوپہر' : h < 20 ? 'شام' : 'رات';
+  return `${part} ${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''} بجے`;
+}
 /** The page's own words for what went wrong, else the app's, else a general one. The server's English message is never shown in their place. */
 export const errText = (t: T, e: unknown): string => {
   if (!(e instanceof ApiError)) return t('err.generic');
@@ -22,10 +32,35 @@ export const scrollToId = (id: string) => { const el = document.getElementById(i
 export function Section({ id, icon, title, lead, children, className = '', noprint }: { id: string; icon: GuestIcon; title: string; lead?: ReactNode; children: ReactNode; className?: string; noprint?: boolean }) {
   return (
     <section id={id} tabIndex={-1} className={`bk-sec ${className}${noprint ? ' noprint' : ''}`} aria-labelledby={`${id}-h`}>
-      <header className="bk-sec-head"><span className="bk-sec-icon"><GIcon name={icon} /></span><div><h2 id={`${id}-h`}>{title}</h2>{lead && <p className="muted">{lead}</p>}</div></header>
+      <header className="bk-sec-head"><h2 id={`${id}-h`}><GIcon name={icon} size={26} />{title}</h2>{lead && <p className="muted">{lead}</p>}</header>
       {children}
     </section>
   );
+}
+
+/** The Urdu the hotel has for its own texts, line by line. Empty until the guest asks for Urdu. */
+const Words = createContext<OwnWords>({});
+export const HotelWords = Words.Provider;
+/** Gives a text the hotel typed (a room's name, a meal time) in the guest's language where the hotel has it, else as typed. */
+export function useOwn(): (text: string) => string {
+  const { locale } = useT(); const words = useContext(Words);
+  return useCallback((text) => (locale === 'ur' ? inUrdu(text, words) : text), [locale, words]);
+}
+/** A text of the hotel's as a paragraph, one line under another. Each line runs in its own direction, so an English sentence on the Urdu page keeps its full stop at its end. */
+export function Own({ text, className = '' }: { text: string; className?: string }) {
+  const own = useOwn();
+  return <p className={`bk-own ${className}`}>{own(text).split('\n').map((x, i) => (x.trim() ? <span key={i} dir={dirOf(x)} lang={isUrdu(x) ? 'ur' : 'en'}>{x}</span> : null))}</p>;
+}
+
+/** Long text shows its first lines, with a button for the rest. The button is there only when something is really hidden, whatever the width of the screen. */
+export function Clamp({ children, lines }: { children: ReactNode; lines: number }) {
+  const { t } = useT(); const ref = useRef<HTMLDivElement>(null); const [all, setAll] = useState(false); const [long, setLong] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current; if (!el || all) return undefined;
+    const look = () => setLong(el.scrollHeight > el.clientHeight + 4); look(); if (!('ResizeObserver' in window)) return undefined;
+    const o = new ResizeObserver(look); o.observe(el); return () => o.disconnect();
+  }, [all, children]);
+  return <div className="bk-clamp"><div ref={ref} className={all ? undefined : 'cut'} style={{ WebkitLineClamp: lines }}>{children}</div>{(long || all) && <button type="button" className="link bk-readmore noprint" aria-expanded={all} onClick={() => setAll(!all)}>{t(all ? 'hr.less' : 'hr.more')}</button>}</div>;
 }
 
 /** A window over the page: from the bottom on a phone, in the middle on a larger screen. The browser keeps the keyboard inside it, and Esc closes it. */

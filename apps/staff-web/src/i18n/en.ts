@@ -288,7 +288,7 @@ export const en = {
   'au.k.LEDGER_INVARIANT': 'The bills do not add up',
   'au.k.INVENTORY_INVARIANT': 'Room counts do not match bookings',
   'au.k.EARLY_AUDIT': 'The day is not over yet',
-  'au.k.ARRIVAL_PENDING': 'Guests who have not arrived', 'au.k.HOLD_WITH_MONEY': 'Holds that ran out, but the guest has paid: confirm or cancel them',
+  'au.k.ARRIVAL_PENDING': 'Guests who have not arrived', 'au.k.LATE_ARRIVAL_HELD': 'Late arrivals held: room kept and tonight charged', 'au.k.HOLD_WITH_MONEY': 'Holds that ran out, but the guest has paid: confirm or cancel them',
   'au.k.PENDING_BANK_TRANSFER': 'Bank transfers waiting to be checked',
   'au.s.RUNNING': 'Running',
   'au.s.FAILED': 'Stopped',

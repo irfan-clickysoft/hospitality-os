@@ -1,7 +1,7 @@
 import { HttpException, Inject, Injectable } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
 import type { DB } from '@hos/db';
-import { Money, civilDateIn } from '@hos/domain-types';
+import { Money, addDays, civilDateIn } from '@hos/domain-types';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -122,15 +122,19 @@ export class WorkdayService {
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const arr = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; status: string; guest: string; vip: boolean; do_not_rent: boolean; residency: string; source: string; at_risk: boolean; special: string | null; eta: string | null;
-        type_code: string; type_name: string; arrival: string; departure: string; adults: number; children: number; room_id: string | null; room_no: string | null; hk: string | null; blocked: boolean; deposit_paid: string; deposit_required: string; pre_checkin: boolean }>`
+        type_code: string; type_name: string; arrival: string; departure: string; adults: number; children: number; room_id: string | null; room_no: string | null; hk: string | null; blocked: boolean; deposit_paid: string; deposit_required: string; pre_checkin: boolean; held_late: boolean }>`
         SELECT r.id AS reservation_id, l.id AS line_id, r.confirmation_no, l.status, g.full_name AS guest, g.vip, g.do_not_rent, r.residency, r.source, r.at_risk, r.special_requests AS special, to_char(r.expected_arrival, 'HH24:MI') AS eta,
           rt.code AS type_code, rt.name AS type_name, l.arrival::text, l.departure::text, l.adults, l.children, rm.id AS room_id, rm.number AS room_no, rm.hk_status AS hk,
           (rm.id IS NOT NULL AND EXISTS (SELECT 1 FROM room_block b WHERE b.tenant_id = rm.tenant_id AND b.room_id = rm.id AND b.cancelled_at IS NULL AND b.start_date <= ${bd}::date AND b.end_date > ${bd}::date)) AS blocked,
           r.deposit_paid_minor::text AS deposit_paid, r.deposit_required_minor::text AS deposit_required,
-          EXISTS (SELECT 1 FROM pre_checkin pc WHERE pc.tenant_id = r.tenant_id AND pc.reservation_id = r.id) AS pre_checkin
+          EXISTS (SELECT 1 FROM pre_checkin pc WHERE pc.tenant_id = r.tenant_id AND pc.reservation_id = r.id) AS pre_checkin,
+          EXISTS (SELECT 1 FROM late_arrival_hold h WHERE h.tenant_id = l.tenant_id AND h.reservation_room_id = l.id AND h.business_date = ${addDays(bd, -1)}::date AND h.outcome IN ('HELD','ARRIVED')) AS held_late
         FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id JOIN room_type rt ON rt.id = l.room_type_id
         LEFT JOIN room_assignment a ON a.assignment_ref = l.id AND a.status IN ('ASSIGNED','IN_HOUSE') LEFT JOIN room rm ON rm.id = a.room_id
-        WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.arrival = ${bd}::date AND l.status IN ('CONFIRMED','CHECKED_IN') ORDER BY l.status DESC, g.full_name`.execute(trx);
+        WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.status IN ('CONFIRMED','CHECKED_IN')
+          AND (l.arrival = ${bd}::date                                                       -- and late arrivals the night audit kept the room for last night
+            OR EXISTS (SELECT 1 FROM late_arrival_hold h WHERE h.tenant_id = l.tenant_id AND h.reservation_room_id = l.id AND h.business_date = ${addDays(bd, -1)}::date AND h.outcome IN ('HELD','ARRIVED')))
+        ORDER BY l.status DESC, g.full_name`.execute(trx);
       const dep = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; status: string; guest: string; vip: boolean; type_code: string; arrival: string; departure: string; room_no: string | null; balance: string | null; folio_status: string | null; others_stay: boolean }>`
         SELECT r.id AS reservation_id, l.id AS line_id, r.confirmation_no, l.status, g.full_name AS guest, g.vip, rt.code AS type_code, l.arrival::text, l.departure::text, rm.number AS room_no, f.balance_minor::text AS balance, f.status AS folio_status,
           EXISTS (SELECT 1 FROM reservation_room o WHERE o.tenant_id = l.tenant_id AND o.reservation_id = l.reservation_id AND o.id <> l.id AND o.status = 'CHECKED_IN' AND o.departure > ${bd}::date) AS others_stay
@@ -140,7 +144,8 @@ export class WorkdayService {
         WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND ((l.status = 'CHECKED_IN' AND l.departure <= ${bd}::date) OR (l.status = 'CHECKED_OUT' AND l.checked_out_business_date = ${bd}::date))
         ORDER BY l.status DESC, l.departure, g.full_name`.execute(trx);
       const inHouse = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'CHECKED_IN'`.execute(trx)).rows[0]!.n;
-      const noShows = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'CONFIRMED' AND arrival < ${bd}::date`.execute(trx)).rows[0]!.n;
+      const noShows = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM reservation_room l WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.status = 'CONFIRMED' AND l.arrival < ${bd}::date
+        AND NOT EXISTS (SELECT 1 FROM late_arrival_hold h WHERE h.tenant_id = l.tenant_id AND h.reservation_room_id = l.id AND h.business_date = ${addDays(bd, -1)}::date AND h.outcome = 'HELD')`.execute(trx)).rows[0]!.n;
 
       const arrivals = arr.rows.map((a) => {
         const blockers: Blocker[] = [];
@@ -153,6 +158,7 @@ export class WorkdayService {
           if (a.residency === 'NON_RESIDENT') blockers.push({ code: 'PASSPORT_NEEDED', level: 'INFO' });
           if (a.special) blockers.push({ code: 'SPECIAL_REQUEST', level: 'INFO' });
           if (a.pre_checkin) blockers.push({ code: 'PRE_CHECKED_IN', level: 'INFO' });          // the guest sent their details and ID before arriving
+          if (a.held_late) blockers.push({ code: 'LATE_ARRIVAL_HELD', level: 'INFO' });          // the room was kept last night and that night is already on the bill
         }
         blockers.sort((x, y) => RANK[x.level] - RANK[y.level]);
         return { reservationId: a.reservation_id, lineId: a.line_id, confirmationNo: a.confirmation_no, status: a.status, guest: { name: a.guest, vip: a.vip }, roomType: { code: a.type_code, name: a.type_name }, adults: a.adults, children: a.children,
