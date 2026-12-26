@@ -6,11 +6,11 @@
 
 ## What Phase 1 delivers
 
-Phase 1 holds the 66 items of the register marked `Phase 1`. All of them are *Core*: they reach every hotel, Sunset BnB included, with no switch to turn on.
+Phase 1 holds the 70 items of the register marked `Phase 1`: the 66 from the gap analysis, and 4 from the [review of Oracle's data sheet](02-property-management-datasheet-review.md) that the founder added on 26 December 2026 (04.30, 17.18, 15.28, 05.18). All of them are *Core*: they reach every hotel, Sunset BnB included, with no switch to turn on.
 
 They fall into three tracks:
 
-- **Track A, core PMS (8 work packages, 39 items).** The gaps a hotel feels at the desk every day: market segments and alerts, guest messages and traces, group check-in and check-out, a stronger guest profile, bill windows and routing, booking across the three branches on one screen, a waitlist, and housekeeping allocation. **It needs no outside decision and starts now.**
+- **Track A, core PMS (8 work packages, 43 items).** The gaps a hotel feels at the desk every day: market segments and alerts, guest messages and traces, group check-in and check-out, a stronger guest profile, bill windows and routing, booking across the three branches on one screen, a waitlist, and housekeeping allocation. **It needs no outside decision and starts now.**
 - **Track B, distribution (4 work packages, 21 items).** The booking page and the channel engine, built as the channel-manager blueprint describes ([K](../channel-manager/K-roadmap.md)). It is held by the founder decisions still open in [N](../channel-manager/N-founder-decisions.md).
 - **Track C, payments and messaging (2 work packages, 7 items).** PayFast going live, then other providers, and the WhatsApp Business API with SMS. Each waits for someone outside the code: the owner's sign-off of PayFast testing, and Meta's verification of the company.
 
@@ -25,13 +25,13 @@ The score is the one in the register: each feature counts 100 when completed, 75
 | At the start, 26 December 2026 | 65% | 74% |
 | Now: segments and alerts done | 65% | 74% |
 | After A1 | 65% | 75% |
-| After Track A | 70% | 81% |
-| After Tracks A and C | 70% | 81% |
-| After all of Phase 1 | **74%** | **86%** |
+| After Track A | 70% | 82% |
+| After Tracks A and C | 71% | 82% |
+| After all of Phase 1 | **74%** | **87%** |
 
-Measured over 538 features. On 26 December 2026 the [review of Oracle's data sheet](02-property-management-datasheet-review.md) added 25, none of them to Phase 1, so the work is the same but the percentages are lower. Over the earlier 513 features the same steps read 67% and 76% at the start, and 76% and 89% after Phase 1.
+Measured over 538 features. On 26 December 2026 the [review of Oracle's data sheet](02-property-management-datasheet-review.md) added 25, so the percentages are lower although nothing got worse; four of them then joined Phase 1. Over the earlier 513 features the same steps read 67% and 76% at the start, and 76% and 89% after Phase 1.
 
-Track A alone moves the Priority 1 areas from 74% to 81%. The last five points depend on the booking page and the channel engine, which is why Track B matters even though it starts later.
+Track A alone moves the Priority 1 areas from 74% to 82%. The last five points depend on the booking page and the channel engine, which is why Track B matters even though it starts later.
 
 **Timing of Track B, stated plainly.** The blueprint's recommended order puts the booking page at about **week 17** and the first live OTA at about **week 36**, counted from the start of its own Phase 0, with the team of about six people it assumes (K §K.1). So if the open decisions were answered in January 2027, the booking page could be live around May 2027 and the first OTA around September 2027. **The first OTA falls after June 2027**, in the Phase 2 window. The phase is not finished until it is live.
 
@@ -52,12 +52,12 @@ The weeks of Track A count from 4 January 2027 for a team of two backend enginee
 | WP | Work package | Track | Weeks | Starts when | Items | Sizes |
 |---|---|---|---|---|---:|---|
 | A1 | [Booking essentials](#a1) | A | 1–2 | now | 4 | 4 S |
-| A2 | [Desk services and traces](#a2) | A | 3–4 | now | 6 | 5 S 1 M |
-| A3 | [Groups and stay changes](#a3) | A | 3–6 | now | 6 | 5 S 1 M |
+| A2 | [Desk services and traces](#a2) | A | 3–4 | now | 7 | 6 S 1 M |
+| A3 | [Groups and stay changes](#a3) | A | 3–6 | now | 7 | 6 S 1 M |
 | A4 | [Guest profile](#a4) | A | 5–10 | now | 9 | 7 S 2 M |
-| A5 | [Billing windows and routing](#a5) | A | 7–14 | now | 6 | 3 S 1 M 2 L |
+| A5 | [Billing windows and routing](#a5) | A | 7–14 | now | 7 | 4 S 1 M 2 L |
 | A6 | [Central reservations across branches](#a6) | A | 11–16 | now | 3 | 2 M 1 L |
-| A7 | [Waitlist, sell limits and promotions](#a7) | A | 15–20 | now | 3 | 3 M |
+| A7 | [Waitlist, sell limits and promotions](#a7) | A | 15–20 | now | 4 | 1 S 3 M |
 | A8 | [Housekeeping allocation and discrepancies](#a8) | A | 15–20 | now | 2 | 1 S 1 M |
 | B1 | [Channel foundations](#b1) | B | after N-01, N-07, N-15 | N-01, N-07 and N-15 answered | 5 | 1 S 3 M 1 L |
 | B2 | [Booking page](#b2) | B | about week 17 of the channel plan | N-03, N-04 and N-05 answered | 2 | 2 XL |
@@ -98,12 +98,14 @@ The weeks of Track A count from 4 January 2027 for a team of two backend enginee
 | 14.05 | Wake-up calls | Missing | S | See area 6 |
 | 14.02 | Department-specific instructions | Partially completed | M | Traces: dated instructions per department on a booking |
 | 14.13 | Scheduled reminders | Partially completed | S | General dated reminders (traces) |
+| 04.30 | Reservation attachments | Missing | S | Attach files to a booking (company letter, voucher, ID copy), with who added them and access by permission |
 
 **Done when:**
 
 - A message taken for an in-house guest shows on the room until it is delivered, with who delivered it and when.
 - Wake-up calls are listed by time for the night shift, with a reminder when one is due and a record of the call.
 - Traces: a dated instruction on a booking for a department (housekeeping, kitchen, front desk, maintenance) appears in that department's list on the day and is marked done.
+- A file (a company letter, a voucher, an ID copy) can be attached to a booking. It shows who added it and when, and only people who may see the booking can open it.
 
 ### A3
 
@@ -117,6 +119,7 @@ The weeks of Track A count from 4 January 2027 for a team of two backend enginee
 | 06.10 | Automatic room assignment | Partially completed | M | Batch auto-assign for tomorrow's arrivals |
 | 08.09 | Group rates | Partially completed | S | Negotiated rate on the group block |
 | 19.07 | Group rate management | Partially completed | S | Group-level negotiated rate |
+| 17.18 | Rolling no-shows | Missing | S | For a guaranteed booking, keep the room and move the arrival on a night at a time, up to a set number of nights, charging each night |
 
 **Done when:**
 
@@ -124,6 +127,7 @@ The weeks of Track A count from 4 January 2027 for a team of two backend enginee
 - A manager can undo a check-out the same business day: the guest is in house again, the bill reopens and the room goes back to occupied.
 - Tomorrow's arrivals can be given rooms in one batch, keeping requested types, connecting rooms and room preferences.
 - A group block can carry its own negotiated rate, used by every booking picked up from it.
+- A guaranteed booking that does not arrive can roll on. The night audit keeps the room, charges the night and moves the arrival to the next day, up to the number of nights the property sets. After that it becomes a no-show.
 
 ### A4
 
@@ -161,6 +165,7 @@ The weeks of Track A count from 4 January 2027 for a team of two backend enginee
 | 15.21 | Paid-out transactions | Partially completed | S | Paid-out on a guest bill (taxi, purchases) |
 | 15.27 | Automatic billing routing | Missing | L | Routing instructions by charge code to company/guest windows |
 | 09.15 | Fixed and recurring charges | Partially completed | S | Fixed charges per night/stay (parking, cot) |
+| 15.28 | In-house credit monitoring | Partially completed | S | A credit limit per stay (from the deposit or the company), with an alert to the desk when the balance passes it |
 
 **Done when:**
 
@@ -170,6 +175,7 @@ The weeks of Track A count from 4 January 2027 for a team of two backend enginee
 - A paid-out (money paid on the guest's behalf) can be posted to a bill, from the cashier's drawer.
 - Fixed charges per night or per stay (parking, cot) are posted by the night audit.
 - Invoices, the company ledger and the night audit work per window.
+- Each stay has a credit limit: the deposit taken, or the company's limit. When the bill passes it, the desk sees an alert on the booking and on Today.
 
 ### A6
 
@@ -196,12 +202,14 @@ The weeks of Track A count from 4 January 2027 for a team of two backend enginee
 | 04.13 | Waitlist management | Missing | M | Waitlist with automatic offer when a room frees up |
 | 05.10 | Sell limits | Partially completed | M | Sell limits per rate plan and per channel |
 | 08.07 | Promotional rates | Partially completed | M | Promo codes with validity and caps (needed by booking engine) |
+| 05.18 | On-hold and in-session inventory | Partially completed | S | Hold the rooms for a few minutes while a booking or quotation is being made; release them if it is abandoned |
 
 **Done when:**
 
 - A guest can be put on a waitlist for dates and a room type; when a room frees up the desk is told and can offer it.
 - A rate plan can have a sell limit per night; the quote refuses it once the limit is reached.
 - Promotion codes with dates, a limit on use and the plans they open, checked by the quote (needed by the booking page).
+- While a booking or quotation is being made, its rooms are held for a few minutes, so another desk cannot sell the last room. The hold lapses if the booking is abandoned.
 
 ### A8
 
