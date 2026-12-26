@@ -307,3 +307,54 @@ describe('invoices', () => {
     await code(c('PUT', `/v1/legal-entities/${t2.legalEntityId}`, ownerM, { fiscalYearStartMonth: 1 }), 409, 'FISCAL_YEAR_LOCKED');
   });
 });
+
+describe('the guest’s statement', () => {
+  /** The statement as rows of text: date, description, charges, payments; and its totals. */
+  const statement = async (w: W, b: { id: string }) => {
+    const r = await call('GET', u(w, `documents/statement/${b.id}`), O); expect(r.statusCode, r.body).toBe(200);
+    const all = [...r.body.matchAll(/<tr[^>]*>(.*?)<\/tr>/g)].map((m) => [...m[1]!.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((c) => c[1]!)).filter((x) => x.length);
+    return { rows: all.filter((x) => x.length === 4).map((x) => x.slice(1)), totals: Object.fromEntries(all.filter((x) => x.length === 2)) as Record<string, string> };
+  };
+  const booked = async (w: W, adults: number, discountPct: number) => {
+    const q = await ok(call('POST', u(w, 'quotes'), O, { arrival: '2026-11-05', departure: '2026-11-07', adults, channel: 'PHONE', residency: 'RESIDENT', discountPct }));
+    const r = await ok(call('POST', u(w, 'reservations'), O, { guest: { fullName: `Guest ${++n}`, phone: `0300${String(7000000 + n).slice(-7)}`, nationality: 'PK' }, source: 'PHONE', lines: [{ quoteToken: q.options[0].quoteToken }], discountReason: { code: 'OTHER', note: 'Regular guest' } }, key()), 201);
+    return { id: r.id as string, line: r.lines[0].id as string };
+  };
+  const leave = async (w: W, b: { id: string; line: string }) => { at('2026-11-07', '11:00'); await setBd(w, '2026-11-07'); await ok(checkOut(w, b, { balanceReason: 'test: settled elsewhere' })); };
+
+  it('shows each charge at what it comes to after its discount, with the tax to match; a discount is never a payment, and the total is the invoice’s', async () => {
+    const w = await sunset('STMT-TEST'); await activate('ST-ALL', 'STMT-TEST', { rateBp: 1000, appliesTo: ['ROOM', 'ROOM_EXTRAS', 'FNB'] });
+    at('2026-11-05', '15:00'); await setBd(w, '2026-11-05'); const b = await booked(w, 3, 20); await checkIn(w, b, '101');      // 12,000 and 3,000 for the third guest, 20% off both: 12,000 a night
+    const fid = (await folio(w, b)).folio.id; const dinner = (await charge(w, fid, '2000')).postingId as string;
+    await ok(call('POST', u(w, `folios/${fid}/postings/${dinner}/discount`), OM, { pct: 10, reason: 'Late dinner' }), 201);
+    const cash = { kind: 'PAYMENT', method: 'CARD_SLIP', approvalCode: 'A1', cardLast4: '1111' };
+    await ok(call('POST', u(w, `reservations/${b.id}/payments`), O, { ...cash, amount: '20000', reference: 'RRN-1' }, key()), 201);
+    await leave(w, b); const s = await statement(w, b);
+    const nightRows = [['PKR 12,000.00 less PKR 3,000.00 discount', 'PKR 9,000.00'], ['', 'PKR 3,000.00'], ['ST-ALL 10%', 'PKR 1,200.00']];
+    for (const d of ['2026-11-05', '2026-11-06']) {
+      const k = s.rows.findIndex((x) => x[0]!.startsWith(`Room ${d}`)); expect(k, d).toBeGreaterThanOrEqual(0);
+      expect(s.rows[k]).toEqual([`Room ${d} (${nightRows[0]![0]})`, nightRows[0]![1], '']); expect(s.rows[k + 1]).toEqual([`Room extras ${d}`, nightRows[1]![1], '']); expect(s.rows[k + 2]).toEqual([nightRows[2]![0], nightRows[2]![1], '']);
+    }
+    expect(s.rows).toContainEqual(['Item (PKR 2,000.00 less PKR 200.00 discount)', 'PKR 1,800.00', '']); expect(s.rows).toContainEqual(['ST-ALL 10%', 'PKR 180.00', '']);
+    expect(s.rows.filter((x) => x[2])).toEqual([['Payment (card slip) RRN-1', '', 'PKR 20,000.00']]);              // only money that was paid
+    expect(s.rows).toHaveLength(9); expect(s.totals).toEqual({ 'Total charges': 'PKR 28,380.00', 'Total payments': 'PKR 20,000.00', 'Balance due': 'PKR 8,380.00' });
+    expect(await bal(w, b)).toBe('8380.00');
+    const inv = await ok(call('POST', u(w, `reservations/${b.id}/invoices`), OM, {}), 201); expect(inv.total.amount).toBe('28380.00');
+  });
+
+  it('leaves out what was taken back, takes a refund off the payments, and puts what a discount has over the room’s price on its extras', async () => {
+    const w = await sunset(); at('2026-11-05', '15:00'); await setBd(w, '2026-11-05'); const b = await booked(w, 3, 100); await checkIn(w, b, '101');      // a stay on the house
+    const fid = (await folio(w, b)).folio.id; const post = (id: string, tail: string, body: object) => call('POST', u(w, `folios/${fid}/postings/${id}/${tail}`), OM, body);
+    const wrong = (await charge(w, fid, '700')).postingId as string; await ok(post(wrong, 'discount', { pct: 50, reason: 'Half price' }), 201); await ok(post(wrong, 'reverse', { reason: 'Never ordered' }));
+    const tea = (await charge(w, fid, '1000')).postingId as string; const off = await ok(post(tea, 'discount', { pct: 30, reason: 'By mistake' }), 201); await ok(post(off.postingId, 'reverse', { reason: 'Not agreed' }));
+    const card = (amount: string, reference: string) => ok(call('POST', u(w, `reservations/${b.id}/payments`), O, { kind: 'PAYMENT', method: 'CARD_SLIP', amount, reference, approvalCode: 'A1', cardLast4: '1111' }, key()), 201);
+    const twice = await card('5000', 'RRN-7'); await ok(call('POST', u(w, `payments/${twice.payment.id}/void`), OM, { reason: 'Entered twice' }));
+    const p = await card('1500', 'RRN-8'); const back = await ok(call('POST', u(w, `payments/${p.payment.id}/refund`), OM, { amount: '500', reason: 'Paid too much', method: 'CARD_SLIP', counterparty: 'Card ending 1111', reference: 'RF-8' }, key()), 201);
+    await ok(call('POST', u(w, `payments/${back.payment.id}/verify`), ACCM, { approve: true }));                 // it counts once a second person has checked it
+    await leave(w, b); const s = await statement(w, b);
+    expect(s.rows).toHaveLength(7);
+    for (const d of ['2026-11-05', '2026-11-06']) { expect(s.rows).toContainEqual([`Room ${d} (PKR 12,000.00 less PKR 12,000.00 discount)`, 'PKR 0.00', '']); expect(s.rows).toContainEqual([`Room extras ${d} (PKR 3,000.00 less PKR 3,000.00 discount)`, 'PKR 0.00', '']); }
+    expect(s.rows).toContainEqual(['Item', 'PKR 1,000.00', '']); expect(s.rows).toContainEqual(['Payment (card slip) RRN-8', '', 'PKR 1,500.00']); expect(s.rows).toContainEqual(['Refund (card slip) RF-8', '', '−PKR 500.00']);
+    expect(s.totals).toEqual({ 'Total charges': 'PKR 1,000.00', 'Total payments': 'PKR 1,000.00', Balance: 'PKR 0.00' }); expect(await bal(w, b)).toBe('0.00');
+  });
+});
