@@ -2,17 +2,29 @@ name: Deploy to AWS production
 # Promotes a release that already passed AWS staging to Stay360 PRODUCTION (Sunset BnB, https://stay360.sunsetbb.com).
 # Never builds: production runs the exact images (pinned by digest) that staging ran, so pick the release id from a green
 # "Deploy to AWS staging" run. Manual only, from main.
-# The job runs in the GitHub environment "aws-production", which waits for a named reviewer. Only jobs in that environment
-# can assume the production AWS role (GitHub OIDC; no AWS keys are stored here). clickysoft-platform's ./deploy then refuses
-# any release that has not succeeded in staging, and records who approved it.
+# Somebody approves every run (scripts/release-approval.mjs, docs/releases.md): the person who starts it types the 6-digit
+# code from their authenticator app. While this repository is public, the GitHub environment "aws-production" also waits
+# for a named reviewer, and that is enough without a code; GitHub's free plan drops the reviewer when it is private.
+# Only jobs in that environment can assume the production AWS role (GitHub OIDC; no AWS keys are stored here).
+# clickysoft-platform's ./deploy then refuses any release that has not succeeded in staging, and records who approved it.
 # (Not the "Production" environment: that one belongs to Vercel's deployments and has no reviewer.)
+run-name: ${{ inputs.check_only && 'Check of the release code (nothing is deployed)' || format('Deploy {0} to AWS production', inputs.release) }}
 on:
   workflow_dispatch:
     inputs:
       release:
         description: Release id that passed AWS staging (12 characters, e.g. from the staging run's summary)
-        required: true
+        required: false
         type: string
+      code:
+        description: 6-digit code from your authenticator app (Stay360 release approval)
+        required: false
+        type: string
+      check_only:
+        description: Only check my code and the way to AWS. Nothing is deployed.
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: aws-production-stay360
@@ -21,7 +33,7 @@ concurrency:
 permissions:
   contents: read
   id-token: write
-  actions: read # to read who approved this run
+  actions: read # to read when this run was started and who approved it
 
 jobs:
   deploy:
@@ -31,19 +43,22 @@ jobs:
     timeout-minutes: 40
     steps:
       - name: Check the release id
+        if: ${{ !inputs.check_only }}
         env:
           RELEASE: ${{ inputs.release }}
         run: |
           [[ "$RELEASE" =~ ^[0-9a-f]{12}$ ]] || { echo "::error::the release id must be 12 hex characters"; exit 2; }
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release-approval.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Who approved this run
         id: approval
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          by=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
-            --jq '[.[] | select(.state == "approved") | .user.login] | unique | join(",")')
-          [ -n "$by" ] || { echo "::error::no approval is recorded for this run"; exit 2; }
-          echo "by=$by" >> "$GITHUB_OUTPUT"
+          RELEASE_CODE_KEY: ${{ secrets.RELEASE_CODE_KEY }}
+        run: node scripts/release-approval.mjs # reads the code from the event, so that it is in no log
       - uses: actions/checkout@v4
         with:
           repository: irfan-clickysoft/clickysoft-platform
@@ -54,7 +69,14 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::159412675902:role/gha-deploy-stay360-production
           aws-region: ap-south-1
+      - name: The way to production works (check only)
+        if: ${{ inputs.check_only }}
+        env:
+          APPROVED_BY: ${{ steps.approval.outputs.by }}
+        run: |
+          { echo "### The code is right (approved by $APPROVED_BY). Nothing was deployed."; platform/deploy history stay360 production | head -4 | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Deploy
+        if: ${{ !inputs.check_only }}
         env:
           RELEASE: ${{ inputs.release }}
           PLATFORM_APPROVED_BY: ${{ steps.approval.outputs.by }}

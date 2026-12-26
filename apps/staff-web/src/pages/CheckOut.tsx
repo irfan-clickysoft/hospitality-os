@@ -21,7 +21,7 @@ import { Link, navigate } from '../shell/router.js';
 import type { Stay } from './useStay.js';
 import { AccountName } from '../ui/AccountName.js';
 
-interface Preview { eligible: boolean; hoursStayed: number; night: Amount; default: 'RULE' | 'FULL_NIGHT'; options: Array<{ mode: string; percent: number; charge: Amount }> }
+interface Preview { foodToApprove?: Array<{ id: string; number: string; room: string; what: string; total: Amount }>; eligible: boolean; hoursStayed: number; night: Amount; default: 'RULE' | 'FULL_NIGHT'; options: Array<{ mode: string; percent: number; charge: Amount }> }
 const minor = (a: Amount) => Math.round(parseFloat(a.amount) * 100);
 const asAmount = (m: number, cur: string): Amount => ({ amount: (m / 100).toFixed(2), currency: cur });
 
@@ -42,7 +42,8 @@ export function CheckOut({ stay }: { stay: Stay }) {
   const auditLate = businessDate < leavesOn;
   const overstayed = auditLate && businessDate <= ln.departure && leavesOn > ln.departure;
   // a guest who checks in and leaves the same day has had a short stay: how it is charged is chosen here, and the bill below follows the choice
-  const pre = useLive<Preview>(can('frontdesk.check_out') && ln.status === 'CHECKED_IN' ? `/v1/properties/${property!.id}/reservations/${res.id}/rooms/${ln.id}/check-out-preview` : null, 30_000);
+  const pre = useLive<Preview>(can('frontdesk.check_out') && ln.status === 'CHECKED_IN' ? `/v1/properties/${property!.id}/reservations/${res.id}/rooms/${ln.id}/check-out-preview` : null, 15_000);
+  const food = pre.data?.foodToApprove ?? [];   // from the kitchen, not on the menu and not approved yet: it is not on the bill, so the guest cannot leave before somebody has said yes or no
   const sp = pre.data?.eligible ? pre.data : null;
   const [mode, setMode] = useState<'' | 'RULE' | 'FULL_NIGHT' | 'CUSTOM'>(''); const [custom, setCustom] = useState({ amount: '', why: '' });
   const chosen = sp ? (mode || sp.default) : null;
@@ -114,7 +115,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
   };
   const primaryIsPay = owes && !partial && can('payment.take');
   const [feeBlocked, setFeeBlocked] = useState(false);
-  const canOut = can('frontdesk.check_out') && !offline && !busy && !lock && !needReason && !customBad && !closedBy && (settled || refundPending || partial) && !feeBlocked;
+  const canOut = can('frontdesk.check_out') && !offline && !busy && !lock && !needReason && !customBad && !closedBy && (settled || refundPending || partial) && !feeBlocked && food.length === 0;
 
   if (closedBy) return <Banner level="INFO" title={t('co.already')} action={<Link className="button" to={`/reservations/${res.id}`}>{t('common.back')}</Link>}>{t('co.alreadyText')}</Banner>;
   return (
@@ -153,6 +154,9 @@ export function CheckOut({ stay }: { stay: Stay }) {
             {settled && <StatusBadge tone="ok" icon="check">{t('ws.paid')}</StatusBadge>}
             {credit && final && <StatusBadge tone="info" icon="info">{t('ws.credit', { amount: money(asAmount(Math.abs(finalMinor!), cur)) })}</StatusBadge>}
           </div>}
+          {food.length > 0 && <Banner level="ACTION" title={t('co.foodTitle')} action={can('fnb.order') ? <Link className="button" to="/tasks?tab=kitchen">{t('co.foodOpen')}</Link> : undefined}>
+            <ul className="plain">{food.map((x) => <li key={x.id}>{x.what} · <strong dir="ltr">{money(x.total)}</strong> <span className="muted small" dir="ltr">{x.number}</span></li>)}</ul>
+            <p>{t('co.foodText')}</p></Banner>}
           {pending.length > 0 && <Banner level="ACTION" title={t('co.pendingTitle', { amount: money(asAmount(pendingTotal, cur)) })}>
             <p>{t('co.pendingText')}</p>
             <ul className="plain">{pending.map((p) => (
@@ -202,12 +206,12 @@ export function CheckOut({ stay }: { stay: Stay }) {
       <StepUpSlot />
       <div className="actionbar" role="region" aria-label={t('co.title')}>
         <div className="ab-msg" role="status" aria-live="polite">
-          {!f ? t('common.loading') : partial ? (needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{t('co.msg.stays')}</span></>) : owes ? <><Icon name="alert" size={16} /> <span>{t('co.msg.owes')}</span></> : credit && !refundPending ? <><Icon name="info" size={16} /> <span>{t('co.msg.credit')}</span></> : needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{refundPending ? t('co.msg.refundPending') : t('co.msg.ready')}</span></>}
+          {!f ? t('common.loading') : food.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('co.msg.food')}</span></> : partial ? (needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{t('co.msg.stays')}</span></>) : owes ? <><Icon name="alert" size={16} /> <span>{t('co.msg.owes')}</span></> : credit && !refundPending ? <><Icon name="info" size={16} /> <span>{t('co.msg.credit')}</span></> : needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{refundPending ? t('co.msg.refundPending') : t('co.msg.ready')}</span></>}
         </div>
         <Link className="button" to={`/reservations/${res.id}`}>{t('common.cancel')}</Link>
         {primaryIsPay ? (<>
           <button disabled aria-disabled="true" title={t('co.msg.owes')}>{t('co.confirm')}</button>
-          <button className="primary" disabled={offline || lock || feeBlocked} onClick={() => setPaying(true)}>{t('co.settleAndOut', { amount: final ? money(final) : '' })}</button>
+          <button className="primary" disabled={offline || lock || feeBlocked || food.length > 0} onClick={() => setPaying(true)}>{t('co.settleAndOut', { amount: final ? money(final) : '' })}</button>
         </>) : (
           <button className={`primary${canOut ? '' : ' is-disabled'}`} aria-disabled={!canOut} disabled={busy} onClick={() => { if (canOut) void finish(); }}>{busy ? t('common.loading') : t('co.confirm')}</button>)}
       </div>

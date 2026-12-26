@@ -17,6 +17,8 @@ import type * as S from './schemas.js';
 
 /** A guest ordering on their own link: how many orders may be on the way at once, and how many in an hour. */
 export const GUEST_OPEN_ORDERS = 3, GUEST_ORDERS_PER_HOUR = 6;
+/** How long the kitchen's screen keeps showing what was refused: long enough to be noticed, and then out of the way of the orders. */
+const REFUSED_SHOWN_HOURS = 1;
 
 const WHY: Record<Why, string> = { INACTIVE: 'is not available', OUTLET_CLOSED: 'is from an outlet that is closed', MENU_CLOSED: 'is on a menu that is not in use', NOT_TODAY: 'is not served today', NOT_NOW: 'is not served at this hour', SOLD_OUT: 'is sold out', NONE_LEFT: 'has none left', CATEGORY_GONE: 'is not available' };
 
@@ -101,28 +103,34 @@ export class FnbService {
   }
   async view(trx: Trx, o: Order) {
     const lines = await trx.selectFrom('fnb_order_line').selectAll().where('order_id', '=', o.id).orderBy('name').execute();
+    const people = o.approval ? await trx.selectFrom('staff_user').select(['id', 'full_name']).where('id', 'in', [o.created_by, o.approval_by].filter((x): x is string => !!x)).execute() : [];
+    const name = (id: string | null) => people.find((x) => x.id === id)?.full_name ?? null;
     return { id: o.id, number: o.number, source: o.source, payDigitally: o.pay_digital, status: o.status, room: o.room_number, guest: o.guest_name, reservationId: o.reservation_id, note: o.note, total: fmt(o.total_minor, o.currency), createdAt: o.created_at, readyAt: o.ready_at, deliveredAt: o.delivered_at,
-      businessDate: o.business_date, cancelReason: o.cancel_reason, version: o.version, lines: lines.map((l) => ({ id: l.id, menuItemId: l.menu_item_id, name: l.name, variant: l.variant_name, modifiers: l.modifiers, removed: l.removed, quantity: l.quantity, unitPrice: fmt(l.unit_price_minor, o.currency), total: fmt(l.line_minor, o.currency), note: l.note, posted: !!l.posting_id })) };
+      businessDate: o.business_date, cancelReason: o.cancel_reason, version: o.version, alreadyGiven: o.already_given, approval: o.approval ? { state: o.approval, askedBy: name(o.created_by), decidedBy: name(o.approval_by), decidedAt: o.approval_at } : null, lines: lines.map((l) => ({ id: l.id, menuItemId: l.menu_item_id, name: l.name, variant: l.variant_name, modifiers: l.modifiers, removed: l.removed, quantity: l.quantity, unitPrice: fmt(l.unit_price_minor, o.currency), total: fmt(l.line_minor, o.currency), note: l.note, posted: !!l.posting_id })) };
   }
   /**
    * A new order to a room. Staff take it at the desk or in the kitchen; a guest who is in the house places it on their own booking link (`guest`), and then only for that booking,
    * only from outlets the hotel has opened to guests, one outlet per order, and with a limit on how many orders can be on the way.
-   * The kitchen can also take something that is not on the menu, with its own name and price; the desk and the guest cannot.
+   * The kitchen can also take something that is not on the menu, with its own name and price; the desk and the guest cannot. Someone who does not set the menu's prices has such an order
+   * approved first: until then the kitchen does not start on any of it.
    */
   async create(propertyId: string, userId: string | null, i: z.infer<typeof S.CreateOrder>, guest?: { reservationId: string }) {
     if (!userId && !guest) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Sign in to take an order' });
     if (i.lines.some((l) => !l.menuItemId) && (guest || !(await this.can(userId!, 'fnb.manage', propertyId)))) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Only the kitchen can sell something that is not on the menu' });
-    return this.tdb.tx(async (trx) => this.view(trx, await this.place(trx, propertyId, userId, i, guest)));
+    const ask = i.lines.some((l) => !l.menuItemId) && !(await this.can(userId!, 'menu.manage', propertyId));
+    return this.tdb.tx(async (trx) => this.view(trx, await this.place(trx, propertyId, userId, i, { guest, ask })));
   }
   /**
    * The kitchen charges a guest for something they already had that is not on the menu. It is kept as an order that is already delivered, so it has a number, is on the list of orders and in the reports,
-   * and is taxed and taken off the bill like any other food. The same key never bills the guest twice.
+   * and is taxed and taken off the bill like any other food. The same key never bills the guest twice. From someone who does not set the menu's prices it waits, and is on the bill once it is approved.
    */
   async charge(propertyId: string, userId: string, key: string, i: z.infer<typeof S.Charge>) {
     const hash = hashRequest('POST', `/v1/properties/${propertyId}/fnb/charges`, i);
+    const ask = !(await this.can(userId, 'menu.manage', propertyId));
     return this.tdb.tx((trx) => this.idem.run(trx, key, hash, async () => {
       const p = await this.folios.property(trx, propertyId);
-      const o = await this.place(trx, propertyId, userId, { reservationRoomId: i.reservationRoomId, payDigitally: i.payDigitally, note: i.note, lines: [{ name: i.name, price: i.price, quantity: i.quantity, modifierOptionIds: [], removed: [] }] });
+      const o = await this.place(trx, propertyId, userId, { reservationRoomId: i.reservationRoomId, payDigitally: i.payDigitally, note: i.note, lines: [{ name: i.name, price: i.price, quantity: i.quantity, modifierOptionIds: [], removed: [] }] }, { ask, given: true });
+      if (ask) return { statusCode: 201, body: await this.view(trx, o) };
       await this.bill(trx, o, p.business_date, userId);
       const u = await trx.updateTable('fnb_order').set({ status: 'DELIVERED', delivered_at: new Date(this.clock.now()), delivered_by: userId, business_date: p.business_date, version: sql`version + 1` } as never).where('id', '=', o.id).returningAll().executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'fnb.charge', resourceType: 'fnb_order', resourceId: o.id, propertyId, after: { number: o.number, room: o.room_number, name: i.name, price: i.price, quantity: i.quantity } });
@@ -130,7 +138,7 @@ export class FnbService {
       return { statusCode: 201, body: await this.view(trx, u) };
     }));
   }
-  private async place(trx: Trx, propertyId: string, userId: string | null, i: z.infer<typeof S.CreateOrder>, guest?: { reservationId: string }): Promise<Order> {
+  private async place(trx: Trx, propertyId: string, userId: string | null, i: z.infer<typeof S.CreateOrder>, { guest, ask = false, given = false }: { guest?: { reservationId: string }; ask?: boolean; given?: boolean } = {}): Promise<Order> {
     const p = await this.folios.property(trx, propertyId);
     const row = await sql<{ id: string; reservation_id: string; room: string; guest: string }>`
       SELECT l.id, l.reservation_id, rm.number AS room, g.full_name AS guest FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
@@ -211,16 +219,17 @@ export class FnbService {
     const seq = (await sql<{ v: string }>`INSERT INTO property_counter (tenant_id, property_id, name, value) VALUES (${currentTenant().tenantId}, ${propertyId}, 'fnb', 1)
       ON CONFLICT (tenant_id, property_id, name) DO UPDATE SET value = property_counter.value + 1 RETURNING value::text AS v`.execute(trx)).rows[0]!.v;
     const o = await trx.insertInto('fnb_order').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, number: `${p.code}-FB${seq.padStart(5, '0')}`, reservation_id: stay.reservation_id, reservation_room_id: stay.id, folio_id: folio.id,
-      room_number: stay.room, guest_name: stay.guest, note: i.note ?? null, pay_digital: i.payDigitally, total_minor: total.toString(), currency: p.currency, created_by: userId, source: guest ? 'GUEST' : 'STAFF', outlet_id: outletId } as never).returningAll().executeTakeFirstOrThrow();
+      room_number: stay.room, guest_name: stay.guest, note: i.note ?? null, pay_digital: i.payDigitally, total_minor: total.toString(), currency: p.currency, created_by: userId, source: guest ? 'GUEST' : 'STAFF', outlet_id: outletId, already_given: given, ...(ask ? { status: 'TO_APPROVE', approval: 'WAITING' } : {}) } as never).returningAll().executeTakeFirstOrThrow();
     await trx.insertInto('fnb_order_line').values(lines.map((l) => ({ tenant_id: currentTenant().tenantId, order_id: o.id, menu_item_id: l.menuItemId, name: l.name, quantity: l.quantity, unit_price_minor: l.unit.toString(), line_minor: l.lineMinor.toString(), note: l.note, variant_name: l.variant, modifiers: JSON.stringify(l.modifiers), removed: l.removed })) as never).execute();
-    await this.audit.record(trx, { action: 'fnb.order_create', resourceType: 'fnb_order', resourceId: o.id, propertyId, after: { number: o.number, room: stay.room, total: total.toString(), source: o.source } });
-    await this.outbox.publish(trx, { aggregateType: 'fnb_order', aggregateId: o.id, eventType: 'FnbOrderPlaced', propertyId, businessDate: p.business_date, payload: { orderId: o.id, number: o.number, room: stay.room, source: o.source } });
+    await this.audit.record(trx, { action: 'fnb.order_create', resourceType: 'fnb_order', resourceId: o.id, propertyId, after: { number: o.number, room: stay.room, total: total.toString(), source: o.source, ...(ask ? { waitsForApproval: true, items: lines.filter((l) => !l.menuItemId).map((l) => ({ name: l.name, price: fmt(l.unit, p.currency).amount, quantity: l.quantity })) } : {}) } });
+    await this.outbox.publish(trx, { aggregateType: 'fnb_order', aggregateId: o.id, eventType: 'FnbOrderPlaced', propertyId, businessDate: p.business_date, payload: { orderId: o.id, number: o.number, room: stay.room, source: o.source, status: o.status } });
     return o;
   }
 
-  private async move(propertyId: string, id: string, userId: string, action: string, fn: (trx: Trx, o: Order, bd: string, manager: boolean) => Promise<Record<string, unknown>>, need: 'manage' | 'order') {
+  private async move(propertyId: string, id: string, userId: string, action: string, fn: (trx: Trx, o: Order, bd: string, manager: boolean) => Promise<Record<string, unknown>>, need: 'manage' | 'order' | 'approve') {
     const manager = await this.can(userId, 'fnb.manage', propertyId);
     if (need === 'manage' && !manager) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'This action needs the "fnb.manage" permission' });
+    if (need === 'approve' && !(await this.can(userId, 'menu.manage', propertyId))) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Only the head chef or a manager can approve something that is not on the menu' });
     return this.tdb.tx(async (trx) => {
       const o = await this.row(trx, propertyId, id, true);
       const p = await this.folios.property(trx, propertyId);
@@ -231,16 +240,37 @@ export class FnbService {
       return this.view(trx, u);
     });
   }
-  private wrong(o: Order) { return fail(409, 'WRONG_STATE', `An order that is ${o.status.toLowerCase()} cannot be changed this way`); }
+  private wrong(o: Order) { return o.status === 'TO_APPROVE' ? fail(409, 'FOOD_NOT_APPROVED', 'The head chef or a manager has not approved this yet') : fail(409, 'WRONG_STATE', `An order that is ${o.status.toLowerCase()} cannot be changed this way`); }
+  /** Yes to something that is not on the menu: an order goes to the kitchen, a charge for something already given goes on the bill now, on today's business date. */
+  approve(pid: string, id: string, userId: string) {
+    return this.move(pid, id, userId, 'approve', async (trx, o, bd) => {
+      if (o.status !== 'TO_APPROVE') throw fail(409, 'ALREADY_DECIDED', 'This was already decided');
+      const now = new Date(this.clock.now()); const yes = { approval: 'APPROVED', approval_by: userId, approval_at: now };
+      if (!o.already_given) return { ...yes, status: 'NEW' };
+      await this.bill(trx, o, bd, userId);
+      return { ...yes, status: 'DELIVERED', delivered_at: now, delivered_by: o.created_by, business_date: bd };
+    }, 'approve');
+  }
+  refuse(pid: string, id: string, userId: string, reason: string) {
+    return this.move(pid, id, userId, 'refuse', async (trx, o) => {
+      if (o.status !== 'TO_APPROVE') throw fail(409, 'ALREADY_DECIDED', 'This was already decided');
+      await this.putBack(trx, o);
+      return { status: 'CANCELLED', cancel_reason: reason, cancelled_by: userId, approval: 'REFUSED', approval_by: userId, approval_at: new Date(this.clock.now()) };
+    }, 'approve');
+  }
+  /** The dishes of an order that is not made after all can be sold again. */
+  private async putBack(trx: Trx, o: Order) {
+    const back = await trx.selectFrom('fnb_order_line').select(['menu_item_id', 'quantity']).where('order_id', '=', o.id).execute();
+    for (const l of back) await sql`UPDATE menu_item SET limited_quantity = limited_quantity + ${l.quantity} WHERE id = ${l.menu_item_id} AND availability = 'LIMITED'`.execute(trx);
+  }
   prepare(pid: string, id: string, userId: string) { return this.move(pid, id, userId, 'prepare', async (_t, o) => { if (o.status !== 'NEW') throw this.wrong(o); return { status: 'PREPARING', prepared_at: new Date(this.clock.now()) }; }, 'manage'); }
   ready(pid: string, id: string, userId: string) { return this.move(pid, id, userId, 'ready', async (_t, o) => { if (o.status !== 'NEW' && o.status !== 'PREPARING') throw this.wrong(o); return { status: 'READY', ready_at: new Date(this.clock.now()) }; }, 'manage'); }
   cancel(pid: string, id: string, userId: string, reason: string) {
     return this.move(pid, id, userId, 'cancel', async (trx, o) => {
       if (o.status === 'DELIVERED') throw fail(409, 'ALREADY_DELIVERED', 'This order is already on the guest’s bill. Reverse the charges on the bill instead.');
       if (o.status === 'CANCELLED') throw this.wrong(o);
-      const back = await trx.selectFrom('fnb_order_line').select(['menu_item_id', 'quantity']).where('order_id', '=', o.id).execute();
-      for (const l of back) await sql`UPDATE menu_item SET limited_quantity = limited_quantity + ${l.quantity} WHERE id = ${l.menu_item_id} AND availability = 'LIMITED'`.execute(trx);
-      return { status: 'CANCELLED', cancel_reason: reason, cancelled_by: userId };
+      await this.putBack(trx, o);
+      return { status: 'CANCELLED', cancel_reason: reason, cancelled_by: userId, ...(o.status === 'TO_APPROVE' ? { approval: 'WITHDRAWN', approval_by: userId, approval_at: new Date(this.clock.now()) } : {}) };
     }, 'order');
   }
   /** A guest may take back an order they placed themselves while the kitchen has not started on it. */
@@ -251,8 +281,7 @@ export class FnbService {
       if (o.source !== 'GUEST') throw fail(409, 'CALL_THE_DESK', 'Please call the front desk to change this order');
       if (o.status === 'CANCELLED') return this.view(trx, o);
       if (o.status !== 'NEW') throw fail(409, 'ALREADY_STARTED', 'The kitchen has already started on this order. Please call the front desk.');
-      const back = await trx.selectFrom('fnb_order_line').select(['menu_item_id', 'quantity']).where('order_id', '=', o.id).execute();
-      for (const l of back) await sql`UPDATE menu_item SET limited_quantity = limited_quantity + ${l.quantity} WHERE id = ${l.menu_item_id} AND availability = 'LIMITED'`.execute(trx);
+      await this.putBack(trx, o);
       const u = await trx.updateTable('fnb_order').set({ status: 'CANCELLED', cancel_reason: 'Cancelled by the guest', version: sql`version + 1` } as never).where('id', '=', o.id).returningAll().executeTakeFirstOrThrow();
       const p = await this.folios.property(trx, o.property_id);
       await this.audit.record(trx, { action: 'fnb.order_cancel', resourceType: 'fnb_order', resourceId: o.id, propertyId: o.property_id, before: { status: o.status }, after: { status: u.status, by: 'GUEST' } });
@@ -263,7 +292,7 @@ export class FnbService {
   /** Handing the food over puts it on the guest's bill — one charge per item, taxed like any other charge. */
   deliver(pid: string, id: string, userId: string) {
     return this.move(pid, id, userId, 'deliver', async (trx, o, bd, manager) => {
-      if (o.status === 'DELIVERED' || o.status === 'CANCELLED') throw this.wrong(o);
+      if (o.status === 'DELIVERED' || o.status === 'CANCELLED' || o.status === 'TO_APPROVE') throw this.wrong(o);
       if (o.status !== 'READY' && !manager) throw fail(409, 'NOT_READY', 'The kitchen has not marked this order ready');
       await this.bill(trx, o, bd, userId);
       return { status: 'DELIVERED', delivered_at: new Date(this.clock.now()), delivered_by: userId, business_date: bd };
@@ -290,9 +319,13 @@ export class FnbService {
   async queue(propertyId: string, q: z.infer<typeof S.QueueQuery>) {
     return this.tdb.tx(async (trx) => {
       let qb = trx.selectFrom('fnb_order').selectAll().where('property_id', '=', propertyId).orderBy('created_at', q.status === 'OPEN' ? 'asc' : 'desc').limit(q.limit);      // the kitchen sees the oldest first; history, the newest
-      if (q.status === 'OPEN') qb = qb.where('status', 'in', ['NEW', 'PREPARING', 'READY']); else if (q.status !== 'ALL') qb = qb.where('status', '=', q.status);
+      if (q.status === 'OPEN') qb = qb.where('status', 'in', ['TO_APPROVE', 'NEW', 'PREPARING', 'READY']); else if (q.status !== 'ALL') qb = qb.where('status', '=', q.status);
       const rows = await qb.execute(); const items = []; for (const o of rows) items.push(await this.view(trx, o));
-      return { items };
+      if (q.status !== 'OPEN') return { items };
+      // what was refused a short while ago, so that the cook who asked learns of it, and why, on the screen they have open
+      const no = await trx.selectFrom('fnb_order').selectAll().where('property_id', '=', propertyId).where('approval', '=', 'REFUSED').where('approval_at', '>', new Date(this.clock.now() - REFUSED_SHOWN_HOURS * 3_600_000)).orderBy('approval_at', 'desc').limit(10).execute();
+      const refused = []; for (const o of no) refused.push(await this.view(trx, o));
+      return { items, refused };
     });
   }
   async forReservation(propertyId: string, reservationId: string) {

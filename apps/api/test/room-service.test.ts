@@ -215,4 +215,12 @@ describe('room service from the guest’s booking link', () => {
     await ok(call('PATCH', R(w, `menu-items/${d}`), O, { name: 'Masala fries', version: v }));
     expect(await ok(call('GET', R(w, `menu-items/${d}`), O))).toMatchObject({ name: 'Masala fries', availability: 'SOLD_OUT', dietary: ['VEGETARIAN'], maxQuantity: 5 });
   });
+
+  it('what waits for the head chef, or was refused, stays between the staff; the guest sees it once it is approved', async () => {
+    const w = await sunset(); const g = await guestIn(w); await g.checkIn(); const cook = await staff(w, 'kitchen_cook'); const stay = (await ok(call('GET', R(w, 'fnb/in-house'), O))).items[0].reservationRoomId as string;
+    const ask = (name: string) => ok(call('POST', R(w, 'fnb/orders'), cook.h, { reservationRoomId: stay, lines: [{ name, price: '350' }] }), 201);
+    const seen = async () => (await ok(call('GET', G(g.t, 'orders'), {}))).items.map((x: any) => `${x.lines[0].name} ${x.status}`);
+    const yes = await ask('Khichdi'); const no = await ask('Lobster'); expect(await seen()).toEqual([]);
+    await ok(call('POST', R(w, `fnb/orders/${yes.id}/approve`), O)); await ok(call('POST', R(w, `fnb/orders/${no.id}/refuse`), O, { reason: 'We have none' })); expect(await seen()).toEqual(['Khichdi NEW']);
+  });
 });

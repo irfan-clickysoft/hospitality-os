@@ -11,6 +11,7 @@ import { SecretBox } from '../common/secret-box.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { residencyOf } from '../guests/schemas.js';
 import { FolioService, fmt } from '../folio/folio.service.js';
+import { foodToApprove } from '../fnb/to-approve.js';
 import { chargedUntil, leavingChoices, leavingDates } from '../folio/leaving-date.js';
 import { openRefundTotal } from '../folio/refund-request-view.js';
 import { HousekeepingService } from '../housekeeping/housekeeping.service.js';
@@ -273,8 +274,9 @@ export class FrontDeskService {
       const line = lines.find((l) => l.id === lineId);
       if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
       const s = await this.shortStay(trx, propertyId, line as never, p.business_date, (await leavingDates(trx, propertyId, [lineId], this.clock.now())).get(lineId)!);
-      if (!s.eligible) return { eligible: false, rule: s.rule };
-      return { eligible: true, rule: s.rule, hoursStayed: Math.round(s.hours * 10) / 10, night: fmt(s.total, s.currency), default: s.rule ? 'RULE' : 'FULL_NIGHT',
+      const food = await foodToApprove(trx, id, lines.some((l) => l.id !== lineId && l.status === 'CHECKED_IN') ? lineId : null);
+      if (!s.eligible) return { eligible: false, rule: s.rule, foodToApprove: food };
+      return { eligible: true, rule: s.rule, foodToApprove: food, hoursStayed: Math.round(s.hours * 10) / 10, night: fmt(s.total, s.currency), default: s.rule ? 'RULE' : 'FULL_NIGHT',
         options: [...(s.rule ? [{ mode: 'RULE', percent: s.percent, charge: fmt(share(s.total, s.percent), s.currency) }] : []), { mode: 'FULL_NIGHT', percent: 100, charge: fmt(s.total, s.currency) }] };
     });
   }
@@ -292,6 +294,9 @@ export class FrontDeskService {
       const line = lines.find((l) => l.id === lineId);
       if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
       nextStatus(line.status, 'CHECK_OUT');
+      // food that waits for a manager's yes is not on the bill yet: once the guest has left and the bill is closed, nobody can put it there
+      const food = await foodToApprove(trx, id, lines.some((l) => l.id !== lineId && l.status === 'CHECKED_IN') ? lineId : null);
+      if (food.length) throw fail(409, 'FOOD_TO_APPROVE', `${food.map((x) => `${x.what} (${x.total.amount})`).join('; ')} from the kitchen still waits for approval. The head chef or a manager approves or refuses it first, or it is cancelled under Kitchen.`, { food });
       // the day the guest leaves: until the night audit is run the business date is still yesterday's, and last night belongs on the bill all the same
       let leaves = continuing ? bd : (await leavingDates(trx, propertyId, [lineId], this.clock.now())).get(lineId)!;
       const lastNight = leaves; const choices = leavingChoices(leaves, bd, line);

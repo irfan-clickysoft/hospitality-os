@@ -25,7 +25,7 @@ export class FnbController {
   queue(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { return this.svc.queue(pid, parse(S.QueueQuery, q)); }
   @Post('orders') @RequirePermission('fnb.order', P)
   create(@Param('propertyId', uuid()) pid: string, @Body() body: unknown) { return this.svc.create(pid, me(), parse(S.CreateOrder, body)); }
-  /** The kitchen's own charge for something that is not on the menu. Requires an Idempotency-Key header: it is on the bill at once, so a second press or a retry must not bill the guest twice. */
+  /** The kitchen's own charge for something that is not on the menu. On the bill at once from someone who sets the menu's prices; from a cook, once it is approved. Requires an Idempotency-Key header: a second press or a retry must not bill the guest twice. */
   @Post('charges') @RequirePermission('fnb.manage', P)
   async charge(@Param('propertyId', uuid()) pid: string, @Headers('idempotency-key') key: string | undefined, @Body() body: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
     if (!key) throw new BadRequestException({ code: 'IDEMPOTENCY_KEY_REQUIRED', message: 'Send an Idempotency-Key header (8–200 characters) with every charge' });
@@ -35,6 +35,11 @@ export class FnbController {
   }
   @Get('reservations/:id/orders') @RequirePermission('folio.view', P)
   forReservation(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string) { return this.svc.forReservation(pid, id); }
+  /** Yes or no to something a cook wants to sell that is not on the menu. */
+  @Post('orders/:orderId/approve') @RequirePermission('menu.manage', P) @HttpCode(200)
+  approve(@Param('propertyId', uuid()) pid: string, @Param('orderId', uuid()) id: string) { return this.svc.approve(pid, id, me()); }
+  @Post('orders/:orderId/refuse') @RequirePermission('menu.manage', P) @HttpCode(200)
+  refuse(@Param('propertyId', uuid()) pid: string, @Param('orderId', uuid()) id: string, @Body() body: unknown) { return this.svc.refuse(pid, id, me(), parse(S.Cancel, body).reason); }
   @Post('orders/:orderId/prepare') @RequirePermission('fnb.order', P) @HttpCode(200)
   prepare(@Param('propertyId', uuid()) pid: string, @Param('orderId', uuid()) id: string) { return this.svc.prepare(pid, id, me()); }
   @Post('orders/:orderId/ready') @RequirePermission('fnb.order', P) @HttpCode(200)
