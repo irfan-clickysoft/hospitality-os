@@ -68,7 +68,7 @@ export class RevenueProtectController {
   @Post('policies') @RequirePermission('revenue_protect.manage', P)
   draft(@Param('propertyId', uuid()) p: string, @Body() b: unknown) { return this.policies.draft(p, me(), read(S.Policy, b)); }
   @Post('policies/simulate') @RequirePermission('revenue_protect.view', P) @HttpCode(200)
-  simulate(@Param('propertyId', uuid()) p: string, @Body() b: unknown) { return this.policies.simulate(p, parse(S.Simulate, b)); }
+  simulate(@Param('propertyId', uuid()) p: string, @Body() b: unknown) { return this.policies.simulate(p, me(), parse(S.Simulate, b)); }
   @Put('policies/:id') @RequirePermission('revenue_protect.manage', P)
   edit(@Param('propertyId', uuid()) p: string, @Param('id', uuid()) id: string, @Body() b: unknown) { return this.policies.edit(p, id, me(), read(S.PolicyEdit, b)); }
   @Delete('policies/:id') @RequirePermission('revenue_protect.manage', P)

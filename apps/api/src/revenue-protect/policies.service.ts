@@ -129,7 +129,8 @@ export class PoliciesService {
    * What a booking like this would be asked to pay, and why: priced exactly as a booking would be, then put through the published policies (and a draft, if given)
    * and the OTA's payment profile. Nothing is saved.
    */
-  async simulate(propertyId: string, i: z.infer<typeof S.Simulate>) {
+  async simulate(propertyId: string, userId: string, i: z.infer<typeof S.Simulate>) {
+    if (i.companyId) await this.authz.requireCompanyChoice(userId);       // a company's rates are its own: priced for it only by someone who may see companies
     return this.tdb.tx(async (trx) => {
       const p = await this.rp.prop(trx, propertyId);
       if (i.departure <= i.arrival) throw fail(422, 'DATES_INVALID', 'The departure must be after the arrival');

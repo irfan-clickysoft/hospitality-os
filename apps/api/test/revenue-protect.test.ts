@@ -129,6 +129,17 @@ describe('payment terms kept with each booking', () => {
     expect(await adminDb.selectFrom('reservation_payment_terms').select('reservation_id').where('policy_id', '=', d.id).execute()).toEqual([]);
     await h.ok(h.call('DELETE', rp(`policies/${d.id}`), undefined, GM));
   });
+
+  it('prices a company’s booking only for someone who may see companies: the desk can try a booking, but not at a company’s rates', async () => {
+    const plan = (await h.ok(h.call('GET', h.u('rate-plans')))).items[0].id;
+    const company = await h.ok(h.call('POST', '/v1/companies', { name: 'Simulated Ltd', ntn: '7654321-0', creditLimit: '100000', termsDays: 30 }, h.OM), 201);
+    const body = { roomTypeId: h.rt.STD, ratePlanId: plan, arrival: '2026-11-10', departure: '2026-11-12', source: 'CORPORATE', channel: 'CORPORATE' };
+    const refused = await h.call('POST', rp('policies/simulate'), { ...body, companyId: company.id }, DESK);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json()).toMatchObject({ code: 'PERMISSION_DENIED', permission: 'company.view' });
+    expect((await h.ok(h.call('POST', rp('policies/simulate'), body, DESK))).stayTotal).toBeDefined();
+    expect((await h.ok(h.call('POST', rp('policies/simulate'), { ...body, companyId: company.id }, GM))).stayTotal).toBeDefined();
+  });
 });
 
 describe('OTA bookings and payment requests', () => {
