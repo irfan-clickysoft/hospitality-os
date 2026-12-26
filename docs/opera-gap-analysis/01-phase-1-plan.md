@@ -22,14 +22,16 @@ The score is the one in the register: each feature counts 100 when completed, 75
 
 | When | Whole OPERA scope (areas 2–30) | Founder's Priority 1 areas |
 |---|---:|---:|
-| At the start, 26 December 2026 | 67% | 76% |
-| Now: segments and alerts done | 67% | 77% |
-| After A1 | 67% | 77% |
-| After Track A | 72% | 84% |
-| After Tracks A and C | 73% | 84% |
-| After all of Phase 1 | **76%** | **89%** |
+| At the start, 26 December 2026 | 65% | 74% |
+| Now: segments and alerts done | 65% | 74% |
+| After A1 | 65% | 75% |
+| After Track A | 70% | 81% |
+| After Tracks A and C | 70% | 81% |
+| After all of Phase 1 | **74%** | **86%** |
 
-Track A alone moves the Priority 1 areas from 76% to 84%. The last five points depend on the booking page and the channel engine, which is why Track B matters even though it starts later.
+Measured over 538 features. On 26 December 2026 the [review of Oracle's data sheet](02-property-management-datasheet-review.md) added 25, none of them to Phase 1, so the work is the same but the percentages are lower. Over the earlier 513 features the same steps read 67% and 76% at the start, and 76% and 89% after Phase 1.
+
+Track A alone moves the Priority 1 areas from 74% to 81%. The last five points depend on the booking page and the channel engine, which is why Track B matters even though it starts later.
 
 **Timing of Track B, stated plainly.** The blueprint's recommended order puts the booking page at about **week 17** and the first live OTA at about **week 36**, counted from the start of its own Phase 0, with the team of about six people it assumes (K §K.1). So if the open decisions were answered in January 2027, the booking page could be live around May 2027 and the first OTA around September 2027. **The first OTA falls after June 2027**, in the Phase 2 window. The phase is not finished until it is live.
 
