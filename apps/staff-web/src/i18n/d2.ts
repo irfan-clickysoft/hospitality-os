@@ -11,6 +11,11 @@ export const d2En = {
   'lk.company': 'Company', 'lk.findCompany': 'Find a company', 'lk.findGuest': 'Find a guest by name or phone', 'lk.relationWork': 'Their job (optional)', 'lk.relationFamily': 'What they are to this guest (optional)',
   'lk.relationHint': 'For example: wife, son, mother', 'lk.save': 'Add link', 'lk.remove': 'Remove', 'lk.removeOf': 'Remove the link to {name}', 'lk.this': 'this guest is their {relation}',
   'lk.open': 'Open {name}', 'lk.pick': 'Choose', 'lk.noMatch': 'Nothing found.',
+  'cbi.title': 'Billing instructions', 'cbi.help': 'What this company pays for. Each new booking for it gets a bill window the company pays, with these charges routed there; the rest stay on the guest\'s bill. Bookings already made keep what they have: the desk can apply these from the booking\'s bill.',
+  'cbi.pays': 'The company pays for', 'cbi.none': 'No standing instruction: the desk bills the company by hand.', 'cbi.note': 'Note for the desk (optional)', 'cbi.noteHint': 'For example: quote our PO number on the invoice',
+  'cbi.save': 'Save instructions', 'cbi.saved': 'Billing instructions saved.', 'cbi.onBooking': '{company} pays for: {list}', 'cbi.nothing': '{company} has a note for the desk', 'cbi.apply': 'Apply company billing',
+  'cbi.applied': 'Company billing applied: window {n}.', 'cbi.notApplied': 'Not applied to this booking yet: it was made before these instructions, or its company was added later.', 'cbi.kept': 'Left as the desk routed them: {list}.',
+  'err.NO_INSTRUCTIONS': 'This company has no billing instructions.', 'err.NO_COMPANY': 'This booking has no company.', 'err.GROUP_BOOKING': 'A group booking is billed on its group bill.',
   'err.LINK_EXISTS': 'These profiles are linked already.', 'err.TOO_MANY_CONTACTS': 'A company can have up to 30 contacts.',
 };
 
@@ -26,5 +31,10 @@ export const d2Ur: Record<keyof typeof d2En, string> = {
   'lk.company': 'کمپنی', 'lk.findCompany': 'کمپنی تلاش کریں', 'lk.findGuest': 'نام یا فون سے مہمان تلاش کریں', 'lk.relationWork': 'ان کا عہدہ (اختیاری)', 'lk.relationFamily': 'وہ اس مہمان کے کیا ہیں (اختیاری)',
   'lk.relationHint': 'مثلاً: بیوی، بیٹا، والدہ', 'lk.save': 'تعلق شامل کریں', 'lk.remove': 'ہٹائیں', 'lk.removeOf': '{name} سے تعلق ہٹائیں', 'lk.this': 'یہ مہمان ان کا {relation} ہے',
   'lk.open': '{name} کھولیں', 'lk.pick': 'چنیں', 'lk.noMatch': 'کچھ نہیں ملا۔',
+  'cbi.title': 'بلنگ کی ہدایات', 'cbi.help': 'یہ کمپنی کن چیزوں کی ادائیگی کرتی ہے۔ اس کی ہر نئی بکنگ کو ایک بل ونڈو ملتی ہے جس کی ادائیگی کمپنی کرتی ہے، اور یہ چارجز وہاں جاتے ہیں؛ باقی مہمان کے بل پر رہتے ہیں۔ پہلے سے بنی بکنگز جیسی ہیں ویسی رہتی ہیں: ڈیسک بکنگ کے بل سے یہ ہدایات لاگو کر سکتا ہے۔',
+  'cbi.pays': 'کمپنی ادا کرتی ہے', 'cbi.none': 'کوئی مستقل ہدایت نہیں: ڈیسک کمپنی کو خود بل کرتا ہے۔', 'cbi.note': 'ڈیسک کے لیے نوٹ (اختیاری)', 'cbi.noteHint': 'مثلاً: انوائس پر ہمارا پی او نمبر لکھیں',
+  'cbi.save': 'ہدایات محفوظ کریں', 'cbi.saved': 'بلنگ کی ہدایات محفوظ ہو گئیں۔', 'cbi.onBooking': '{company} ادا کرتی ہے: {list}', 'cbi.nothing': '{company} کا ڈیسک کے لیے نوٹ ہے', 'cbi.apply': 'کمپنی بلنگ لاگو کریں',
+  'cbi.applied': 'کمپنی بلنگ لاگو ہو گئی: ونڈو {n}۔', 'cbi.notApplied': 'اس بکنگ پر ابھی لاگو نہیں: یہ ان ہدایات سے پہلے بنی تھی، یا اس کی کمپنی بعد میں شامل کی گئی۔', 'cbi.kept': 'جیسے ڈیسک نے بھیجے ویسے رہے: {list}۔',
+  'err.NO_INSTRUCTIONS': 'اس کمپنی کی کوئی بلنگ ہدایات نہیں۔', 'err.NO_COMPANY': 'اس بکنگ کی کوئی کمپنی نہیں۔', 'err.GROUP_BOOKING': 'گروپ بکنگ کا بل گروپ کے بل پر بنتا ہے۔',
   'err.LINK_EXISTS': 'یہ پروفائلز پہلے سے منسلک ہیں۔', 'err.TOO_MANY_CONTACTS': 'ایک کمپنی کے زیادہ سے زیادہ 30 رابطے ہو سکتے ہیں۔',
 };

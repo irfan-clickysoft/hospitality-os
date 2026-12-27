@@ -84,3 +84,35 @@ export function CompanyPeople({ companyId }: { companyId: string }) {
     </section>
   );
 }
+
+/** Phase 2, work package D2, slice 2: the company's standing billing instructions (11.04), applied by the bill routing to each new booking for it. */
+const PAYS = ['ROOM', 'FNB', 'LAUNDRY', 'MINIBAR', 'TRANSPORT', 'PAID_OUT', 'OTHER'] as const;
+export function CompanyBilling({ companyId, archived }: { companyId: string; archived: boolean }) {
+  const { t } = useT();
+  const { can } = useAuth();
+  const path = `/v1/companies/${companyId}/billing`;
+  const d = useLive<{ pays: string[]; note: string | null; version: number }>(path, 300_000);
+  const a = useAction();
+  const [f, setF] = useState<{ pays: string[]; note: string } | null>(null);
+  const [saved, setSaved] = useState(false);
+  if (!d.data) return <Waiting on={d} rows={1} />;
+  const edit = can('company.manage') && !archived;
+  const cur = f ?? { pays: d.data.pays, note: d.data.note ?? '' };
+  const dirty = !!f && (f.pays.join() !== d.data.pays.join() || f.note.trim() !== (d.data.note ?? ''));
+  const save = async () => { setSaved(false); if (await a.run(() => api('PUT', path, { pays: cur.pays, note: cur.note.trim() || null, version: d.data!.version }))) { setF(null); setSaved(true); d.reload(); } };
+  return (
+    <section className="stack" aria-labelledby={`cbi-${companyId}`}>
+      <h3 id={`cbi-${companyId}`}>{t('cbi.title')}</h3>
+      <p className="muted small">{t('cbi.help')}</p>
+      {edit ? (<>
+        <div className="stack" role="group" aria-labelledby={`cbi-p-${companyId}`}><span id={`cbi-p-${companyId}`}>{t('cbi.pays')}</span>
+          <div className="chips wrap">{PAYS.map((k) => <label key={k} className="check"><input type="checkbox" checked={cur.pays.includes(k)} onChange={(e) => { setSaved(false); setF({ ...cur, pays: e.target.checked ? PAYS.filter((x) => x === k || cur.pays.includes(x)) : cur.pays.filter((x) => x !== k) }); }} /> {t(`bw.key.${k}` as Key)}</label>)}</div></div>
+        <label>{t('cbi.note')}<input value={cur.note} maxLength={500} placeholder={t('cbi.noteHint')} onChange={(e) => { setSaved(false); setF({ ...cur, note: e.target.value }); }} /></label>
+        <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
+        {saved && <p className="okbox" role="status">{t('cbi.saved')}</p>}
+        <div><button className="primary" disabled={a.busy || !dirty} onClick={save}>{t('cbi.save')}</button></div>
+      </>) : d.data.pays.length === 0 ? <p className="muted small">{t('cbi.none')}</p> : (
+        <p className="small">{t('cbi.pays')}: {d.data.pays.map((k) => t(`bw.key.${k}` as Key)).join(', ')}{d.data.note ? ` · ${d.data.note}` : ''}</p>)}
+    </section>
+  );
+}

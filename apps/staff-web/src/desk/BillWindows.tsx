@@ -20,6 +20,7 @@ interface Windows {
   windows: Win[]; routes: Array<{ key: string; folioId: string }>; total: Amount; credit: { limit: Amount | null; over: boolean; by: Amount | null };
   fixedCharges: Array<{ id: string; lineId: string; lineNo: number; txnCode: string; description: string; amount: Amount; quantity: number; frequency: 'NIGHTLY' | 'ONCE'; startDate: string; endDate: string | null; stopped: boolean; extraId?: string | null }>;
   paidOuts: Array<{ id: string; amount: Amount; payee: string; reason: string; receiptRef: string | null; at: string }>;
+  companyBilling: { companyId: string; company: string; pays: string[]; note: string | null; applied: boolean } | null;
 }
 const KEYS = ['ROOM', 'FNB', 'LAUNDRY', 'MINIBAR', 'TRANSPORT', 'PAID_OUT', 'OTHER'] as const;
 const CODES = ['MISC', 'LAUNDRY', 'FNB', 'MINIBAR', 'TRANSPORT_OWNED', 'TRANSPORT_THIRDPARTY'] as const;
@@ -50,6 +51,7 @@ export function BillWindows({ r, onChanged }: { r: ReservationDetail; onChanged:
       <h2 id="h-bw">{t('bw.title')}</h2>
       <p className="muted small">{t('bw.help')}</p>
       <CreditLimit r={r} v={v} onDone={() => done(t('bw.limitSaved'))} />
+      {v.companyBilling && <CompanyBillingLine base={base} r={r} cb={v.companyBilling} canApply={post && live} onDone={(m) => done(m)} />}
       {msg && <p className="okbox" role="status">{msg}</p>}
       <ul className="plain stack">{v.windows.map((w) => (
         <li key={w.id} className="card inner stack" aria-label={winName(w)}>
@@ -69,6 +71,26 @@ export function BillWindows({ r, onChanged }: { r: ReservationDetail; onChanged:
       {v.paidOuts.length > 0 && <><h3>{t('po.title')}</h3><ul className="plain small">{v.paidOuts.map((p) => <li key={p.id}>{p.payee} · <span dir="ltr">{money(p.amount)}</span> · {p.reason}{p.receiptRef ? ` · ${p.receiptRef}` : ''}</li>)}</ul></>}
       <FixedCharges base={base} r={r} v={v} onDone={() => done(t('fc.saved'))} />
     </section>
+  );
+}
+
+/** Phase 2, work package D2, slice 2: the booking's company's standing billing instructions (11.04), and applying them to a booking made before them. */
+function CompanyBillingLine({ base, r, cb, canApply, onDone }: { base: string; r: ReservationDetail; cb: NonNullable<Windows['companyBilling']>; canApply: boolean; onDone: (m: string) => void }) {
+  const { t } = useT();
+  const a = useAction();
+  const list = cb.pays.map((k) => t(`bw.key.${k}` as Key)).join(', ');
+  const apply = async () => {
+    const res = await a.run(() => api<{ window: { no: number }; keptAsSet: string[] }>('POST', `${base}/reservations/${r.id}/company-billing`, {}));
+    if (res) onDone([t('cbi.applied', { n: res.window.no }), res.keptAsSet.length ? t('cbi.kept', { list: res.keptAsSet.map((k) => t(`bw.key.${k}` as Key)).join(', ') }) : ''].filter(Boolean).join(' '));
+  };
+  return (
+    <div className="card inner stack small" role="note" aria-label={t('cbi.title')}>
+      <strong>{cb.pays.length ? t('cbi.onBooking', { company: cb.company, list }) : t('cbi.nothing', { company: cb.company })}</strong>
+      {cb.note && <span>{cb.note}</span>}
+      {cb.pays.length > 0 && !cb.applied && <span className="muted">{t('cbi.notApplied')}</span>}
+      <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
+      {cb.pays.length > 0 && !cb.applied && canApply && <div><button disabled={a.busy} onClick={apply}>{t('cbi.apply')}</button></div>}
+    </div>
   );
 }
 

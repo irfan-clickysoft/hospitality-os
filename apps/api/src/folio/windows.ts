@@ -27,6 +27,20 @@ const money = z.string().trim().regex(/^\d{1,9}(\.\d{1,2})?$/, 'amount like 2500
 const reason = z.string().trim().min(3).max(300);
 export const ROUTE_KEYS = ['ROOM', 'FNB', 'LAUNDRY', 'MINIBAR', 'TRANSPORT', 'PAID_OUT', 'OTHER'] as const satisfies readonly RouteKey[];
 
+/** Opens the next free window (2 to 8) of a stay, paid by whoever the fields name. The caller holds the stay's row lock and has opened its own bill. */
+export async function openWindowIn(trx: Trx, folios: FolioService, propertyId: string, r: { id: string; currency: string }, label: string | null,
+  payer: { guest_id: string | null; company_id: string | null; payer_name: string | null }) {
+  const taken = new Set((await folios.stayFolios(trx, r.id)).map((b) => b.window_no ?? 1));
+  const no = [2, 3, 4, 5, 6, 7, 8].find((n) => !taken.has(n));
+  if (!no) throw fail(422, 'WINDOWS_FULL', 'A stay has at most 8 windows');
+  const p = await folios.property(trx, propertyId);
+  const seq = (await sql<{ v: string }>`INSERT INTO property_counter (tenant_id, property_id, name, value) VALUES (${currentTenant().tenantId}, ${propertyId}, 'folio', 1)
+    ON CONFLICT (tenant_id, property_id, name) DO UPDATE SET value = property_counter.value + 1 RETURNING value::text AS v`.execute(trx)).rows[0]!.v;
+  const w = await trx.insertInto('folio').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, folio_no: `${p.code}-F${seq.padStart(6, '0')}`, folio_type: 'WINDOW', window_no: no,
+    reservation_id: r.id, currency: r.currency, label, ...payer } as never).returning(['id', 'folio_no']).executeTakeFirstOrThrow();
+  return { id: w.id, no, folioNo: w.folio_no };
+}
+
 const Payer = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('GUEST') }),
   z.object({ kind: z.literal('COMPANY'), companyId: uuidS }),
@@ -101,6 +115,10 @@ export class BillWindowsService {
         fixedCharges: fixed.map((f) => ({ id: f.id, lineId: f.reservation_room_id, lineNo: f.line_no, txnCode: f.txn_code, description: f.description, amount: fmt(f.amount_minor, cur), quantity: f.quantity, frequency: f.frequency, startDate: f.start_date, endDate: f.end_date, stopped: !!f.stopped_at, extraId: f.stay_extra_id })),
         paidOuts: paidOuts.map((x) => ({ id: x.id, folioId: x.folio_id, postingId: x.posting_id, amount: fmt(x.amount_minor, cur), payee: x.payee, reason: x.reason, receiptRef: x.receipt_ref, at: x.created_at })),
         total: fmt(total, cur),
+        companyBilling: r.company_id ? await (async () => {
+          const c = await trx.selectFrom('company').select(['id', 'name', 'billing_pays', 'billing_note']).where('id', '=', r.company_id!).executeTakeFirst();
+          return c && (c.billing_pays.length || c.billing_note) ? { companyId: c.id, company: c.name, pays: c.billing_pays, note: c.billing_note, applied: bills.some((b) => b.folio_type === 'WINDOW' && b.company_id === c.id && b.status !== 'VOID') } : null;
+        })() : null,
         credit: { limit: limit === null ? null : fmt(limit, cur), over: limit !== null && total > limit, by: limit !== null && total > limit ? fmt(total - limit, cur) : null },
       };
     });
@@ -113,16 +131,9 @@ export class BillWindowsService {
       const main = await this.folios.ensureGuestFolio(trx, propertyId, id);
       if (main.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'The stay\'s bill is closed');
       await trx.selectFrom('reservation').select('id').where('id', '=', id).forUpdate().executeTakeFirst();      // one new window at a time per stay
-      const taken = new Set((await this.folios.stayFolios(trx, id)).map((b) => b.window_no ?? 1));
-      const no = [2, 3, 4, 5, 6, 7, 8].find((n) => !taken.has(n));
-      if (!no) throw fail(422, 'WINDOWS_FULL', 'A stay has at most 8 windows');
-      const p = await this.folios.property(trx, propertyId);
-      const seq = (await sql<{ v: string }>`INSERT INTO property_counter (tenant_id, property_id, name, value) VALUES (${currentTenant().tenantId}, ${propertyId}, 'folio', 1)
-        ON CONFLICT (tenant_id, property_id, name) DO UPDATE SET value = property_counter.value + 1 RETURNING value::text AS v`.execute(trx)).rows[0]!.v;
-      const w = await trx.insertInto('folio').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, folio_no: `${p.code}-F${seq.padStart(6, '0')}`, folio_type: 'WINDOW', window_no: no,
-        reservation_id: id, currency: r.currency, label: i.label ?? null, ...(await this.payerFields(trx, i.payer, r.guest_id)) } as never).returning(['id', 'folio_no']).executeTakeFirstOrThrow();
-      await this.audit.record(trx, { action: 'folio.window_added', resourceType: 'reservation', resourceId: id, propertyId, after: { window: no, folioNo: w.folio_no, payer: i.payer.kind, label: i.label ?? null } });
-      return { id: w.id, no, folioNo: w.folio_no };
+      const w = await openWindowIn(trx, this.folios, propertyId, { id, currency: r.currency }, i.label ?? null, await this.payerFields(trx, i.payer, r.guest_id));
+      await this.audit.record(trx, { action: 'folio.window_added', resourceType: 'reservation', resourceId: id, propertyId, after: { window: w.no, folioNo: w.folioNo, payer: i.payer.kind, label: i.label ?? null } });
+      return w;
     });
   }
 

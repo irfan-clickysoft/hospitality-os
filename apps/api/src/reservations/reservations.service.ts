@@ -1,3 +1,4 @@
+import { applyCompanyBilling } from '../companies/billing.js';
 import { randomUUID } from 'node:crypto';
 import { CANCEL_REASONS, type CancelCode, type Initiator } from './cancel-reasons.js';
 import { consumeApproval } from '../discounts/approval-store.js';
@@ -269,8 +270,9 @@ export class ReservationsService {
       await this.history(trx, propertyId, res.id, { action: 'COPIED_FROM', details: { reservationId: copiedFrom.id, confirmationNo: copiedFrom.confirmation_no } });
       await this.history(trx, propertyId, copiedFrom.id, { action: 'COPIED_TO', details: { reservationId: res.id, confirmationNo } });
     }
+    const billing = res.company_id && !opts.group ? await applyCompanyBilling(trx, this.folios, propertyId, res.id) : null;   // D2: the company's standing billing instructions
     const vip = await prepareVip(trx, propertyId, res.id, guest!.id, verified.map((v) => v.claims.arrival).sort()[0]!, userId);   // the amenity for housekeeping and the alert for the desk
-    await this.audit.record(trx, { action: 'reservation.create', resourceType: 'reservation', resourceId: res.id, propertyId, after: { confirmationNo, status, source: i.source, lines: verified.length, vip, guestId: guest!.id, ...(copiedFrom ? { copiedFrom: copiedFrom.confirmation_no } : {}) } });
+    await this.audit.record(trx, { action: 'reservation.create', resourceType: 'reservation', resourceId: res.id, propertyId, after: { confirmationNo, status, source: i.source, lines: verified.length, vip, guestId: guest!.id, ...(billing ? { companyBilling: { window: billing.window.no, routed: billing.routed } } : {}), ...(copiedFrom ? { copiedFrom: copiedFrom.confirmation_no } : {}) } });
     await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationCreated', propertyId, businessDate: p.business_date, payload: {
       reservationId: res.id, confirmationNo, status, channel: first.channel, source: i.source, guestId: guest!.id, atRisk: needsGuarantee, depositRequiredMinor: res.deposit_required_minor, guaranteeDeadline: res.guarantee_deadline, currency: p.currency } });
     if (status === 'CONFIRMED') await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationConfirmed', propertyId, payload: { reservationId: res.id, confirmationNo } });
