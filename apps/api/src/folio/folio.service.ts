@@ -2,7 +2,7 @@ import { PmsPostingService } from '../finance/pms-posting.js';
 import { ConflictException, ForbiddenException, HttpException, Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { sql, type Selectable, type Transaction } from 'kysely';
 import type { z } from 'zod';
-import type { DB } from '@hos/db';
+import type { DB, RouteKey } from '@hos/db';
 import { Money, addDays, diffDays } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
@@ -30,8 +30,19 @@ export interface PostArgs {
   parentId?: string; reversesId?: string; paymentId?: string; sessionId?: string | null; lineId?: string; reasonCode?: string; note?: string; idempotencyKey?: string; userId?: string;
   /** The code the posting is taxed as, when it differs from its own (a manual discount is taxed as the charge it reduces). */
   taxAs?: string;
+  /** Put it on this folio as given, even where the stay routes charges of its kind to another window (a charge moved by hand). */
+  noRoute?: boolean;
   /** Set only on the reversal of a tax line, so tax reports net out. */
   tax?: { code: string; versionId: string | null; rateBp: number | null; taxableMinor: bigint | null };
+}
+
+/** The kind of charge a routing instruction moves (15.27): room (with its extras and discounts), food, laundry, minibar, transport, paid-outs, or anything else. */
+export function routeKey(txnCode: string): RouteKey {
+  if (txnCode === 'ROOM' || txnCode === 'ROOM_EXTRAS' || txnCode === 'ROOM_DISCOUNT') return 'ROOM';
+  if (txnCode === 'FNB' || txnCode === 'FNB_DIGITAL') return 'FNB';
+  if (txnCode === 'LAUNDRY' || txnCode === 'MINIBAR' || txnCode === 'PAID_OUT') return txnCode;
+  if (txnCode.startsWith('TRANSPORT')) return 'TRANSPORT';
+  return 'OTHER';
 }
 
 @Injectable()
@@ -52,12 +63,13 @@ export class FolioService {
    * so the nights are counted from the booking itself. (Used by the payment messages and by the receipts.)
    */
   async bookingOwedIn(trx: Trx, propertyId: string, reservationId: string, residency: 'RESIDENT' | 'NON_RESIDENT'): Promise<bigint> {
-    const folio = await trx.selectFrom('folio').select(['id', 'balance_minor']).where('reservation_id', '=', reservationId).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').executeTakeFirst();
+    const bills = await this.stayFolios(trx, reservationId);                    // the stay's own bill and its other windows: what the booking owes is all of them
+    const owed = bills.reduce((a, f) => a + BigInt(f.balance_minor), 0n);
     const lines = await trx.selectFrom('reservation_room').select('id').where('reservation_id', '=', reservationId).where('status', 'in', ['CONFIRMED', 'OPTION', 'CHECKED_IN']).execute();
-    if (!lines.length) return BigInt(folio?.balance_minor ?? '0');
+    if (!lines.length) return owed;
     const nights = await trx.selectFrom('stay_night').selectAll().where('reservation_room_id', 'in', lines.map((l) => l.id)).execute();
-    const posted = new Set(folio ? (await trx.selectFrom('folio_posting').select('source_ref').where('folio_id', '=', folio.id).where('source_type', '=', 'ROOM_NIGHT').execute()).map((x) => x.source_ref) : []);
-    let total = BigInt(folio?.balance_minor ?? '0');
+    const posted = new Set(bills.length ? (await trx.selectFrom('folio_posting').select('source_ref').where('folio_id', 'in', bills.map((f) => f.id)).where('source_type', '=', 'ROOM_NIGHT').execute()).map((x) => x.source_ref) : []);
+    let total = owed;
     for (const n of nights) {
       if (posted.has(`${n.reservation_room_id}:${n.business_date}`)) continue;
       const net = BigInt(n.room_minor) + BigInt(n.extras_minor) - BigInt(n.discount_minor);
@@ -118,6 +130,8 @@ export class FolioService {
 
   /** The only way money moves. Appends to the immutable ledger; the folio balance moves with it inside the database. */
   async post(trx: Trx, a: PostArgs): Promise<string> {
+    const to = await this.routeOf(trx, a);
+    if (to) a = { ...a, folioId: to };
     const row = await trx.insertInto('folio_posting').values({
       tenant_id: currentTenant().tenantId, property_id: a.propertyId, folio_id: a.folioId, posting_type: a.type, txn_code: a.txnCode, description: a.description ?? null,
       amount_minor: a.amount.toString(), currency: a.currency, quantity: String(a.quantity ?? 1), unit_price_minor: a.unitPrice?.toString() ?? null, business_date: a.businessDate,
@@ -132,6 +146,27 @@ export class FolioService {
     return row.id;
   }
 
+  /**
+   * Bill windows (15.02, 15.27): a charge or discount posted to a stay's own bill goes to the window the stay routes its kind to, if that window is open.
+   * A discount or tax on a charge always follows the charge.
+   */
+  private async routeOf(trx: Trx, a: PostArgs): Promise<string | null> {
+    if (a.noRoute || (a.type !== 'CHARGE' && a.type !== 'DISCOUNT')) return null;
+    if (a.parentId) {
+      const parent = await trx.selectFrom('folio_posting').select('folio_id').where('id', '=', a.parentId).executeTakeFirst();
+      return parent && parent.folio_id !== a.folioId ? parent.folio_id : null;
+    }
+    const r = await sql<{ folio_id: string }>`SELECT r.folio_id FROM folio f
+      JOIN folio_route r ON r.tenant_id = f.tenant_id AND r.reservation_id = f.reservation_id AND r.route_key = ${routeKey(a.txnCode)}
+      JOIN folio w ON w.tenant_id = r.tenant_id AND w.id = r.folio_id AND w.status = 'OPEN'
+      WHERE f.tenant_id = ${currentTenant().tenantId} AND f.id = ${a.folioId} AND f.folio_type = 'GUEST'`.execute(trx);
+    return r.rows[0]?.folio_id ?? null;
+  }
+  /** Every bill of a stay that is not void: its own bill (window 1) and its other windows. */
+  async stayFolios(trx: Trx, reservationId: string) {
+    return trx.selectFrom('folio').selectAll().where('reservation_id', '=', reservationId).where('folio_type', 'in', ['GUEST', 'WINDOW']).where('status', '<>', 'VOID').orderBy(sql`coalesce(window_no, 1)`).execute();
+  }
+
   // ───────────── room nights ─────────────
   /**
    * Posts the room charges of a stay line for every night up to and including `upTo` that is not on the folio yet. Safe to repeat (the ledger has one
@@ -143,7 +178,7 @@ export class FolioService {
     await this.folioRow(trx, propertyId, folio.id, true);
     const nights = await trx.selectFrom('stay_night').selectAll().where('reservation_room_id', '=', line.id).where('business_date', '<=', upTo).orderBy('business_date').execute();
     if (!nights.length) return { posted: 0, total: 0n };
-    const done = new Set((await trx.selectFrom('folio_posting').select('source_ref').where('folio_id', '=', folio.id).where('source_type', '=', 'ROOM_NIGHT')
+    const done = new Set((await trx.selectFrom('folio_posting').select('source_ref').where('source_type', '=', 'ROOM_NIGHT')   // on any of the stay's windows: the room may be routed to another
       .where('source_ref', 'in', nights.map((n) => `${line.id}:${n.business_date}`)).execute()).map((x) => x.source_ref));
     let posted = 0, total = 0n;
     for (const n of nights) {
@@ -157,7 +192,30 @@ export class FolioService {
       if (disc > 0n) await this.post(trx, { ...base, type: 'DISCOUNT', txnCode: 'ROOM_DISCOUNT', amount: -disc, description: n.source === 'SHORT_STAY' ? `Short stay: part of the night ${n.business_date}` : `Room discount ${n.business_date}` });
       posted++; total += room + extras - disc;
     }
+    await this.postFixedCharges(trx, propertyId, folio, line.id, nights.map((n) => n.business_date), p.business_date, userId);
     return { posted, total };
+  }
+  /**
+   * Fixed charges (09.15): each night of the stay up to the one being charged gets every running charge of the room, or the one-off charge on its day.
+   * Keyed by charge and night, so the night audit and check-out can both call it.
+   */
+  private async postFixedCharges(trx: Trx, propertyId: string, folio: { id: string; currency: string }, lineId: string, nights: string[], businessDate: string, userId?: string) {
+    if (!nights.length) return;
+    const fcs = await trx.selectFrom('fixed_charge').selectAll().where('reservation_room_id', '=', lineId).execute();
+    if (!fcs.length) return;
+    const first = nights[0]!;
+    for (const fc of fcs) {
+      if (fc.stopped_at) continue;                                               // a stopped charge keeps what it already charged and charges nothing more, tonight included
+      const days = fc.frequency === 'ONCE' ? nights.filter((d) => d === (fc.start_date < first ? first : fc.start_date))
+        : nights.filter((d) => d >= fc.start_date && (!fc.end_date || d <= fc.end_date));
+      for (const d of days) {
+        const ref = `${fc.id}:${d}`;
+        if (await trx.selectFrom('folio_posting').select('id').where('source_type', '=', 'FIXED_CHARGE').where('source_ref', '=', ref).executeTakeFirst()) continue;
+        const amount = BigInt(fc.amount_minor) * BigInt(fc.quantity);
+        await this.post(trx, { folioId: folio.id, propertyId, currency: folio.currency, businessDate, type: 'CHARGE', txnCode: fc.txn_code, amount, quantity: fc.quantity, unitPrice: BigInt(fc.amount_minor),
+          description: `${fc.description} (${d})`, sourceType: 'FIXED_CHARGE', sourceRef: ref, lineId, userId, note: d !== businessDate ? `Night of ${d}` : undefined });
+      }
+    }
   }
 
   // ───────────── read ─────────────
@@ -181,9 +239,12 @@ export class FolioService {
       const voiders = [...new Set(payments.map((x) => x.voided_by).filter((x): x is string => !!x))];
       const online = new Set((payments.length ? await trx.selectFrom('online_payment_request').select('payment_id').where('payment_id', 'in', payments.map((x) => x.id)).execute() : []).map((x) => x.payment_id));      // paid by the guest through a gateway: refunded, never cancelled
       const voiderName = new Map((voiders.length ? await trx.selectFrom('staff_user').select(['id', 'full_name']).where('id', 'in', voiders).execute() : []).map((x) => [x.id, x.full_name]));
-      const posted = new Set(postings.filter((x) => x.source_type === 'ROOM_NIGHT').map((x) => x.source_ref));
+      const posted = new Set(live.length ? (await trx.selectFrom('folio_posting').select('source_ref').where('source_type', '=', 'ROOM_NIGHT').where('reservation_room_id', 'in', live.map((l) => l.id)).execute()).map((x) => x.source_ref) : []);   // on any window
       const nights = live.length ? await trx.selectFrom('stay_night').select(['reservation_room_id', 'business_date', 'total_minor']).where('reservation_room_id', 'in', live.map((l) => l.id)).orderBy('business_date').execute() : [];
-      const unposted = nights.filter((n) => !posted.has(`${n.reservation_room_id}:${n.business_date}`));
+      // room charges routed to another window (15.27) are owed there, not on this bill: its figures leave them out and say where they go
+      const roomTo = folio ? (await sql<{ no: number }>`SELECT w.window_no AS no FROM folio_route r JOIN folio w ON w.tenant_id = r.tenant_id AND w.id = r.folio_id AND w.status = 'OPEN'
+        WHERE r.tenant_id = ${currentTenant().tenantId} AND r.reservation_id = ${reservationId} AND r.route_key = 'ROOM'`.execute(trx)).rows[0]?.no ?? null : null;
+      const unposted = roomTo ? [] : nights.filter((n) => !posted.has(`${n.reservation_room_id}:${n.business_date}`));
       const due = unposted.filter((n) => n.business_date <= p.business_date);
       // what check-out today would charge: a guest leaving before the booked date pays only the nights before today (the night of the day they leave is not stayed), and never less than one night.
       // "Today" is the day the guest leaves, not the business date: with the night audit still to be run, last night is charged all the same
@@ -201,6 +262,7 @@ export class FolioService {
       return {
         reservationId, confirmationNo: res.confirmation_no,
         folio: folio ? { id: folio.id, folioNo: folio.folio_no, status: folio.status, closedAt: folio.closed_at, currency: cur, balance: fmt(balance, cur), version: folio.version } : null,
+        roomChargesToWindow: roomTo,
         projection: { unpostedDue: fmt(sum(due), cur), unpostedRemainingStay: fmt(sum(unposted), cur), balanceAfterDue: fmt(balance + sum(due), cur), balanceAtEndOfStay: fmt(balance + sum(unposted), cur), unpostedNights: unposted.length,
           leavingTodayDue: fmt(sum(leavingToday), cur), balanceLeavingToday: fmt(balance + sum(leavingToday), cur),
           rooms: live.map((l) => ({ lineId: l.id, charged: fmt(charged(l.id), cur), unpostedRemainingStay: of(unposted, l.id), leavingTodayDue: of(leavingToday, l.id),
@@ -367,20 +429,23 @@ export class FolioService {
    * charges a night only once it is over. They exist only when a closed day was reopened and the guest then left early or the check-in was undone.
    */
   async reverseNightsFromIn(trx: Trx, propertyId: string, reservationId: string, lineId: string, from: string, userId: string, reason: string): Promise<{ nights: string[]; total: bigint }> {
-    const f = await trx.selectFrom('folio').selectAll().where('reservation_id', '=', reservationId).where('property_id', '=', propertyId).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').executeTakeFirst();
+    const bills = await this.stayFolios(trx, reservationId);                    // a night routed to another window is taken off there
+    const f = bills.find((b) => b.folio_type === 'GUEST');
     if (!f) return { nights: [], total: 0n };
-    const posted = await trx.selectFrom('folio_posting').selectAll().where('folio_id', '=', f.id).where('source_type', '=', 'ROOM_NIGHT').where('posting_type', 'in', ['CHARGE', 'DISCOUNT'])
+    const posted = await trx.selectFrom('folio_posting').selectAll().where('folio_id', 'in', bills.map((b) => b.id)).where('source_type', '=', 'ROOM_NIGHT').where('posting_type', 'in', ['CHARGE', 'DISCOUNT'])
       .where('source_ref', 'like', `${lineId}:%`).orderBy('seq').execute();
     const late = posted.filter((x) => (x.source_ref ?? '').slice(lineId.length + 1) >= from);
     if (!late.length) return { nights: [], total: 0n };
     const done = new Set((await trx.selectFrom('folio_posting').select('reverses_posting_id').where('reverses_posting_id', 'in', late.map((x) => x.id)).execute()).map((x) => x.reverses_posting_id));
     const p = await this.property(trx, propertyId);
-    await this.folioRow(trx, propertyId, f.id, true);
-    if (f.status === 'CLOSED') await trx.updateTable('folio').set({ status: 'OPEN', closed_at: null }).where('id', '=', f.id).execute();
+    for (const b of bills.filter((b) => late.some((x) => x.folio_id === b.id))) {
+      await this.folioRow(trx, propertyId, b.id, true);
+      if (b.status === 'CLOSED') await trx.updateTable('folio').set({ status: 'OPEN', closed_at: null }).where('id', '=', b.id).execute();
+    }
     const nights = new Set<string>(); let total = 0n;
     for (const x of late) {
       if (done.has(x.id)) continue;
-      await this.reverseTreeIn(trx, p.business_date, f, x, userId, reason, 'NIGHT_NOT_STAYED');
+      await this.reverseTreeIn(trx, p.business_date, bills.find((b) => b.id === x.folio_id)!, x, userId, reason, 'NIGHT_NOT_STAYED');
       nights.add((x.source_ref ?? '').slice(lineId.length + 1)); total += BigInt(x.amount_minor);
     }
     if (nights.size) await this.audit.record(trx, { action: 'folio.nights_not_stayed', resourceType: 'folio', resourceId: f.id, propertyId, after: { lineId, nights: [...nights].sort(), total: total.toString() }, reasonCode: 'NIGHT_NOT_STAYED', note: reason });

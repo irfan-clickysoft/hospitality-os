@@ -76,4 +76,8 @@ check('the owner adds a segment, and the desk can choose it', (await hira.get('/
 if (shots) await manager.screenshot({ path: `${shots}/4-segments-tab.png`, fullPage: true });
 
 await browser.close();
+// tidy up: the two bookings give their rooms back, and the added segment is switched off
+for (const r of [later, today]) await hira.post(`${P}/reservations/${r.id}/cancel`, { reason: 'Browser test booking' }).catch(() => {});
+const added = (await hira.get('/v1/market-segments')).items.find((x) => x.name === `Airline crew ${tag}`);
+if (added) { const owner = await session('owner@sunset.local'); await owner.patch(`/v1/market-segments/${added.code}`, { active: false }).catch(() => {}); }
 if (fail.length) { console.log('FAILED', fail); process.exit(1); } console.log('all passed');

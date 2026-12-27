@@ -5,15 +5,16 @@ import type { Key } from '../i18n/en.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, Chip, ErrorLine, HkBadge, PriorityBadge, Sheet } from '../ui/kit.js';
 import { Waiting } from '../ui/Waiting.js';
+import { AllocateSheet, Discrepancies, FoundButtons } from './Allocation.js';
 
 interface BoardTask { id: string; type: string; priority: number; status: string; assignee: { id: string; name: string | null } | null; inspection: string | null; reworkCount: number; notes: string | null }
-interface BoardRoom { id: string; number: string; type: string; floor: string | null; hkStatus: string; dnd: boolean; occupancy: string; departingToday: boolean; arrivingToday: boolean; vipArrival: boolean; tasks: BoardTask[] }
+interface BoardRoom { id: string; number: string; type: string; floor: string | null; hkStatus: string; dnd: boolean; occupancy: string; departingToday: boolean; arrivingToday: boolean; vipArrival: boolean; found: { status: 'OCCUPIED' | 'VACANT'; discrepancy: 'SLEEP' | 'SKIP' | null } | null; tasks: BoardTask[] }
 interface BoardData {
   businessDate: string; requireInspection: boolean; rooms: BoardRoom[];
-  summary: { byStatus: Record<string, number>; openTasks: number; unassigned: number; awaitingInspection: number; doneToday: number; avgMinutesPerRoom: number | null };
+  summary: { byStatus: Record<string, number>; discrepancies: number; openTasks: number; unassigned: number; awaitingInspection: number; doneToday: number; avgMinutesPerRoom: number | null };
   workload: Array<{ userId: string; name: string | null; tasks: number; credits: number; done: number }>;
 }
-type Filter = 'ALL' | 'DIRTY' | 'CLEANING' | 'CLEAN' | 'INSPECTED' | 'UNASSIGNED' | 'INSPECT';
+type Filter = 'ALL' | 'DIRTY' | 'CLEANING' | 'CLEAN' | 'INSPECTED' | 'UNASSIGNED' | 'INSPECT' | 'DISAGREE';
 
 export function Board() {
   const { t } = useT();
@@ -24,12 +25,13 @@ export function Board() {
   const sup = can('housekeeping.assign');
   const [filter, setFilter] = useState<Filter>('ALL'); const [sel, setSel] = useState<Set<string>>(new Set()); const [selecting, setSelecting] = useState(false);
   const [room, setRoom] = useState<BoardRoom | null>(null); const [assignOpen, setAssignOpen] = useState(false); const [err, setErr] = useState<string>(); const [msg, setMsg] = useState<string>();
-  const [failFor, setFailFor] = useState<string | null>(null); const [failNote, setFailNote] = useState('');
+  const [failFor, setFailFor] = useState<string | null>(null); const [failNote, setFailNote] = useState(''); const [sharing, setSharing] = useState(false);
 
   const rooms = useMemo(() => (live.data?.rooms ?? []).filter((r) => {
     if (filter === 'ALL') return true;
     if (filter === 'UNASSIGNED') return r.tasks.some((x) => x.status === 'PENDING' && !x.assignee);
     if (filter === 'INSPECT') return r.tasks.some((x) => x.status === 'DONE' && x.inspection === 'PENDING');
+    if (filter === 'DISAGREE') return !!r.found?.discrepancy;
     return r.hkStatus === filter;
   }), [live.data, filter]);
   const current = room ? live.data?.rooms.find((r) => r.id === room.id) ?? room : null;
@@ -54,25 +56,28 @@ export function Board() {
           <Chip active={filter === 'ALL'} onClick={() => setFilter('ALL')}>{t('board.filter.all')} {live.data.rooms.length}</Chip>
           {(['DIRTY', 'CLEANING', 'CLEAN', 'INSPECTED'] as const).map((k) => <Chip key={k} active={filter === k} onClick={() => setFilter(k)}>{t(`hk.${k}` as Key)} {s!.byStatus[k] ?? 0}</Chip>)}
           <Chip active={filter === 'UNASSIGNED'} onClick={() => setFilter('UNASSIGNED')}>{t('board.unassigned')} {s!.unassigned}</Chip>
+          {s!.discrepancies > 0 && <Chip active={filter === 'DISAGREE'} onClick={() => setFilter('DISAGREE')}>{t('dc.chip')} {s!.discrepancies}</Chip>}
           {live.data.requireInspection && <Chip active={filter === 'INSPECT'} onClick={() => setFilter('INSPECT')}>{t('board.awaiting')} {s!.awaitingInspection}</Chip>}
         </div>
         {sup && (
           <div className="actions">
             <button onClick={generate}>{t('board.generate')}</button>
+            <button className="primary" onClick={() => { setMsg(undefined); setSharing(true); }}>{t('al.open')}</button>
             <button className={selecting ? 'primary' : ''} onClick={() => { setSelecting(!selecting); setSel(new Set()); }}>{t('board.selectMode')}</button>
             {selecting && sel.size > 0 && <button className="primary" onClick={() => setAssignOpen(true)}>{t('board.assign')} ({sel.size})</button>}
           </div>
         )}
+        <Discrepancies base={base} count={s!.discrepancies} sup={sup} onChange={live.reload} />
         <ul className="tiles">
           {rooms.map((r) => {
             const open = r.tasks.find((x) => x.status !== 'DONE' || x.inspection === 'PENDING');
             return (
               <li key={r.id}>
-                <button className={`tile ${r.hkStatus.toLowerCase()}${sel.has(r.id) ? ' selected' : ''}${r.occupancy.startsWith('OUT') ? ' ooo' : ''}`} onClick={() => tap(r)} aria-label={`${t('common.room')} ${r.number} ${t(`hk.${r.hkStatus}` as Key)}`}>
+                <button className={`tile ${r.hkStatus.toLowerCase()}${sel.has(r.id) ? ' selected' : ''}${r.occupancy.startsWith('OUT') ? ' ooo' : ''}`} onClick={() => tap(r)} aria-label={`${t('common.room')} ${r.number} ${t(`hk.${r.hkStatus}` as Key)}${r.found?.discrepancy ? ` · ${t(`dc.kind.${r.found.discrepancy}` as Key)}` : ''}`}>
                   <span className="tile-no">{r.number}</span>
                   <span className="tile-st">{t(`hk.${r.hkStatus}` as Key)}</span>
                   <span className="tile-meta">
-                    {r.occupancy === 'OCCUPIED' ? '●' : r.occupancy.startsWith('OUT') ? '✕' : '○'}{r.departingToday ? ' ↑' : ''}{r.arrivingToday ? ' ↓' : ''}{r.vipArrival ? ' ★' : ''}{r.dnd ? ' ☾' : ''}
+                    {r.occupancy === 'OCCUPIED' ? '●' : r.occupancy.startsWith('OUT') ? '✕' : '○'}{r.departingToday ? ' ↑' : ''}{r.arrivingToday ? ' ↓' : ''}{r.vipArrival ? ' ★' : ''}{r.dnd ? ' ☾' : ''}{r.found?.discrepancy ? ' ⚠' : ''}
                   </span>
                   {open && <span className="tile-who">{open.assignee?.name?.split(' ')[0] ?? '—'}</span>}
                 </button>
@@ -109,8 +114,11 @@ export function Board() {
             {(['DIRTY', 'CLEAN', 'INSPECTED'] as const).filter((k) => k !== current.hkStatus).map((k) => <button key={k} className="link" onClick={() => call(() => api('PUT', `${base}/rooms/${current.id}/status`, { status: k }))}>{t('board.override')}: {t(`hk.${k}` as Key)}</button>)}
           </div>}
           {can('housekeeping.update') && <div className="actions"><button onClick={() => call(() => api('PUT', `${base}/rooms/${current.id}/dnd`, { dnd: !current.dnd }))}>{current.dnd ? t('act.dndOff') : t('act.dndOn')}</button></div>}
+          {current.found && <p className="small">{t(`dc.last.${current.found.status}` as Key)}{current.found.discrepancy ? <> · <Badge tone="warn">{t(`dc.kind.${current.found.discrepancy}` as Key)}</Badge></> : null}</p>}
+          {can('housekeeping.update') && <FoundButtons key={current.id} base={base} roomId={current.id} roomNumber={current.number} onDone={live.reload} />}
         </Sheet>
       )}
+      {sharing && <AllocateSheet base={base} onClose={() => setSharing(false)} onDone={(n) => { setSharing(false); setMsg(t('al.done', { n })); live.reload(); }} />}
       {assignOpen && (
         <Sheet title={t('board.assignTo', { n: sel.size })} onClose={() => setAssignOpen(false)}>
           <ul className="plain">{(team.data?.items ?? []).map((m) => <li key={m.id}><button className="wide" onClick={() => assignTo(m.id)}>{m.name}</button></li>)}</ul>

@@ -31,6 +31,8 @@ export const SECTIONS: Section[] = [
   { id: 'reservations', path: '/reservations', label: 'nav.reservations', icon: 'reservations', show: any('reservation.view', 'cashier.operate', 'payment.verify', 'company.view', 'ota.claim', 'space.view'), primary: true, tabs: [
     { id: 'bookings', label: 'nav.bookings', show: any('reservation.view'), Page: L(() => import('../pages/ReservationsList.js'), 'ReservationsList') },
     { id: 'groups', label: 'grp.nav', show: any('reservation.view'), Page: L(() => import('../desk/Groups.js'), 'Groups') },
+    { id: 'waitlist', label: 'wl.nav', show: any('reservation.view'), Page: L(() => import('../desk/Waitlist.js'), 'Waitlist') },
+    { id: 'branches', label: 'crs.nav', show: any('reservation.create'), Page: L(() => import('../desk/Branches.js'), 'AllBranches') },
     { id: 'deposits', label: 'sd.nav', show: any('folio.view'), Page: L(() => import('../desk/SecurityDeposits.js'), 'SecurityDepositsTab') },
     { id: 'cashier', label: 'nav.cashier', show: any('cashier.operate', 'payment.verify'), Page: L(() => import('../desk/Cashier.js'), 'Cashier') },
     { id: 'companies', label: 'nav.companies', show: any('company.view'), Page: L(() => import('../desk/Companies.js'), 'Companies') },
@@ -40,6 +42,7 @@ export const SECTIONS: Section[] = [
     { id: 'discounts', label: 'nav.discounts', show: any('reservation.create'), Page: L(() => import('../desk/DiscountApprovals.js'), 'DiscountApprovals') },
     { id: 'handover', label: 'ho.nav', show: any('reservation.view'), Page: L(() => import('../desk/Handover.js'), 'Handover') },
     { id: 'callbacks', label: 'cbk.nav', show: any('reservation.view'), Page: L(() => import('../desk/Callbacks.js'), 'Callbacks') },
+    { id: 'services', label: 'gs.nav', show: any('reservation.view'), Page: L(() => import('../desk/DeskServices.js'), 'GuestServices') },
     { id: 'requests', label: 'nav.requests', show: any('reservation.view'), Page: L(() => import('../desk/GuestRequests.js'), 'GuestRequests') },
     { id: 'spaces', label: 'nav.spaces', show: any('space.view'), Page: L(() => import('../desk/Spaces.js'), 'Spaces') },
   ] },
@@ -50,6 +53,7 @@ export const SECTIONS: Section[] = [
     { id: 'board', label: 'nav.board', show: any('housekeeping.view'), Page: L(() => import('../screens/Board.js'), 'Board') },
     { id: 'issues', label: 'nav.issues', show: any('housekeeping.view'), Page: L(() => import('../screens/Issues.js'), 'Issues') },
     { id: 'lost', label: 'nav.lostFound', show: any('housekeeping.view'), Page: L(() => import('../screens/LostFound.js'), 'LostFound') },
+    { id: 'traces', label: 'tr.nav', show: any('housekeeping.view'), Page: L(() => import('../desk/DeskServices.js'), 'HousekeepingTraces') },
   ] },
   { id: 'guests', path: '/guests', label: 'nav.guests', icon: 'guests', show: any('guest.view') },
   { id: 'inbox', path: '/inbox', label: 'nav.inbox', icon: 'inbox', show: exceptKitchen(() => true), primary: true },
@@ -62,6 +66,7 @@ export const SECTIONS: Section[] = [
     { id: 'damage', label: 'dm.nav', show: any('damage.view', 'damage.report'), Page: L(() => import('../desk/Damage.js'), 'Damage') },
     { id: 'cases', label: 'cs.nav', show: any('case.view', 'case.report'), Page: L(() => import('../desk/Cases.js'), 'Cases') },
     { id: 'kitchen', label: 'nav.kitchen', show: any('fnb.order'), Page: L(() => import('../desk/Kitchen.js'), 'Kitchen') },
+    { id: 'traces', label: 'tr.nav', show: any('fnb.order', 'maintenance.view', 'folio.view'), Page: L(() => import('../desk/DeskServices.js'), 'TracesTab') },
   ] },
   { id: 'reports', path: '/reports', label: 'nav.reports', icon: 'reports', show: any('report.center', 'nightaudit.run', 'audit.view', 'books.view'), tabs: [
     { id: 'day', label: 'dy.nav', show: any('management.view'), Page: L(() => import('../insights/DayReview.js'), 'DayReview') },
@@ -116,6 +121,7 @@ export const SECTIONS: Section[] = [
     { id: 'properties', label: 'nav.properties', show: any('property.manage'), Page: L(() => import('../pages/PropertyAdmin.js'), 'PropertiesTab') },
     { id: 'rooms', label: 'nav.rooms', show: any('property.manage'), Page: L(() => import('../desk/Rooms.js'), 'Rooms') },
     { id: 'segments', label: 'seg.nav', show: any('property.manage'), Page: L(() => import('../desk/Segments.js'), 'Segments') },
+    { id: 'guest-lists', label: 'gl.nav', show: any('property.manage'), Page: L(() => import('../desk/GuestExtras.js'), 'GuestLists') },
     { id: 'menus', label: 'mn.nav', show: any('fnb.manage'), Page: L(() => import('../desk/Menus.js'), 'Menus') },
     { id: 'recipes', label: 'rc.nav', show: any('fnb.manage'), Page: L(() => import('../desk/Recipes.js'), 'Recipes') },
     { id: 'rates', label: 'nav.rates', show: any('rate.manage'), Page: L(() => import('../desk/Rates.js'), 'Rates') },
@@ -133,7 +139,7 @@ export const SECTIONS: Section[] = [
     { id: 'import', label: 'nav.import', show: any('data.import'), Page: L(() => import('../desk/Import.js'), 'Import') },
   ] },
   // the kitchen
-  { id: 'orders', path: '/orders', label: 'nav.orders', icon: 'orders', show: kitchenOnly, primary: true, tabs: [{ id: 'orders', label: 'nav.orders', show: kitchenOnly, Page: L(() => import('../desk/Kitchen.js'), 'KitchenHome') }] },
+  { id: 'orders', path: '/orders', label: 'nav.orders', icon: 'orders', show: kitchenOnly, primary: true, tabs: [{ id: 'orders', label: 'nav.orders', show: kitchenOnly, Page: L(() => import('../desk/Kitchen.js'), 'KitchenHome') }, { id: 'traces', label: 'tr.nav', show: kitchenOnly, Page: L(() => import('../desk/DeskServices.js'), 'TracesTab') }] },
   { id: 'menu', path: '/menu', label: 'nav.menu', icon: 'dish', show: (can) => kitchenOnly(can) && can('fnb.manage'), primary: true, tabs: [{ id: 'menus', label: 'nav.menu', show: any('fnb.manage'), Page: L(() => import('../desk/Menus.js'), 'Menus') }] },
   { id: 'recipes', path: '/recipes', label: 'rc.nav', icon: 'book', show: (can) => kitchenOnly(can) && can('fnb.manage'), primary: true, tabs: [{ id: 'recipes', label: 'rc.nav', show: any('fnb.manage'), Page: L(() => import('../desk/Recipes.js'), 'Recipes') }] },
 ];

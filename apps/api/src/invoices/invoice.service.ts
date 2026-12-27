@@ -49,8 +49,10 @@ export class InvoiceService {
       if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Property not found' });
       const res = await trx.selectFrom('reservation as r').innerJoin('guest as g', 'g.id', 'r.guest_id').select(['r.id', 'r.confirmation_no', 'r.currency', 'g.full_name', 'g.phone', 'g.nationality']).where('r.id', '=', reservationId).where('r.property_id', '=', propertyId).executeTakeFirst();
       if (!res) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Reservation not found' });
-      const folio = await trx.selectFrom('folio').selectAll().where('reservation_id', '=', reservationId).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').forUpdate().executeTakeFirst();
-      if (!folio) throw fail(422, 'NOTHING_TO_INVOICE', 'There is nothing on the bill yet');
+      const folio = await trx.selectFrom('folio').selectAll().where('reservation_id', '=', reservationId).where('folio_type', '=', i.folioId ? 'WINDOW' : 'GUEST').where('status', '<>', 'VOID')
+        .$if(!!i.folioId, (q) => q.where('id', '=', i.folioId!)).forUpdate().executeTakeFirst();
+      if (!folio) throw fail(422, i.folioId ? 'WINDOW_UNKNOWN' : 'NOTHING_TO_INVOICE', i.folioId ? 'That is not one of this stay\'s windows' : 'There is nothing on the bill yet');
+      if (i.folioId && !i.companyId && !i.billTo) i = { ...i, ...(folio.company_id ? { companyId: folio.company_id } : folio.payer_name ? { billTo: { name: folio.payer_name } } : {}) };   // made out to the window's payer
       const live = await trx.selectFrom('reservation_room').select('id').where('reservation_id', '=', reservationId).where('status', 'in', ['CHECKED_IN', 'CONFIRMED', 'OPTION']).executeTakeFirst();
       if (live) throw fail(409, 'STAY_NOT_FINISHED', 'The stay is not finished. Check the guest out first (until then the bill can be shown as an interim bill, not a tax invoice).');
 
@@ -69,7 +71,7 @@ export class InvoiceService {
     const { propertyId, p, folio, userId, i } = a;
       const rows = await sql<{ id: string; posting_type: string; txn_code: string; description: string | null; quantity: string; unit_price_minor: string | null; amount_minor: string; business_date: string; parent_posting_id: string | null; tax_code: string | null; tax_rate_bp: number | null; taxable_minor: string | null }>`
         SELECT p.id, p.posting_type, p.txn_code, p.description, p.quantity::text, p.unit_price_minor::text, p.amount_minor::text, p.business_date::text, p.parent_posting_id, p.tax_code, p.tax_rate_bp, p.taxable_minor::text
-        FROM folio_posting p WHERE p.tenant_id = ${currentTenant().tenantId} AND ${a.only ? sql`p.id = ANY(${a.only.postingIds}::uuid[])` : sql`p.folio_id = ${folio.id}`} AND p.posting_type IN ('CHARGE','DISCOUNT','TAX','ADJUSTMENT') AND p.txn_code NOT LIKE 'GROUP_TRANSFER%'      -- moves between bills are not items to invoice
+        FROM folio_posting p WHERE p.tenant_id = ${currentTenant().tenantId} AND ${a.only ? sql`p.id = ANY(${a.only.postingIds}::uuid[])` : sql`p.folio_id = ${folio.id}`} AND p.posting_type IN ('CHARGE','DISCOUNT','TAX','ADJUSTMENT') AND p.txn_code NOT LIKE 'GROUP_TRANSFER%' AND p.txn_code NOT LIKE 'BRANCH_TRANSFER%'      -- moves between bills are not items to invoice
           ${a.only ? sql`` : sql`AND NOT EXISTS (SELECT 1 FROM group_transfer_line gl JOIN group_transfer gt ON gt.tenant_id = gl.tenant_id AND gt.id = gl.transfer_id AND gt.reversed_at IS NULL WHERE gl.tenant_id = p.tenant_id AND gl.posting_id = p.id)`}      -- charges the group is paying are on the group's invoice, not the guest's
           AND NOT EXISTS (SELECT 1 FROM folio_posting r WHERE r.tenant_id = p.tenant_id AND r.reverses_posting_id = p.id)
           AND NOT EXISTS (SELECT 1 FROM invoice_posting ip JOIN invoice i ON i.tenant_id = ip.tenant_id AND i.id = ip.invoice_id AND i.doc_type = 'TAX_INVOICE'

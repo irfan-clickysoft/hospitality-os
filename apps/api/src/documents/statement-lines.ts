@@ -42,7 +42,7 @@ export function statementLines(postings: StatementPosting[]): { lines: Statement
   const groups = new Map<string, Row[]>(); for (const r of rows.values()) groups.set(r.group, [...(groups.get(r.group) ?? []), r]);
   for (const r of [...groups.values()].flatMap((g) => [...g.filter((x) => !x.tax), ...g.filter((x) => x.tax)])) {      // what was charged, then its tax
     if (r.gross === 0n && r.off === 0n) continue;                             // taken back in full
-    const net = r.gross - r.off; const f = r.first; const paid = PAID.has(f.posting_type) || f.txn_code.startsWith('GROUP_TRANSFER');
+    const net = r.gross - r.off; const f = r.first; const paid = PAID.has(f.posting_type) || f.txn_code.startsWith('GROUP_TRANSFER') || f.txn_code.startsWith('BRANCH_TRANSFER');
     if (paid) payments -= net; else charges += net;
     lines.push({ date: f.business_date, description: f.description ?? f.txn_code, charge: paid ? null : net, payment: paid ? -net : null, before: r.off !== 0n ? r.gross : null, off: r.off, shortStay: r.shortStay });
   }

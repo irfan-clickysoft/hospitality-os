@@ -314,7 +314,7 @@ export class HousekeepingService {
       const p = await this.prop(trx, propertyId);
       const bd = q.date ?? p.business_date;
       const tenant = currentTenant().tenantId;
-      const [rooms, tasks, occ, blocks] = await Promise.all([
+      const [rooms, tasks, occ, blocks, found] = await Promise.all([
         sql<{ id: string; number: string; hk_status: Hk; dnd: boolean; type_code: string; floor: string | null }>`SELECT r.id, r.number, r.hk_status, r.dnd, t.code AS type_code, f.name AS floor FROM room r JOIN room_type t ON t.id = r.room_type_id
           LEFT JOIN floor f ON f.id = r.floor_id WHERE r.tenant_id = ${tenant} AND r.property_id = ${propertyId} AND r.status = 'ACTIVE' ORDER BY t.sort_order, t.code, lpad(regexp_replace(r.number, '\\D', '', 'g'), 8, '0'), r.number`.execute(trx),
         trx.selectFrom('housekeeping_task as t').leftJoin('staff_user as u', 'u.id', 't.assigned_to').select(['t.id', 't.room_id', 't.task_type', 't.priority', 't.status', 't.assigned_to', 'u.full_name as assignee', 't.credit', 't.inspection', 't.rework_count', 't.notes', 't.started_at', 't.finished_at', 't.business_date'])
@@ -323,14 +323,20 @@ export class HousekeepingService {
           FROM room_assignment a JOIN reservation_room l ON l.id = a.assignment_ref JOIN reservation res ON res.id = l.reservation_id JOIN guest g ON g.id = res.guest_id
           WHERE a.tenant_id = ${tenant} AND a.property_id = ${propertyId} AND ((a.status = 'IN_HOUSE') OR (a.status = 'ASSIGNED' AND l.arrival = ${bd}::date))`.execute(trx),
         trx.selectFrom('room_block').select(['room_id', 'block_type']).where('property_id', '=', propertyId).where('cancelled_at', 'is', null).where('start_date', '<=', bd).where('end_date', '>', bd).execute(),
+        // what housekeeping last found in each room today (A8): someone staying, or nobody
+        sql<{ room_id: string; found: 'OCCUPIED' | 'VACANT'; desk_status: 'OCCUPIED' | 'VACANT'; discrepancy: 'SLEEP' | 'SKIP' | null; resolved: boolean }>`SELECT DISTINCT ON (room_id) room_id, found, desk_status, discrepancy, resolved_at IS NOT NULL AS resolved
+          FROM room_occupancy_check WHERE tenant_id = ${tenant} AND property_id = ${propertyId} AND business_date = ${bd}::date ORDER BY room_id, checked_at DESC, seq DESC`.execute(trx),
       ]);
       const open = tasks.filter((t) => t.status === 'PENDING' || t.status === 'IN_PROGRESS' || (t.status === 'DONE' && t.inspection === 'PENDING'));
       const roomRows = rooms.rows.map((r) => {
         const o = occ.rows.filter((x) => x.room_id === r.id);
         const block = blocks.find((b) => b.room_id === r.id);
         const t = tasks.filter((x) => x.room_id === r.id && (x.status !== 'DONE' || x.inspection === 'PENDING' || x.business_date === bd)).sort((a, b) => a.priority - b.priority);
+        const f = found.rows.find((x) => x.room_id === r.id);
+        const deskNow = o.some((x) => x.kind === 'OCCUPIED' || x.kind === 'DEPARTING') ? 'OCCUPIED' : 'VACANT';
         return { id: r.id, number: r.number, type: r.type_code, floor: r.floor, hkStatus: r.hk_status, dnd: r.dnd, occupancy: block ? block.block_type : o.some((x) => x.kind === 'OCCUPIED' || x.kind === 'DEPARTING') ? 'OCCUPIED' : 'VACANT',
           departingToday: o.some((x) => x.kind === 'DEPARTING'), arrivingToday: o.some((x) => x.kind === 'ARRIVING'), vipArrival: o.some((x) => x.kind === 'ARRIVING' && x.vip),
+          found: f ? { status: f.found, discrepancy: f.discrepancy && !f.resolved && deskNow === f.desk_status ? f.discrepancy : null } : null,
           tasks: t.map((x) => ({ id: x.id, type: x.task_type, priority: x.priority, status: x.status, assignee: x.assigned_to ? { id: x.assigned_to, name: x.assignee } : null, inspection: x.inspection, reworkCount: x.rework_count, notes: x.notes })) };
       });
       const byStatus = { CLEAN: 0, DIRTY: 0, CLEANING: 0, INSPECTED: 0 } as Record<Hk, number>;
@@ -346,7 +352,7 @@ export class HousekeepingService {
       const minutes = doneToday.map((t) => (new Date(t.finished_at!).getTime() - new Date(t.started_at!).getTime()) / 60_000);
       return {
         propertyId, businessDate: bd, requireInspection: p.hk_require_inspection, rooms: roomRows,
-        summary: { byStatus, openTasks: open.length, unassigned: open.filter((t) => !t.assigned_to && t.status === 'PENDING').length, awaitingInspection: tasks.filter((t) => t.status === 'DONE' && t.inspection === 'PENDING').length,
+        summary: { byStatus, discrepancies: roomRows.filter((r) => r.found?.discrepancy).length, openTasks: open.length, unassigned: open.filter((t) => !t.assigned_to && t.status === 'PENDING').length, awaitingInspection: tasks.filter((t) => t.status === 'DONE' && t.inspection === 'PENDING').length,
           doneToday: doneToday.length, avgMinutesPerRoom: minutes.length ? Math.round((minutes.reduce((a, b) => a + b, 0) / minutes.length) * 10) / 10 : null },
         workload: [...work.values()].map((w) => ({ ...w, credits: Math.round(w.credits * 100) / 100 })).sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '')),
       };

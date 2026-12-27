@@ -20,7 +20,12 @@ import { ChangeoverSheet, StayOnSheet } from '../desk/StayOn.js';
 import { EditBookingSheet } from '../desk/EditBooking.js';
 import { OtaReference } from '../desk/OtaReference.js';
 import { AlertsBlock } from '../desk/Alerts.js';
+import { FilesBlock, MessagesBlock, TracesBlock, WakeUpBlock } from '../desk/DeskServices.js';
 import { segName, useSegments } from '../desk/Segments.js';
+import { NewBooking } from '../desk/NewBooking.js';
+import { UndoCheckOut } from '../desk/StayBatch.js';
+import { BillWindows, CreditBadge } from '../desk/BillWindows.js';
+import { MoveBranchSheet, mayMove, useOpenAt } from '../desk/Branches.js';
 import type { Line, ReservationDetail } from '../desk/types.js';
 import { Banner, ConfirmCard, InlineConfirm, ResStatus, RoomState, SaveState, Skeleton, StatusBadge, Tabs, type SaveStatus } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
@@ -84,9 +89,9 @@ const needsRoom = (l: Line) => !['CHECKED_OUT', 'CANCELLED', 'NO_SHOW', 'EXPIRED
 /** The part of the workspace that stays on screen whatever you are doing: who, when, where, how much. */
 function ContextRail({ stay }: { stay: Stay }) {
   const { t, locale } = useT();
-  const { can, property } = useAuth();
+  const { can, property, properties } = useAuth();
   const { r, line, room, folio } = stay;
-  const [srcMsg, setSrcMsg] = useState<string | null>(null);
+  const [srcMsg, setSrcMsg] = useState<string | null>(null); const [copying, setCopying] = useState(false); const [moving, setMoving] = useState(false);
   if (!r || !line) return <section className="rail-ctx" aria-label={t('ws.context')}><Skeleton rows={4} /></section>;
   const bal = folio.data?.folio?.balance;
   const phone = r.guest.phone; const wa = whatsappNumber(phone);
@@ -109,6 +114,14 @@ function ContextRail({ stay }: { stay: Stay }) {
         <p className="small muted">{r.confirmationNo} · {line.ratePlan.name}</p>
         {r.group && <p className="small"><StatusBadge tone="info" icon="info">{t('ln.group', { code: r.group.code })}</StatusBadge> {r.group.name}</p>}
         {r.lines.length > 1 && <p className="small muted">{t('ws.lineOf', { n: line.lineNo, total: r.lines.length })}</p>}
+        {can('reservation.create') && !r.group && <p><button className="small" onClick={() => setCopying(true)}><Icon name="calendar" size={14} /> {t('cp.copy')}</button></p>}
+        {mayMove(r, can, properties.length) && <p><button className="small" onClick={() => setMoving(true)}><Icon name="chevron" size={14} /> {t('mb.open')}</button></p>}
+        {moving && <MoveBranchSheet r={r} onClose={() => setMoving(false)} />}
+        <CreditBadge reservationId={r.id} />
+        {line.status === 'CHECKED_OUT' && <UndoCheckOut base={`/v1/properties/${property!.id}`} reservationId={r.id} lineId={line.id} onDone={(x) => stay.settle(x as ReservationDetail)} />}
+        {copying && <NewBooking businessDate={stay.businessDate} initial={{ arrival: line.arrival > stay.businessDate ? line.arrival : stay.businessDate }} onClose={() => setCopying(false)} onOpenReservation={(id) => { setCopying(false); navigate(`/reservations/${id}`); }}
+          copyOf={{ id: r.id, confirmationNo: r.confirmationNo, guest: { ...r.guest, residency: r.residency === 'NON_RESIDENT' ? 'NON_RESIDENT' : 'RESIDENT' }, source: r.source, companyId: r.companyId, marketSegment: r.marketSegment ?? null, nights: line.nights, adults: line.adults, children: line.children, notes: r.notes.internal,
+            lines: r.lines.filter((l) => l.status !== 'CANCELLED' && l.status !== 'NO_SHOW').map((l) => ({ roomTypeId: l.roomType.id, ratePlanId: l.ratePlan.id })) }} />}
       </section>
       <section className="ctx-card" aria-labelledby="ctx-room"><h2 id="ctx-room">{t('d.room')}</h2>
         {line.assignedRoom ? (<p><strong className="big">{line.assignedRoom.number}</strong> {room && <RoomState hk={room.hkStatus} />}{room && room.blocks.length > 0 && <> <StatusBadge tone="danger" icon="stop">{t('bl.ROOM_OUT_OF_SERVICE')}</StatusBadge></>}</p>)
@@ -199,12 +212,14 @@ function Notes({ r, onSaved }: { r: ReservationDetail; onSaved: () => void }) {
 
 function Timeline({ r }: { r: ReservationDetail }) {
   const { t, locale } = useT();
-  const { can } = useAuth();
+  const { can } = useAuth(); const openAt = useOpenAt();
   return (
     <section className="block" aria-labelledby="h-time"><h2 id="h-time">{t('ws.timeline')}</h2>
       <ol className="timeline plain">{[...r.history].reverse().map((h, i) => (
         <li key={i}><span className="tl-dot" aria-hidden="true" />
           <div><strong>{t(`hist.${h.action}` as Key) === `hist.${h.action}` ? h.action.replace(/_/g, ' ').toLowerCase() : t(`hist.${h.action}` as Key)}{h.to ? ` → ${t(`rs.${h.to}` as Key)}` : ''}</strong>
+            {(h.action === 'COPIED_FROM' || h.action === 'COPIED_TO') && h.details?.reservationId && <> <Link to={`/reservations/${h.details.reservationId}`} dir="ltr">{h.details.confirmationNo}</Link></>}
+            {(h.action === 'MOVED_TO_BRANCH' || h.action === 'MOVED_FROM_BRANCH') && h.details?.reservationId && <> {String(h.details.branch ?? '')} · <button className="link" dir="ltr" onClick={() => openAt(String(h.details!.propertyId), String(h.details!.reservationId))}>{String(h.details.confirmationNo)}</button>{h.details.deposit ? ` · ${t('mb.deposit', { amount: String(h.details.deposit) })}` : ''}</>}
             {h.reason && <p className="small">{h.reason}</p>}
             <p className="muted small">{new Date(h.at).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</p></div></li>))}</ol>
       {can('audit.view') && <p><Link to="/reports?tab=trail">{t('ws.fullAudit')}</Link></p>}
@@ -340,6 +355,10 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
                   {r.penalty.amount.amount !== '0.00' && <Banner level="INFO" title={`${t(r.penalty.reason === 'NO_SHOW' ? 'rs.feeNoShow' : 'rs.feeCancel')}: ${money(r.penalty.amount)}${r.penalty.waived ? ` (${t('rs.waived')})` : ''}`}
                     action={mayWaive(r, can) ? <button onClick={() => setDialog({ kind: 'waive' })}>{t('wf.go')}</button> : undefined} />}
                   <AlertsBlock r={r} onChanged={stay.refresh} />
+                  <MessagesBlock r={r} />
+                  <WakeUpBlock r={r} businessDate={stay.businessDate} />
+                  <TracesBlock r={r} businessDate={stay.businessDate} />
+                  <FilesBlock r={r} />
                   <OtaReference r={r} onSaved={stay.refresh} />
                   <Notes r={r} onSaved={stay.refresh} />
                   <section className="block" aria-labelledby="h-msg"><h2 id="h-msg">{t('ws.messages')}</h2>
@@ -353,6 +372,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
                   </section>
                 </>)}
                 {tab === 'bill' && <FolioPanel f={stay.folio.data} r={r} online={online.data} onAskAgain={(request) => setDialog({ kind: 'askonline', request })} open={(kind, paymentId, postingId) => setDialog({ kind, paymentId, postingId })} onChanged={() => { stay.refresh(); online.reload(); }} />}
+                {tab === 'bill' && <BillWindows r={r} onChanged={() => stay.refresh()} />}
                 {tab === 'timeline' && <Timeline r={r} />}
               </div>
             </>)}

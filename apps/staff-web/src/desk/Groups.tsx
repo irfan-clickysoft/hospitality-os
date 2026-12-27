@@ -3,6 +3,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
+import { GroupRate, GroupRooms } from './StayBatch.js';
 import { Badge, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { NewBooking } from './NewBooking.js';
 import { PaymentSheet } from './PaymentSheet.js';
@@ -17,7 +18,7 @@ import { NightsProblem, PlanRange, RoomPlan, planDates, planOk, useFree, useNigh
 import { Waiting } from '../ui/Waiting.js';
 
 interface GroupRow { id: string; code: string; name: string; contactName: string; cutoffDate: string; status: 'OPEN' | 'CANCELLED'; arrival: string | null; departure: string | null; roomNightsHeld: number; roomNightsPickedUp: number; roomNightsWaiting: number; roomNightsReleased: number; pickupPct: number }
-interface Block { id: string; roomTypeId: string; roomType: string; arrival: string; departure: string; rooms: number; nights: number; roomNights: number; pickedNights: number; waitingNights: number; releasedAt: string | null; plan: Array<{ date: string; rooms: number; booked: number }> }
+interface Block { id: string; roomTypeId: string; roomType: string; arrival: string; departure: string; rooms: number; nights: number; roomNights: number; pickedNights: number; waitingNights: number; releasedAt: string | null; rate: { amount: string; currency: string } | null; plan: Array<{ date: string; rooms: number; booked: number }> }
 /** Where a new booking for the block starts: the first night from today on that still has a room the group holds. */
 const firstOpenNight = (b: Block, bd: string) => b.plan.find((n) => n.date >= bd && n.rooms > n.booked)?.date ?? (b.arrival < bd ? bd : b.arrival);
 interface Detail { id: string; code: string; name: string; contactName: string; contactPhone: string | null; contactEmail: string | null; cutoffDate: string; status: 'OPEN' | 'CANCELLED'; notes: string | null; blocks: Block[]; summary: Omit<GroupRow, 'id' | 'code' | 'name' | 'contactName' | 'cutoffDate' | 'status' | 'arrival' | 'departure'>; reservations: Array<{ id: string; confirmationNo: string; status: string; guest: string; rooms: number }> }
@@ -160,12 +161,14 @@ function GroupSheet({ id, base, bd, onClose }: { id: string; base: string; bd: s
         <ul className="plain stack">{g.blocks.map((b) => <li key={b.id} className={`card inner stack${b.releasedAt ? ' muted' : ''}`}>
           <div className="row between wrap"><strong>{b.roomType}</strong><span className="small"><span dir="ltr">{b.arrival} → {b.departure}</span> · {t('gpl.peak', { n: b.rooms })} · {t('grp.pickup')}: {b.pickedNights} / {b.roomNights}{b.releasedAt ? ` · ${t('grp.released')}` : ''}</span></div>
           <BlockNights b={b} />
+          {live && !b.releasedAt ? <GroupRate key={`${b.id}:${b.rate?.amount ?? ''}`} base={base} groupId={id} blockId={b.id} rate={b.rate} onDone={() => d.reload()} /> : b.rate && <p className="small">{t('sb.groupRate')}: <span dir="ltr">{b.rate.amount}</span></p>}
           {live && !b.releasedAt && <div className="actions">
             {can('reservation.create') && b.waitingNights > 0 && <button onClick={() => setBooking(b)}>{t('grp.bookRoom')}</button>}
             {can('reservation.modify') && b.departure > bd && <button onClick={() => setPlanning(b)}>{t('gpl.change')}</button>}
           </div>}
         </li>)}</ul>
         {live && can('reservation.create') && <div className="actions"><button onClick={() => setAddingType(true)}>{t('gpl.addType')}</button></div>}
+        <GroupRooms base={base} groupId={id} bd={bd} onChange={() => d.reload()} />
         <GroupBill groupId={id} base={base} onChange={() => { d.reload(); }} />
         <h3>{t('grp.bookings')}</h3>
         {g.reservations.length === 0 ? <p className="muted">{t('grp.noBookings')}</p> : <ul>{g.reservations.map((r) => <li key={r.id}><Link to={`/reservations/${r.id}`} dir="ltr">{r.confirmationNo}</Link> · {r.guest} · {r.rooms} · {t(`rs.${r.status}` as Key)}</li>)}</ul>}
