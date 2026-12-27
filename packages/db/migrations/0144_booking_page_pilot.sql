@@ -1,4 +1,4 @@
--- 0143 The booking page, step 9: the pilot's figures (docs/booking-page.md, docs/booking-page-pilot.md).
+-- 0144 The booking page, step 9: the pilot's figures (docs/booking-page.md, docs/booking-page-pilot.md).
 -- How many people searched each day, beside how many searches there were: the share of visitors who book is a pilot figure (I §I.7).
 
 ALTER TABLE booking_page_day ADD COLUMN visitors integer NOT NULL DEFAULT 0 CHECK (visitors >= 0);

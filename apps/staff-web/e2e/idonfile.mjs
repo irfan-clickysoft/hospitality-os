@@ -37,7 +37,7 @@ const g = await s.get(`${P}/reservations/${b.id}/rooms/${b.lines[0].id}/guests`)
 await page.evaluate(() => { window.location.hash = '/reservations?tab=bookings'; });
 await page.getByRole('button', { name: 'Walk-in' }).first().click();
 const sheet = page.getByRole('dialog'); await sheet.getByLabel(/stayed before/i).fill(`Returning Guest ${stamp}`);
-await sheet.locator('button.pick').first().click();
+await sheet.getByRole('button', { name: new RegExp(`Returning Guest ${stamp}`) }).click();      // by name: the rooms further down are buttons of the same kind, and may be there first
 const offer2 = sheet.getByRole('group', { name: 'ID on file' }); await offer2.waitFor({ timeout: 15000 }); check('the walk-in desk offers the ID on file for a returning guest', (await offer2.innerText()).includes('*****-*******-1'));
 await offer2.getByRole('button', { name: 'Use this ID' }).click(); await sheet.getByText(/Using the ID on file/).waitFor(); check('and uses it with one tap', true);
 await browser.close(); if (fail.length) { console.log('FAILED', fail); process.exit(1); } console.log('all passed');

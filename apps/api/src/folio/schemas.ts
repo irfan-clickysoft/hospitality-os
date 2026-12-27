@@ -11,7 +11,7 @@ export const ManualCharge = z.object({
   description: z.string().trim().min(2).max(120), note: z.string().max(300).nullish(),
 });
 export const DiscountPosting = z.object({ pct: z.number().min(0.01).max(100), reason, code: z.enum(DISCOUNT_CODES).optional() });
-export const ReversePosting = z.object({ reason });
+export const ReversePosting = z.object({ reason, /** the right amount before tax: a line for it takes the wrong one's place */ rightAmount: money.optional() });
 export const RecordPayment = z.object({
   kind: z.enum(['PAYMENT', 'DEPOSIT']).default('PAYMENT'), method: z.enum(['CASH', 'BANK_TRANSFER', 'CARD_SLIP', 'WALLET']), amount: money,
   reference: z.string().trim().min(3).max(80).nullish(), cardLast4: z.string().regex(/^\d{4}$/).nullish(), approvalCode: z.string().trim().max(40).nullish(),

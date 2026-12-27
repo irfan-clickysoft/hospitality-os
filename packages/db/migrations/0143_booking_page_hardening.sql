@@ -1,4 +1,4 @@
--- 0142 The booking page, step 8: hardening (docs/booking-page.md, docs/booking-page-security.md). The keyed hash of a visitor's address stays on
+-- 0143 The booking page, step 8: hardening (docs/booking-page.md, docs/booking-page-security.md). The keyed hash of a visitor's address stays on
 -- a hold for one day after the hold ends, so that how many times a visitor held and booked today can be counted, and is then cleared: the
 -- hash could be matched back to an address by anyone holding the key.
 ALTER TABLE booking_hold ALTER COLUMN visitor DROP NOT NULL;

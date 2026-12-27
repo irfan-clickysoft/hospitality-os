@@ -20,6 +20,7 @@ import { BillState } from './BillState.js';
 import { CancelEffect } from './CancelEffect.js';
 import { OnlineDeposits, type Online, type OnlineRequest } from './OnlineDeposit.js';
 import { RefundRequestList, RefundRequestSheet, isOpenRequest } from './RefundRequests.js';
+import { CorrectLineSheet, CorrectionList, correctable, isOpenCorrection } from './BillCorrections.js';
 
 /** Pieces of the reservation workspace that are dialogs or panels in their own right: cancel / no-show, the bill, and fixing a payment. */
 export function CancelSheet({ r, line, noShow, onDone, onClose }: { r: ReservationDetail; line?: Line; noShow: boolean; onDone: () => void; onClose: () => void }) {
@@ -73,14 +74,16 @@ export function WaiveFeeSheet({ r, balance, onDone, onClose }: { r: ReservationD
 /** Whether this person may waive what the booking is still charged for cancelling or not arriving. */
 export const mayWaive = (r: ReservationDetail, can: (p: string) => boolean) => can('reservation.waive_fee') && Number(r.penalty.onBill?.amount ?? 0) > 0;
 
-export function FolioPanel({ f, r, online, open, onAskAgain, onChanged }: { f: FolioView | null; r: ReservationDetail; online: Online | null; onAskAgain: (q: OnlineRequest) => void; open: (k: 'pay' | 'deposit' | 'askonline' | 'charge' | 'void' | 'refund' | 'pdiscount' | 'reverse' | 'waive', paymentId?: string, postingId?: string) => void; onChanged: () => void }) {
+export function FolioPanel({ f, r, online, open, onAskAgain, onChanged }: { f: FolioView | null; r: ReservationDetail; online: Online | null; onAskAgain: (q: OnlineRequest) => void; open: (k: 'pay' | 'deposit' | 'askonline' | 'charge' | 'void' | 'refund' | 'pdiscount' | 'waive', paymentId?: string, postingId?: string) => void; onChanged: () => void }) {
   const { t } = useT();
   const { can } = useAuth();
   // the desk without a manager's refund or void asks finance for one instead
   const [ask, setAsk] = useState<{ kind: 'REFUND' | 'VOID'; p: FolioView['payments'][number] } | null>(null);
+  const [wrong, setWrong] = useState<Posting | null>(null);
   if (!f) return <Spinner />;
+  const fixable = new Set(correctable(f, can('folio.adjust')).map((p) => p.id));
   const bal = f.folio?.balance;
-  const requests = f.requests ?? [];
+  const requests = f.requests ?? []; const corrections = f.corrections ?? [];
   const asked = (paymentId: string) => requests.some((q) => q.payment.id === paymentId && isOpenRequest(q));
   // a payment on a closed bill can still be cancelled (the bill opens again); a refund needs the bill open first
   const canAsk = (p: FolioView['payments'][number], kind: 'REFUND' | 'VOID') => p.status === 'CAPTURED' && p.kind !== 'REFUND' && !(kind === 'VOID' && p.online) && (f.folio?.status === 'OPEN' || (kind === 'VOID' && f.folio?.status === 'CLOSED')) && can('refund.request') && !asked(p.id);
@@ -115,20 +118,22 @@ export function FolioPanel({ f, r, online, open, onAskAgain, onChanged }: { f: F
             {['CAPTURED', 'PENDING_VERIFICATION'].includes(p.status) && <DocButtons kind="payment" refId={p.id} />}</li>))}</ul></>}
       {requests.length > 0 && <section className="stack" aria-labelledby="h-rq"><h3 id="h-rq">{t('rq.onBill')}</h3><RefundRequestList items={requests} onChanged={onChanged} /></section>}
       {ask && <RefundRequestSheet kind={ask.kind} payment={ask.p} onDone={onChanged} onClose={() => setAsk(null)} />}
+      {corrections.length > 0 && <section className="stack" aria-labelledby="h-bc"><h3 id="h-bc">{t('bc.onBill')}</h3><CorrectionList items={corrections} onChanged={onChanged} /></section>}
+      {wrong && <CorrectLineSheet f={f} posting={wrong} onDone={onChanged} onClose={() => setWrong(null)} />}
       <h3>{t('fo.postings')}</h3>
       {f.postings.length === 0 ? <p className="muted small">{t('common.none')}</p> : (
         <ul className="plain small">{f.postings.map((p) => {
           const live = f.folio?.status === 'OPEN' && !p.reversed && p.type !== 'REVERSAL';
           const canDiscount = live && p.type === 'CHARGE' && can('folio.post');
           const canWaive = p.sourceType === 'PENALTY' && p.type === 'CHARGE' && !p.reversed && mayWaive(r, can);
-          const canReverse = live && !canWaive && !MONEY_IN.includes(p.type) && (!p.parentId || p.type === 'DISCOUNT') && can('folio.adjust');
+          const waiting = corrections.some((c) => c.line.id === p.id && isOpenCorrection(c));
+          const canCorrect = !canWaive && fixable.has(p.id) && (can('folio.adjust') || (can('folio.post') && !waiting));
           return (
             <li key={p.id}>
               <div className={`row between${p.reversed ? ' struck' : ''}`}><span>{p.businessDate} · {p.description ?? p.txnCode}</span><span dir="ltr">{money(p.amount)}</span></div>
-              {(canWaive || canDiscount || canReverse) && <div className="row">{canWaive && <button className="link" onClick={() => open('waive')}>{t('wf.go')}</button>}{canDiscount && <button className="link" onClick={() => open('pdiscount', undefined, p.id)}>{t('pf.discount')}</button>}{canReverse && <button className="link" onClick={() => open('reverse', undefined, p.id)}>{t('pf.reverse')}</button>}</div>}
+              {(canWaive || canDiscount || canCorrect || waiting) && <div className="row">{canWaive && <button className="link" onClick={() => open('waive')}>{t('wf.go')}</button>}{canDiscount && <button className="link" onClick={() => open('pdiscount', undefined, p.id)}>{t('pf.discount')}</button>}{canCorrect && <button className="link" onClick={() => setWrong(p)}>{t(can('folio.adjust') ? 'bc.fix' : 'bc.ask')}</button>}{waiting && <span className="muted">{t('bc.waitingShort')}</span>}</div>}
             </li>);
         })}</ul>)}
-      {f.folio?.status === 'OPEN' && f.postings.length > 0 && !can('folio.adjust') && can('folio.post') && <p className="muted small">{t('pf.reverseManager')}</p>}
       <CompanyBillings reservationId={r.id} companyId={r.companyId} balance={bal ?? null} folioOpen={f.folio?.status === 'OPEN'} onChanged={onChanged} />
       <OtaClaimPanel reservationId={r.id} source={r.source} balance={bal ?? null} folioOpen={f.folio?.status === 'OPEN'} onChanged={onChanged} />
       <InvoicePanel reservationId={r.id} finished={r.status === 'CHECKED_OUT'} />
@@ -136,42 +141,33 @@ export function FolioPanel({ f, r, online, open, onAskAgain, onChanged }: { f: F
   );
 }
 
-const MONEY_IN = ['PAYMENT', 'DEPOSIT_RECEIVED', 'REFUND', 'REVERSAL'];
-
 /**
  * Correcting a line on the bill. Nothing is edited or deleted: a discount adds a discount line under the charge, and a reversal adds a line that
  * cancels the original (and its tax and discounts), which stays on the bill struck through. Payments are fixed with Void / Refund instead.
  */
-export function PostingFixSheet({ kind, folioId, posting, onDone, onClose }: { kind: 'discount' | 'reverse'; folioId: string; posting: Posting; onDone: () => void; onClose: () => void }) {
+export function DiscountPostingSheet({ folioId, posting, onDone, onClose }: { folioId: string; posting: Posting; onDone: () => void; onClose: () => void }) {
   const { t } = useT();
   const { property } = useAuth();
   const withStepUp = useStepUp();
-  const [pct, setPct] = useState(''); const [why, setWhy] = useState<DiscountWhy>(noWhy); const [reason, setReason] = useState('');
+  const [pct, setPct] = useState(''); const [why, setWhy] = useState<DiscountWhy>(noWhy);
   const { busy, problem, run } = useAction();
-  const base = `/v1/properties/${property!.id}/folios/${folioId}/postings/${posting.id}`;
   const p = Number(pct);
   const pctOk = /^\d{1,3}(\.\d{1,2})?$/.test(pct.trim()) && p > 0 && p <= 100;
   const cut = pctOk ? Math.floor(Math.round(Number(posting.amount.amount) * 100) * Math.round(p * 100) / 10000) / 100 : 0;
   const discountReason = why.note.trim() || (why.code ? t(`dr.c.${why.code}` as Key) : '');
-  const ready = kind === 'reverse' ? reason.trim().length >= 3 : pctOk && !!why.code;
   const go = async () => {
-    const x = await run(() => withStepUp(() => kind === 'discount'
-      ? api('POST', `${base}/discount`, { pct: p, code: why.code, reason: discountReason.length >= 3 ? discountReason : `${discountReason} (${why.code})` })
-      : api('POST', `${base}/reverse`, { reason: reason.trim() })));
+    const x = await run(() => withStepUp(() => api('POST', `/v1/properties/${property!.id}/folios/${folioId}/postings/${posting.id}/discount`, { pct: p, code: why.code, reason: discountReason.length >= 3 ? discountReason : `${discountReason} (${why.code})` })));
     if (x) { onDone(); onClose(); }
   };
   return (
-    <Sheet title={kind === 'discount' ? t('pf.discountTitle') : t('pf.reverseTitle')} onClose={onClose}>
+    <Sheet title={t('pf.discountTitle')} onClose={onClose}>
       <div className="card inner row between"><span>{posting.businessDate} · {posting.description ?? posting.txnCode}</span><strong dir="ltr">{money(posting.amount)}</strong></div>
-      <p className="muted small">{kind === 'discount' ? t('pf.discountHelp') : t('pf.reverseHelp')}</p>
-      {kind === 'discount' && <>
-        <label>{t('ng.valuePct')}<input value={pct} onChange={(e) => setPct(e.target.value)} inputMode="decimal" dir="ltr" placeholder="10" /></label>
-        {pctOk && <p className="small">{t('pf.discountAmount')}: <strong dir="ltr">{money({ amount: (-cut).toFixed(2), currency: posting.amount.currency })}</strong></p>}
-        <DiscountReasonField value={why} onChange={setWhy} />
-      </>}
-      {kind === 'reverse' && <label>{t('pf.reason')}<input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} /></label>}
+      <p className="muted small">{t('pf.discountHelp')}</p>
+      <label>{t('ng.valuePct')}<input value={pct} onChange={(e) => setPct(e.target.value)} inputMode="decimal" dir="ltr" placeholder="10" /></label>
+      {pctOk && <p className="small">{t('pf.discountAmount')}: <strong dir="ltr">{money({ amount: (-cut).toFixed(2), currency: posting.amount.currency })}</strong></p>}
+      <DiscountReasonField value={why} onChange={setWhy} />
       <ErrorLine code={problem?.code} detail={problem?.detail} />
-      <div className="actions"><button className="primary" disabled={busy || !ready} onClick={() => void go()}>{kind === 'discount' ? t('pf.discountGo') : t('pf.reverseGo')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
+      <div className="actions"><button className="primary" disabled={busy || !pctOk || !why.code} onClick={() => void go()}>{t('pf.discountGo')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
     </Sheet>
   );
 }

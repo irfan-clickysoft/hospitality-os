@@ -13,7 +13,7 @@ import { ComplianceNotes, type Hit } from '../desk/ComplianceBits.js';
 import { InvoicePanel } from '../desk/Invoices.js';
 import { AskOnlinePanel, DepositButtons, useOnline, type OnlineRequest } from '../desk/OnlineDeposit.js';
 import { PaymentSheet } from '../desk/PaymentSheet.js';
-import { CancelSheet, FolioPanel, PaymentFixSheet, PostingFixSheet, WaiveFeeSheet, mayWaive } from '../desk/ReservationParts.js';
+import { CancelSheet, FolioPanel, PaymentFixSheet, DiscountPostingSheet, WaiveFeeSheet, mayWaive } from '../desk/ReservationParts.js';
 import { StayDiscountSheet } from '../desk/StayDiscount.js';
 import { ExtendStaySheet } from '../desk/ExtendStay.js';
 import { ChangeoverSheet, StayOnSheet } from '../desk/StayOn.js';
@@ -38,9 +38,10 @@ import { MovePanel } from './MovePanel.js';
 import type { Blocker } from './Today.js';
 import { useStay, type Changed, type Stay } from './useStay.js';
 import { bookingLink } from '../lib/booking-link.js';
+import { arrivesNow, type HotelDay } from '../lib/hotel-day.js';
 
 const minorOf = (a: { amount: string }) => Math.round(parseFloat(a.amount) * 100);
-type Dialog = null | { kind: 'pay' | 'deposit' | 'charge' | 'void' | 'refund' | 'cancel' | 'noshow' | 'staydiscount' | 'extend' | 'stayon' | 'changeover' | 'edit' | 'pdiscount' | 'reverse' | 'waive' | 'askonline'; request?: OnlineRequest; paymentId?: string; postingId?: string; lineId?: string };
+type Dialog = null | { kind: 'pay' | 'deposit' | 'charge' | 'void' | 'refund' | 'cancel' | 'noshow' | 'staydiscount' | 'extend' | 'stayon' | 'changeover' | 'edit' | 'pdiscount' | 'waive' | 'askonline'; request?: OnlineRequest; paymentId?: string; postingId?: string; lineId?: string };
 
 /** "Hira checked this guest in at 23:41" in words, for the conflict banner. */
 export function ConflictBanner({ stay }: { stay: Stay }) {
@@ -114,12 +115,12 @@ function ContextRail({ stay }: { stay: Stay }) {
         <p className="small muted">{r.confirmationNo} · {line.ratePlan.name}</p>
         {r.group && <p className="small"><StatusBadge tone="info" icon="info">{t('ln.group', { code: r.group.code })}</StatusBadge> {r.group.name}</p>}
         {r.lines.length > 1 && <p className="small muted">{t('ws.lineOf', { n: line.lineNo, total: r.lines.length })}</p>}
-        {can('reservation.create') && !r.group && <p><button className="small" onClick={() => setCopying(true)}><Icon name="calendar" size={14} /> {t('cp.copy')}</button></p>}
+        {can('reservation.create') && !r.group && <p><button className="small" onClick={() => setCopying(true)}><Icon name="calendar" size={14} /> {t('copy.copy')}</button></p>}
         {mayMove(r, can, properties.length) && <p><button className="small" onClick={() => setMoving(true)}><Icon name="chevron" size={14} /> {t('mb.open')}</button></p>}
         {moving && <MoveBranchSheet r={r} onClose={() => setMoving(false)} />}
         <CreditBadge reservationId={r.id} />
         {line.status === 'CHECKED_OUT' && <UndoCheckOut base={`/v1/properties/${property!.id}`} reservationId={r.id} lineId={line.id} onDone={(x) => stay.settle(x as ReservationDetail)} />}
-        {copying && <NewBooking businessDate={stay.businessDate} initial={{ arrival: line.arrival > stay.businessDate ? line.arrival : stay.businessDate }} onClose={() => setCopying(false)} onOpenReservation={(id) => { setCopying(false); navigate(`/reservations/${id}`); }}
+        {copying && <NewBooking businessDate={stay.businessDate} today={stay.arrivalDate} initial={{ arrival: line.arrival > stay.arrivalDate ? line.arrival : stay.arrivalDate }} onClose={() => setCopying(false)} onOpenReservation={(id) => { setCopying(false); navigate(`/reservations/${id}`); }}
           copyOf={{ id: r.id, confirmationNo: r.confirmationNo, guest: { ...r.guest, residency: r.residency === 'NON_RESIDENT' ? 'NON_RESIDENT' : 'RESIDENT' }, source: r.source, companyId: r.companyId, marketSegment: r.marketSegment ?? null, nights: line.nights, adults: line.adults, children: line.children, notes: r.notes.internal,
             lines: r.lines.filter((l) => l.status !== 'CANCELLED' && l.status !== 'NO_SHOW').map((l) => ({ roomTypeId: l.roomType.id, ratePlanId: l.ratePlan.id })) }} />}
       </section>
@@ -228,7 +229,7 @@ function Timeline({ r }: { r: ReservationDetail }) {
 }
 
 /** A room that may be checked in today: confirmed, arriving today or earlier, and not past its departure. */
-const arrives = (l: Line, businessDate: string) => l.allowedActions.includes('CHECK_IN') && l.arrival <= businessDate && businessDate < l.departure;
+const arrives = (l: Line, day: HotelDay) => l.allowedActions.includes('CHECK_IN') && arrivesNow(day, l);
 
 function LineCard({ stay, l, openPanel, openDialog }: { stay: Stay; l: Line; openPanel: (p: string, line: string) => void; openDialog: (d: Dialog) => void }) {
   const { t, locale } = useT();
@@ -246,7 +247,7 @@ function LineCard({ stay, l, openPanel, openDialog }: { stay: Stay; l: Line; ope
       {l.packages?.length ? <p className="small">{t('pk.includes')}: {[...new Set(l.packages.flatMap((p) => p.parts.map((x) => x.name)))].join(', ')}{l.packages.some((p) => p.exclusions.length) ? <span className="muted"> · {t('pk.excludes')}: {l.packages.flatMap((p) => p.exclusions).join(', ')}</span> : null}</p> : null}
       {l.continues && <p className="small"><Icon name="swap" size={14} /> {t('ln.continues')} <Link to={`/reservations/${l.continues.reservationId}`} dir="ltr">{l.continues.confirmationNo}</Link></p>}
       <div className="actions">
-        {several && arrives(l, stay.businessDate) && can('frontdesk.check_in') && <Link className="button primary" to={bookingLink(stay.r!.id, l.id, '/check-in')}><Icon name="key" size={16} /> {t('ci.title')}</Link>}
+        {several && arrives(l, stay) && can('frontdesk.check_in') && <Link className="button primary" to={bookingLink(stay.r!.id, l.id, '/check-in')}><Icon name="key" size={16} /> {t('ci.title')}</Link>}
         {several && a.includes('CHECK_OUT') && can('frontdesk.check_out') && <Link className="button" to={bookingLink(stay.r!.id, l.id, '/check-out')}><Icon name="card" size={16} /> {t('co.title')}</Link>}
         {l.status === 'CHECKED_IN' && can('frontdesk.check_in') && <button onClick={() => openPanel('move', l.id)}><Icon name="swap" size={16} /> {t('d.moveRoom')}</button>}
         {(l.status === 'CONFIRMED' || l.status === 'OPTION') && can('reservation.modify') && <button onClick={() => openPanel('move', l.id)}><Icon name="key" size={16} /> {l.assignedRoom ? t('d.changeRoom') : t('d.assignRoom')}</button>}
@@ -254,7 +255,7 @@ function LineCard({ stay, l, openPanel, openDialog }: { stay: Stay; l: Line; ope
         {l.status === 'CHECKED_IN' && can('frontdesk.check_in') && <RegSign reservationId={stay.r!.id} lineId={l.id} guestName={stay.r!.guest.fullName} />}
         {l.status === 'CHECKED_IN' && !grouped && can('frontdesk.check_in') && <button onClick={() => openDialog({ kind: 'extend', lineId: l.id })}><Icon name="calendar" size={16} /> {t('ex.title')}</button>}
         {grouped && !l.stayOn && (l.status === 'CHECKED_IN' || l.status === 'CONFIRMED') && l.departure >= stay.businessDate && can('reservation.create') && <button onClick={() => openDialog({ kind: 'stayon', lineId: l.id })}><Icon name="calendar" size={16} /> {t('so.title')}</button>}
-        {grouped && l.stayOn && l.status === 'CHECKED_IN' && (l.stayOn.status === 'CONFIRMED' || l.stayOn.status === 'OPTION') && stay.businessDate >= l.departure && can('frontdesk.check_in') && <button className="primary" onClick={() => openDialog({ kind: 'changeover', lineId: l.id })}><Icon name="swap" size={16} /> {t('cv.title')}</button>}
+        {grouped && l.stayOn && l.status === 'CHECKED_IN' && (l.stayOn.status === 'CONFIRMED' || l.stayOn.status === 'OPTION') && stay.arrivalDate >= l.departure && can('frontdesk.check_in') && <button className="primary" onClick={() => openDialog({ kind: 'changeover', lineId: l.id })}><Icon name="swap" size={16} /> {t('cv.title')}</button>}
         {(l.status === 'CONFIRMED' || l.status === 'OPTION') && can('reservation.modify') && <button onClick={() => openDialog({ kind: 'edit', lineId: l.id })}><Icon name="calendar" size={16} /> {t('eb.title')}</button>}
         {(l.status === 'CHECKED_IN' || l.status === 'CONFIRMED' || l.status === 'OPTION') && can('reservation.modify') && <button onClick={() => openDialog({ kind: 'staydiscount', lineId: l.id })}><Icon name="card" size={16} /> {t('snd.title')}</button>}
         {a.includes('CANCEL') && can('reservation.cancel') && <button onClick={() => openDialog({ kind: 'cancel', lineId: l.id })}>{t(several ? 'd.cancelRoom' : 'd.cancel')}</button>}
@@ -270,7 +271,7 @@ function Done({ stay, kind, dismiss }: { stay: Stay; kind: string; dismiss: () =
   const { property, can } = useAuth();
   const withStepUp = useStepUp(); const a = useAction();
   const { r, line } = stay; if (!r || !line) return null;
-  const waiting = kind === 'checkin' && can('frontdesk.check_in') ? r.lines.filter((l) => l.id !== line.id && arrives(l, stay.businessDate)) : [];     // the booking's other rooms, still to be checked in
+  const waiting = kind === 'checkin' && can('frontdesk.check_in') ? r.lines.filter((l) => l.id !== line.id && arrives(l, stay)) : [];     // the booking's other rooms, still to be checked in
   const leaving = kind === 'checkout' && can('frontdesk.check_out') ? r.lines.filter((l) => l.id !== line.id && l.status === 'CHECKED_IN') : [];     // the rooms still in the house: the bill stays open for them
   const entry = [...r.history].reverse().find((h) => (kind === 'checkin' ? h.action === 'CHECK_IN' : kind === 'move' ? h.action === 'ROOM_MOVED' || h.action === 'ROOM_ASSIGNED' : kind === 'checkout' ? h.action === 'CHECK_OUT' : false));
   if (!entry) return null;
@@ -279,7 +280,7 @@ function Done({ stay, kind, dismiss }: { stay: Stay; kind: string; dismiss: () =
   return (
     <ConfirmCard title={t(`done.${kind}` as Key, { time, room: line.assignedRoom?.number ?? '' })} action={<button className="link" onClick={dismiss}>{t('common.close')}</button>}>
       {kind === 'checkout' && <><p className="small">{t('done.checkoutNote')}</p>{leaving.length > 0
-        ? <p>{t('done.stillIn', { n: leaving.length })} {leaving.filter((l) => l.departure <= stay.businessDate).slice(0, 1).map((l) => <Link key={l.id} className="button primary" to={bookingLink(r.id, l.id, '/check-out')}>{t('done.nextOut', { room: l.assignedRoom?.number ?? l.roomType.name })}</Link>)}</p>
+        ? <p>{t('done.stillIn', { n: leaving.length })} {leaving.filter((l) => l.departure <= stay.arrivalDate).slice(0, 1).map((l) => <Link key={l.id} className="button primary" to={bookingLink(r.id, l.id, '/check-out')}>{t('done.nextOut', { room: l.assignedRoom?.number ?? l.roomType.name })}</Link>)}</p>
         : <InvoicePanel reservationId={r.id} finished />}</>}
       {kind === 'checkin' && <p><a className="button" href={`/v1/properties/${property!.id}/reservations/${r.id}/rooms/${line.id}/registration-card`} target="_blank" rel="noreferrer"><Icon name="print" size={16} /> {t('d.regCard')}</a>{can('frontdesk.check_in') && <> <RegSign reservationId={r.id} lineId={line.id} guestName={r.guest.fullName} /></>}</p>}
       {waiting.length > 0 && <p>{t('done.roomsLeft', { n: waiting.length })} <Link className="button primary" to={bookingLink(r.id, waiting[0]!.id, '/check-in')}>{t('done.nextRoom', { room: waiting[0]!.assignedRoom?.number ?? waiting[0]!.roomType.name })}</Link></p>}
@@ -303,7 +304,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
   const comp = useLive<{ hits: Array<Hit & { rule: string; message: string }>; tasks: Array<{ id: string; title: string; status: string }> }>(can('compliance.view') ? `${base}/reservations/${id}/compliance` : null, 60_000);
 
   // a booking of several rooms: while one room is in the house, the others still have to be checked in, so "Check in" is for this room or else the next one waiting
-  const inLine = line && arrives(line, stay.businessDate) ? line : r?.lines.find((l) => arrives(l, stay.businessDate)) ?? null;
+  const inLine = line && arrives(line, stay) ? line : r?.lines.find((l) => arrives(l, stay)) ?? null;
   const canIn = !!inLine;
   const canOut = !!line && line.allowedActions.includes('CHECK_OUT');
   const here = `/reservations/${id}`;
@@ -384,15 +385,15 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
       {panel === 'move' && r && line && <MovePanel stay={stay} onClose={() => setQuery({ panel: null })} onDone={(kind) => { stay.settle(); setQuery({ panel: null, done: flow ? null : kind }); }} />}
       {r && (dialog?.kind === 'pay' || dialog?.kind === 'deposit') && <PaymentSheet asPanel offerReceipt reservationId={r.id} balance={stay.folio.data?.folio?.balance ?? null} defaultKind={dialog.kind === 'deposit' ? 'DEPOSIT' : 'PAYMENT'} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'askonline' && online.data && <AskOnlinePanel reservationId={r.id} online={online.data} request={dialog.request} onDone={() => { online.reload(); stay.refresh(); }} onClose={() => setDialog(null)} />}
-      {dialog?.kind === 'charge' && stay.folio.data?.folio && <ChargeSheet folioId={stay.folio.data.folio.id} onDone={stay.refresh} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'charge' && stay.folio.data?.folio && <ChargeSheet folioId={stay.folio.data.folio.id} currency={stay.folio.data.folio.balance.currency} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {r && (dialog?.kind === 'cancel' || dialog?.kind === 'noshow') && <CancelSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId) ?? line ?? undefined} noShow={dialog.kind === 'noshow'} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'waive' && <WaiveFeeSheet r={r} balance={stay.folio.data?.folio?.balance ?? null} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'edit' && r.lines.find((l) => l.id === dialog.lineId) && <EditBookingSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId)!} businessDate={stay.businessDate} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'extend' && r.lines.find((l) => l.id === dialog.lineId) && <ExtendStaySheet reservationId={r.id} line={r.lines.find((l) => l.id === dialog.lineId)!} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'stayon' && r.lines.find((l) => l.id === dialog.lineId) && <StayOnSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId)!} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}
-      {r && dialog?.kind === 'changeover' && r.lines.find((l) => l.id === dialog.lineId)?.stayOn && <ChangeoverSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId)!} businessDate={stay.businessDate} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}
+      {r && dialog?.kind === 'changeover' && r.lines.find((l) => l.id === dialog.lineId)?.stayOn && <ChangeoverSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId)!} today={stay.arrivalDate} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'staydiscount' && r.lines.find((l) => l.id === dialog.lineId) && <StayDiscountSheet reservationId={r.id} line={r.lines.find((l) => l.id === dialog.lineId)!} businessDate={stay.businessDate} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}
-      {dialog && (dialog.kind === 'pdiscount' || dialog.kind === 'reverse') && dialog.postingId && stay.folio.data?.folio && stay.folio.data.postings.find((p) => p.id === dialog.postingId) && <PostingFixSheet kind={dialog.kind === 'pdiscount' ? 'discount' : 'reverse'} folioId={stay.folio.data.folio.id} posting={stay.folio.data.postings.find((p) => p.id === dialog.postingId)!} onDone={stay.refresh} onClose={() => setDialog(null)} />}
+      {dialog && dialog.kind === 'pdiscount' && dialog.postingId && stay.folio.data?.folio && stay.folio.data.postings.find((p) => p.id === dialog.postingId) && <DiscountPostingSheet folioId={stay.folio.data.folio.id} posting={stay.folio.data.postings.find((p) => p.id === dialog.postingId)!} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {dialog && (dialog.kind === 'void' || dialog.kind === 'refund') && dialog.paymentId && stay.folio.data && <PaymentFixSheet kind={dialog.kind} payment={stay.folio.data.payments.find((p) => p.id === dialog.paymentId)!} onDone={stay.refresh} onClose={() => setDialog(null)} />}
     </section>
   );

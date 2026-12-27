@@ -1,4 +1,4 @@
--- 0138 The booking page's hold (docs/booking-page.md, step 2). While a visitor fills in their details, the rooms they chose are held for a few
+-- 0139 The booking page's hold (docs/booking-page.md, step 2). While a visitor fills in their details, the rooms they chose are held for a few
 -- minutes (15 to begin with): the room count falls at the hold, and comes back when the hold ends. The visitor has no account; the hold is theirs
 -- by a long random token, of which only the hash is kept. The visitor is kept only as a keyed hash of their address, for the limits.
 CREATE TABLE booking_hold (

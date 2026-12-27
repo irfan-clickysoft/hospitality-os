@@ -25,11 +25,11 @@ export class FolioController {
   @Get('reservations/:id/folio') @RequirePermission('folio.view', P)
   folio(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string) { return this.folios.forReservation(pid, id); }
   @Post('folios/:folioId/charges') @RequirePermission('folio.post', P)
-  charge(@Param('propertyId', uuid()) pid: string, @Param('folioId', uuid()) fid: string, @Body() body: unknown) { return this.folios.charge(pid, fid, me(), parse(S.ManualCharge, body)); }
+  charge(@Param('propertyId', uuid()) pid: string, @Param('folioId', uuid()) fid: string, @Headers('idempotency-key') key: string | undefined, @Body() body: unknown) { return this.folios.charge(pid, fid, me(), parse(S.ManualCharge, body), key?.slice(0, 200)); }
   @Post('folios/:folioId/postings/:postingId/discount') @RequirePermission('folio.post', P)
   discount(@Param('propertyId', uuid()) pid: string, @Param('folioId', uuid()) fid: string, @Param('postingId', uuid()) id: string, @Body() body: unknown) { return this.folios.discount(pid, fid, id, me(), parse(S.DiscountPosting, body)); }
   @Post('folios/:folioId/postings/:postingId/reverse') @RequirePermission('folio.adjust', P) @HttpCode(200)
-  reverse(@Param('propertyId', uuid()) pid: string, @Param('folioId', uuid()) fid: string, @Param('postingId', uuid()) id: string, @Body() body: unknown) { return this.folios.reverse(pid, fid, id, me(), parse(S.ReversePosting, body).reason); }
+  reverse(@Param('propertyId', uuid()) pid: string, @Param('folioId', uuid()) fid: string, @Param('postingId', uuid()) id: string, @Body() body: unknown) { const i = parse(S.ReversePosting, body); return this.folios.reverse(pid, fid, id, me(), i.reason, i.rightAmount); }
   /** For those who may add to a bill, and for those who may only correct one (finance closes the bill it reopened), so the service checks who is asking. */
   @Post('folios/:folioId/close') @Authenticated() @HttpCode(200)
   close(@Param('propertyId', uuid()) pid: string, @Param('folioId', uuid()) fid: string) { return this.payments.closeBill(pid, fid, me()); }

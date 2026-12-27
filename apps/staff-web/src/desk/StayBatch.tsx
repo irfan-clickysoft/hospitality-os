@@ -4,6 +4,7 @@ import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money, shortDate } from '../lib/format.js';
+import { arrivesNow, useHotelDay } from '../lib/hotel-day.js';
 import { useAuth, useLive } from '../state.js';
 import { InlineConfirm, StatusBadge } from '../ui/ds.js';
 import { ErrorLine, Sheet } from '../ui/kit.js';
@@ -28,7 +29,8 @@ function Results({ r, rooms }: { r: BatchResult; rooms: GroupRoom[] }) {
 }
 
 /** A group's rooms: check in the chosen arrivals in one step (each with the main guest's ID), and check out everyone in the house in one step. Each room still passes its own checks. */
-export function GroupRooms({ base, groupId, bd, onChange }: { base: string; groupId: string; bd: string; onChange: () => void }) {
+export function GroupRooms({ base, groupId, onChange }: { base: string; groupId: string; onChange: () => void }) {
+  const day = useHotelDay();
   const { t, locale } = useT();
   const { can } = useAuth();
   const d = useLive<{ items: GroupRoom[] }>(`${base}/groups/${groupId}/rooms`, 30_000);
@@ -38,7 +40,7 @@ export function GroupRooms({ base, groupId, bd, onChange }: { base: string; grou
   if (!d.data) return <Waiting on={d} rows={2} />;
   const rooms = d.data.items;
   if (!rooms.length) return null;
-  const arriving = rooms.filter((r) => r.status === 'CONFIRMED' && r.arrival <= bd);
+  const arriving = rooms.filter((r) => r.status === 'CONFIRMED' && arrivesNow(day, r));
   const inHouse = rooms.filter((r) => r.status === 'CHECKED_IN');
   const val = (r: GroupRoom) => pick[r.lineId] ?? { on: false, name: r.guest, idType: 'CNIC', idNumber: '' };
   const set = (r: GroupRoom, patch: Partial<ReturnType<typeof val>>) => setPick({ ...pick, [r.lineId]: { ...val(r), ...patch } });

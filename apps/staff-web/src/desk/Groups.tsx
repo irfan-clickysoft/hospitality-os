@@ -168,7 +168,7 @@ function GroupSheet({ id, base, bd, onClose }: { id: string; base: string; bd: s
           </div>}
         </li>)}</ul>
         {live && can('reservation.create') && <div className="actions"><button onClick={() => setAddingType(true)}>{t('gpl.addType')}</button></div>}
-        <GroupRooms base={base} groupId={id} bd={bd} onChange={() => d.reload()} />
+        <GroupRooms base={base} groupId={id} onChange={() => d.reload()} />
         <GroupBill groupId={id} base={base} onChange={() => { d.reload(); }} />
         <h3>{t('grp.bookings')}</h3>
         {g.reservations.length === 0 ? <p className="muted">{t('grp.noBookings')}</p> : <ul>{g.reservations.map((r) => <li key={r.id}><Link to={`/reservations/${r.id}`} dir="ltr">{r.confirmationNo}</Link> · {r.guest} · {r.rooms} · {t(`rs.${r.status}` as Key)}</li>)}</ul>}

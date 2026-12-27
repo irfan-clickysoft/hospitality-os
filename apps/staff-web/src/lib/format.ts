@@ -10,6 +10,22 @@ const together = (s: string): string => `\u2068${s}\u2069`;
 export const dateTime = (iso: string, locale: 'en' | 'ur', timeZone: string): string => together(new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(new Date(iso)));
 /** The same for a guest, in words nobody can take for the other half of the day: "24 December, 4:54 am". */
 export const deadlineText = (iso: string, locale: 'en' | 'ur', timeZone: string): string => { const f = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { ...o, timeZone }).format(new Date(iso)); return `${together(f({ day: 'numeric', month: 'long' }))}، ${together(f({ hour: 'numeric', minute: '2-digit', hour12: true }))}`.replace('،', locale === 'ur' ? '،' : ','); };
+/** The value for an <input type="datetime-local"> that shows this moment on the hotel's clock ("2026-12-28T06:00"), wherever the person typing is. */
+export const wallInput = (ms: number, timeZone: string): string => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+};
+/** The moment a datetime-local value means on the hotel's clock, as an ISO instant: what a guest said ("by 6 tomorrow morning") is the hotel's 6, not the browser's. */
+export const fromWallInput = (value: string, timeZone: string): string => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
+  if (!m) throw new RangeError('expected YYYY-MM-DDTHH:MM');
+  const wall = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+  const fmt = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const offsetAt = (utc: number) => { const p = Object.fromEntries(fmt.formatToParts(new Date(utc)).map((x) => [x.type, x.value])); return Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute), Number(p.second)) - utc; };
+  let utc = wall - offsetAt(wall);
+  utc = wall - offsetAt(utc);                                                                           // a second pass settles daylight-saving changes
+  return new Date(utc).toISOString();
+};
 export const isWeekend = (d: string): boolean => { const w = new Date(`${d}T00:00:00Z`).getUTCDay(); return w === 5 || w === 6; };
 
 /** "12000.00" → "12,000" (whole rupees when there are no paisa). */
