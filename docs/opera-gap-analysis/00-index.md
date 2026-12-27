@@ -93,9 +93,9 @@ The windows are a proposal. They depend on the size of the team and on the found
 
 | Phase | Window | Theme | Items (areas 2–31) | Core | Optional | Enterprise | S | M | L | XL | Measure at the end |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| Phase 1 | Jan–Jun 2027 | Complete the core PMS and open distribution | 27 | 27 | 0 | 0 | 3 | 14 | 6 | 4 | Founder Priority 1 areas from 83% to 88% |
-| Phase 2 | Jul–Dec 2027 | Enterprise capabilities | 105 | 22 | 74 | 9 | 51 | 43 | 11 | 0 | Founder Priority 2 areas from 54% to 81% |
-| Phase 3 | 2028 | Differentiators and long tail | 66 | 0 | 43 | 23 | 30 | 30 | 5 | 1 | Founder Priority 3 list from 48% to 100% |
+| Phase 1 | Jan–Jun 2027 | Complete the core PMS and open distribution | 27 | 27 | 0 | 0 | 3 | 14 | 6 | 4 | Founder Priority 1 areas from 84% to 88% |
+| Phase 2 | Jul–Dec 2027 | Enterprise capabilities | 89 | 16 | 64 | 9 | 42 | 36 | 11 | 0 | Founder Priority 2 areas from 60% to 82% |
+| Phase 3 | 2028 | Differentiators and long tail | 64 | 0 | 41 | 23 | 28 | 30 | 5 | 1 | Founder Priority 3 list from 48% to 100% |
 
 **Phase 1** — booking engine and channel manager (following the channel-manager blueprint); central reservations across Creek, Boulevard and Ramna on one screen; billing windows and automatic routing; guest profile merge, structured preferences, VIP levels and consent; waitlist, copy booking, market segment, alerts, group check-in and check-out, undo check-out; traces, guest messages and wake-up calls; housekeeping auto-allocation and discrepancies; online deposits live once the owner signs off PayFast testing.
 
@@ -109,8 +109,8 @@ Two choices differ from the founder's first priority tables: loyalty is in Phase
 
 | Tier | Open | Phase 1 | Phase 2 | Phase 3 |
 |---|---:|---:|---:|---:|
-| Core | 45 | 27 | 18 | 0 |
-| Optional | 116 | 0 | 73 | 43 |
+| Core | 43 | 27 | 16 | 0 |
+| Optional | 105 | 0 | 64 | 41 |
 | Enterprise | 32 | 0 | 9 | 23 |
 
 ## Keeping the register current
