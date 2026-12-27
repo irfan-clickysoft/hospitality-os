@@ -1,6 +1,6 @@
 # Booking page: each branch's own page where guests book
 
-**Status, 26 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Steps 1 to 5 are built: the server, the page a guest books on at `/book/<business>/<branch>`, and the emails a guest gets after booking (see below). The page is OFF for every branch, so nothing is public yet, and there is no screen to turn it on until step 6.**
+**Status, 27 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Steps 1 to 6 are built: the server, the page a guest books on at `/book/<business>/<branch>`, the emails a guest gets after booking, and the manager's screen with the preview, the test booking, Selling online in the Setup check and new web bookings in the inbox (see below). The page is OFF for every branch until a manager turns it on, so nothing is public yet.**
 
 This is the "microsite" for each branch. It is one page per branch that shows the branch and takes bookings. There is also one page for all branches. It is Phase 1 of the roadmap (tasks P1-07 to P1-14 in [K §K.4](channel-manager/K-roadmap.md); P1-06 is not part of it). The requirements are written already, and this plan does not repeat them:
 
@@ -346,6 +346,39 @@ Each step is a pull request of its own. The page stays **off** for every branch 
   - the page's state
 - A new right, *booking_page.manage* (owners and general managers).
 - The desk sees each new web booking in the inbox.
+- **Built, 27 December 2026:**
+  - **The screen:** *Administration → Booking page*, for the branch chosen at the top. Owners and general managers change it (`booking_page.manage`, added in step 1); anyone else who opens it only reads. It holds, from the top:
+    - the page's state as a badge, and its address in full, with *Copy address* and *Open in a new tab* (which opens the preview below);
+    - **a card for reception:** the branch's name, a QR code of the address, "Book your next stay with us online" in English and Urdu, and the address. *Print a card for reception* prints the card alone, on one page. The QR code is drawn in the browser (`qrcode-generator` 2.0.4, MIT, 7.7 kB gzipped, loaded only on this screen), so the address never leaves the hotel's own system;
+    - **what selling online needs**, each thing marked Fine or To do (the same list as the Setup check, below);
+    - **emails guests did not get** in the last 30 days, newest first: the booking (a link to it), the guest, which email, and why (step 5 keeps the reason). One not needed because the booking changed first was not missed and is left out. While email is off for the whole system, the card says that guests who book on the page get no email and to send them their booking by WhatsApp. The card is hidden when there is nothing to say;
+    - the state: *Off*, *In test*, *On* or *Paused*, each with a line saying who can see the page. *On* is only offered once the branch is live;
+    - the prices shown, the ways to pay (with the transfer's hours and how many days ahead), the account guests pay into (chosen by those with `finance.setup`, as in step 3; others see which it is), the booking rules and the words on the page. *Save* sends only what changed, with the version it started from, so two managers saving at once cannot overwrite each other;
+    - **the preview** and **the test booking** (below).
+  - **The preview:** the page itself, as guests see it with the settings as saved, whatever its state, in a frame sized as a phone (390 × 760) or a computer (1280 × 800) and scaled to fit. It is the same page with `?preview=<branch>`: it reads through two manager routes (`/booking-page/preview` and `/preview/offers`, `booking_page.manage`), says at the top that it is a preview, and choosing a room there holds nothing ("nothing can be booked here; make a test booking instead"). It reloads after each save.
+    - **The server headers change for this** (`deploy/Caddyfile`). Before, no page could be shown in a frame. Now the booking page may be framed by this site only (`X-Frame-Options: SAMEORIGIN`, `frame-ancestors 'self'`), and the staff app may frame it (`frame-src 'self'`). Every other page still refuses any frame (`DENY`, `frame-ancestors 'none'`). Another site still cannot frame the booking page. The demo on Vercel sets no such headers, so it needs nothing.
+  - **The test booking** (`POST /booking-page/trial`, `booking_page.manage`): it makes a whole booking as a guest would, through the same code, then undoes it all, the way booking changes preview a fee.
+    - Five steps, each timed: the page opens, a search finds a room, the room is held, the guest's details are accepted, the booking is made. It stops at the first step that fails and says which and why: for example no way to pay that was asked for (`PAYMENT_NOT_OFFERED`), nothing to book on that date, or a booking the page would have passed to the desk (`CALL_BACK`, with the reason).
+    - The manager may give an arrival date, the nights, the adults and the way to pay. With no date it tries the first night that can be booked, then each of the next 20.
+    - The report says what the guest would have been told: the room and price, the dates, the total, the booking number it would have had, confirmed or waiting for a transfer, and the advance and its deadline.
+    - **Nothing is kept:** no booking, hold, guest, consent, event, email or audit entry, no change to the room counts, and the booking number is not used up (the next real booking gets it). The test guest is "Test booking" at an `example.invalid` address, so even a mistake could not email anyone.
+  - **Selling online in the Setup check** (G §S12): under each branch, a *Selling online* group:
+    - while the page is off, one line: how many things are still needed (or that all is ready);
+    - otherwise the page's state, then each thing, with what is missing: a picture of every room type (and which have none); a public price to show; a price on every night of the next 365 (by room type, from the first night none covers; a stop-sell is a price); a tax rate in force; a cancellation rule on every price shown (and which have none); and, if guests may pay by transfer, the account they pay into;
+    - each thing not done links to its screen for the branch being worked on (Rooms, Rates, Tax, or this screen) and, for another branch, says who can do it.
+    - Guest limits are not checked: a room type cannot be saved without them. "First channel connected" and "alert contacts set" from G §S12 belong to the channel manager, not the booking page, and are left out.
+  - **New web bookings in the inbox:** each booking made on the page waits in the desk's inbox (`reservation.view`) as *New booking from the website*, or *…waiting for a bank transfer*, with the booking number and the guest, until someone marks it *Seen* (`POST /booking-page/web-bookings/:hold/seen`, kept as who and when on the hold, migration 0133). It also leaves once the booking is cancelled or the guest has arrived.
+  - **Tests:** `apps/api/test/booking-desk.test.ts` (10 tests) covers:
+    - the Setup check while the page is off, in test and on, the nights of the next year no price covers, and each thing marked done once it is;
+    - the test booking: every step, and nothing kept, by count of every table a booking touches and the room counts and booking number; the way to pay and the date asked for; which step stopped and why; and that only those who manage the page may run it;
+    - web bookings in the inbox: waiting until seen, for everyone; seeing twice changes nothing; gone once cancelled; a hold that never became a booking cannot be marked;
+    - the emails guests did not get: those skipped or failed in the last 30 days, the known reasons named, and one no longer needed left out.
+  - **The browser test** (`e2e/bookingpage.mjs`, now 82 checks) ran behind `deploy/Caddyfile` with its real headers. It signs in as the owner and checks: the address and QR code; what selling online needs; an email a guest did not get listed with its booking and reason; the phone preview showing the page marked as a preview, where a search works and choosing a room holds nothing; the computer preview scaled to fit; that the server lets only this site frame the booking page and nothing frame the staff app; the test booking's five steps with nothing kept; the card printing alone on one page; the web bookings in the inbox, leaving once seen; Selling online in the Setup check; and the screen in Urdu, dark. The accessibility check passes on each, with no issue of any level, and no Content-Security-Policy rule was broken. The guest's booking on slow 3G took 31 s and 92 kB in this run (25 s and 90 kB in step 5; most of the 2 kB is the preview code).
+  - To know:
+    - The card's words are fixed in English and Urdu; the address and name come from the branch.
+    - The preview shows the settings as saved, not changes still on the form.
+    - Times on the screen are the branch's.
+    - The Urdu of the screen is a first draft, for a native speaker to check with the page's.
 
 ### Step 7: one page for all branches, the website button, link previews
 - `…/book/<business>`: every branch whose page is ON, with one search across them (CHM-BE-007).

@@ -12,6 +12,14 @@
 import { Money } from '@hos/domain-types';
 
 export type Lang = 'en' | 'ur';
+
+/** Why an email did not go, in words kept on booking_email.reason. The manager's screen names the first three in the staff's language. */
+export const WHY = {
+  OFF: 'Email is not switched on for this system.',
+  LATE: 'It waited too long to be sent.',
+  NO_ADDRESS: 'The guest gave no usable email address.',
+  NOT_NEEDED: 'No longer needed: the booking changed before it was sent.',
+} as const;
 export type EmailKind = 'BOOKED' | 'CONFIRMED' | 'REMINDER' | 'LAPSED';
 
 export interface EmailFacts {

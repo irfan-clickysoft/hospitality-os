@@ -21,8 +21,18 @@
 			Strict-Transport-Security "max-age=31536000"
 			X-Content-Type-Options nosniff
 			Referrer-Policy no-referrer
+		}
+		# No page of this site may be shown inside another site. The booking page alone may be shown inside this one: its managers preview it on a phone
+		# and a computer in the staff app (docs/booking-page.md, step 6), which may therefore frame this site. `header` runs before `rewrite`, so it sees /book/….
+		@book path /book.html /book/*
+		@notbook not path /book.html /book/*
+		header @notbook {
 			X-Frame-Options DENY
-			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self' https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+		}
+		header @book {
+			X-Frame-Options SAMEORIGIN
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'self'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
 		}
 		@shell path / /index.html /book.html /sw.js /manifest.webmanifest /book/*
 		header @shell Cache-Control "no-cache"

@@ -17,7 +17,7 @@ import { readGuestInfo } from '../property-setup/guest-info.js';
 import { holdHasMoney } from '../reservations/hold-money.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { transferAccountOf } from './booking-page.service.js';
-import { bookingEmail, type EmailFacts, type EmailKind, type Lang } from './emails.js';
+import { WHY, bookingEmail, type EmailFacts, type EmailKind, type Lang } from './emails.js';
 
 type Trx = Transaction<DB>;
 type Row = { id: string; property_id: string; reservation_id: string; kind: EmailKind; language: Lang; created_at: Date };
@@ -27,12 +27,6 @@ export const REMIND_BEFORE_H = 6, REMIND_NOT_BEFORE_H = 6, REMIND_NOT_AFTER_H = 
 /** An email that could not go out within this long is dropped: a confirmation that comes a day late does more harm than good. */
 const TOO_LATE_MS = 6 * HOUR;
 /** What a guest's emails say when nothing went, for the manager's screen (step 6). */
-const WHY = {
-  OFF: 'Email is not switched on for this system.',
-  LATE: 'It waited too long to be sent.',
-  NO_ADDRESS: 'The guest gave no usable email address.',
-  NOT_NEEDED: 'No longer needed: the booking changed before it was sent.',
-} as const;
 
 // ───────── the link that stops offers: signed, so nobody can stop another guest's, and with no end date: a way out must keep working ─────────
 const stopKey = () => Buffer.from(hkdfSync('sha256', Buffer.from(process.env.APP_ENCRYPTION_KEY ?? '', 'base64'), Buffer.alloc(0), 'hos-offers-stop-v1', 32));

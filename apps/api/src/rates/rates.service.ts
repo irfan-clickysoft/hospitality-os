@@ -303,6 +303,27 @@ export class RatesService {
       depositDueMinor: quote.depositDueMinor.toString(), nightsHash }, 900, this.clock.now());
   }
 
+  /**
+   * The room types that have nights from `from` up to (not including) `to` on which none of `planIds` has a price, each with how many such
+   * nights and the first of them. A plan prices a night only within its validity dates. For the Setup check's "prices for the next year"
+   * (docs/booking-page.md, step 6); stopped sales are a choice, not a missing price, so they are not counted.
+   */
+  async unpricedNights(trx: Trx, propertyId: string, planIds: readonly string[], from: string, to: string): Promise<Array<{ roomTypeId: string; nights: number; first: string }>> {
+    const p = await this.prop(trx, propertyId);
+    const rows = planIds.length ? await trx.selectFrom('rate_plan').selectAll().where('property_id', '=', propertyId).where('id', 'in', [...planIds]).where('status', '=', 'ACTIVE').execute() : [];
+    const baseOf = (r: (typeof rows)[number]) => (r.kind === 'DERIVED' ? r.parent_rate_plan_id! : r.id);
+    const books = await this.loadBooks(trx, propertyId, [...new Set(rows.map(baseOf))]);
+    const plans = rows.map((r) => ({ def: this.toDef(r, p.currency), book: books.get(baseOf(r))!, from: r.valid_from, to: r.valid_to }));
+    const types = await trx.selectFrom('room_type').select('id').where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').orderBy('sort_order').orderBy('code').execute();
+    const days = nightsOf(from, to, 400);
+    const out: Array<{ roomTypeId: string; nights: number; first: string }> = [];
+    for (const t of types) {
+      const missing = days.filter((d) => !plans.some((x) => (!x.from || d >= x.from) && (!x.to || d <= x.to) && calendarNight(x.def, x.book, t.id, d, p.weekend_days)));
+      if (missing.length) out.push({ roomTypeId: t.id, nights: missing.length, first: missing[0]! });
+    }
+    return out;
+  }
+
   // ───────── calendar ─────────
   async calendar(propertyId: string, planId: string, from: string, to: string) {
     return this.tdb.tx(async (trx) => {

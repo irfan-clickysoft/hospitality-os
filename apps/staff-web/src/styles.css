@@ -113,3 +113,23 @@ a.button { display: inline-flex; align-items: center; min-height: var(--tap); pa
 /* rooms night by night (groups): a short number box, not a full-width field */
 input.plan-num { width: 6rem; max-width: 100%; }
 fieldset.plan { min-width: 0; }   /* a fieldset grows to fit its table by default: on a phone that pushed the whole sheet off the screen */
+
+/* Administration → Booking page (docs/booking-page.md, step 6): the reception card with its QR code, and the page's preview */
+.qr { display: block; inline-size: 168px; block-size: 168px; }
+.qr-card { display: grid; justify-items: center; gap: 4px; padding: 16px; max-inline-size: 320px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; color: #000; text-align: center; }
+.qr-card p { margin: 0; } .qr-card-name { font-weight: 700; font-size: 1.1rem; } .qr-card-url { font-size: 0.85rem; overflow-wrap: anywhere; }
+.bp-frame-box { display: flex; justify-content: center; overflow: hidden; }
+.bp-frame-fit { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.bp-frame { position: absolute; inset-block-start: 0; left: 0; border: 0; transform-origin: 0 0; }
+/* the reception card prints alone on one page: its print copy sits straight under <body>, and everything else there is left out */
+.qr-print { display: none; }
+@media print {
+  body.printing-card > :not(.qr-print) { display: none !important; }
+  body.printing-card > .qr-print { display: block; padding-block-start: 15mm; }
+  body.printing-card .qr-print .qr-card { margin-inline: auto; max-inline-size: 120mm; padding: 10mm; border: 2px solid #000; break-inside: avoid; }
+  body.printing-card .qr-print .qr { inline-size: 80mm; block-size: 80mm; }
+}
+
+/* Setup check: a branch's Selling online items, set under the branch they belong to */
+.rd-online { margin-inline-start: 1rem; padding-inline-start: .85rem; border-inline-start: 3px solid var(--line); }
+.rd-online > h4 { margin: .2em 0 0; font-size: .9rem; color: var(--muted); font-weight: 600; }

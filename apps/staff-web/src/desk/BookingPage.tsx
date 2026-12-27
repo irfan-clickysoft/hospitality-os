@@ -1,0 +1,353 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { api } from '../api/client.js';
+import { useT } from '../i18n/index.js';
+import type { Key } from '../i18n/en.js';
+import { useAction } from '../lib/action.js';
+import { bookingLink } from '../lib/booking-link.js';
+import { dateTime, deadlineText, money, shortDate } from '../lib/format.js';
+import { Link } from '../shell/router.js';
+import { useAuth, useLive } from '../state.js';
+import { Icon } from '../ui/icons.js';
+import { Badge, ErrorLine } from '../ui/kit.js';
+import { Waiting } from '../ui/Waiting.js';
+
+type PageState = 'OFF' | 'TEST' | 'ON' | 'PAUSED';
+const STATES: PageState[] = ['OFF', 'TEST', 'ON', 'PAUSED'];
+interface OnlineCheck { code: string; done: boolean; count?: number; detail?: string }
+/** What GET /booking-page answers (apps/api/src/booking-page/booking-page.service.ts, `settings`). */
+interface Settings {
+  state: PageState; hiddenPlanIds: string[]; holdMinutes: number; payAtHotel: boolean; bankTransfer: boolean; transferHours: number; transferMinDays: number;
+  sameDayUntil: string | null; maxRooms: number; maxNights: number; welcome: string | null; welcomeUr: string | null; directBenefit: string | null; directBenefitUr: string | null;
+  version: number; address: string; branchLive: boolean; transferAccount: { id: string; bank: string; title: string; last4: string } | null;
+  prices: Array<{ id: string; name: string; meals: string; residency: string; shown: boolean }>; checks: OnlineCheck[];
+  emailOn: boolean; unsent: Unsent[];
+}
+/** A booking email a guest did not get (the last 30 days, newest first): `why` names a known reason; any other is the mail service's own words. */
+interface Unsent {
+  id: string; kind: 'BOOKED' | 'CONFIRMED' | 'REMINDER' | 'LAPSED'; status: 'SKIPPED' | 'FAILED'; why: 'OFF' | 'LATE' | 'NO_ADDRESS' | null; reason: string | null;
+  at: string; reservationId: string; confirmationNo: string; guest: string;
+}
+interface Choices { chosen: { id: string } | null; choices: Array<{ id: string; name: string; bank: string; title: string; last4: string | null }> }
+type StepName = 'PAGE' | 'SEARCH' | 'HOLD' | 'DETAILS' | 'BOOK';
+interface Trial {
+  undone: true; steps: Array<{ step: StepName; ok: boolean; ms: number; code?: string; message?: string }>;
+  stay?: { arrival: string; departure: string; nights: number; adults: number; roomType: string; price: string; total?: string; currency?: string };
+  booked?: { confirmationNo: string; status: 'CONFIRMED' | 'AWAITING_TRANSFER'; pay: 'AT_HOTEL' | 'TRANSFER'; advance: { amount: string; payBy: string | null; transferTo: boolean } | null };
+}
+
+/** What the form edits: the settings as text, as the fields hold them. */
+const draftOf = (s: Settings) => ({
+  state: s.state, shown: s.prices.filter((p) => p.shown).map((p) => p.id), payAtHotel: s.payAtHotel, bankTransfer: s.bankTransfer,
+  transferHours: String(s.transferHours), transferMinDays: String(s.transferMinDays), holdMinutes: String(s.holdMinutes), sameDayUntil: s.sameDayUntil ?? '',
+  maxRooms: String(s.maxRooms), maxNights: String(s.maxNights), welcome: s.welcome ?? '', welcomeUr: s.welcomeUr ?? '', directBenefit: s.directBenefit ?? '', directBenefitUr: s.directBenefitUr ?? '',
+});
+type Draft = ReturnType<typeof draftOf>;
+/** Only what changed is sent, so a price that stopped being public since it was left off never blocks a save. */
+function patchOf(d: Draft, s: Settings): Record<string, unknown> {
+  const was = draftOf(s); const out: Record<string, unknown> = {};
+  const text = (v: string) => v.trim() || null;
+  if (d.state !== was.state) out.state = d.state;
+  if ([...d.shown].sort().join() !== [...was.shown].sort().join()) out.hiddenPlanIds = s.prices.filter((p) => !d.shown.includes(p.id)).map((p) => p.id);
+  if (d.payAtHotel !== was.payAtHotel) out.payAtHotel = d.payAtHotel;
+  if (d.bankTransfer !== was.bankTransfer) out.bankTransfer = d.bankTransfer;
+  for (const k of ['transferHours', 'transferMinDays', 'holdMinutes', 'maxRooms', 'maxNights'] as const) if (d[k] !== was[k]) out[k] = Number(d[k]);
+  if (d.sameDayUntil !== was.sameDayUntil) out.sameDayUntil = d.sameDayUntil || null;
+  for (const k of ['welcome', 'welcomeUr', 'directBenefit', 'directBenefitUr'] as const) if (d[k].trim() !== was[k].trim()) out[k] = text(d[k]);
+  return out;
+}
+
+/** Administration → Booking page: a branch's own booking page, set up, looked at and tried by its managers (docs/booking-page.md, step 6). */
+export function BookingPageAdmin() {
+  const { property } = useAuth();
+  const s = useLive<Settings>(`/v1/properties/${property!.id}/booking-page`, 120_000);
+  if (!s.data) return <Waiting on={s} rows={6} />;
+  return <Screen key={property!.id} pid={property!.id} data={s.data} reload={s.reload} />;
+}
+
+function Screen({ pid, data, reload }: { pid: string; data: Settings; reload: () => void }) {
+  const { t, locale } = useT(); const { can, property } = useAuth();
+  const mine = can('booking_page.manage');
+  const [d, setD] = useState<Draft>(() => draftOf(data)); const [base, setBase] = useState(data.version);
+  const [saved, setSaved] = useState(false);
+  const { busy, problem, run } = useAction();
+  // a newer version saved here or elsewhere: the form follows it unless there are changes not yet saved
+  const patch = patchOf(d, data); const dirty = Object.keys(patch).length > 0;
+  useEffect(() => { if (data.version !== base && !dirty) { setD(draftOf(data)); setBase(data.version); } }, [data, base, dirty]);
+  const edit = (p: Partial<Draft>) => { setSaved(false); setD((x) => ({ ...x, ...p })); };
+  const save = async () => {
+    const done = await run(async () => { await api('PUT', `/v1/properties/${pid}/booking-page`, { ...patch, version: data.version }); return true; });
+    if (done) { setSaved(true); setBase(-1); reload(); }
+  };
+  const url = `${window.location.origin}${data.address}`;
+  const todo = data.checks.filter((c) => !c.done).length;
+  return (
+    <section className="stack" aria-labelledby="h-bp">
+      <div className="page-head"><h2 id="h-bp">{t('bp.nav')}</h2><Badge tone={data.state === 'ON' ? 'clean' : data.state === 'OFF' ? 'neutral' : 'warn'}>{t(`bp.state.${data.state}` as Key)}</Badge></div>
+      <p className="muted small">{t('bp.intro')}</p>
+      {!mine && <p className="muted small">{t('bp.readOnly')}</p>}
+
+      <div className="card stack">
+        <h3>{t('bp.address')}</h3>
+        <p dir="ltr"><a href={url} target="_blank" rel="noopener">{url}</a></p>
+        <div className="actions"><CopyButton text={url} /><a className="button" href={`${data.address}?preview=${pid}`} target="_blank" rel="noopener">{t('bp.open')}</a></div>
+        <ReceptionCard url={url} name={property!.name} />
+      </div>
+
+      <div className="card stack">
+        <h3>{t('bp.ready')}</h3>
+        <p className="small" role="status">{todo ? t('bp.readySome', { n: todo }) : t('bp.readyAll')}</p>
+        <ul className="plain">{data.checks.map((c) => (
+          <li key={c.code} className="row between small">
+            <span>{t(`rd.${c.code}` as Key)}{c.count ? ` — ${t('rd.missing', { n: c.count })}${c.detail ? `: \u2068${c.detail}\u2069` : ''}` : ''}</span>
+            <Badge tone={c.done ? 'clean' : 'dirty'}>{t(c.done ? 'rd.s.OK' : 'rd.s.ACTION')}</Badge>
+          </li>))}</ul>
+      </div>
+
+      <Unsent on={data.emailOn} rows={data.unsent} />
+
+      <fieldset className="card stack" disabled={!mine || busy}>
+        <legend>{t('bp.state')}</legend>
+        {STATES.map((st) => (
+          <label key={st} className="row">
+            <input type="radio" name="bp-state" value={st} checked={d.state === st} disabled={st === 'ON' && !data.branchLive && data.state !== 'ON'} onChange={() => edit({ state: st })} />
+            <span><strong>{t(`bp.state.${st}` as Key)}</strong> <span className="muted small">{t(`bp.stateHelp.${st}` as Key)}</span></span>
+          </label>))}
+        {!data.branchLive && <p className="muted small">{t('bp.notLive')}</p>}
+      </fieldset>
+
+      <fieldset className="card stack" disabled={!mine || busy}>
+        <legend>{t('bp.prices')}</legend>
+        <p className="muted small">{t('bp.pricesHelp')}</p>
+        {data.prices.length === 0 ? <p className="small">{t('bp.noPrices')} <Link to="/admin?tab=rates">{t('nav.rates')}</Link></p> : data.prices.map((p) => (
+          <label key={p.id} className="row">
+            <input type="checkbox" checked={d.shown.includes(p.id)} onChange={(e) => edit({ shown: e.target.checked ? [...d.shown, p.id] : d.shown.filter((x) => x !== p.id) })} />
+            <span>{p.name} <span className="muted small">· {t(`gp.meal.${p.meals}` as Key)} · {t(`bp.res.${p.residency}` as Key)}</span></span>
+          </label>))}
+      </fieldset>
+
+      <fieldset className="card stack" disabled={!mine || busy}>
+        <legend>{t('bp.pay')}</legend>
+        <label className="row"><input type="checkbox" checked={d.payAtHotel} onChange={(e) => edit({ payAtHotel: e.target.checked })} />{t('bp.payAtHotel')}</label>
+        <label className="row"><input type="checkbox" checked={d.bankTransfer} onChange={(e) => edit({ bankTransfer: e.target.checked })} />{t('bp.bankTransfer')}</label>
+        {!d.payAtHotel && !d.bankTransfer && <p className="small" role="alert">{t('bp.payNeeded')}</p>}
+        {d.bankTransfer && (<div className="grid2">
+          <label>{t('bp.transferHours')}<input type="number" min={2} max={72} dir="ltr" value={d.transferHours} onChange={(e) => edit({ transferHours: e.target.value })} /></label>
+          <label>{t('bp.transferMinDays')}<input type="number" min={1} max={30} dir="ltr" value={d.transferMinDays} onChange={(e) => edit({ transferMinDays: e.target.value })} /></label>
+        </div>)}
+      </fieldset>
+      {d.bankTransfer && <TransferAccount pid={pid} chosen={data.transferAccount} onChanged={reload} />}
+
+      <fieldset className="card stack" disabled={!mine || busy}>
+        <legend>{t('bp.rules')}</legend>
+        <div className="grid2">
+          <label>{t('bp.holdMinutes')}<input type="number" min={5} max={30} dir="ltr" value={d.holdMinutes} onChange={(e) => edit({ holdMinutes: e.target.value })} /></label>
+          <label>{t('bp.sameDay')}<input type="time" dir="ltr" value={d.sameDayUntil} onChange={(e) => edit({ sameDayUntil: e.target.value })} /><span className="muted small">{t('bp.sameDayHelp')}</span></label>
+          <label>{t('bp.maxRooms')}<input type="number" min={1} max={10} dir="ltr" value={d.maxRooms} onChange={(e) => edit({ maxRooms: e.target.value })} /></label>
+          <label>{t('bp.maxNights')}<input type="number" min={1} max={60} dir="ltr" value={d.maxNights} onChange={(e) => edit({ maxNights: e.target.value })} /></label>
+        </div>
+      </fieldset>
+
+      <fieldset className="card stack" disabled={!mine || busy}>
+        <legend>{t('bp.texts')}</legend>
+        <div className="grid2">
+          <label>{t('bp.welcome')}<textarea rows={3} maxLength={600} value={d.welcome} onChange={(e) => edit({ welcome: e.target.value })} /></label>
+          <label>{t('bp.welcomeUr')}<textarea rows={3} maxLength={600} dir="rtl" lang="ur" value={d.welcomeUr} onChange={(e) => edit({ welcomeUr: e.target.value })} /></label>
+          <label>{t('bp.benefit')}<input maxLength={160} value={d.directBenefit} onChange={(e) => edit({ directBenefit: e.target.value })} /></label>
+          <label>{t('bp.benefitUr')}<input maxLength={160} dir="rtl" lang="ur" value={d.directBenefitUr} onChange={(e) => edit({ directBenefitUr: e.target.value })} /></label>
+        </div>
+        <p className="muted small">{t('bp.benefitHelp')}</p>
+      </fieldset>
+
+      {mine && (
+        <div className="actions">
+          {dirty && <span className="muted small" role="status">{t('bp.unsaved')}</span>}
+          {saved && !dirty && <span className="muted small" role="status">{t('bp.saved')}</span>}
+          <button className="primary" disabled={busy || !dirty || (!d.payAtHotel && !d.bankTransfer)} onClick={() => void save()}>{t('common.save')}</button>
+        </div>)}
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+
+      <Preview src={`${data.address}?preview=${pid}`} version={data.version} />
+      {mine && <TrialBox pid={pid} payAtHotel={data.payAtHotel} bankTransfer={data.bankTransfer && !!data.transferAccount} locale={locale} timeZone={property!.timezone} />}
+    </section>
+  );
+}
+
+function CopyButton({ text }: { text: string }) {
+  const { t } = useT(); const [done, setDone] = useState(false);
+  const copy = async () => { try { await navigator.clipboard.writeText(text); setDone(true); window.setTimeout(() => setDone(false), 3000); } catch { /* the address is on screen to copy by hand */ } };
+  return <><button onClick={() => void copy()}>{t('bp.copy')}</button>{done && <span className="muted small" role="status">{t('bp.copied')}</span>}</>;
+}
+
+/** The account guests pay into by transfer: shown to every manager, chosen by Finance (finance.setup). */
+function TransferAccount({ pid, chosen, onChanged }: { pid: string; chosen: Settings['transferAccount']; onChanged: () => void }) {
+  const { t } = useT(); const { can } = useAuth(); const finance = can('finance.setup');
+  const list = useLive<Choices>(finance ? `/v1/properties/${pid}/booking-page/transfer-account` : null, 300_000);
+  const { busy, problem, run } = useAction(); const [saved, setSaved] = useState(false);
+  const choose = async (id: string) => {
+    setSaved(false);
+    if (await run(async () => { await api('PUT', `/v1/properties/${pid}/booking-page/transfer-account`, { paymentAccountId: id || null }); return true; })) { setSaved(true); list.reload(); onChanged(); }
+  };
+  return (
+    <div className="card stack">
+      <h3>{t('bp.account')}</h3>
+      {chosen ? <p>{chosen.bank} · {chosen.title} · <span dir="ltr">••{chosen.last4}</span></p> : <p className="small">{t('bp.accountNone')}</p>}
+      {!finance ? <p className="muted small">{t('bp.accountWho')}</p> : list.data && (list.data.choices.length === 0 ? <p className="muted small">{t('bp.accountNoChoices')} <Link to="/admin?tab=accounts">{t('nav.accounts')}</Link></p> : (
+        <label>{t('bp.accountPick')}
+          <select disabled={busy} value={chosen?.id ?? ''} onChange={(e) => void choose(e.target.value)}>
+            <option value="">{t('bp.accountNoChoice')}</option>
+            {list.data.choices.map((a) => <option key={a.id} value={a.id}>{a.name} · {a.title}{a.last4 ? ` · ••${a.last4}` : ''}</option>)}
+          </select>
+        </label>))}
+      {saved && <span className="muted small" role="status">{t('bp.accountSaved')}</span>}
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+    </div>
+  );
+}
+
+/** The QR code of the page's address, drawn square by square; the library that works it out is loaded only when this is shown. */
+function QrCode({ text, label }: { text: string; label: string }) {
+  const [cells, setCells] = useState<boolean[][] | null>(null);
+  useEffect(() => {
+    let live = true;
+    void import('qrcode-generator').then((m) => {
+      const q = m.default(0, 'M'); q.addData(text); q.make(); const n = q.getModuleCount();
+      if (live) setCells(Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => q.isDark(r, c))));
+    });
+    return () => { live = false; };
+  }, [text]);
+  if (!cells) return <div className="qr" aria-hidden="true" />;
+  const quiet = 4; const size = cells.length + quiet * 2;
+  const d = cells.flatMap((row, r) => row.map((on, c) => (on ? `M${c + quiet} ${r + quiet}h1v1h-1z` : ''))).join('');
+  return <svg className="qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label={label} shapeRendering="crispEdges"><rect width={size} height={size} fill="#fff" /><path d={d} fill="#000" /></svg>;
+}
+
+/** The card's line, printed in both languages whatever the screen's language. The Urdu wants checking by a native speaker. */
+const CARD = { en: 'Book your next stay with us online', ur: 'اپنا اگلا قیام ہمارے ساتھ آن لائن بک کریں' };
+
+/** The card for the reception desk: the hotel's name, the QR code, a line in English and in Urdu, and the address. Printing shows only the card. */
+/** The emails guests did not get, so someone can tell them another way; and, while email is off for the whole system, that guests get none. */
+function Unsent({ on, rows }: { on: boolean; rows: Unsent[] }) {
+  const { t, locale } = useT(); const { property } = useAuth();
+  if (on && !rows.length) return null;
+  return (
+    <div className="card stack">
+      <h3>{t('bp.unsent')}</h3>
+      {!on && <p className="small" role="note">{t('bp.emailOff')}</p>}
+      {rows.length > 0 && <>
+        <p className="muted small">{t('bp.unsentHelp')}</p>
+        <ul className="plain">{rows.map((x) => (
+          <li key={x.id} className="row between small">
+            <span className="stack">
+              <span><Link to={bookingLink(x.reservationId)}><span dir="ltr">{x.confirmationNo}</span></Link> · {x.guest} · {t(`bp.mail.${x.kind}` as Key)}</span>
+              <span className="muted">{x.why ? t(`bp.why.${x.why}` as Key) : <span dir="ltr">{x.reason}</span>}</span>
+            </span>
+            <span className="muted">{dateTime(x.at, locale, property!.timezone)}</span>
+          </li>))}</ul>
+      </>}
+    </div>
+  );
+}
+
+function ReceptionCard({ url, name }: { url: string; name: string }) {
+  const { t } = useT();
+  const print = () => {
+    const done = () => { document.body.classList.remove('printing-card'); window.removeEventListener('afterprint', done); };
+    document.body.classList.add('printing-card'); window.addEventListener('afterprint', done); window.print();
+  };
+  const card = (
+    <div className="qr-card">
+      <p className="qr-card-name">{name}</p>
+      <QrCode text={url} label={t('bp.qr', { address: url })} />
+      <p lang="en" dir="ltr">{CARD.en}</p>
+      <p lang="ur" dir="rtl">{CARD.ur}</p>
+      <p className="qr-card-url" dir="ltr">{url.replace(/^https?:\/\//, '')}</p>
+    </div>
+  );
+  return (
+    <div className="stack">
+      {card}
+      <p className="muted small">{t('bp.qrHelp')}</p>
+      <div className="actions"><button onClick={print}><Icon name="print" size={18} /> {t('bp.print')}</button></div>
+      {/* the copy that prints: straight under <body>, so printing can leave out the whole app and print one page with the card alone */}
+      {createPortal(<div className="qr-print">{card}</div>, document.body)}
+    </div>
+  );
+}
+
+/** The page as guests see it, on a phone or a computer, scaled to fit. It reloads after each save. */
+function Preview({ src, version }: { src: string; version: number }) {
+  const { t } = useT();
+  const [device, setDevice] = useState<'phone' | 'computer'>('phone'); const [n, setN] = useState(0);
+  const box = useRef<HTMLDivElement>(null); const [width, setWidth] = useState(800);
+  useEffect(() => {
+    const el = box.current; if (!el) return;
+    const o = new ResizeObserver(([e]) => { if (e) setWidth(e.contentRect.width); }); o.observe(el);
+    return () => o.disconnect();
+  }, []);
+  const size = device === 'phone' ? { w: 390, h: 760 } : { w: 1280, h: 800 };
+  const scale = Math.min(1, width / size.w);
+  return (
+    <div className="card stack">
+      <h3>{t('bp.preview')}</h3>
+      <p className="muted small">{t('bp.previewHelp')}</p>
+      <div className="row between">
+        <div className="chips" role="group" aria-label={t('bp.preview')}>{(['phone', 'computer'] as const).map((x) => (
+          <button key={x} className={`chip${device === x ? ' on' : ''}`} aria-pressed={device === x} onClick={() => setDevice(x)}>{t(x === 'phone' ? 'bp.phone' : 'bp.computer')}</button>))}</div>
+        <button onClick={() => setN(n + 1)}>{t('bp.reload')}</button>
+      </div>
+      <div ref={box} className="bp-frame-box">
+        <div dir="ltr" className="bp-frame-fit" style={{ width: size.w * scale, height: size.h * scale }}>
+          <iframe key={`${device}:${version}:${n}`} src={src} title={t('bp.previewOf', { device: t(device === 'phone' ? 'bp.phone' : 'bp.computer') })}
+            width={size.w} height={size.h} style={{ transform: `scale(${scale})` }} className="bp-frame" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A whole booking made and undone on the server; each step said, with how long it took and, if it stopped, why. */
+function TrialBox({ pid, payAtHotel, bankTransfer, locale, timeZone }: { pid: string; payAtHotel: boolean; bankTransfer: boolean; locale: 'en' | 'ur'; timeZone: string }) {
+  const { t } = useT(); const { busy, problem, run } = useAction();
+  const [f, setF] = useState({ arrival: '', nights: '1', adults: '1', pay: '' as '' | 'AT_HOTEL' | 'TRANSFER' });
+  const [r, setR] = useState<Trial | null>(null);
+  const go = async () => {
+    setR(null);
+    const x = await run(() => api<Trial>('POST', `/v1/properties/${pid}/booking-page/trial`, { ...(f.arrival ? { arrival: f.arrival } : {}), nights: Number(f.nights) || 1, adults: Number(f.adults) || 1, ...(f.pay ? { pay: f.pay } : {}) }));
+    if (x) setR(x);
+  };
+  const ok = !!r && r.steps.every((s) => s.ok) && r.steps.length === 5;
+  const amount = (a: string, cur?: string) => money(a, cur);
+  return (
+    <div className="card stack">
+      <h3>{t('bp.trial')}</h3>
+      <p className="muted small">{t('bp.trialHelp')}</p>
+      <div className="grid2">
+        <label>{t('bp.trialArrival')}<input type="date" dir="ltr" value={f.arrival} onChange={(e) => setF({ ...f, arrival: e.target.value })} /><span className="muted small">{t('bp.trialArrivalHelp')}</span></label>
+        <label>{t('bp.trialPay')}
+          <select value={f.pay} onChange={(e) => setF({ ...f, pay: e.target.value as typeof f.pay })}>
+            <option value="">{t('bp.trialPayAuto')}</option>
+            {payAtHotel && <option value="AT_HOTEL">{t('bp.payAtHotel')}</option>}
+            {bankTransfer && <option value="TRANSFER">{t('bp.bankTransfer')}</option>}
+          </select>
+        </label>
+        <label>{t('bp.trialNights')}<input type="number" min={1} max={30} dir="ltr" value={f.nights} onChange={(e) => setF({ ...f, nights: e.target.value })} /></label>
+        <label>{t('bp.trialAdults')}<input type="number" min={1} max={10} dir="ltr" value={f.adults} onChange={(e) => setF({ ...f, adults: e.target.value })} /></label>
+      </div>
+      <div className="actions"><button className="primary" disabled={busy} onClick={() => void go()}>{t('bp.trialRun')}</button></div>
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+      {r && (
+        <div className="stack" role="status">
+          <p><strong>{t(ok ? 'bp.trialOk' : 'bp.trialFailed')}</strong></p>
+          <ol className="plain">{r.steps.map((s) => (
+            <li key={s.step} className="row between small">
+              <span className="row"><Icon name={s.ok ? 'check' : 'x'} size={18} /><span>{t(`bp.step.${s.step}` as Key)}{s.message ? <span className="muted"> — {s.message}</span> : null}</span></span>
+              <span className="muted" dir="ltr">{t('bp.ms', { n: s.ms })}</span>
+            </li>))}</ol>
+          {r.stay && <p className="small">{t('bp.trialStay', { roomType: r.stay.roomType, price: r.stay.price, arrival: shortDate(r.stay.arrival, locale), departure: shortDate(r.stay.departure, locale), adults: r.stay.adults, total: r.stay.total ? amount(r.stay.total, r.stay.currency) : '—' })}</p>}
+          {r.booked && <p className="small">{t('bp.trialBooked', { no: r.booked.confirmationNo, status: t(`bp.status.${r.booked.status}` as Key), pay: t(`bp.paid.${r.booked.pay}` as Key) })}</p>}
+          {r.booked?.advance && <p className="small">{t('bp.trialAdvance', { amount: amount(r.booked.advance.amount, r.stay?.currency), by: r.booked.advance.payBy ? deadlineText(r.booked.advance.payBy, locale, timeZone) : '—' })}</p>}
+        </div>)}
+    </div>
+  );
+}

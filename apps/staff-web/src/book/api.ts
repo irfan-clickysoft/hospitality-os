@@ -1,4 +1,4 @@
-import { api } from '../api/client.js';
+import { ApiError, api } from '../api/client.js';
 
 /** What the public booking page API answers (apps/api/src/booking-page). Amounts are decimal strings in the branch's currency. */
 export interface Photo { kind: 'IMAGE' | 'VIDEO'; url: string; caption: string | null }
@@ -61,6 +61,25 @@ export function pageApi(business: string, branch: string) {
   };
 }
 export type PageApi = ReturnType<typeof pageApi>;
+
+/**
+ * The page as the branch's manager previews it inside the staff app, whatever the page's state: the same page and search, from the manager's
+ * own preview routes (they need the staff sign-in), and no booking. Choosing a room answers PREVIEW: a test booking is made on the staff screen.
+ */
+export function previewApi(propertyId: string): PageApi {
+  const base = `/v1/properties/${encodeURIComponent(propertyId)}/booking-page/preview`;
+  const off = (): Promise<never> => Promise.reject(new ApiError(409, 'PREVIEW', 'Nothing can be booked in a preview.'));
+  return {
+    page: () => api<BranchPage>('GET', base),
+    offers: (s: Search) => api<Offers>('GET', `${base}/offers?${new URLSearchParams({ arrival: s.arrival, departure: s.departure, adults: String(s.adults), children: String(s.children), abroad: s.abroad ? '1' : '0' })}`),
+    hold: off, read: off, release: () => Promise.resolve(), details: off, confirm: off,
+  };
+}
+/** The property a preview is for, from `?preview=<id>`; null on the guests' page. */
+export function previewOf(search: string): string | null {
+  const p = new URLSearchParams(search).get('preview');
+  return p && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p) ? p : null;
+}
 export const isCallUs = (x: object): x is CallUs => (x as CallUs).status === 'CALL_US';
 
 /** The link in a booking email that stops offers: one press takes back every yes to offers the guest gave that business. */

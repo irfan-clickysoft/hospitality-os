@@ -28,6 +28,8 @@ export function Inbox() {
   const shown = (d?.items ?? []).filter((i) => !filter || i.level === filter);
   // a rejected payment that needs nothing more (it was entered twice, or it is settled): whoever is told of it may say so
   const clear = async (i: InboxItem) => { if (await run(() => api('POST', `/v1/properties/${property!.id}/payments/${i.id.split(':')[1]}/rejection/clear`))) inbox.reload(); };
+  // a new web booking: someone at the desk has looked at it, so it leaves the inbox (docs/booking-page.md, step 6)
+  const seen = async (i: InboxItem) => { if (await run(async () => { await api('POST', `/v1/properties/${property!.id}/booking-page/web-bookings/${i.id.split(':')[1]}/seen`); return true; })) inbox.reload(); };
   const count = (l: Level) => (d?.items ?? []).filter((i) => i.level === l).length;
   return (
     <section aria-labelledby="h-inbox">
@@ -48,6 +50,7 @@ export function Inbox() {
                 <span className="q-next"><Icon name="chevron" size={18} /></span>
               </Link>
               {i.kind === 'PAYMENT_REJECTED' && <button disabled={busy} onClick={() => void clear(i)}>{t('rj.clear')}</button>}
+              {i.kind.startsWith('WEB_BOOKING') && <button disabled={busy} onClick={() => void seen(i)}>{t('ib.seen')}</button>}
             </li>))}</ul>)}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
       </>)}

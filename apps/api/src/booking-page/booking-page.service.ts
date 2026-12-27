@@ -7,12 +7,14 @@ import { AuditService } from '../audit/audit.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { DB_APP } from '../db/db.module.js';
 import { TenantDb } from '../db/tenant-db.js';
+import { MailService } from '../mail/mail.service.js';
 import { mediaUrl } from '../media/media.service.js';
 import { usableAt } from '../payment-accounts/payment-accounts.service.js';
 import { forGuests } from '../property-setup/features.js';
 import { readGuestInfo, rulesForGuests } from '../property-setup/guest-info.js';
 import { RatesService } from '../rates/rates.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
+import { WHY } from './emails.js';
 import type { ChangeSettingsT, OfferSearchT } from './schemas.js';
 
 type Trx = Transaction<DB>;
@@ -74,6 +76,8 @@ export function closedFor(p: { timezone: string; business_date: string }, s: Set
 const bothWords = (r: Parameters<typeof policyWords>[0], currency: string) => ({ ...policyWords(r, currency), ur: policyWordsUr(r, currency) });
 
 export interface Place { tenantId: string; propertyId: string; slug: string; settings: Settings }
+/** One thing selling online needs (see `readiness`): its code, whether it is done, and how many things are missing and which. */
+export interface OnlineCheck { code: string; done: boolean; count?: number; detail?: string }
 
 /**
  * Each branch's public booking page (docs/booking-page.md). Staff set it up; anyone may read an ON page and search its prices without
@@ -88,6 +92,7 @@ export class BookingPageService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(RatesService) private readonly rates: RatesService,
     @Inject(CLOCK) private readonly clock: ClockLike,
+    @Inject(MailService) private readonly mail: MailService,
   ) {}
 
   // ───────── staff: the branch's settings ─────────
@@ -119,7 +124,63 @@ export class BookingPageService {
       const acct = await transferAccountOf(trx, propertyId);
       return { ...plain(s), address: `/book/${slug}/${p.code.toLowerCase()}`, branchLive: p.status === 'LIVE',
         transferAccount: acct ? { id: acct.id, bank: acct.bank, title: acct.title, last4: (acct.accountNumber ?? acct.iban ?? '').slice(-4) } : null,
-        prices: plans.map((x) => ({ id: x.id, name: x.name, meals: x.meal_plan, residency: x.residency, shown: !s.hidden_plan_ids.includes(x.id) })) };
+        prices: plans.map((x) => ({ id: x.id, name: x.name, meals: x.meal_plan, residency: x.residency, shown: !s.hidden_plan_ids.includes(x.id) })),
+        checks: (await this.readiness(trx, propertyId)).items, emailOn: this.mail.status().configured, unsent: await this.unsent(trx, propertyId) };
+    });
+  }
+
+  /**
+   * The booking emails guests at this branch did not get in the last 30 days, newest first (docs/booking-page.md, step 5): skipped with a reason or
+   * failed at the mail service. One skipped because the booking changed before it went was not missed, so it is left out.
+   */
+  private async unsent(trx: Trx, propertyId: string) {
+    const since = new Date(this.clock.now() - 30 * 86_400_000);
+    const rows = await trx.selectFrom('booking_email as e').innerJoin('reservation as r', 'r.id', 'e.reservation_id').innerJoin('guest as g', 'g.id', 'r.guest_id')
+      .select(['e.id', 'e.kind', 'e.status', 'e.reason', 'e.created_at', 'r.id as reservationId', 'r.confirmation_no', 'g.full_name'])
+      .where('e.property_id', '=', propertyId).where('e.status', 'in', ['SKIPPED', 'FAILED']).where('e.created_at', '>=', since)
+      .where((w) => w.or([w('e.reason', 'is', null), w('e.reason', '!=', WHY.NOT_NEEDED)]))
+      .orderBy('e.created_at', 'desc').limit(20).execute();
+    const known = Object.entries(WHY).filter(([k]) => k !== 'NOT_NEEDED');
+    return rows.map((x) => ({ id: x.id, kind: x.kind, status: x.status, why: known.find(([, v]) => v === x.reason)?.[0] ?? null, reason: x.reason, at: x.created_at,
+      reservationId: x.reservationId, confirmationNo: x.confirmation_no, guest: x.full_name }));
+  }
+
+  /**
+   * What selling online needs at this branch (G §S12; docs/booking-page.md, step 6), each item done or not: a picture of every room type, a
+   * public price to show, a price on every night of the next year, a tax rate in force, a cancellation rule on every price shown, and, if
+   * guests may pay by transfer, the bank account they pay into. Guest limits are not checked: a room type cannot be saved without them.
+   * Read by the Setup check and the manager's screen; it changes nothing.
+   */
+  async readiness(trx: Trx, propertyId: string): Promise<{ state: Settings['state']; items: OnlineCheck[] }> {
+    const s = await this.settingsOf(trx, propertyId); const t = currentTenant().tenantId;
+    const p = await trx.selectFrom('property').select(['timezone', 'tax_jurisdiction']).where('id', '=', propertyId).executeTakeFirstOrThrow();
+    const today = civilDateIn(p.timezone, this.clock.now());
+    const names = (xs: Array<{ name: string }>) => xs.slice(0, 10).map((x) => x.name).join(', ') + (xs.length > 10 ? ', …' : '');
+    const types = await trx.selectFrom('room_type').select(['id', 'name']).where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').orderBy('sort_order').orderBy('code').execute();
+    const pictured = new Set(types.length ? (await trx.selectFrom('room_type_media').select('room_type_id').where('room_type_id', 'in', types.map((x) => x.id)).where('kind', '=', 'IMAGE').execute()).map((m) => m.room_type_id) : []);
+    const bare = types.filter((x) => !pictured.has(x.id));
+    const items: OnlineCheck[] = [{ code: 'WEB_PHOTOS', done: types.length > 0 && bare.length === 0, count: bare.length, detail: names(bare) }];
+    const plans = await this.shownPlans(trx, propertyId, s);
+    items.push({ code: 'WEB_PRICE', done: plans.length > 0 });
+    if (plans.length) {
+      const gaps = await this.rates.unpricedNights(trx, propertyId, plans.map((x) => x.id), today, addDays(today, BOOK_AHEAD_DAYS));
+      items.push({ code: 'WEB_YEAR', done: gaps.length === 0, count: gaps.length, detail: gaps.slice(0, 10).map((g) => `${types.find((x) => x.id === g.roomTypeId)?.name ?? ''} ${g.first}`).join('; ') + (gaps.length > 10 ? '; …' : '') });
+      const loose = plans.filter((x) => !x.cancellation_rule);
+      items.push({ code: 'WEB_POLICY', done: loose.length === 0, count: loose.length, detail: names(loose) });
+    }
+    const taxed = p.tax_jurisdiction ? Number((await sql<{ n: string }>`SELECT count(*)::text AS n FROM tax_code c JOIN tax_code_version v ON v.tenant_id = c.tenant_id AND v.tax_code_id = c.id
+      WHERE c.tenant_id = ${t} AND c.jurisdiction = ${p.tax_jurisdiction} AND v.status = 'ACTIVE'`.execute(trx)).rows[0]!.n) : 0;
+    items.push({ code: 'WEB_TAX', done: taxed > 0 });
+    if (s.bank_transfer) items.push({ code: 'WEB_TRANSFER', done: s.transfer_account });
+    return { state: s.state, items };
+  }
+
+  /** Someone at the desk has looked at a new web booking, so it leaves the inbox. Saying so twice changes nothing. */
+  async deskSeen(propertyId: string, holdId: string, userId: string) {
+    await this.tdb.tx(async (trx) => {
+      const h = await trx.selectFrom('booking_hold').select(['status', 'desk_seen_at']).where('id', '=', holdId).where('property_id', '=', propertyId).forUpdate().executeTakeFirst();
+      if (!h || h.status !== 'CONVERTED') throw new NotFoundException({ code: 'NOT_FOUND', message: 'There is no web booking with this id at this branch.' });
+      if (!h.desk_seen_at) await trx.updateTable('booking_hold').set({ desk_seen_at: new Date(this.clock.now()), desk_seen_by: userId }).where('id', '=', holdId).execute();
     });
   }
 

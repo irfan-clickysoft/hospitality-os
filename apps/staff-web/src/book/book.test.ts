@@ -26,6 +26,7 @@ describe('the booking page’s words', () => {
     const codes = new Set([...src.matchAll(/fail\(\d{3}, '([A-Z_]+)'/g), ...src.matchAll(/code: '([A-Z_]+)'/g)].map((m) => m[1]!));
     // the staff's own settings screen, not the guest's page
     for (const staff of ['NO_WAY_TO_PAY', 'ACCOUNT_NOT_USABLE', 'BRANCH_NOT_LIVE', 'NO_PUBLIC_PRICE', 'NOT_A_PUBLIC_PRICE', 'VERSION_CONFLICT']) codes.delete(staff);
+    for (const c of [...codes]) if (c.startsWith('WEB_')) codes.delete(c);   // Selling online items of the Setup check (step 6), not refusals
     codes.add('SOLD_OUT');
     expect(codes.size).toBeGreaterThan(15);
     const known = new Set(['NOT_FOUND']);                       // no page (its own screen), or a hold that has gone (the "ended" screen)

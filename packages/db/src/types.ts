@@ -40,7 +40,8 @@ export interface BookingPageTable { tenant_id: string; property_id: string; stat
 export interface BookingPageDayTable { tenant_id: string; property_id: string; day: D; searches: Generated<number>; sold_out: Generated<number> }
 export interface BookingHoldTable { tenant_id: string; id: Generated<string>; property_id: string; token_hash: string; status: Generated<'ACTIVE' | 'CONVERTED' | 'EXPIRED' | 'RELEASED' | 'CALL_BACK'>; expires_at: ColumnType<Date, Date | string, Date | string>;
   visitor: string; currency: string; reservation_id: string | null; created_at: TsGen; ended_at: TsNull;
-  guest_name: string | null; guest_phone: string | null; guest_email: string | null; guest_nationality: string | null; requests: string | null; arrival_time: string | null; offers: Generated<boolean>; callback_id: string | null; language: Generated<'en' | 'ur'> }
+  guest_name: string | null; guest_phone: string | null; guest_email: string | null; guest_nationality: string | null; requests: string | null; arrival_time: string | null; offers: Generated<boolean>; callback_id: string | null; language: Generated<'en' | 'ur'>;
+  desk_seen_at: TsNull; desk_seen_by: string | null }
 export interface GuestConsentTable { tenant_id: string; id: Generated<string>; guest_id: string; kind: 'OFFERS'; source: 'BOOKING_PAGE'; reservation_id: string | null; words: string; given_at: TsGen; withdrawn_at: TsNull }
 export interface BookingEmailTable { tenant_id: string; id: Generated<string>; property_id: string; reservation_id: string; kind: 'BOOKED' | 'CONFIRMED' | 'REMINDER' | 'LAPSED'; language: 'en' | 'ur';
   status: Generated<'WAITING' | 'SENDING' | 'SENT' | 'FAILED' | 'SKIPPED'>; reason: string | null; email_message_id: string | null; created_at: TsGen; tried_at: TsNull }

@@ -4,6 +4,8 @@
  * The Urdu is a first draft and needs a native speaker's review before the page goes live.
  */
 export const en = {
+  'preview.banner': 'Preview: guests see the page like this. Nothing can be booked here; make a test booking on the staff screen instead.',
+  'e.PREVIEW': 'This is a preview, so nothing can be booked here. To try a whole booking, use Test booking on the staff screen.',
   'title': 'Book a room',
   'lang': 'اردو', 'langName': 'Switch to Urdu',
   'loading': 'Loading…',
@@ -106,6 +108,8 @@ export function troubleKey(code: string): Key {
 }
 
 export const ur: Record<Key, string> = {
+  'preview.banner': 'پیش نظارہ: مہمانوں کو صفحہ ایسا ہی نظر آتا ہے۔ یہاں بکنگ نہیں ہو سکتی؛ اس کے بجائے اسٹاف اسکرین پر آزمائشی بکنگ کریں۔',
+  'e.PREVIEW': 'یہ پیش نظارہ ہے، اس لیے یہاں بکنگ نہیں ہو سکتی۔ پوری بکنگ آزمانے کے لیے اسٹاف اسکرین پر آزمائشی بکنگ استعمال کریں۔',
   'title': 'کمرہ بُک کریں',
   'lang': 'English', 'langName': 'انگریزی میں دیکھیں',
   'loading': 'لوڈ ہو رہا ہے…',

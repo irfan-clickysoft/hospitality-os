@@ -1,7 +1,7 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { brandShades } from '../lib/brand-color.js';
 import { GIcon } from '../pages/guest/icons.js';
-import { isCallUs, pageApi, stopOffers, type Booked, type BranchPage, type CallUs, type Guest, type Hold, type Offer, type Offers, type Pay, type Search, type Summary } from './api.js';
+import { isCallUs, pageApi, previewApi, previewOf, stopOffers, type Booked, type BranchPage, type CallUs, type Guest, type Hold, type Offer, type Offers, type Pay, type Search, type Summary } from './api.js';
 import { BookedView, CallUsView, EndedView } from './Done.js';
 import { DetailsForm, HoldBar, Review, StayCard } from './Checkout.js';
 import { addressOf, firstSearch, holdTokens, keep, kept } from './flow.js';
@@ -24,7 +24,7 @@ const SEARCH_AGAIN = new Set(['RESIDENCY_CHANGED', 'NOT_SELLABLE', 'QUOTE_INVALI
 export function BookingPage() {
   const addr = useMemo(() => addressOf(window.location.pathname), []);
   if (window.location.pathname.replace(/\/+$/, '') === '/book/stop-offers') return <Guard><StopOffers /></Guard>;
-  return <Guard>{addr ? <Loaded business={addr.business} branch={addr.branch} /> : <Empty kind="NOT_FOUND" />}</Guard>;
+  return <Guard>{addr ? <Loaded business={addr.business} branch={addr.branch} preview={previewOf(window.location.search)} /> : <Empty kind="NOT_FOUND" />}</Guard>;
 }
 
 /**
@@ -63,30 +63,31 @@ function StopOffers() {
   );
 }
 
-function Loaded({ business, branch }: { business: string; branch: string }) {
+/** `preview`: the branch's id, when its manager previews the page in the staff app (step 6): nothing is kept in the tab and nothing can be booked. */
+function Loaded({ business, branch, preview = null }: { business: string; branch: string; preview?: string | null }) {
   const { t, locale } = useWords(); const trouble = useTrouble();
-  const a = useMemo(() => pageApi(business, branch), [business, branch]);
+  const a = useMemo(() => (preview ? previewApi(preview) : pageApi(business, branch)), [business, branch, preview]);
   const [page, setPage] = useState<BranchPage | null>(null); const [failed, setFailed] = useState<string | null>(null);
   const [step, setStep] = useState<Step>({ k: 'search' }); const [search, setSearch] = useState<Search | null>(null); const [found, setFound] = useState<Offers | null>(null);
   const [busy, setBusy] = useState(false); const [notice, setNotice] = useState<string | null>(null); const [draft, setDraft] = useState<Guest | null>(null); const [badField, setBadField] = useState<'phone' | null>(null);
   const searchRef = useRef<HTMLDivElement>(null);
-  const store = useCallback((k: Parameters<typeof keep>[2]) => keep(business, branch, k), [business, branch]);
+  const store = useCallback((k: Parameters<typeof keep>[2]) => { if (!preview) keep(business, branch, k); }, [business, branch, preview]);
 
   const load = useCallback(async () => {
     setFailed(null);
     try {
-      const p = await a.page(); const k = kept(business, branch);
+      const p = await a.page(); const k = preview ? {} as ReturnType<typeof kept> : kept(business, branch);
       const s = k.search && k.search.arrival >= p.booking.firstDate ? k.search : firstSearch(p.booking.firstDate);
       setSearch(s);
       if (k.booked) setStep({ k: 'booked', booked: k.booked });
       else if (k.hold) {
         // back after a reload: the same hold, if it is still running
         const h = await a.read(k.hold).catch(() => null);
-        if (h && h.status === 'ACTIVE' && h.secondsLeft > 0) setStep({ k: 'details', token: k.hold, hold: h }); else keep(business, branch, { search: s });
+        if (h && h.status === 'ACTIVE' && h.secondsLeft > 0) setStep({ k: 'details', token: k.hold, hold: h }); else store({ search: s });
       }
       setPage(p);
     } catch (e) { setFailed(troubleOf(e).code); }
-  }, [a, business, branch]);
+  }, [a, business, branch, preview, store]);
   useEffect(() => { void load(); }, [load]);
 
   const find = useCallback(async (s: Search, why: string | null = null) => {
@@ -144,6 +145,7 @@ function Loaded({ business, branch }: { business: string; branch: string }) {
   return (
     <div className="bp" style={style}>
       <Top page={page} />
+      {preview && <p className="bp-preview" role="note">{t('preview.banner')}</p>}
       <main className={`bp-main bp-${step.k}`}>
         <Hero page={page} big={step.k === 'search'} />
         {holding && <HoldBar key={step.token} secondsLeft={step.hold.secondsLeft} onEnd={ended} />}

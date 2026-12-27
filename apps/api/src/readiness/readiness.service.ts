@@ -1,6 +1,7 @@
 import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import { sql } from 'kysely';
 import { AuthorizationService } from '../authz/authorization.service.js';
+import { BookingPageService } from '../booking-page/booking-page.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { OperationsService } from '../jobs/operations.js';
@@ -8,7 +9,8 @@ import { usableAt } from '../payment-accounts/payment-accounts.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 
 export type Status = 'OK' | 'ACTION' | 'NOTE';
-export interface Check { code: string; status: Status; propertyId: string | null; propertyName: string | null; count?: number; detail?: string }
+/** `group` ONLINE: an item of the property's *Selling online* list (G §S12), shown under its own heading. */
+export interface Check { code: string; status: Status; propertyId: string | null; propertyName: string | null; count?: number; detail?: string; group?: 'ONLINE' }
 
 /**
  * "What is still missing before we run the business on this?" Reads the live configuration and says, per business and per property, what is set up,
@@ -17,7 +19,8 @@ export interface Check { code: string; status: Status; propertyId: string | null
 @Injectable()
 export class ReadinessService {
   constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuthorizationService) private readonly authz: AuthorizationService,
-    @Inject(InventoryService) private readonly inv: InventoryService, @Inject(OperationsService) private readonly ops: OperationsService) {}
+    @Inject(InventoryService) private readonly inv: InventoryService, @Inject(OperationsService) private readonly ops: OperationsService,
+    @Inject(BookingPageService) private readonly page: BookingPageService) {}
 
   async report(userId: string) {
     const troubles = await this.ops.troubles();                                         // before the transaction: it uses the other connection
@@ -75,6 +78,15 @@ export class ReadinessService {
         }
         const spaces = (await sql<{ n: string }>`SELECT count(*)::text AS n FROM space WHERE tenant_id = ${t} AND property_id = ${p.id} AND active`.execute(trx)).rows[0]!.n;
         if (p.code === 'BLVD' || Number(spaces) > 0) add({ code: 'SPACES', status: Number(spaces) > 0 ? 'OK' : 'NOTE', ...base });
+
+        // selling online: while the booking page is off, one line saying how much it still needs; once it is in use, each thing it needs
+        const web = await this.page.readiness(trx, p.id);
+        const missing = web.items.filter((x) => !x.done).length;
+        if (web.state === 'OFF') add({ code: missing ? 'WEB_OFF' : 'WEB_OFF_READY', status: 'NOTE', count: missing, group: 'ONLINE', ...base });
+        else {
+          add({ code: `WEB_${web.state}`, status: web.state === 'ON' ? 'OK' : 'NOTE', group: 'ONLINE', ...base });
+          for (const x of web.items) add({ code: x.code, status: x.done ? 'OK' : 'ACTION', ...(x.count ? { count: x.count } : {}), ...(x.detail ? { detail: x.detail } : {}), group: 'ONLINE', ...base });
+        }
       }
       const rank: Record<Status, number> = { ACTION: 0, NOTE: 1, OK: 2 };
       out.sort((a, b) => rank[a.status] - rank[b.status]);

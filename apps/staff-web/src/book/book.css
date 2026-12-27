@@ -37,6 +37,7 @@ p { margin: 0; } img { max-inline-size: 100%; }
 .bp a:not([class]), .bp .bp-link { color: var(--bp-ink-now); }
 .bp-main { display: grid; gap: 16px; }
 .bp-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-block-size: 60px; padding-block-start: env(safe-area-inset-top); }
+.bp-preview { margin: 0 0 8px; padding: 10px 14px; border-radius: 12px; background: var(--warn-bg, #fff4d6); color: var(--ink, #1a1a1a); font-size: 0.95rem; }
 .bp-brand { min-inline-size: 0; font-size: 1.1rem; } .bp-brand img { max-block-size: 40px; max-inline-size: 180px; inline-size: auto; display: block; object-fit: contain; }
 
 /* controls */

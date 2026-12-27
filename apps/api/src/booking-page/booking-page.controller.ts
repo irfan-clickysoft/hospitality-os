@@ -4,11 +4,13 @@ import { z } from 'zod';
 import { Public, RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
+import { currentTenant } from '../tenancy/tenant-context.js';
 import { businessDate } from '../property-setup/schemas.js';
 import { BookingPageService, NO_PAGE } from './booking-page.service.js';
 import { BookingConfirmService, ConfirmBody, GuestBody } from './confirm.js';
 import { BookingEmails } from './email-sender.js';
 import { BookingHoldService, HoldBody, HoldToken } from './holds.js';
+import { BookingTrial, TrialBody } from './trial.js';
 import { ChangeSettings, OfferSearch, PageAddress } from './schemas.js';
 
 const P = { scope: (req: any) => ({ propertyId: req.params.propertyId }) };
@@ -19,7 +21,7 @@ const TransferAccount = z.object({ paymentAccountId: z.string().uuid().nullable(
 /** A branch's booking page, for its managers: the settings, a look at the page before it is public, and how many searched. */
 @Controller('v1/properties/:propertyId/booking-page')
 export class BookingPageController {
-  constructor(@Inject(BookingPageService) private readonly svc: BookingPageService) {}
+  constructor(@Inject(BookingPageService) private readonly svc: BookingPageService, @Inject(BookingTrial) private readonly trial: BookingTrial) {}
   @Get() @RequirePermission('property.view', P)
   settings(@Param('propertyId', uuid()) p: string) { return this.svc.settings(p); }
   @Put() @RequirePermission('booking_page.manage', P)
@@ -36,6 +38,12 @@ export class BookingPageController {
   chooseTransferAccount(@Param('propertyId', uuid()) p: string, @Body() body: unknown) { return this.svc.chooseTransferAccount(p, parse(TransferAccount, body ?? {}).paymentAccountId); }
   @Get('days') @RequirePermission('property.view', P)
   days(@Param('propertyId', uuid()) p: string, @Query() q: unknown) { const i = parse(Days, q); return this.svc.days(p, i.from, i.to); }
+  /** A test booking: every step a guest's booking takes, then all of it undone. Nothing is kept and no email is sent. */
+  @Post('trial') @RequirePermission('booking_page.manage', P) @HttpCode(200)
+  runTrial(@Param('propertyId', uuid()) p: string, @Body() body: unknown) { return this.trial.run(p, parse(TrialBody, body ?? {})); }
+  /** The desk has looked at a new web booking: it leaves the inbox. */
+  @Post('web-bookings/:holdId/seen') @RequirePermission('reservation.view', P) @HttpCode(204)
+  async seen(@Param('propertyId', uuid()) p: string, @Param('holdId', uuid()) h: string) { await this.svc.deskSeen(p, h, currentTenant().actorId!); }
 }
 
 /**

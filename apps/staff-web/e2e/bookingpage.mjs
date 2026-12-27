@@ -1,13 +1,15 @@
 // Browser test: a branch's public booking page (docs/booking-page.md, step 4). A guest on a phone, on a slow 3G line, finds a room, holds it, gives their details,
 // chooses bank transfer and books; the booking number and the account in full are shown, and their own booking page opens with the account too.
 // Then the same in Urdu (right to left) paying at the hotel; a reload while the room is held; giving the room back; a hold that runs out; an address with no page.
+// Then (step 5) the emails, and (step 6) the hotel's side: the manager's screen, the preview inside the staff app, the test booking that keeps nothing,
+// the card printed for reception, the web bookings in the inbox and Selling online in the Setup check.
 // The accessibility check (axe-core, WCAG 2.2 AA) runs at every step in English (light and dark) and Urdu.
 // Run against the API (`pnpm --filter @hos/api dev`) and `pnpm build && pnpm preview` after scripts/reset-dev.sh. Needs DATABASE_URL_ADMIN: it stands in for the accountant's second factor.
 import { chromium, devices } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
-import { session, addDays, BASE } from './lib.mjs';
+import { session, addDays, BASE, PASSWORD } from './lib.mjs';
 
 const AXE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 const shots = process.argv[2] ?? process.env.SHOTS ?? '.';
@@ -233,6 +235,99 @@ if (process.env.MAIL_DEV_OUTBOX) {
   }
   await ctx.close();
 } else console.log('SKIP the emails: start the API with MAIL_DEV_OUTBOX, MAIL_FROM and PUBLIC_BASE_URL to check them');
+
+// ── 5. at the hotel (step 6): the manager's screen with the address, the QR card and what selling online needs; the page previewed inside the staff app
+//    on a phone and a computer under the real security headers; the test booking that keeps nothing; the new web bookings in the inbox; the Setup check ──
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } }); const page = await ctx.newPage(); watch(page);
+  await page.goto(BASE); await page.getByLabel(/Company code/).fill('sunset'); await page.getByLabel(/^Email/).fill('owner@sunset.local'); await page.getByLabel(/^Password/).fill(PASSWORD);
+  await page.locator('form button.primary').click(); await page.getByRole('navigation', { name: 'Main navigation' }).first().waitFor({ timeout: 30_000 });
+  await page.evaluate((id) => { localStorage.setItem('hos.property', id); localStorage.setItem('hos.locale', 'en'); window.location.hash = '/admin?tab=bookingpage'; }, pid); await page.reload();
+  await page.getByRole('heading', { name: 'Booking page', level: 2 }).waitFor({ timeout: 30_000 });
+  check('the manager sees the page’s address in full', (await page.getByRole('link', { name: `${BASE}/book/sunset/creek` }).count()) === 1);
+  const qr = page.getByRole('img', { name: /^QR code for/ }); await qr.waitFor({ timeout: 15_000 });
+  check('…and its QR code, drawn', ((await qr.locator('path').getAttribute('d')) ?? '').length > 500);
+  check('what selling online needs is listed, with the state of each', (await page.getByText('A picture of every room type').count()) === 1 && (await page.getByText('A tax rate in force, so prices show their tax').count()) === 1);
+  check('with every email sent, there is no list of emails guests did not get', (await page.getByRole('heading', { name: 'Emails guests did not get' }).count()) === 0);
+  // an email a guest did not get: the screen lists it, so someone can tell them another way (taken away again below)
+  const NO_ADDRESS = 'The guest gave no usable email address.';
+  psql(`INSERT INTO booking_email (tenant_id, property_id, reservation_id, kind, language, status, reason) SELECT tenant_id, property_id, id, 'REMINDER', 'en', 'SKIPPED', '${NO_ADDRESS}' FROM reservation WHERE property_id = '${pid}' AND source = 'WEBSITE' ORDER BY created_at DESC LIMIT 1`);
+  const missed = psql(`SELECT confirmation_no FROM reservation WHERE property_id = '${pid}' AND source = 'WEBSITE' ORDER BY created_at DESC LIMIT 1`);
+  await page.reload(); await page.getByRole('heading', { name: 'Emails guests did not get' }).waitFor({ timeout: 30_000 });
+  const unsent = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Emails guests did not get' }) });
+  check('an email a guest did not get is listed, with the booking, which email and why', (await unsent.getByRole('link', { name: missed }).count()) === 1 && (await unsent.getByText('transfer reminder').count()) === 1 && (await unsent.getByText(NO_ADDRESS).count()) === 1, await unsent.innerText());
+  await audit(page, 'English · the manager’s booking page screen');
+  await page.screenshot({ path: `${shots}/booking-page-8-manager.png`, fullPage: true });
+  psql(`DELETE FROM booking_email WHERE property_id = '${pid}' AND kind = 'REMINDER' AND reason = '${NO_ADDRESS}'`);
+
+  // the preview: the page itself inside the staff app, which only works if the server lets this site, and only this site, frame it
+  const frame = page.frameLocator('iframe[title^="Preview of the booking page"]');
+  await frame.getByText(/^Preview: guests see the page like this/).waitFor({ timeout: 60_000 });
+  check('the phone preview shows the page, marked as a preview', (await frame.getByRole('heading', { level: 1 }).count()) === 1);
+  await frame.getByLabel('Check-in date').fill(addDays(first, 12)); await frame.getByLabel('Check-out date').fill(addDays(first, 14));
+  await frame.getByRole('button', { name: 'See rooms and prices' }).click();
+  await frame.getByRole('heading', { name: /^Rooms for/ }).waitFor({ timeout: 60_000 });
+  const holdsBefore = psql('SELECT count(*) FROM booking_hold');
+  await frame.getByRole('button', { name: 'Book this' }).first().click();
+  await frame.getByText(/This is a preview, so nothing can be booked here/).waitFor({ timeout: 15_000 });
+  check('in the preview a search works, and choosing a room holds nothing', psql('SELECT count(*) FROM booking_hold') === holdsBefore);
+  await page.getByRole('button', { name: 'Computer' }).click();
+  const pc = page.locator('iframe[title="Preview of the booking page on a Computer"]'); await pc.waitFor({ timeout: 15_000 });
+  await page.frameLocator('iframe[title="Preview of the booking page on a Computer"]').getByRole('heading', { level: 1 }).waitFor({ timeout: 60_000 });
+  check('the computer preview is the page at a computer’s width, scaled to fit', (await pc.getAttribute('width')) === '1280' && (await pc.boundingBox()).width < 1280);
+  await page.locator('.bp-frame-box').screenshot({ path: `${shots}/booking-page-9-preview-computer.png` });
+  const outside = await fetch(`${BASE}/book/sunset/creek`); const inside = await fetch(`${BASE}/today`);
+  check('the server lets only this site frame the booking page, and nothing frame the staff app',
+    outside.headers.get('x-frame-options') === 'SAMEORIGIN' && /frame-ancestors 'self'/.test(outside.headers.get('content-security-policy') ?? '') && inside.headers.get('x-frame-options') === 'DENY' && /frame-ancestors 'none'/.test(inside.headers.get('content-security-policy') ?? ''),
+    `${outside.headers.get('x-frame-options')} / ${inside.headers.get('x-frame-options')}`);
+
+  // the test booking: every step, then nothing kept
+  const traces = () => psql("SELECT (SELECT count(*) FROM reservation) || '/' || (SELECT count(*) FROM booking_hold) || '/' || (SELECT count(*) FROM outbox_event) || '/' || (SELECT count(*) FROM guest) || '/' || (SELECT count(*) FROM audit_log)");
+  const before = traces();
+  await page.getByRole('button', { name: 'Make a test booking' }).click();
+  await page.getByText('Everything worked, and it has all been undone.').waitFor({ timeout: 60_000 });
+  for (const step of ['The page opens', 'A search finds a room', 'The room is held', 'The guest’s details are accepted', 'The booking is made']) check(`the test booking: ${step}`, (await page.getByText(step, { exact: true }).count()) === 1);
+  check('…and it kept nothing: no booking, hold, guest, event or audit entry', traces() === before, `${before} → ${traces()}`);
+  await audit(page, 'English · the test booking done');
+  await page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Test booking' }) }).screenshot({ path: `${shots}/booking-page-10-test-booking.png` });
+
+  // the card for reception, as it prints: the card alone
+  await page.evaluate(() => document.body.classList.add('printing-card')); await page.emulateMedia({ media: 'print' });
+  check('printing shows the reception card, and nothing else', await page.locator('.qr-print .qr-card').isVisible() && !(await page.locator('#root').isVisible()));
+  const pdf = await page.pdf({ path: `${shots}/booking-page-reception-card.pdf`, format: 'A5' });
+  const pages = (pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+  check('…on one page', pages === 1, `${pages} pages`);
+  await page.emulateMedia({ media: 'screen' }); await page.evaluate(() => document.body.classList.remove('printing-card'));
+  check('on screen the print copy stays out of sight', !(await page.locator('.qr-print').isVisible()));
+  await page.locator('.qr-card').first().screenshot({ path: `${shots}/booking-page-11-reception-card.png` });
+
+  // the desk's inbox: the web bookings made above wait there until someone has seen them
+  await page.evaluate(() => { window.location.hash = '/inbox'; }); await page.getByRole('heading', { name: 'Inbox', level: 1 }).waitFor({ timeout: 30_000 });
+  const web = page.locator('li').filter({ hasText: /^New booking from the website/ });
+  await web.first().waitFor({ timeout: 30_000 }); const n = await web.count();
+  check('each new web booking is in the inbox', n >= 2, `${n} found`);
+  await audit(page, 'English · the inbox with web bookings');
+  await page.screenshot({ path: `${shots}/booking-page-12-inbox.png` });
+  await web.first().getByRole('button', { name: 'Seen' }).click(); await page.waitForTimeout(1500);
+  check('…and leaves it once someone has seen it', (await web.count()) === n - 1);
+
+  // the Setup check
+  await page.evaluate(() => { window.location.hash = '/admin?tab=readiness'; }); await page.getByRole('heading', { name: 'Setup check' }).waitFor({ timeout: 30_000 });
+  await page.getByRole('heading', { name: 'Selling online' }).first().waitFor({ timeout: 30_000 });
+  check('the Setup check has Selling online, with the page on', (await page.getByText('Booking page is on').count()) >= 1);
+  await audit(page, 'English · Setup check with Selling online');
+  await page.locator('.stack').filter({ has: page.getByRole('heading', { name: 'Sunset BnB Creek', level: 3 }) }).last().screenshot({ path: `${shots}/booking-page-13-setup-check.png` });
+
+  // the same screen in Urdu, dark
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.evaluate(() => { localStorage.setItem('hos.locale', 'ur'); window.location.hash = '/admin?tab=bookingpage'; }); await page.reload();
+  await page.getByRole('heading', { name: 'بکنگ پیج', level: 2 }).waitFor({ timeout: 30_000 });
+  await page.getByRole('img', { name: /QR کوڈ/ }).waitFor({ timeout: 15_000 });
+  await audit(page, 'Urdu · dark · the manager’s booking page screen');
+  await page.screenshot({ path: `${shots}/booking-page-14-manager-ur.png`, fullPage: true });
+  await page.evaluate(() => localStorage.setItem('hos.locale', 'en'));
+  await ctx.close();
+}
 
 for (const url of photos) await owner.del(url);
 check('the page broke no Content-Security-Policy rule', !refused.length, refused.join(' | '));
