@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { DB, RouteKey } from '@hos/db';
 import { Money } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
+import { AuthorizationService } from '../authz/authorization.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -50,6 +51,7 @@ export class BillWindowsService {
     @Inject(TenantDb) private readonly tdb: TenantDb,
     @Inject(FolioService) private readonly folios: FolioService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(AuthorizationService) private readonly authz: AuthorizationService,
   ) {}
 
   private async stay(trx: Trx, propertyId: string, id: string) {
@@ -59,14 +61,19 @@ export class BillWindowsService {
     if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Reservation not found' });
     return r;
   }
-  private async payerFields(trx: Trx, p: z.infer<typeof Payer>, guestId: string) {
+  /**
+   * Who pays a window. A company payer can be billed on account from that window, so choosing one is for people who may see companies, as on a
+   * booking: the desk may name the company the booking already has, or keep the one the window has, but not choose another.
+   */
+  private async payerFields(trx: Trx, p: z.infer<typeof Payer>, r: { guest_id: string; company_id: string | null }, current: string | null = null) {
     if (p.kind === 'COMPANY') {
+      if (p.companyId !== r.company_id && p.companyId !== current) await this.authz.requireCompanyChoice(me());
       const c = await trx.selectFrom('company').select(['id', 'status']).where('id', '=', p.companyId).executeTakeFirst();
       if (!c || c.status === 'ARCHIVED') throw fail(422, 'COMPANY_UNKNOWN', 'Choose a company that is in use', { field: 'payer' });
       return { guest_id: null, company_id: c.id, payer_name: null };
     }
     if (p.kind === 'OTHER') return { guest_id: null, company_id: null, payer_name: p.name };
-    return { guest_id: guestId, company_id: null, payer_name: null };
+    return { guest_id: r.guest_id, company_id: null, payer_name: null };
   }
 
   /** The stay's windows, with what each holds and who pays it, the routing, the fixed charges, the paid-outs and the credit limit. */
@@ -120,7 +127,7 @@ export class BillWindowsService {
       const seq = (await sql<{ v: string }>`INSERT INTO property_counter (tenant_id, property_id, name, value) VALUES (${currentTenant().tenantId}, ${propertyId}, 'folio', 1)
         ON CONFLICT (tenant_id, property_id, name) DO UPDATE SET value = property_counter.value + 1 RETURNING value::text AS v`.execute(trx)).rows[0]!.v;
       const w = await trx.insertInto('folio').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, folio_no: `${p.code}-F${seq.padStart(6, '0')}`, folio_type: 'WINDOW', window_no: no,
-        reservation_id: id, currency: r.currency, label: i.label ?? null, ...(await this.payerFields(trx, i.payer, r.guest_id)) } as never).returning(['id', 'folio_no']).executeTakeFirstOrThrow();
+        reservation_id: id, currency: r.currency, label: i.label ?? null, ...(await this.payerFields(trx, i.payer, r)) } as never).returning(['id', 'folio_no']).executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'folio.window_added', resourceType: 'reservation', resourceId: id, propertyId, after: { window: no, folioNo: w.folio_no, payer: i.payer.kind, label: i.label ?? null } });
       return { id: w.id, no, folioNo: w.folio_no };
     });
@@ -131,7 +138,7 @@ export class BillWindowsService {
     return this.tdb.tx(async (trx) => {
       const r = await this.stay(trx, propertyId, id);
       const w = await this.window(trx, id, folioId);
-      const set = { ...(i.label !== undefined ? { label: i.label } : {}), ...(i.payer ? await this.payerFields(trx, i.payer, r.guest_id) : {}) };
+      const set = { ...(i.label !== undefined ? { label: i.label } : {}), ...(i.payer ? await this.payerFields(trx, i.payer, r, w.company_id) : {}) };
       if (Object.keys(set).length) await trx.updateTable('folio').set(set as never).where('id', '=', w.id).execute();
       await this.audit.record(trx, { action: 'folio.window_changed', resourceType: 'reservation', resourceId: id, propertyId, before: { label: w.label, companyId: w.company_id, payerName: w.payer_name }, after: set });
       return { id: w.id };

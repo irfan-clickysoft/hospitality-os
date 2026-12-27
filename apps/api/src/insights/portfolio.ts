@@ -87,7 +87,7 @@ export const mix: PDef = {
       FROM folio_posting p JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id
         -- a waived cancellation or no-show charge goes out of the mix whole: the charge's reversal, and the reversal of a discount given on it
         LEFT JOIN folio_posting o ON o.tenant_id = p.tenant_id AND o.id = p.reverses_posting_id LEFT JOIN folio_posting oc ON oc.tenant_id = o.tenant_id AND oc.id = o.parent_posting_id
-      WHERE p.tenant_id = ${c.tenantId} AND p.property_id = ANY(${c.ids}::uuid[]) AND f.folio_type <> 'HOUSE'
+      WHERE p.tenant_id = ${c.tenantId} AND p.property_id = ANY(${c.ids}::uuid[]) AND f.folio_type <> 'HOUSE' AND p.txn_code <> 'PAID_OUT'   -- cash paid out for a guest is not revenue
         AND (p.posting_type IN ('CHARGE','DISCOUNT') OR (p.posting_type = 'REVERSAL' AND (p.txn_code IN ('CANCEL_FEE','NOSHOW_FEE') OR (o.posting_type = 'DISCOUNT' AND oc.txn_code IN ('CANCEL_FEE','NOSHOW_FEE'))))) AND p.business_date BETWEEN ${c.from}::date AND ${c.to}::date GROUP BY 1, 2`.execute(c.trx);
     const rows: Row[] = c.props.map((p): Row => { const g = (k: string) => BigInt(r.rows.find((x) => x.id === p.id && x.grp === k)?.amt ?? 0); const gross = g('room') + g('fnb') + g('hall') + g('fees') + g('other'); const pc = (v: bigint) => (gross > 0n ? Math.round(Number((v * 1000n) / gross)) / 10 : 0);
       return { prop: p.name, room: g('room').toString(), fnb: g('fnb').toString(), hall: g('hall').toString(), fees: g('fees').toString(), other: g('other').toString(), gross: gross.toString(), disc: g('disc').toString(), roomPct: pc(g('room')), fnbPct: pc(g('fnb')) }; });

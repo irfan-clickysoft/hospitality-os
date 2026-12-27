@@ -15,7 +15,7 @@ import { FolioService, fmt, type Trx } from './folio.service.js';
 import { PaymentHooks } from './payment-hooks.js';
 import { openRefundTotal } from './refund-request-view.js';
 import type * as S from './schemas.js';
-import { loadVoidFacts } from './void-facts.js';
+import { loadVoidFacts, movedTo } from './void-facts.js';
 
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
 type PaymentRow = Awaited<ReturnType<PaymentsService['row']>>;
@@ -234,6 +234,7 @@ export class PaymentsService {
   async assertVoidable(trx: Trx, pay: Pick<PaymentRow, 'id'>, decider: string | null) {
     const f = (await loadVoidFacts(trx, [pay.id], decider)).get(pay.id)!;
     if (f.why === 'NOT_VOIDABLE') throw fail(409, 'NOT_VOIDABLE', 'Only a captured payment or deposit can be voided');
+    if (f.why === 'MOVED') await this.assertNotMoved(trx, pay.id);
     if (f.why === 'PAID_ONLINE') throw fail(409, 'PAID_ONLINE', 'The guest paid this online, so it can only be refunded');
     if (f.why === 'HAS_REFUNDS') throw fail(409, 'HAS_REFUNDS', 'This payment already has a refund against it');
     if (f.why === 'REFUND_APPROVED') throw fail(409, 'REFUND_APPROVED', 'A refund from this payment is approved and may already have been sent. Finance records it as sent or turns it down first.');
@@ -295,6 +296,7 @@ export class PaymentsService {
     const folio = await this.folios.folioRow(trx, propertyId, orig.folio_id, true);
     if (folio.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed. Reopen it to refund.');
     const amount = BigInt(r.amount_minor);
+    await this.assertNotMoved(trx, orig.id);
     await this.assertRefundable(trx, orig.id, amount);
     await this.assertWithinCredit(trx, folio, amount, 'NONE');
     const cash = r.method === 'CASH';
@@ -359,6 +361,11 @@ export class PaymentsService {
       ? `Only ${fmt(room, folio.currency).amount} of the guest’s credit on this bill is left to refund${also}.`
       : `Nothing on this bill is left to refund: the guest’s credit is already refunded or asked for${also}.`, { creditLeft: fmt(room, folio.currency), requests });
   }
+  /** A payment whose money went to another branch with the booking is the guest's credit there now: it is neither cancelled nor refunded here, or the guest would have it twice. */
+  async assertNotMoved(trx: Trx, paymentId: string) {
+    const to = await movedTo(trx, paymentId);
+    if (to) throw fail(409, 'MOVED_TO_BRANCH', `This money went to ${to} with the booking and is the guest’s credit on the booking there, so it cannot be cancelled or refunded here.`, { branch: to });
+  }
   private async assertRefundable(trx: Trx, originalId: string, amount: bigint, excludingId?: string) {
     const orig = await trx.selectFrom('payment').selectAll().where('id', '=', originalId).executeTakeFirstOrThrow();
     let q = trx.selectFrom('payment').select('amount_minor').where('refund_of_payment_id', '=', originalId).where('status', 'in', ['CAPTURED', 'PENDING_VERIFICATION']);
@@ -383,6 +390,7 @@ export class PaymentsService {
     const amount = Money.parse(i.amount, folio.currency).minor;
     if (amount <= 0n) throw fail(422, 'AMOUNT_INVALID', 'The amount must be more than zero');
     await this.limit(userId, 'payment.refund', propertyId, amount);
+    await this.assertNotMoved(trx, paymentId);
     await this.assertRefundable(trx, paymentId, amount);
     await this.assertWithinCredit(trx, folio, amount, 'ALL');
     const method = (i.method ?? orig.method) as PaymentMethod;

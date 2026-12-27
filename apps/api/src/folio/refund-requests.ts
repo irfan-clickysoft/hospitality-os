@@ -85,6 +85,7 @@ export class RefundRequestsService {
         if (!i.amount) throw err(422, 'AMOUNT_REQUIRED', 'Enter the amount to refund', { field: 'amount' });
         amount = Money.parse(i.amount, folio.currency).minor;
         if (amount <= 0n) throw err(422, 'AMOUNT_INVALID', 'The amount must be more than zero', { field: 'amount' });
+        await this.payments.assertNotMoved(trx, pay.id);
         const left = await this.payments.refundableLeft(trx, pay.id);
         if (amount > left) throw err(422, 'REFUND_TOO_LARGE', `Only ${fmt(left, folio.currency).amount} of this payment can still be refunded`, { refundable: fmt(left, folio.currency) });
         await this.payments.assertWithinCredit(trx, folio, amount, 'ALL');               // two requests, or a request and a direct refund, never give the same credit back twice
@@ -127,6 +128,7 @@ export class RefundRequestsService {
         await trx.updateTable('refund_request').set({ status: 'DONE', decided_by: userId, decided_at: now, decision_note: i.note || null, done_by: userId, done_at: now }).where('id', '=', r.id).execute();
       } else {
         const folio = await this.folios.folioRow(trx, r.property_id, r.folio_id, true);
+        await this.payments.assertNotMoved(trx, r.payment_id);                         // the booking may have moved branch since it was asked for
         await this.payments.assertWithinCredit(trx, folio, BigInt(r.amount_minor), 'APPROVED', r.id);   // the credit may have been refunded or charged since it was asked for
         await trx.updateTable('refund_request').set({ status: 'APPROVED', decided_by: userId, decided_at: now, decision_note: i.note || null }).where('id', '=', r.id).execute();
       }

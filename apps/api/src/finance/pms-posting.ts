@@ -104,6 +104,7 @@ export class PmsPostingService {
     if (type === 'TAX') counter = 'TAX';
     else if (txn === 'BRANCH_TRANSFER_OUT' || txn === 'BRANCH_TRANSFER_IN') counter = txn === 'BRANCH_TRANSFER_OUT' ? 'DUE_TO' : 'DUE_FROM';   // a booking moved between branches with its deposit: one branch now owes the other
     else if (txn.startsWith('GROUP_TRANSFER')) counter = 'GUEST_LEDGER';            // a guest's bill moved onto the group bill (or back): it stays inside the guest ledger
+    else if (txn === 'PAID_OUT') counter = 'CASH';                                   // cash handed out of the drawer for the guest (a taxi): the guest owes it, and the drawer holds that much less; it is not revenue
     else if (type === 'PAYMENT' || type === 'DEPOSIT_RECEIVED' || type === 'REFUND') counter = txn === 'AR_TRANSFER' ? 'AR' : txn === 'OTA_TRANSFER' ? 'OTA' : txn === 'DEPOSIT_APPLIED' ? 'SECURITY_DEPOSIT' : await this.moneyKey(trx, paymentId);
     else counter = await this.revenueKey(trx, txn, parentId);
     const want: Array<[string, bigint]> = [['GUEST_LEDGER', d1250], ['ADVANCE', -d2100], [counter, -a]];   // debit-positive

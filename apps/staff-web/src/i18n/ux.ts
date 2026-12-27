@@ -4330,6 +4330,8 @@ export const uxEn = {
   'err.HAS_REFUNDS': "Part of this payment was already refunded, so it cannot be cancelled.",
   'err.REFUND_APPROVED': "A refund from this payment is approved and may already have been sent. Finance records it as sent or turns it down before the payment can be cancelled.",
   'err.NOT_VOIDABLE': "This payment cannot be cancelled.",
+  'err.MOVED': "This money went to another branch with the booking and is the guest's credit on the booking there, so it cannot be cancelled or refunded here.",
+  'err.MOVED_TO_BRANCH': "This money went to another branch with the booking and is the guest's credit on the booking there, so it cannot be cancelled or refunded here.",
   'err.PAID_ONLINE': "The guest paid this online, so the money is with the payment company. It cannot be cancelled, only refunded.",
   'err.OWN_REQUEST': "Someone other than the person who asked must decide this.",
   // cancelling a payment, and a bill that is closed
@@ -9126,6 +9128,8 @@ export const uxUr: Record<keyof typeof uxEn, string> = {
   'err.HAS_REFUNDS': "اس ادائیگی کا کچھ حصہ پہلے ہی واپس ہو چکا ہے، اس لیے یہ منسوخ نہیں ہو سکتی۔",
   'err.REFUND_APPROVED': "اس ادائیگی سے رقم کی واپسی منظور ہو چکی ہے اور شاید بھیجی بھی جا چکی ہو۔ ادائیگی منسوخ ہونے سے پہلے فنانس اسے بھیجی ہوئی درج کرے یا رد کرے۔",
   'err.NOT_VOIDABLE': "یہ ادائیگی منسوخ نہیں ہو سکتی۔",
+  'err.MOVED': "یہ رقم بکنگ کے ساتھ دوسری برانچ میں چلی گئی ہے اور اب وہاں کی بکنگ پر مہمان کا کریڈٹ ہے، اس لیے یہاں نہ منسوخ ہو سکتی ہے نہ واپس۔",
+  'err.MOVED_TO_BRANCH': "یہ رقم بکنگ کے ساتھ دوسری برانچ میں چلی گئی ہے اور اب وہاں کی بکنگ پر مہمان کا کریڈٹ ہے، اس لیے یہاں نہ منسوخ ہو سکتی ہے نہ واپس۔",
   'err.PAID_ONLINE': "مہمان نے یہ رقم آن لائن ادا کی ہے، اس لیے رقم ادائیگی کی کمپنی کے پاس ہے۔ یہ منسوخ نہیں ہو سکتی، صرف واپس ہو سکتی ہے۔",
   'err.OWN_REQUEST': "اس کا فیصلہ درخواست کرنے والے کے علاوہ کوئی اور کرے۔",
   // cancelling a payment, and a bill that is closed
