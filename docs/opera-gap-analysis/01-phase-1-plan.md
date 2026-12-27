@@ -1,6 +1,6 @@
 # Phase 1 plan: complete the core PMS and open distribution
 
-**Status, 27 December 2026:** a plan to work from, built from the gap register ([00-index](00-index.md), [register.csv](register.csv)). Phase 1 started on 26 December 2026. **Track A (A1–A8) is done:** merged into main in [PR 251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) on 27 December 2026 and running on staging; production gets it with the next approved release (see [Progress](#progress)). Nothing in Track B or Track C starts before its gate below is passed.
+**Status, 27 December 2026:** a plan to work from, built from the gap register ([00-index](00-index.md), [register.csv](register.csv)). Phase 1 started on 26 December 2026. **Track A (A1–A8) is done:** merged into main in [PR 251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) on 27 December 2026, and live on staging and production since the same day (release `afb4e70936c2`; see [Progress](#progress)). Nothing in Track B or Track C starts before its gate below is passed.
 
 **Window:** January to June 2027 for Track A. Track B follows the channel-manager blueprint, whose own timing runs past June (below).
 
@@ -366,4 +366,4 @@ A feature counts as completed in the register only when all of these hold:
 | C1 | Waiting for gate | – | Owner signs off PayFast testing |
 | C2 | Waiting for gate | – | Meta business verification |
 
-Each work package has API tests (`apps/api/test/p1-a*.test.ts`) and a browser test (`apps/staff-web/e2e`). The register rows above are marked `Completed` with their evidence. Staging has run Track A, with migrations 0129–0135, since 27 December 2026.
+Each work package has API tests (`apps/api/test/p1-a*.test.ts`) and a browser test (`apps/staff-web/e2e`). The register rows above are marked `Completed` with their evidence. Staging and production have run Track A, with migrations 0129–0135, since 27 December 2026: production since 08:53 UTC, in release `afb4e70936c2`.
