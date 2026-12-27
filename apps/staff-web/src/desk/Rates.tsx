@@ -8,6 +8,7 @@ import { Chip, ErrorLine } from '../ui/kit.js';
 import type { Amount } from './types.js';
 import { Waiting } from '../ui/Waiting.js';
 import { PromoCodes, SellLimits } from './SalesControls.js';
+import { Packages, PlanPackages } from './Packages.js';
 
 interface Plan { promoOnly?: boolean; id: string; code: string; name: string; kind: 'BASE' | 'DERIVED'; parentPlanId: string | null; derive: { type: string; value: number | string; roundTo: string } | null; extraBed: Amount; status: string; version: number }
 interface PlanDetail extends Plan { baseRates: Array<{ roomTypeId: string; amount: Amount; weekendAmount: Amount | null; extraAdult: Amount; extraChild: Amount }> }
@@ -23,6 +24,8 @@ export function Rates() {
   const base = `/v1/properties/${property!.id}`;
   const plans = useLive<{ items: Plan[] }>(`${base}/rate-plans`, 120_000);
   const [pick, setPick] = useState('');
+  const [pkgs, setPkgs] = useState(0);    // a package saved below shows at once in the rate's "includes" card
+  const [planPkgs, setPlanPkgs] = useState(0);   // and a rate ticked there shows at once in the list of packages
   const list = (plans.data?.items ?? []).filter((p) => p.status === 'ACTIVE');
   const plan = list.find((p) => p.id === pick) ?? list.find((p) => p.kind === 'BASE') ?? list[0];
   return (
@@ -32,7 +35,9 @@ export function Rates() {
         <WeekendCard base={base} />
         <div className="chips">{list.map((p) => <Chip key={p.id} active={plan?.id === p.id} onClick={() => setPick(p.id)}>{p.name}</Chip>)}</div>
         {plan && <PlanEditor key={plan.id} base={base} plan={plan} all={list} onSaved={plans.reload} />}
+        {plan && <PlanPackages key={`pp-${plan.id}-${pkgs}`} base={base} plan={plan} onChanged={() => setPlanPkgs((n) => n + 1)} />}
         {plan && <SellLimits key={`sl-${plan.id}`} base={base} plan={plan} onSaved={plans.reload} />}
+        <Packages base={base} tick={planPkgs} onChanged={() => setPkgs((n) => n + 1)} />
         <PromoCodes base={base} plans={list} />
         <p className="muted small">{t('rt.taxNote')}</p>
       </>}

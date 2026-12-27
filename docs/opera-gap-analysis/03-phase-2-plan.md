@@ -1,0 +1,434 @@
+# Phase 2 plan: enterprise capabilities
+
+**Status, 27 December 2026:** a plan to work from, built from the gap register ([00-index](00-index.md), [register.csv](register.csv)). Phase 2 started on 27 December 2026 with work package D1, ahead of the July–December 2027 window in the index, because the rest of Phase 1 is waiting on decisions outside the code. The order below is a proposal; the founder can change it. Nothing in Track E or Track F starts before its gate below is passed.
+
+## Where Phase 1 stands
+
+Phase 1 is not finished. Track A, the part that needed no outside decision, is done and live on staging and production ([PR 251](https://github.com/irfan-clickysoft/hospitality-os/pull/251)). The other 29 Phase 1 items are in Track B (booking page and channel engine) and Track C (PayFast live, WhatsApp Business), with the two module roll-ups that close with them. Each waits for someone outside the code: the founder's channel decisions N-01, N-07 and N-15 and a signed provider contract, the owner's sign-off of PayFast testing, and Meta's verification of the company ([Phase 1 gates](01-phase-1-plan.md#gates)).
+
+Phase 2 starts now so that work goes on while those gates are open. Two rules keep it out of Phase 1's way:
+
+- **Phase 1 comes first when its gates open.** When the founder answers the channel decisions, or the owner signs off PayFast testing, Tracks B and C get the people they need. The Track D work package in progress finishes the slice it is on and waits.
+- **Phase 2 does not build what Phase 1 is waiting for.** Items that need the channel engine, online payments or the WhatsApp Business API are in Track E, behind the same gates.
+
+## What Phase 2 delivers
+
+Phase 2 holds the 129 items of the register marked `Phase 2`: 34 Core, 84 Optional and 11 Enterprise; by size 61 S, 51 M, 16 L and 1 XL. Optional items ship switched off until a property turns them on, as Revenue Protect does, so a small hotel's screens do not change ([tiers](00-index.md#how-a-feature-is-judged)).
+
+They fall into three tracks:
+
+- **Track D, build now (10 work packages, 104 items).** Packages with component posting, company billing and receivables, guest self-service and upselling, additions at the desk and in housekeeping, travel agents and commission, currencies and pricing rules, branch set-up, ID scanning, loyalty, and sales CRM. None needs an outside decision. Three need information from the owner, listed under [Gates](#gates).
+- **Track E, after a Phase 1 gate or a provider contract (3 work packages, 8 items).** Channel allotments and distribution reports, more payment providers and card authorisation, and booking over WhatsApp.
+- **Track F, on request (3 work packages, 17 items).** Events and weddings, chain management with company sign-in, and the partner API, BI connector and revenue-management link. The channel-manager roadmap builds the first two for larger hotels only "when two hotels ask, or one pays" ([K §K.11](../channel-manager/K-roadmap.md), tasks LH-08 and LH-06); the third has no partner or customer to use it yet.
+
+Seven items in area 1 only restate modules; each closes with the work package that fills it.
+
+## How Phase 2 is measured
+
+The score is the one in the register: each feature counts 100 when completed, 75 when it needs improvement, 50 when partial, 0 when missing or waiting on an outside system. The table shows where it stands after each step, worked out from `register.csv` over 538 features.
+
+| When | Whole OPERA scope (areas 2–30) | Founder's Priority 1 areas | Founder's Priority 2 areas | Founder's Priority 3 list (area 31) |
+|---|---:|---:|---:|---:|
+| Now, 27 December 2026 (Phase 1 Track A done) | 70% | 82% | 49% | 48% |
+| After D1 | 72% | 83% | 54% | 48% |
+| After D2 | 73% | 83% | 55% | 48% |
+| After D3 | 75% | 84% | 59% | 48% |
+| After D4 | 77% | 87% | 59% | 48% |
+| After D5 | 78% | 87% | 61% | 48% |
+| After D6 | 79% | 89% | 61% | 48% |
+| After D7 | 79% | 89% | 61% | 48% |
+| After D8 | 79% | 89% | 61% | 56% |
+| After D9 | 82% | 90% | 69% | 56% |
+| After all of Track D (D1–D10) | 84% | 90% | 73% | 56% |
+| After Track D and the rest of Phase 1 | 88% | 95% | 76% | 58% |
+| After Track E as well | 89% | 95% | 77% | 70% |
+| After all of Phase 2, Track F included | **91%** | **96%** | **81%** | **70%** |
+
+Track D alone moves the founder's Priority 2 areas from 49% to 73%. The rest of Phase 1 adds 3 points and Track E 1 more; the last 4 come from Track F, most of them from events (area 21), which the founder rated Priority 2. Whether events wait for a request, as the channel-manager roadmap says, or start for Sunset, is the founder's choice (see [F1](#f1)).
+
+## Gates
+
+| Gate | Holds | Who | Status, 27 December 2026 |
+|---|---|---|---|
+| Phase 1 Track B live: the founder's channel decisions N-01, N-07 and N-15, and a signed provider contract | E1 | Founder | Open |
+| PayFast testing signed off, then merchant accounts with JazzCash and Easypaisa | E2: 31.03, 31.05 | Owner | Testing continues; **PayFast stays on staging until the owner says it is complete** |
+| A contract with a card acquirer, and the card-security (PCI) scope that card authorisation brings | E2: 15.22 | Founder | Not started |
+| Meta business verification for the WhatsApp Business API | E3 | Company | Not started |
+| Two hotels ask or one pays (K §K.11), or the founder decides Sunset needs it now | F1, F2 | Founder | Open; the meetings with Avari and 5 to 7 hotels (LH-01) come first |
+| A partner or customer who will use the API, a BI tool or a revenue-management system | F3 | Founder | None yet |
+
+**Information needed from the owner.** These are not gates: Track D goes on without them, but the item named is not marked done until the information is in the system.
+
+- **D1, packages:** the tax code of each package part (room, breakfast, transfer), confirmed by the hotel's accountant and approved in the tax matrix as any tax change is today.
+- **D6, currencies:** which foreign currencies the desk accepts, where each day's exchange rate comes from, and who may set it.
+- **D8, police reports:** the police and FIA formats the branches file for foreign and local guests, with one filled-in example of each.
+
+## Work packages
+
+Track D runs in the order below: work packages with Core items first, then those that build on earlier ones (loyalty earns on packages and offers; sales CRM uses travel agents and companies). Two packages can overlap where they touch different parts of the system. No weeks are given: the team for 2027 is not settled (N-04), and Tracks B and C come first when they start.
+
+| WP | Work package | Track | Order | Starts when | Items | Sizes |
+|---|---|---|---|---|---:|---|
+| D1 | [Packages](#d1) | D | 1 | now | 14 | 7 S 6 M 1 L |
+| D2 | [Company billing and receivables](#d2) | D | 2 | after D1 | 6 | 5 S 1 M |
+| D3 | [Guest self-service and upselling](#d3) | D | 3 | after D1 | 16 | 7 S 8 M 1 L |
+| D4 | [Desk, housekeeping and the audit](#d4) | D | 4 | after D2 | 13 | 7 S 6 M |
+| D5 | [Travel agents and commission](#d5) | D | 5 | after D2 | 10 | 6 S 4 M |
+| D6 | [Currencies and pricing rules](#d6) | D | 6 | after D4 | 6 | 1 S 3 M 2 L |
+| D7 | [Branch set-up, languages and printable reports](#d7) | D | 7 | after D4 | 5 | 1 S 4 M |
+| D8 | [ID scanning, police reports and no-show risk](#d8) | D | 8 | after D6 | 3 | 3 M |
+| D9 | [Loyalty](#d9) | D | 9 | after D3 | 19 | 15 S 3 M 1 L |
+| D10 | [Sales CRM and group sales](#d10) | D | 10 | after D5 | 12 | 9 S 3 M |
+| E1 | [Distribution after the channel engine](#e1) | E | – | Phase 1 Track B live | 4 | 1 S 2 M 1 L |
+| E2 | [More payment providers and card authorisation](#e2) | E | – | PayFast signed off; acquirer contract | 3 | 3 L |
+| E3 | [Booking over WhatsApp](#e3) | E | – | Meta verification | 1 | 1 L |
+| F1 | [Events, weddings and banquets](#f1) | F | – | on request | 8 | 2 S 4 M 1 L 1 XL |
+| F2 | [Chain management and company sign-in](#f2) | F | – | on request | 3 | 1 M 2 L |
+| F3 | [Partner API, BI and revenue management](#f3) | F | – | a partner or customer | 6 | 3 M 3 L |
+
+### D1
+
+**Packages.** Track D. Information needed: the tax code of each package part.
+
+Today the meal plan on a rate plan is a label: breakfast is neither posted nor counted, and the tax engine notes that component allocation is not built. A package is a priced bundle (room and breakfast, half board, an airport transfer) whose parts are posted each night to their own revenue and tax codes, counted when used, and shown to the guest as one price.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 09.01 | Room with breakfast | Partially completed | Core | M | Package engine with breakfast component |
+| 09.02 | Half-board packages | Partially completed | Core | S | Package component |
+| 09.03 | Full-board packages | Partially completed | Core | S | Package component |
+| 09.05 | Airport transfer packages | Missing | Optional | S | Transfer component |
+| 09.06 | Promotional packages | Missing | Optional | S | Package with validity window |
+| 09.09 | Package inclusions | Missing | Core | S | Inclusion list per package |
+| 09.10 | Package exclusions | Missing | Core | S | Exclusion list per package |
+| 09.13 | Package consumption tracking | Missing | Optional | M | Track used vs unused components |
+| 09.14 | Package revenue allocation | Missing | Core | M | Split package price to revenue/tax codes |
+| 09.16 | Add-on services | Partially completed | Optional | M | Bookable add-ons at booking |
+| 04.26 | Package reservations | Missing | Core | L | Packages (area 9) |
+| 08.10 | Package rates | Missing | Core | M | With packages (area 9) |
+| 18.08 | Package charge posting | Missing | Core | S | With packages (area 9) |
+| 15.25 | Tax calculation | Requires improvement | Core | M | Tax-inclusive prices, exemptions, package splits |
+
+**Done when:**
+
+- A property can define a package: its parts, each with a price, revenue code, tax code and posting rhythm (each night, once per stay, per adult or per child); what it leaves out, shown to the desk and on the guest's booking page; and, for a promotion, the dates it can be sold.
+- A rate plan can include packages. The booking shows one price per night, and the night audit posts the room and each part to their own codes, so the day's revenue shows rooms and food apart. Existing breakfast, half-board and full-board rate plans keep working as today until the owner gives them packages; a rate's price does not change when it does, and each part is then taxed by its own code.
+- Tax can be worked out from a price that includes it, and a guest's exemption certificate removes the tax it covers, with the certificate recorded on the bill.
+- The kitchen or the desk marks a part as used (a breakfast served, a transfer made); a report shows used and unused parts by day.
+- Add-ons (an airport transfer, a cake, late check-out) can be booked with the stay and reach the bill on their date.
+
+### D2
+
+**Company billing and receivables.** Track D. No outside decision needed.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 07.05 | Contact profiles | Partially completed | Optional | S | Several contacts per company with roles |
+| 11.12 | Company contacts | Partially completed | Optional | S | Several contacts with roles |
+| 11.04 | Company-specific billing instructions | Partially completed | Core | M | Standing billing instructions per company (feeds routing) |
+| 07.17 | Profile relationships | Partially completed | Optional | S | Guest-company and family links |
+| 16.11 | Payment reminders | Partially completed | Core | S | Automatic reminders before/after due date |
+| 16.12 | Account adjustments | Partially completed | Core | S | Write-offs and account credit notes |
+
+**Done when:**
+
+- A company has several contacts, each with a role (bookings, bills, sales), and standing billing instructions (what it pays for) that the routing built in Phase 1 (A5) applies to each new booking for it.
+- Guest and company profiles can be linked (works for, family of), and the links show on both.
+- Statements remind a company automatically before and after the due date; each reminder is on its account history.
+- A receivable can be written off or reduced by a credit note, with a reason, a second person's approval above a set amount, and the ledger posting.
+
+### D3
+
+**Guest self-service and upselling.** Track D. Optional: switched on per property.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 06.23 | Express checkout | Missing | Core | M | Self check-out from guest page when balance is zero |
+| 22.10 | Mobile checkout workflows | Missing | Core | M | Self check-out (area 6) |
+| 22.06 | Digital check-in workflows | Partially completed | Optional | M | Self check-in when room ready and paid |
+| 22.05 | Guest preference collection | Partially completed | Core | S | Preference form feeding profile codes |
+| 22.07 | Room upgrade offers | Missing | Optional | M | Upgrade offers on the guest page |
+| 22.08 | Additional service offers | Partially completed | Optional | M | Offers for transfers, late checkout, extras |
+| 24.01 | Pre-arrival offers | Missing | Optional | M | Offer engine on guest page |
+| 24.02 | Check-in upselling | Missing | Optional | S | Upgrade prompt at the desk |
+| 24.03 | Room upgrade offers | Missing | Optional | S | Paid upgrade offers |
+| 24.06 | Additional service promotions | Partially completed | Optional | S | Promotions with validity |
+| 24.08 | Ancillary revenue opportunities | Partially completed | Optional | S | Ancillary catalogue |
+| 09.17 | Upgrade offers | Missing | Optional | M | Paid upgrade offers (area 24) |
+| 14.08 | Departure instructions | Partially completed | Core | S | Departure message template before check-out |
+| 14.10 | Special occasion notes | Partially completed | Optional | S | Occasion dates on profile with reminders |
+| 01.06 | OPERA Guest Engagement -> Stay360 Engage | Missing | Optional | M | Pre-arrival and in-stay offers on the guest page |
+| 01.08 | OPERA Mobile Guest Experience -> Stay360 Guest | Partially completed | Core | L | Self check-out, upsell offers, mobile key |
+
+**Done when:**
+
+- The guest page collects preferences into the profile codes built in Phase 1 (A4), and sends departure instructions the evening before check-out.
+- A guest can check in on the guest page when the room is ready and the deposit is paid, and check out there when the balance is zero. The desk sees both and hands over or collects the key.
+- The property keeps a catalogue of offers (upgrade, late check-out, transfer, breakfast, extras for a special occasion) with prices, dates and limits. Offers show on the guest page before arrival and to the desk at check-in. An accepted offer changes the booking or posts the charge; nothing is paid online until online payments are live (Phase 1 Track C).
+- Special occasions (birthday, anniversary) are dates on the profile, with a reminder to the desk before the guest arrives.
+- A report shows offers made, offers taken and the revenue from them.
+
+The mobile key named in 01.08 needs door locks and stays in Phase 3.
+
+### D4
+
+**Desk, housekeeping and the audit.** Track D. No outside decision needed.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 03.08 | Bed types | Partially completed | Core | S | Structured bed types per room (twin/double/king), used in assignment and OTA mapping |
+| 04.07 | Shared-room reservations | Partially completed | Optional | M | Share-with: separate guest records, rate split and bills on one room |
+| 04.08 | Day-use reservations | Partially completed | Optional | M | Bookable day-use product (same-day arrival/departure) in booking and availability |
+| 04.29 | Mass reservation updates | Missing | Optional | M | Change many bookings at once from a filtered list (notes, rate, segment, cancel), with an audit entry for each |
+| 05.15 | Room assignment recommendations | Partially completed | Core | M | Suggest rooms for arrivals from preferences, readiness and stay length |
+| 06.26 | Scheduled room moves | Missing | Optional | S | Plan a move for a later night of the stay; hold the room and put the move on that day's list |
+| 12.10 | Turndown service | Partially completed | Optional | S | Turndown task type and evening schedule |
+| 12.25 | Room status: Pickup | Missing | Optional | S | Optional PICKUP status |
+| 12.28 | Charge posting by housekeeping | Missing | Optional | S | Let housekeeping post minibar and laundry charges from the phone to the room's bill, by permission |
+| 14.06 | Transportation arrangements | Partially completed | Optional | S | Pickup/drop booking with time, driver and charge |
+| 15.30 | Batch processing | Missing | Optional | M | Ask for deposits, post a charge or check cards for many bookings at once, with a list of what failed |
+| 18.17 | Automated processing sequences | Partially completed | Optional | S | Scheduled automatic run with pre-check gating |
+| 18.18 | Income audit | Partially completed | Core | M | A review of the day's revenue the morning after, with corrections recorded and a sign-off |
+
+**Done when:**
+
+- Rooms have structured bed types (twin, double, king), used in room assignment; arrivals get suggested rooms from their preferences, readiness and length of stay.
+- Two guests can share a room with their own records, the rate split between them and separate bills. A day-use booking (arrival and departure on the same day) can be sold and holds the room for that day.
+- A room move can be planned for a later night: the room is held and the move appears on that day's list.
+- The desk can change many bookings at once from a filtered list (notes, rate, segment, cancel), and ask for deposits or post a charge for many bookings at once, with an audit entry for each and a list of what failed.
+- Housekeeping has turndown tasks on an evening schedule and an optional PICKUP status, and, with permission, posts minibar and laundry charges from the phone.
+- The desk books a pickup or a drop with time, driver and charge.
+- The night audit can run on a schedule when its pre-checks pass. An income audit the next morning reviews the day's revenue, records corrections and is signed off.
+
+### D5
+
+**Travel agents and commission.** Track D. Optional.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 07.03 | Travel agent profiles | Missing | Optional | M | Travel-agent profile (IATA, commission, contacts) |
+| 11.02 | Travel agency management | Missing | Optional | M | Agency profiles with IATA, contacts, commission |
+| 04.04 | Travel agency reservations | Partially completed | Optional | M | Travel-agent profile linked to bookings, rates and commission |
+| 08.06 | Travel agent rates | Partially completed | Optional | S | Tie to travel-agent profiles |
+| 11.08 | Agent commission management | Partially completed | Optional | M | Commission per agency and per rate |
+| 11.09 | Commission calculation | Requires improvement | Core | S | Commission on fees; capture at import |
+| 11.11 | Non-commissionable rates | Missing | Optional | S | Flag per rate plan |
+| 11.07 | Agency production statistics | Partially completed | Optional | S | Production per agency |
+| 25.10 | Travel agent reports | Partially completed | Optional | S | Per-agency production |
+| 27.04 | Centralized travel agency profiles | Missing | Optional | S | With agency profiles |
+
+**Done when:**
+
+- Travel agents have profiles (IATA number, contacts, commission) shared by the three branches; bookings, rate plans and quotations can carry one.
+- Commission is set per agent and per rate plan. A rate plan can be marked non-commissionable. Commission is also worked out on cancellation and no-show fees where the agreement says so.
+- Reports show production and commission per agent.
+
+### D6
+
+**Currencies and pricing rules.** Track D. Information needed: currencies and exchange rates.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 08.11 | Occupancy-based pricing rules | Partially completed | Optional | M | Rules that move price with occupancy thresholds |
+| 08.12 | Length-of-stay pricing | Missing | Optional | S | LOS discounts (e.g. 7+ nights) |
+| 08.27 | Multi-currency rate quoting | Missing | Core | M | Show a quotation and the booking price in the guest's currency at a stated exchange rate, with the bill kept in the property's currency |
+| 03.14 | Currency configuration | Partially completed | Enterprise | L | Multi-currency display and settlement (see area 15) |
+| 15.16 | Multiple currency handling | Missing | Optional | L | Foreign-currency payments with FX snapshot |
+| 15.17 | Foreign currency exchange | Missing | Optional | M | Exchange at the cashier with rate table |
+
+**Done when:**
+
+- A property lists the currencies it accepts, with a daily exchange rate set by a person who holds the right.
+- A quotation and a booking show the price in the guest's currency at a stated rate; the bill stays in the property's currency.
+- The cashier takes a payment in a foreign currency or exchanges cash at the day's rate. The rate used is kept with each payment, and the cash count lists each currency.
+- Pricing rules move a rate with the hotel's occupancy (by thresholds) and with length of stay (for example 7 nights or more). The rate check shows them and the booking applies them.
+
+### D7
+
+**Branch set-up, languages and printable reports.** Track D. No outside decision needed.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 27.07 | Shared rate information | Partially completed | Enterprise | M | Group rate templates applied to branches |
+| 27.09 | Centralized configuration | Partially completed | Enterprise | M | Copy configuration between properties |
+| 26.07 | Printable reports | Partially completed | Core | S | PDF layouts for key reports |
+| 03.16 | Language configuration | Requires improvement | Core | M | Add Arabic for the Middle East; per-property default language |
+| 01.07 | OPERA Reporting & Analytics -> Stay360 Intelligence | Requires improvement | Core | M | Report builder, PDF layouts, BI connector |
+
+**Done when:**
+
+- A rate plan can be made once as a template and applied to chosen branches. Settings (room types, charge codes, policies) can be copied from one branch to another, with a preview of what will change.
+- Each property has a default language, and the staff app and the guest page can be used in Arabic, right to left as Urdu is today.
+- The key reports (manager's report, day review, revenue, occupancy forecast) print as PDF in the property's look.
+
+The report builder and BI connector named in 01.07 are in F3.
+
+### D8
+
+**ID scanning, police reports and no-show risk.** Track D. Information needed: the report formats.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 31.07 | CNIC and passport scanning | Missing | Core | M | OCR/MRZ capture at desk and pre-check-in |
+| 31.08 | Local regulatory reporting | Partially completed | Core | M | Police/FIA report formats; filing exports |
+| 31.04 | Intelligent no-show prevention | Partially completed | Core | M | Risk score from history, source and lead time |
+
+**Done when:**
+
+- The desk and the pre-check-in page read a CNIC, or a passport's machine-readable lines, from a photo and fill in the guest's name, number, nationality and dates for staff to confirm. The reading is done by Stay360, with no outside service; checking an ID against NADRA is not part of it.
+- The police and FIA reports the branches file come out of Stay360 in the formats they need, for a chosen day or period.
+- Each booking gets a no-show risk score from the guest's history, the source and the lead time, and Revenue Protect uses it when it chooses payment terms and follow-ups.
+
+### D9
+
+**Loyalty.** Track D. Optional.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 23.01 | Loyalty program creation | Missing | Optional | M | Programme setup |
+| 23.02 | Membership enrollment | Missing | Optional | S | Enrol from desk or guest page |
+| 23.03 | Membership numbers | Missing | Optional | S | Member numbers |
+| 23.04 | Membership tiers | Missing | Optional | S | Tiers with qualification |
+| 23.05 | Points earning | Missing | Optional | M | Earning rules |
+| 23.06 | Points redemption | Missing | Optional | M | Redemption as payment/discount |
+| 23.07 | Reward management | Missing | Optional | S | Reward catalogue |
+| 23.08 | Member-exclusive rates | Missing | Optional | S | Member rate plans |
+| 23.09 | Membership benefits | Missing | Optional | S | Benefits per tier |
+| 23.10 | Tier qualification | Missing | Optional | S | Qualification job |
+| 23.11 | Membership history | Missing | Optional | S | Points ledger |
+| 23.12 | Stay-based rewards | Missing | Optional | S | Rule type |
+| 23.13 | Spending-based rewards | Missing | Optional | S | Rule type |
+| 23.14 | Member recognition across properties | Partially completed | Optional | S | Member badge at all branches |
+| 23.15 | Loyalty reporting | Missing | Optional | S | Liability and activity reports |
+| 07.14 | Membership details | Missing | Optional | S | With loyalty (area 23) |
+| 08.08 | Membership rates | Missing | Optional | S | With loyalty |
+| 27.13 | Centralized loyalty management | Missing | Optional | S | With loyalty |
+| 01.05 | OPERA Cloud Loyalty -> Stay360 Engage | Missing | Optional | L | Points, tiers, rewards, member rates |
+
+**Done when:**
+
+- A hotel group runs one programme: members with numbers, tiers with qualification rules and benefits, and members recognised at every branch.
+- Members earn points per stay or per amount spent, by rules the owner sets, and redeem them as payment or for rewards from a catalogue. Every movement is on the member's points history.
+- Rate plans can be sold to members only.
+- A nightly job re-qualifies tiers. Reports show members, activity and the points still owed.
+
+### D10
+
+**Sales CRM and group sales.** Track D. Optional.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 20.01 | Sales lead management | Missing | Optional | M | Leads with source and owner |
+| 20.02 | Opportunity management | Missing | Optional | M | Opportunities with stage and value |
+| 20.04 | Sales activities | Missing | Optional | S | Calls, visits, e-mails logged per account |
+| 20.05 | Follow-up reminders | Partially completed | Optional | S | Activity reminders per salesperson |
+| 20.08 | Contract management | Partially completed | Optional | M | Contract validity, renewal, signature |
+| 20.09 | Sales pipeline | Partially completed | Optional | S | Pipeline board by stage |
+| 20.11 | Salesperson performance | Missing | Optional | S | Production per salesperson |
+| 20.14 | Business conversion reporting | Partially completed | Optional | S | Conversion by source and salesperson |
+| 19.17 | Group revenue forecasting | Partially completed | Optional | S | Group forecast in forecast report |
+| 19.20 | Wash schedules | Missing | Optional | S | Release a set share of unpicked rooms on dates before the cut-off |
+| 19.22 | Custom block statuses | Missing | Optional | S | A block flow (inquiry, tentative, definite, lost) set by the business, saying which statuses hold rooms |
+| 19.24 | Group stationery | Partially completed | Optional | S | Group confirmation, rooming-list request and invoice letters from templates the property can edit |
+
+**Done when:**
+
+- Sales keeps leads (source, owner) and opportunities (stage, value, expected date) on a pipeline board, with calls, visits and e-mails logged per account and reminders per salesperson.
+- A contract with a company has validity dates, renewal reminders and a signed copy.
+- Reports show production per salesperson and conversion by source and salesperson; the forecast report includes group revenue.
+- A group block can follow the property's own statuses (inquiry, tentative, definite, lost, and which of them hold rooms), release unpicked rooms on a wash schedule before the cut-off, and send confirmation, rooming-list request and invoice letters from templates the property edits.
+
+### E1
+
+**Distribution after the channel engine.** Track E. Starts when Phase 1 Track B is live.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 10.15 | Inventory allocation | Missing | Core | M | Channel allotments and buffers |
+| 10.16 | Multi-property distribution | Missing | Enterprise | M | One connection per property under one tenant |
+| 25.12 | Distribution reports | Partially completed | Core | S | Per-channel production and cost after channel manager |
+| 31.21 | Hotel website builder | Partially completed | Optional | L | Public branch site with booking engine |
+
+**Done when:** each channel has its allotment and buffer; each branch has its own connection under one account; reports show production and cost per channel; a branch can publish its own website with the booking page.
+
+### E2
+
+**More payment providers and card authorisation.** Track E. Starts when the owner signs off PayFast testing and, for cards, when an acquirer is contracted.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 31.03 | PayFast, JazzCash and Easypaisa integration | Requires integration | Core | L | JazzCash and Easypaisa APIs |
+| 15.22 | Credit card authorizations | Requires integration | Core | L | Card acquiring with pre-authorisation (PCI scope) |
+| 31.05 | AI reservation assistant | Partially completed | Optional | L | Let the assistant hold and book with a payment link |
+
+**Done when:** JazzCash and Easypaisa take payments as PayFast does; the voice assistant can hold a room and send a payment link; a card can be pre-authorised at check-in through the acquirer, with Stay360 holding no card numbers.
+
+### E3
+
+**Booking over WhatsApp.** Track E. Starts when Meta has verified the company; builds on Phase 1 C2.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 31.01 | WhatsApp reservation management | Requires integration | Core | L | WhatsApp Business API: two-way chat, booking and payment links |
+
+**Done when:** guests can chat with the desk on WhatsApp both ways, and receive booking and payment links there.
+
+### F1
+
+**Events, weddings and banquets.** Track F. The channel-manager roadmap prices this as LH-08 (328 hours) and builds it only when two hotels ask or one pays. If the founder wants it for Sunset's halls now, it can move into Track D after D3.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 21.01 | Wedding management | Missing | Optional | L | Event record tying rooms, venue, catering and billing |
+| 21.02 | Conference management | Partially completed | Optional | M | Event record with agenda and resources |
+| 21.04 | Banquet hall reservations | Partially completed | Optional | S | Capacity per setup style |
+| 21.10 | Event packages | Missing | Optional | M | Per-person event packages |
+| 21.11 | Catering menus | Missing | Optional | M | Event menus priced per head |
+| 21.12 | Food and beverage requirements | Missing | Optional | S | F&B lines on the event |
+| 21.16 | Banquet Event Orders (BEO) | Missing | Optional | M | Printable BEO per event |
+| 01.04 | OPERA Sales & Event Mgmt -> Stay360 Events | Partially completed | Optional | XL | Leads, opportunities, activities, BEO, catering and event packages |
+
+**Done when:** an event record ties rooms, halls, catering and one bill; halls have a capacity per setup style; events can be sold as per-person packages with catering menus priced per head; the food and drink needed is on the event; a banquet event order (BEO) prints per event.
+
+### F2
+
+**Chain management and company sign-in.** Track F. Company sign-in is LH-06 in the channel-manager roadmap, built on request.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 03.03 | Hotel chain management | Partially completed | Enterprise | L | Brand entity in use, self-service tenant sign-up, platform admin console |
+| 01.02 | OPERA Cloud Central -> Stay360 Central | Partially completed | Enterprise | L | Cross-property search and booking screen, brand-level policies, config copy between properties |
+| 28.15 | Identity management | Partially completed | Enterprise | M | SSO, e-mailed invites, session management |
+
+**Done when:** brands are in use, with policies set at brand level; a new hotel can sign up by itself and the platform team has an admin console; staff can sign in with their company account (OpenID Connect, then SAML), invitations are e-mailed, and a person can see and end their sessions.
+
+### F3
+
+**Partner API, BI and revenue management.** Track F. Starts when a partner or customer will use it.
+
+| Register | Feature | Today | Tier | Size | Gap to close |
+|---|---|---|---|---|---|
+| 01.10 | OHIP -> Stay360 API | Partially completed | Enterprise | L | Partner REST API, API keys, webhooks/event subscriptions, developer docs |
+| 30.20 | APIs and event streaming (OHIP) | Partially completed | Enterprise | L | Partner REST API, keys, webhooks, docs |
+| 30.16 | Business intelligence | Partially completed | Enterprise | M | BI connector / read API |
+| 26.13 | Business intelligence dashboards | Partially completed | Enterprise | M | Report builder or BI connector |
+| 08.26 | Revenue management system integration | Requires integration | Optional | L | RMS interface or Stay360 Revenue (Priority 2) |
+| 30.07 | Revenue management | Requires integration | Optional | M | RMS interface |
+
+**Done when:** partners get a REST API with keys, webhooks fed by the outbox that already runs, and developer documentation; a BI tool can read the data through a read API or connector, with a report builder for staff; a revenue-management system can receive data and send rates back.
+
+## Definition of done for every work package
+
+The same as Phase 1's ([definition of done](01-phase-1-plan.md#definition-of-done-for-every-work-package)): data with row-level security, a permission on every route, the audit log, screens in English and Urdu, nothing new for a small hotel to fill in, API tests and a browser check, and the register brought up to date. Two additions for Phase 2:
+
+1. **Switched off by default:** an Optional item ships off, and the switch is in Administration for the owner.
+2. **Owner information in place:** an item that needs information from the owner (see [Gates](#gates)) is marked done only once that information is in the system.
+
+## Progress
+
+| WP | Status | Pull request | Notes |
+|---|---|---|---|
+| D1 | In progress | – | Started 27 December 2026. Slice 1 built: packages with parts and exclusions, rates that include them, the night audit posting each part to its own code with its own tax, inclusions shown to the desk and the guest. Eight register items completed (08.10, 09.01–09.03, 09.06, 09.09, 09.10, 18.08); 04.26, 09.05 and 09.14 partly, 09.14 waiting for the accountant's tax codes. Next: add-ons and transfers booked with the stay, then consumption, then tax-inclusive prices. |
+| D2–D10 | Not started | – | In the order above |
+| E1–E3 | Waiting for gate | – | See Gates |
+| F1–F3 | On request | – | See Gates |
