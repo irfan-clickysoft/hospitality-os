@@ -1,12 +1,13 @@
 import { HttpException, Inject, Injectable } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
 import type { DB } from '@hos/db';
-import { Money, civilDateIn } from '@hos/domain-types';
+import { Money, addDays, civilDateIn } from '@hos/domain-types';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { FolioService } from '../folio/folio.service.js';
 import { openRejections } from '../folio/open-rejections.js';
+import { otherSales } from '../folio/other-sales.js';
 import { requestNeeded } from '../guest-portal/request-needed.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 
@@ -48,16 +49,15 @@ export class WorkdayService {
     return { localDate, daysBehind: live ? daysBehind : 0, due: live && !run && daysBehind === 0 && localDate === bd && hour >= AUDIT_DUE_HOUR, stopped: live && stopped, running: !!run && !stopped };
   }
 
-  /** What the branch has sold and taken for one business day (today by default): room nights and other charges, then the money received by how it was paid.
-   *  Room nights are the nights in house for that date at the prices on the bookings, so the figure is there during the day, before the night audit posts them. Before tax. */
+  /** What the branch has sold and taken for one business day (today by default): room nights, food and other charges, and cancellation and no-show charges on their own, then the money received by how it was paid.
+   *  Room nights are the nights in house for that date at the prices on the bookings, so the figure is there during the day, before the night audit posts them. A charge taken back (a waived fee, a wrong line) comes off on the day it is taken back. Before tax. */
   async salesSummary(propertyId: string, date?: string) {
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = date ?? p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const one = async (q: ReturnType<typeof sql>) => ((await q.execute(trx)).rows[0] ?? {}) as Record<string, string>;
       const rooms = await one(sql`SELECT coalesce(sum(n.total_minor), 0)::text AS v, count(*)::int AS nights FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id
         WHERE n.tenant_id = ${t} AND n.property_id = ${propertyId} AND n.business_date = ${bd}::date AND l.status IN ('CHECKED_IN','CHECKED_OUT')`);
-      const other = await one(sql`SELECT coalesce(sum(amount_minor), 0)::text AS v FROM folio_posting WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${bd}::date AND posting_type = 'CHARGE'
-        AND txn_code NOT IN ('ROOM','ROOM_EXTRAS','TAX','AR_TRANSFER','OTA_TRANSFER','GROUP_TRANSFER','GROUP_TRANSFER_IN','GROUP_TRANSFER_OUT','GROUP_TRANSFER_BACK','REVERSAL')`);
+      const other = await one(otherSales(t, propertyId, bd));
       const pay = await sql<{ method: string; v: string; n: number }>`SELECT method::text AS method, coalesce(sum(amount_minor), 0)::text AS v, count(*)::int AS n FROM payment
         WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${bd}::date AND status = 'CAPTURED' AND kind <> 'REFUND' GROUP BY method`.execute(trx);
       const refunds = await one(sql`SELECT coalesce(sum(amount_minor), 0)::text AS v FROM payment WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${bd}::date AND status = 'CAPTURED' AND kind = 'REFUND'`);
@@ -65,9 +65,9 @@ export class WorkdayService {
       const credit = await one(sql`SELECT coalesce(sum(amount_minor), 0)::text AS v, count(*)::int AS n FROM ar_item WHERE tenant_id = ${t} AND property_id = ${propertyId} AND item_date = ${bd}::date`);
       const by = (m: string) => BigInt(pay.rows.find((x) => x.method === m)?.v ?? '0');
       const collected = pay.rows.reduce((a, x) => a + BigInt(x.v), 0n);
-      const roomsV = BigInt(rooms.v ?? '0'), otherV = BigInt(other.v ?? '0');
+      const roomsV = BigInt(rooms.v ?? '0'), otherV = BigInt(other.other ?? '0'), feesV = BigInt(other.fees ?? '0');
       return { date: bd, businessDate: p.business_date, currency: cur, nights: Number(rooms.nights ?? 0),
-        sales: { rooms: fmt(roomsV, cur), other: fmt(otherV, cur), total: fmt(roomsV + otherV, cur) },
+        sales: { rooms: fmt(roomsV, cur), other: fmt(otherV, cur), fees: fmt(feesV, cur), total: fmt(roomsV + otherV + feesV, cur) },
         collected: { cash: fmt(by('CASH'), cur), card: fmt(by('CARD_SLIP'), cur), bankTransfer: fmt(by('BANK_TRANSFER'), cur), wallet: fmt(by('WALLET'), cur), total: fmt(collected, cur), refunds: fmt(BigInt(refunds.v ?? '0'), cur), net: fmt(collected - BigInt(refunds.v ?? '0'), cur) },
         billedToCompany: { amount: fmt(BigInt(credit.v ?? '0'), cur), count: Number(credit.n ?? 0) },
         waitingForVerification: { amount: fmt(BigInt(pending.v ?? '0'), cur), count: Number(pending.n ?? 0) } };
@@ -88,11 +88,11 @@ export class WorkdayService {
       const arrived = (await sql<Line>`SELECT ${cols} ${base} WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.checked_in_business_date = ${date}::date ORDER BY l.checked_in_at LIMIT 200`.execute(trx)).rows;
       const left = (await sql<Line>`SELECT ${cols} ${base} WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.checked_out_business_date = ${date}::date ORDER BY l.checked_out_at LIMIT 200`.execute(trx)).rows;
       const noShows = (await sql<Line>`SELECT ${cols} ${base} WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.status = 'NO_SHOW' AND l.arrival = ${date}::date ORDER BY g.full_name LIMIT 200`.execute(trx)).rows;
-      const cancelled = (await sql<{ reservation_id: string; confirmation_no: string; guest: string; arrival: string; departure: string; reason: string | null; penalty: string }>`
-        SELECT r.id AS reservation_id, r.confirmation_no, g.full_name AS guest, min(l.arrival)::text AS arrival, max(l.departure)::text AS departure, r.cancel_reason AS reason, r.penalty_minor::text AS penalty
+      const cancelled = (await sql<{ reservation_id: string; confirmation_no: string; guest: string; arrival: string; departure: string; reason: string | null; penalty: string; waived: boolean }>`
+        SELECT r.id AS reservation_id, r.confirmation_no, g.full_name AS guest, min(l.arrival)::text AS arrival, max(l.departure)::text AS departure, r.cancel_reason AS reason, r.penalty_minor::text AS penalty, r.penalty_waived AS waived
         FROM reservation r JOIN guest g ON g.id = r.guest_id AND g.tenant_id = r.tenant_id JOIN reservation_room l ON l.reservation_id = r.id AND l.tenant_id = r.tenant_id
         WHERE r.tenant_id = ${t} AND r.property_id = ${propertyId} AND r.cancelled_at IS NOT NULL AND (r.cancelled_at AT TIME ZONE ${tz})::date = ${date}::date
-        GROUP BY r.id, r.confirmation_no, g.full_name, r.cancel_reason, r.penalty_minor, r.cancelled_at ORDER BY r.cancelled_at LIMIT 200`.execute(trx)).rows;
+        GROUP BY r.id, r.confirmation_no, g.full_name, r.cancel_reason, r.penalty_minor, r.penalty_waived, r.cancelled_at ORDER BY r.cancelled_at LIMIT 200`.execute(trx)).rows;
       const booked = (await sql<{ n: number; rooms: number; nights: number; value: string; source: string }>`
         SELECT count(DISTINCT r.id)::int AS n, count(l.id)::int AS rooms, coalesce(sum(l.departure - l.arrival), 0)::int AS nights, coalesce(sum(l.total_minor), 0)::text AS value, r.source
         FROM reservation r JOIN reservation_room l ON l.reservation_id = r.id AND l.tenant_id = r.tenant_id
@@ -107,7 +107,7 @@ export class WorkdayService {
         date, businessDate: p.business_date, closed: date < p.business_date, currency: cur,
         counts: { arrived: arrived.length, left: left.length, inHouse: occ.sold, sellable, occupancyPct: sellable ? Math.round((occ.sold * 1000) / sellable) / 10 : 0, noShows: noShows.length, cancelled: cancelled.length, booked: booked.reduce((a, b) => a + b.n, 0) },
         arrived: arrived.map(line), left: left.map((x) => ({ ...line(x), early: !!x.original_departure && x.original_departure > date })), noShows: noShows.map(line),
-        cancelled: cancelled.map((x) => ({ reservationId: x.reservation_id, confirmationNo: x.confirmation_no, guest: x.guest, arrival: x.arrival, departure: x.departure, reason: x.reason, penalty: fmt(x.penalty, cur) })),
+        cancelled: cancelled.map((x) => ({ reservationId: x.reservation_id, confirmationNo: x.confirmation_no, guest: x.guest, arrival: x.arrival, departure: x.departure, reason: x.reason, penalty: fmt(x.penalty, cur), penaltyWaived: x.waived })),
         booked: { bookings: booked.reduce((a, b) => a + b.n, 0), rooms: booked.reduce((a, b) => a + b.rooms, 0), nights: booked.reduce((a, b) => a + b.nights, 0), value: fmt(booked.reduce((a, b) => a + BigInt(b.value), 0n), cur), bySource: booked.map((b) => ({ source: b.source, bookings: b.n, value: fmt(b.value, cur) })) },
         sales: sales.sales, collected: sales.collected, billedToCompany: sales.billedToCompany, waitingForVerification: date === p.business_date ? sales.waitingForVerification : null,
       };
@@ -118,15 +118,19 @@ export class WorkdayService {
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const arr = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; status: string; guest: string; vip: boolean; do_not_rent: boolean; residency: string; source: string; at_risk: boolean; special: string | null; eta: string | null;
-        type_code: string; type_name: string; arrival: string; departure: string; adults: number; children: number; room_id: string | null; room_no: string | null; hk: string | null; blocked: boolean; deposit_paid: string; deposit_required: string; pre_checkin: boolean }>`
+        type_code: string; type_name: string; arrival: string; departure: string; adults: number; children: number; room_id: string | null; room_no: string | null; hk: string | null; blocked: boolean; deposit_paid: string; deposit_required: string; pre_checkin: boolean; held_late: boolean }>`
         SELECT r.id AS reservation_id, l.id AS line_id, r.confirmation_no, l.status, g.full_name AS guest, g.vip, g.do_not_rent, r.residency, r.source, r.at_risk, r.special_requests AS special, to_char(r.expected_arrival, 'HH24:MI') AS eta,
           rt.code AS type_code, rt.name AS type_name, l.arrival::text, l.departure::text, l.adults, l.children, rm.id AS room_id, rm.number AS room_no, rm.hk_status AS hk,
           (rm.id IS NOT NULL AND EXISTS (SELECT 1 FROM room_block b WHERE b.tenant_id = rm.tenant_id AND b.room_id = rm.id AND b.cancelled_at IS NULL AND b.start_date <= ${bd}::date AND b.end_date > ${bd}::date)) AS blocked,
           r.deposit_paid_minor::text AS deposit_paid, r.deposit_required_minor::text AS deposit_required,
-          EXISTS (SELECT 1 FROM pre_checkin pc WHERE pc.tenant_id = r.tenant_id AND pc.reservation_id = r.id) AS pre_checkin
+          EXISTS (SELECT 1 FROM pre_checkin pc WHERE pc.tenant_id = r.tenant_id AND pc.reservation_id = r.id) AS pre_checkin,
+          EXISTS (SELECT 1 FROM late_arrival_hold h WHERE h.tenant_id = l.tenant_id AND h.reservation_room_id = l.id AND h.business_date = ${addDays(bd, -1)}::date AND h.outcome IN ('HELD','ARRIVED')) AS held_late
         FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id JOIN room_type rt ON rt.id = l.room_type_id
         LEFT JOIN room_assignment a ON a.assignment_ref = l.id AND a.status IN ('ASSIGNED','IN_HOUSE') LEFT JOIN room rm ON rm.id = a.room_id
-        WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.arrival = ${bd}::date AND l.status IN ('CONFIRMED','CHECKED_IN') ORDER BY l.status DESC, g.full_name`.execute(trx);
+        WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.status IN ('CONFIRMED','CHECKED_IN')
+          AND (l.arrival = ${bd}::date                                                       -- and late arrivals the night audit kept the room for last night
+            OR EXISTS (SELECT 1 FROM late_arrival_hold h WHERE h.tenant_id = l.tenant_id AND h.reservation_room_id = l.id AND h.business_date = ${addDays(bd, -1)}::date AND h.outcome IN ('HELD','ARRIVED')))
+        ORDER BY l.status DESC, g.full_name`.execute(trx);
       const dep = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; status: string; guest: string; vip: boolean; type_code: string; arrival: string; departure: string; room_no: string | null; balance: string | null; folio_status: string | null; others_stay: boolean }>`
         SELECT r.id AS reservation_id, l.id AS line_id, r.confirmation_no, l.status, g.full_name AS guest, g.vip, rt.code AS type_code, l.arrival::text, l.departure::text, rm.number AS room_no, f.balance_minor::text AS balance, f.status AS folio_status,
           EXISTS (SELECT 1 FROM reservation_room o WHERE o.tenant_id = l.tenant_id AND o.reservation_id = l.reservation_id AND o.id <> l.id AND o.status = 'CHECKED_IN' AND o.departure > ${bd}::date) AS others_stay
@@ -136,7 +140,8 @@ export class WorkdayService {
         WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND ((l.status = 'CHECKED_IN' AND l.departure <= ${bd}::date) OR (l.status = 'CHECKED_OUT' AND l.checked_out_business_date = ${bd}::date))
         ORDER BY l.status DESC, l.departure, g.full_name`.execute(trx);
       const inHouse = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'CHECKED_IN'`.execute(trx)).rows[0]!.n;
-      const noShows = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'CONFIRMED' AND arrival < ${bd}::date`.execute(trx)).rows[0]!.n;
+      const noShows = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM reservation_room l WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.status = 'CONFIRMED' AND l.arrival < ${bd}::date
+        AND NOT EXISTS (SELECT 1 FROM late_arrival_hold h WHERE h.tenant_id = l.tenant_id AND h.reservation_room_id = l.id AND h.business_date = ${addDays(bd, -1)}::date AND h.outcome = 'HELD')`.execute(trx)).rows[0]!.n;
 
       const arrivals = arr.rows.map((a) => {
         const blockers: Blocker[] = [];
@@ -149,6 +154,7 @@ export class WorkdayService {
           if (a.residency === 'NON_RESIDENT') blockers.push({ code: 'PASSPORT_NEEDED', level: 'INFO' });
           if (a.special) blockers.push({ code: 'SPECIAL_REQUEST', level: 'INFO' });
           if (a.pre_checkin) blockers.push({ code: 'PRE_CHECKED_IN', level: 'INFO' });          // the guest sent their details and ID before arriving
+          if (a.held_late) blockers.push({ code: 'LATE_ARRIVAL_HELD', level: 'INFO' });          // the room was kept last night and that night is already on the bill
         }
         blockers.sort((x, y) => RANK[x.level] - RANK[y.level]);
         return { reservationId: a.reservation_id, lineId: a.line_id, confirmationNo: a.confirmation_no, status: a.status, guest: { name: a.guest, vip: a.vip }, roomType: { code: a.type_code, name: a.type_name }, adults: a.adults, children: a.children,

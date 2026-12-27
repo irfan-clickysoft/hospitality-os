@@ -5,7 +5,7 @@ import type { Key } from '../i18n/en.js';
 import { money } from '../lib/format.js';
 import { useFacts, useTags } from '../desk/Menus.js';
 import { Chip, Sheet } from '../ui/kit.js';
-import { Section } from './guest/kit.js';
+import { Own, Section, useOwn } from './guest/kit.js';
 
 interface Amt { amount: string; currency: string }
 export interface GuestOrder {
@@ -38,7 +38,8 @@ const errText = (t: (k: Key, v?: Record<string, string | number>) => string, e: 
   const k = `rs.err.${e.code}` as Key; const own = t(k);
   return own !== k ? own : (e.message || t('err.generic'));
 };
-const dishName = (d: { name: string; nameUr: string | null }, locale: string) => (locale === 'ur' && d.nameUr ? d.nameUr : d.name);
+/** A dish or a part of the menu in the guest's language: its own Urdu name, else the hotel's Urdu for those words, else as typed. */
+const useDishName = () => { const { locale } = useT(); const own = useOwn(); return (d: { name: string; nameUr: string | null }) => (locale === 'ur' && d.nameUr ? d.nameUr : own(d.name)); };
 
 /**
  * Room service on the guest's booking page: while they are checked in they open the menu, pick dishes (size, extras, what to leave out), and send the order to the kitchen.
@@ -94,7 +95,7 @@ function Orders({ base, orders, onChange }: { base: string; orders: GuestOrder[]
 }
 
 function OrderForm({ base, onPlaced, onClose }: { base: string; onPlaced: (o: GuestOrder) => void; onClose: () => void }) {
-  const { t, locale } = useT();
+  const { t } = useT(); const own = useOwn(); const dishName = useDishName();
   const [menu, setMenu] = useState<MenuData | null>(null); const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const [outletId, setOutletId] = useState(''); const [lines, setLines] = useState<Line[]>([]); const [note, setNote] = useState(''); const [room, setRoom] = useState('');
   const [choosing, setChoosing] = useState<Dish | null>(null);
@@ -121,22 +122,22 @@ function OrderForm({ base, onPlaced, onClose }: { base: string; onPlaced: (o: Gu
     <div className="stack">
       <div className="row between"><strong>{t('rs.order')}</strong><button className="link" onClick={onClose}>{t('rs.close')}</button></div>
       {menu.outlets.length === 0 && <p className="muted">{t('rs.closed')}</p>}
-      {menu.outlets.length > 1 && <div className="chips" role="group" aria-label={t('rs.title')}>{menu.outlets.map((o) => <Chip key={o.id} active={o.id === outletId} onClick={() => pick(o.id)}>{o.name}</Chip>)}</div>}
+      {menu.outlets.length > 1 && <div className="chips" role="group" aria-label={t('rs.title')}>{menu.outlets.map((o) => <Chip key={o.id} active={o.id === outletId} onClick={() => pick(o.id)}>{own(o.name)}</Chip>)}</div>}
       {outlet && (<>
-        {outlet.description && <p className="muted">{outlet.description}</p>}
-        {outlet.openingNote && <p className="muted small">{outlet.openingNote}</p>}
+        {outlet.description && <Own text={outlet.description} className="muted" />}
+        {outlet.openingNote && <Own text={outlet.openingNote} className="muted small" />}
         {outlet.menus.map((m) => (
           <div key={m.id} className="stack">
-            <h3>{m.name}{m.availableFrom && m.availableTo ? <span className="muted small" dir="ltr"> · {t('rs.hours', { from: m.availableFrom, to: m.availableTo })}</span> : null}</h3>
+            <h3><bdi>{own(m.name)}</bdi>{m.availableFrom && m.availableTo ? <span className="muted small" dir="ltr"> · {t('rs.hours', { from: m.availableFrom, to: m.availableTo })}</span> : null}</h3>
             {m.categories.map((c) => (
-              <div key={c.id} className="stack"><h4>{dishName(c, locale)}</h4>
+              <div key={c.id} className="stack"><h4>{dishName(c)}</h4>
                 {c.items.map((d) => <DishCard key={d.id} d={d} onAdd={() => setChoosing(d)} />)}
               </div>))}
           </div>))}
       </>)}
       <div className="card inner stack" aria-labelledby="gb-rs-cart"><h3 id="gb-rs-cart">{t('rs.cart')}</h3>
         {lines.length === 0 ? <p className="muted">{t('rs.cartEmpty')}</p> : lines.map((l) => (
-          <div key={l.key} className="row between small"><span>{l.qty} × {dishName(l.dish, locale)}{l.variantName ? ` (${l.variantName})` : ''}{l.optionNames.length ? ` + ${l.optionNames.join(', ')}` : ''}{l.removed.length ? ` — ${t('kt.no')} ${l.removed.join(', ')}` : ''}{l.note ? ` — ${l.note}` : ''}</span>
+          <div key={l.key} className="row between small"><span>{l.qty} × {dishName(l.dish)}{l.variantName ? ` (${own(l.variantName)})` : ''}{l.optionNames.length ? ` + ${l.optionNames.map(own).join(', ')}` : ''}{l.removed.length ? ` — ${t('kt.no')} ${l.removed.map(own).join(', ')}` : ''}{l.note ? ` — ${l.note}` : ''}</span>
             <span className="row">{money({ amount: (l.unit * l.qty).toFixed(2), currency: menu.currency })}<button className="link" onClick={() => setLines(lines.filter((x) => x.key !== l.key))}>{t('rs.remove')}</button></span></div>))}
         {menu.rooms.length > 1 && <label>{t('rs.room')}<select value={room} onChange={(e) => setRoom(e.target.value)}><option value="">—</option>{menu.rooms.map((r) => <option key={r.id} value={r.id}>{t('rs.roomN', { n: r.roomNumber })}</option>)}</select></label>}
         <label>{t('rs.note')}<input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} /></label>
@@ -152,13 +153,13 @@ function OrderForm({ base, onPlaced, onClose }: { base: string; onPlaced: (o: Gu
 
 /** The menu card a guest sees: name, a line about it, price · serves · time, dietary · spice, a picture, and Add (or why it cannot be ordered now). */
 function DishCard({ d, onAdd }: { d: Dish; onAdd: () => void }) {
-  const { t, locale } = useT(); const facts = useFacts(); const tags = useTags();
-  const name = dishName(d, locale);
+  const { t } = useT(); const facts = useFacts(); const tags = useTags(); const dishName = useDishName();
+  const name = dishName(d);
   return (
     <div className="card inner row between small" data-dish={d.name}>
       <div className="stack" style={{ gap: 2 }}>
         <strong>{name}</strong>
-        {d.shortDescription && <span className="muted">{d.shortDescription}</span>}
+        {d.shortDescription && <Own text={d.shortDescription} className="muted" />}
         <span>{d.discountedPrice && <s className="muted">{money(d.price)} </s>}{facts(d as never)}</span>
         {tags(d as never) && <span className="muted">{tags(d as never)}</span>}
         {d.orderable ? <span><button onClick={onAdd} aria-label={`${t('rs.add')}: ${name}`}>{t('rs.add')}</button></span>
@@ -171,13 +172,13 @@ function DishCard({ d, onAdd }: { d: Dish; onAdd: () => void }) {
 
 /** One dish: its picture and description, what it contains, then the size, the extras, anything to leave out, a note and how many. */
 function Choose({ base, dish, currency, onAdd, onClose }: { base: string; dish: Dish; currency: string; onAdd: (l: Omit<Line, 'key'>) => void; onClose: () => void }) {
-  const { t, locale } = useT();
+  const { t } = useT(); const own = useOwn(); const dishName = useDishName();
   const [x, setX] = useState<Full | null>(null); const [err, setErr] = useState<string | null>(null);
   const [size, setSize] = useState(''); const [picked, setPicked] = useState<string[]>([]); const [removed, setRemoved] = useState<string[]>([]); const [qty, setQty] = useState(1); const [note, setNote] = useState('');
   useEffect(() => {
     api<Full>('GET', `${base}/items/${dish.id}`).then((d) => { setX(d); setQty(d.minQuantity); if (d.variantList.length === 1) setSize(d.variantList[0]!.id); }).catch((e) => setErr(errText(t, e)));
   }, [base, dish.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const title = dishName(dish, locale);
+  const title = dishName(dish);
   if (!x) return <Sheet title={title} onClose={onClose}>{err ? <p className="warnbox" role="alert">{err}</p> : <p className="muted">{t('common.loading')}</p>}</Sheet>;
   const chosen = x.variantList.find((v) => v.id === size);
   const opts = x.modifierGroups.flatMap((g) => g.options);
@@ -188,14 +189,14 @@ function Choose({ base, dish, currency, onAdd, onClose }: { base: string; dish: 
   return (
     <Sheet title={title} onClose={onClose}>
       {photo && <img src={photo.url} alt={photo.altText ?? ''} style={{ width: '100%', maxHeight: 220, objectFit: 'cover', borderRadius: 12 }} />}
-      {(x.description || x.shortDescription) && <p>{x.description || x.shortDescription}</p>}
+      {(x.description || x.shortDescription) && <Own text={(x.description || x.shortDescription)!} />}
       {x.allergensContain.length > 0 && <p className="small"><strong>{t('mn.contains')}:</strong> {x.allergensContain.map((a) => t(`mn.al.${a}` as Key)).join(', ')}</p>}
       {x.allergensMay.length > 0 && <p className="small muted">{t('mn.mayContain')}: {x.allergensMay.map((a) => t(`mn.al.${a}` as Key)).join(', ')}</p>}
-      {x.variantList.length > 0 && <fieldset className="stack"><legend>{t('mn.size')} · {t('mn.required')}</legend>{x.variantList.map((v) => <label key={v.id} className="row"><input type="radio" name="rs-size" checked={size === v.id} onChange={() => setSize(v.id)} /> {v.name} · {money(v.price)}</label>)}</fieldset>}
+      {x.variantList.length > 0 && <fieldset className="stack"><legend>{t('mn.size')} · {t('mn.required')}</legend>{x.variantList.map((v) => <label key={v.id} className="row"><input type="radio" name="rs-size" checked={size === v.id} onChange={() => setSize(v.id)} /> {own(v.name)} · {money(v.price)}</label>)}</fieldset>}
       {x.modifierGroups.map((g) => (
-        <fieldset key={g.id} className="stack"><legend>{g.name}{g.minSelect > 0 ? ` · ${t('mn.required')}` : ''}{g.maxSelect > 1 ? ` · ${t('mn.chooseAtMost')} ${g.maxSelect}` : ''}</legend>
-          {g.options.map((o) => <label key={o.id} className="row"><input type={g.maxSelect === 1 ? 'radio' : 'checkbox'} name={`rs-${g.id}`} checked={picked.includes(o.id)} onChange={() => flip(g, o.id)} /> {o.name}{Number(o.priceDelta.amount) ? ` · +${money(o.priceDelta)}` : ''}</label>)}</fieldset>))}
-      {x.removableIngredients.length > 0 && <fieldset className="stack"><legend>{t('mn.leaveOut')}</legend>{x.removableIngredients.map((r) => <label key={r} className="row"><input type="checkbox" checked={removed.includes(r)} onChange={() => setRemoved((p) => (p.includes(r) ? p.filter((y) => y !== r) : [...p, r]))} /> {t('kt.no')} {r}</label>)}</fieldset>}
+        <fieldset key={g.id} className="stack"><legend>{own(g.name)}{g.minSelect > 0 ? ` · ${t('mn.required')}` : ''}{g.maxSelect > 1 ? ` · ${t('mn.chooseAtMost')} ${g.maxSelect}` : ''}</legend>
+          {g.options.map((o) => <label key={o.id} className="row"><input type={g.maxSelect === 1 ? 'radio' : 'checkbox'} name={`rs-${g.id}`} checked={picked.includes(o.id)} onChange={() => flip(g, o.id)} /> {own(o.name)}{Number(o.priceDelta.amount) ? ` · +${money(o.priceDelta)}` : ''}</label>)}</fieldset>))}
+      {x.removableIngredients.length > 0 && <fieldset className="stack"><legend>{t('mn.leaveOut')}</legend>{x.removableIngredients.map((r) => <label key={r} className="row"><input type="checkbox" checked={removed.includes(r)} onChange={() => setRemoved((p) => (p.includes(r) ? p.filter((y) => y !== r) : [...p, r]))} /> {t('kt.no')} {own(r)}</label>)}</fieldset>}
       {x.specialInstructions && <label>{t('mn.instructions')}<input value={note} maxLength={160} onChange={(e) => setNote(e.target.value)} /></label>}
       <div className="row"><button aria-label="−" onClick={() => setQty(Math.max(x.minQuantity, qty - 1))}>−</button><strong style={{ minWidth: 24, textAlign: 'center' }} aria-live="polite">{qty}</strong><button aria-label="+" onClick={() => setQty(Math.min(x.maxQuantity, qty + 1))}>+</button></div>
       <div className="actions">

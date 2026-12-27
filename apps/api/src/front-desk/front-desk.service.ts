@@ -23,6 +23,7 @@ import { QuoteRequest } from '../rates/schemas.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
 import { nextStatus } from '../reservations/state-machine.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { heldLastNight, resolveHolds } from '../night-audit/late-arrivals.js';
 import { evaluateCard, suggestGuestType, type CardPerson, type DocumentKey, type GuestType } from '../registration/rules.js';
 import { toCsv } from '../reports/csv.js';
 import { TimingFeesService } from './timing-fees.service.js';
@@ -140,7 +141,8 @@ export class FrontDeskService {
     if (!i.walkIn && !i.continuing) await this.timing.require(trx, propertyId, line as never, 'EARLY_CHECKIN');          // an early arrival the property charges for is charged or waived first (a same-day walk-in is booked as arriving now)
     const bd = p.business_date;
     if (bd < line.arrival) throw fail(422, 'TOO_EARLY', `This booking arrives on ${line.arrival}. Change the arrival date first.`);
-    if (bd >= line.departure) throw fail(422, 'STAY_ENDED', `This booking's departure date (${line.departure}) has passed. Extend the stay first.`);
+    const held = bd > line.arrival && await heldLastNight(trx, lineId, bd);                // the night audit kept the room for this late arrival and charged last night
+    if (bd > line.departure || (bd === line.departure && !held)) throw fail(422, 'STAY_ENDED', `This booking's departure date (${line.departure}) has passed. Extend the stay first.`);
     const guest = await this.guestOf(trx, res.guest_id);
     if (guest.do_not_rent) throw fail(422, 'GUEST_BLOCKED', 'This guest is flagged "do not rent". Ask a manager.');
     const occupants = this.checkOccupants(await this.applyPreCheckin(trx, id, userId, await this.applyIdOnFile(trx, res.guest_id, p.business_date, i.occupants)), line, res.residency, p.business_date);
@@ -182,11 +184,12 @@ export class FrontDeskService {
     await this.folios.ensureGuestFolio(trx, propertyId, id);
     await trx.updateTable('reservation').set({ at_risk: false }).where('id', '=', id).where('at_risk', '=', true).execute();          // a guest who has arrived is no longer a no-show risk
     await trx.updateTable('room_assignment').set({ status: 'IN_HOUSE' }).where('assignment_ref', '=', lineId).where('status', '=', 'ASSIGNED').execute();
+    await resolveHolds(trx, lineId, 'ARRIVED', at);
 
     const early = bd === line.arrival && hoursBeforeArrival(line.arrival, p.check_in_time, p.timezone, this.clock.now()) > 0;
     const lateArrival = bd > line.arrival;
-    await this.res.history(trx, propertyId, id, { lineId, action: 'CHECK_IN_DETAILS', details: { room: room.number, occupants: occupants.length, early, lateArrival } });
-    await this.audit.record(trx, { action: 'frontdesk.check_in', resourceType: 'reservation', resourceId: id, propertyId, after: { room: room.number, occupants: occupants.length, early, lateArrival, notReadyOverride: !i.continuing && room.hk_status === 'DIRTY', ...(i.continuing ? { continuing: true } : {}) } });
+    await this.res.history(trx, propertyId, id, { lineId, action: 'CHECK_IN_DETAILS', details: { room: room.number, occupants: occupants.length, early, lateArrival, ...(held ? { heldNight: true } : {}) } });
+    await this.audit.record(trx, { action: 'frontdesk.check_in', resourceType: 'reservation', resourceId: id, propertyId, after: { room: room.number, occupants: occupants.length, early, lateArrival, ...(held ? { heldNight: true } : {}), notReadyOverride: !i.continuing && room.hk_status === 'DIRTY', ...(i.continuing ? { continuing: true } : {}) } });
     const complianceHits = await this.compliance.record(trx, cctx, userId, id, enforced);
     return { room: { id: room.id, number: room.number }, earlyCheckIn: early, lateArrival, occupants: occupants.length, compliance: complianceHits, registration };
   }
@@ -247,7 +250,10 @@ export class FrontDeskService {
       const food = await openFood(trx, id, lineId, true); const all = [...food.toApprove, ...food.open];       // otherwise the kitchen cooks for a room with nobody in it
       if (all.length) throw fail(409, 'FOOD_ON_THE_WAY', `The kitchen still has an order for this room: ${foodList(all)}. Cancel it under Kitchen, or mark it as delivered, and then undo the check-in.`, { food: all });
       await this.res.transition(trx, propertyId, id, 'UNDO_CHECK_IN', { reason, lineIds: [lineId], userId });
-      await this.folios.reverseNightsFromIn(trx, propertyId, id, lineId, line.arrival, userId, `Check-in undone: ${reason}`);   // only after a reopened day: a night the audit already charged
+      // a night the audit held for this late arrival stays charged: the room is still kept for them. Only a night charged after the check-in comes off (after a reopened day)
+      const lastHeld = (await trx.selectFrom('late_arrival_hold').select(sql<string | null>`max(business_date)::text`.as('d')).where('reservation_room_id', '=', lineId).where('outcome', '=', 'ARRIVED').executeTakeFirst())?.d ?? null;
+      await resolveHolds(trx, lineId, 'HELD', new Date(this.clock.now()));
+      await this.folios.reverseNightsFromIn(trx, propertyId, id, lineId, lastHeld ? addDays(lastHeld, 1) : line.arrival, userId, `Check-in undone: ${reason}`);
       await trx.updateTable('room_assignment').set({ status: 'ASSIGNED' }).where('assignment_ref', '=', lineId).where('status', '=', 'IN_HOUSE').execute();
       await trx.updateTable('stay_guest').set({ voided_at: new Date(this.clock.now()) }).where('reservation_room_id', '=', lineId).where('voided_at', 'is', null).execute();
       await trx.updateTable('reservation_room').set({ checked_in_at: null, checked_in_business_date: null }).where('id', '=', lineId).execute();
@@ -1034,6 +1040,7 @@ export class FrontDeskService {
             UNION ALL SELECT 'inHouse' FROM reservation_room l WHERE l.tenant_id = ${tenantId} AND l.property_id = ${propertyId} AND l.status = 'CHECKED_IN'
             UNION ALL SELECT 'overdueDepartures' FROM reservation_room l WHERE l.tenant_id = ${tenantId} AND l.property_id = ${propertyId} AND l.status = 'CHECKED_IN' AND l.departure < ${bd}::date
             UNION ALL SELECT 'noShowCandidates' FROM reservation_room l WHERE l.tenant_id = ${tenantId} AND l.property_id = ${propertyId} AND l.status = 'CONFIRMED' AND l.arrival < ${bd}::date
+              AND NOT EXISTS (SELECT 1 FROM late_arrival_hold h WHERE h.tenant_id = l.tenant_id AND h.reservation_room_id = l.id AND h.business_date = ${addDays(bd, -1)}::date AND h.outcome = 'HELD')
             UNION ALL SELECT 'atRisk' FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id WHERE l.tenant_id = ${tenantId} AND l.property_id = ${propertyId} AND l.status = 'CONFIRMED' AND r.at_risk
           ) t WHERE k IS NOT NULL GROUP BY k`.execute(trx),
       ]);

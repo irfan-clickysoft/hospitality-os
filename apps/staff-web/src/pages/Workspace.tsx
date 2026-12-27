@@ -13,12 +13,14 @@ import { ComplianceNotes, type Hit } from '../desk/ComplianceBits.js';
 import { InvoicePanel } from '../desk/Invoices.js';
 import { AskOnlinePanel, DepositButtons, useOnline, type OnlineRequest } from '../desk/OnlineDeposit.js';
 import { PaymentSheet } from '../desk/PaymentSheet.js';
-import { CancelSheet, FolioPanel, PaymentFixSheet, PostingFixSheet } from '../desk/ReservationParts.js';
+import { CancelSheet, FolioPanel, PaymentFixSheet, PostingFixSheet, WaiveFeeSheet, mayWaive } from '../desk/ReservationParts.js';
 import { StayDiscountSheet } from '../desk/StayDiscount.js';
 import { ExtendStaySheet } from '../desk/ExtendStay.js';
 import { ChangeoverSheet, StayOnSheet } from '../desk/StayOn.js';
 import { EditBookingSheet } from '../desk/EditBooking.js';
 import { OtaReference } from '../desk/OtaReference.js';
+import { AlertsBlock } from '../desk/Alerts.js';
+import { segName, useSegments } from '../desk/Segments.js';
 import type { Line, ReservationDetail } from '../desk/types.js';
 import { Banner, ConfirmCard, InlineConfirm, ResStatus, RoomState, SaveState, Skeleton, StatusBadge, Tabs, type SaveStatus } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
@@ -33,7 +35,7 @@ import { useStay, type Changed, type Stay } from './useStay.js';
 import { bookingLink } from '../lib/booking-link.js';
 
 const minorOf = (a: { amount: string }) => Math.round(parseFloat(a.amount) * 100);
-type Dialog = null | { kind: 'pay' | 'deposit' | 'charge' | 'void' | 'refund' | 'cancel' | 'noshow' | 'staydiscount' | 'extend' | 'stayon' | 'changeover' | 'edit' | 'pdiscount' | 'reverse' | 'askonline'; request?: OnlineRequest; paymentId?: string; postingId?: string; lineId?: string };
+type Dialog = null | { kind: 'pay' | 'deposit' | 'charge' | 'void' | 'refund' | 'cancel' | 'noshow' | 'staydiscount' | 'extend' | 'stayon' | 'changeover' | 'edit' | 'pdiscount' | 'reverse' | 'waive' | 'askonline'; request?: OnlineRequest; paymentId?: string; postingId?: string; lineId?: string };
 
 /** "Hira checked this guest in at 23:41" in words, for the conflict banner. */
 export function ConflictBanner({ stay }: { stay: Stay }) {
@@ -97,6 +99,7 @@ function ContextRail({ stay }: { stay: Stay }) {
             {['WALK_IN', 'PHONE', 'WHATSAPP', 'WEBSITE', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'CORPORATE', 'TRAVEL_AGENT', 'CRS', 'OTHER'].map((x) => <option key={x} value={x}>{t(`src.${x}` as Key)}</option>)}</select>
           : t(`src.${r.source}` as Key)}</p>
         {srcMsg && <p className="small" role="alert">{srcMsg}</p>}
+        <SegmentLine r={r} onChanged={stay.refresh} />
         {phone ? <p className="small"><a href={`tel:${phone}`} dir="ltr">{phone}</a>{wa && <> · <a href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer">{t('wa.open')}</a></>}</p> : <p className="small"><StatusBadge tone="warn" icon="alert">{t('ws.noPhone')}</StatusBadge></p>}
       </section>
       <section className="ctx-card" aria-labelledby="ctx-stay"><h2 id="ctx-stay">{t('ws.stay')}</h2>
@@ -122,6 +125,30 @@ function ContextRail({ stay }: { stay: Stay }) {
         </section>)}
     </section>
   );
+}
+
+/** The booking's market segment: changed here by whoever may change the booking, from the business's list. A switched-off segment stays shown on a booking that has it. */
+function SegmentLine({ r, onChanged }: { r: ReservationDetail; onChanged: () => void }) {
+  const { t, locale } = useT();
+  const { can, property } = useAuth();
+  const list = useSegments();
+  const [msg, setMsg] = useState<string | null>(null);
+  const current = r.segment ? segName(r.segment, locale) : t('seg.notRecorded');
+  if (!can('reservation.modify') || !list.data) return <p className="small muted">{t('seg.label')}: {current}</p>;
+  const items = list.data.items;
+  const change = async (code: string) => {
+    setMsg(null);
+    try { await api('PATCH', `/v1/properties/${property!.id}/reservations/${r.id}`, { marketSegment: code, version: r.version }); onChanged(); }
+    catch (err) { setMsg(err instanceof ApiError ? t(`err.${err.code}` as Key) : t('err.network')); }
+  };
+  return (<>
+    <p className="small muted"><label>{t('seg.label')}: <select aria-label={t('seg.label')} value={r.marketSegment ?? ''} onChange={(e) => { if (e.target.value) void change(e.target.value); }}>
+      {!r.marketSegment && <option value="" disabled>{t('seg.notRecorded')}</option>}
+      {r.marketSegment && !items.some((s) => s.code === r.marketSegment) && <option value={r.marketSegment}>{current}</option>}
+      {items.map((s) => <option key={s.code} value={s.code}>{segName(s, locale)}</option>)}
+    </select></label></p>
+    {msg && <p className="small" role="alert">{msg}</p>}
+  </>);
 }
 
 /** Notes and preferences save by themselves. The state is always visible: saving, saved, could not save, offline, or someone else changed it. */
@@ -310,7 +337,9 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
                   <section className="block" aria-labelledby="h-stay"><h2 id="h-stay">{t('ws.stayRooms')}</h2>
                     <ul className="plain">{r.lines.map((l) => <LineCard key={l.id} stay={stay} l={l} openPanel={openPanel} openDialog={setDialog} />)}</ul></section>
                   {r.guarantee.atRisk && !stay.blockers.some((b) => b.code === 'AT_RISK') && <Banner level="ACTION" title={t('rs.atRisk')} action={deposit}>{t('rs.depositNeeded')}: {money(r.guarantee.depositRequired)}</Banner>}
-                  {r.penalty.amount.amount !== '0.00' && <Banner level="INFO" title={`${t('rs.penalty')}: ${money(r.penalty.amount)}${r.penalty.waived ? ` (${t('rs.waived')})` : ''}`} />}
+                  {r.penalty.amount.amount !== '0.00' && <Banner level="INFO" title={`${t(r.penalty.reason === 'NO_SHOW' ? 'rs.feeNoShow' : 'rs.feeCancel')}: ${money(r.penalty.amount)}${r.penalty.waived ? ` (${t('rs.waived')})` : ''}`}
+                    action={mayWaive(r, can) ? <button onClick={() => setDialog({ kind: 'waive' })}>{t('wf.go')}</button> : undefined} />}
+                  <AlertsBlock r={r} onChanged={stay.refresh} />
                   <OtaReference r={r} onSaved={stay.refresh} />
                   <Notes r={r} onSaved={stay.refresh} />
                   <section className="block" aria-labelledby="h-msg"><h2 id="h-msg">{t('ws.messages')}</h2>
@@ -336,6 +365,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
       {r && dialog?.kind === 'askonline' && online.data && <AskOnlinePanel reservationId={r.id} online={online.data} request={dialog.request} onDone={() => { online.reload(); stay.refresh(); }} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'charge' && stay.folio.data?.folio && <ChargeSheet folioId={stay.folio.data.folio.id} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {r && (dialog?.kind === 'cancel' || dialog?.kind === 'noshow') && <CancelSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId) ?? line ?? undefined} noShow={dialog.kind === 'noshow'} onDone={stay.refresh} onClose={() => setDialog(null)} />}
+      {r && dialog?.kind === 'waive' && <WaiveFeeSheet r={r} balance={stay.folio.data?.folio?.balance ?? null} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'edit' && r.lines.find((l) => l.id === dialog.lineId) && <EditBookingSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId)!} businessDate={stay.businessDate} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'extend' && r.lines.find((l) => l.id === dialog.lineId) && <ExtendStaySheet reservationId={r.id} line={r.lines.find((l) => l.id === dialog.lineId)!} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'stayon' && r.lines.find((l) => l.id === dialog.lineId) && <StayOnSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId)!} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}

@@ -20,10 +20,13 @@ import { IdempotencyService, hashRequest } from '../idempotency/idempotency.serv
 import { InventoryService } from '../inventory/inventory.service.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { holdHasMoney } from './hold-money.js';
+import { AlertsService } from './alerts.js';
+import { SegmentsService } from './segments.js';
 import { QuoteSigner } from '../rates/quote-signer.js';
 import { RatesService } from '../rates/rates.service.js';
 import { TermsService } from '../revenue-protect/terms.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { resolveHolds } from '../night-audit/late-arrivals.js';
 import type * as S from './schemas.js';
 import { allowedActions, deriveStatus, holdsInventory, isActive, nextStatus, type ResAction } from './state-machine.js';
 
@@ -67,6 +70,8 @@ export class ReservationsService {
     @Inject(ComplianceService) private readonly compliance: ComplianceService,
     @Inject(CLOCK) private readonly clock: ClockLike,
     @Inject(TermsService) private readonly terms: TermsService,
+    @Inject(SegmentsService) private readonly segments: SegmentsService,
+    @Inject(AlertsService) private readonly alerts: AlertsService,
   ) {}
 
   // ───────────── helpers ─────────────
@@ -141,8 +146,11 @@ export class ReservationsService {
     });
   }
 
-  /** `userId` is null for a booking nobody at the hotel made: the booking page's (its history then shows no staff member). */
-  async createIn(trx: Trx, propertyId: string, userId: string | null, i: z.infer<typeof S.CreateReservation>) {
+  /**
+   * `userId` is null for a booking nobody at the hotel made: the booking page's (its history then shows no staff member).
+   * `group`: the booking is made for a group (its segment then defaults to the group one).
+   */
+  async createIn(trx: Trx, propertyId: string, userId: string | null, i: z.infer<typeof S.CreateReservation>, opts: { group?: boolean } = {}) {
     const p = await this.prop(trx, propertyId);
     if (p.status !== 'LIVE') throw new UnprocessableEntityException({ code: 'PROPERTY_NOT_LIVE', message: 'This property is not live yet' });
     const now = this.clock.now();
@@ -202,6 +210,7 @@ export class ReservationsService {
     const guaranteeType = terms.guarantee;
     const optionExpiresAt = hold ? holdExpiry(i.hold!, now, p.timezone, p.business_date, verified.map((v) => v.claims.arrival).sort()[0]!) : null;
     const confirmOnPayment = !!i.confirmOnPayment;
+    const segment = await this.segments.resolveIn(trx, i.marketSegment, { source: i.source, companyId: first.companyId ?? null, group: !!opts.group });
 
     // 5. numbers, header, lines, price snapshot
     const seq = (await sql<{ v: string }>`INSERT INTO property_counter (tenant_id, property_id, name, value) VALUES (${currentTenant().tenantId}, ${propertyId}, 'confirmation', 1)
@@ -209,7 +218,7 @@ export class ReservationsService {
     const confirmationNo = `${p.code}-${p.business_date.slice(2, 4)}${seq.padStart(5, '0')}`;
     const status: ResStatus = hold ? 'OPTION' : 'CONFIRMED';
     const res = await trx.insertInto('reservation').values({
-      tenant_id: currentTenant().tenantId, id: newId, property_id: propertyId, confirmation_no: confirmationNo, guest_id: guest!.id, status, source: i.source, channel: first.channel, market_segment: i.marketSegment ?? null,
+      tenant_id: currentTenant().tenantId, id: newId, property_id: propertyId, confirmation_no: confirmationNo, guest_id: guest!.id, status, source: i.source, channel: first.channel, market_segment: segment,
       external_ref: i.externalRef ?? null, company_id: first.companyId ?? null, residency: first.residency as 'RESIDENT' | 'NON_RESIDENT', currency: p.currency, option_expires_at: optionExpiresAt,
       guarantee_type: guaranteeType, at_risk: needsGuarantee, guarantee_deadline: needsGuarantee && terms.dueAt ? new Date(terms.dueAt) : confirmOnPayment ? optionExpiresAt : null,
       deposit_required_minor: needsGuarantee || guaranteeType === 'COMPANY' || confirmOnPayment ? depositTotal.toString() : '0', confirm_on_payment: confirmOnPayment, notes_internal: i.notesInternal ?? null, notes_guest: i.notesGuest ?? null,
@@ -281,10 +290,11 @@ export class ReservationsService {
     const link = (lineId: string, dir: 'NEXT' | 'PREV') => { const x = links.rows.find((r) => r.line_id === lineId && r.dir === dir); return x ? { reservationId: x.reservation_id, lineId: x.other_line, confirmationNo: x.confirmation_no, status: x.status, arrival: x.arrival, departure: x.departure } : null; };
     return {
       group: group ? { id: group.id, code: `GRP-${String(group.seq).padStart(4, '0')}`, name: group.name } : null,
-      id: res.id, confirmationNo: res.confirmation_no, status: res.status, source: res.source, channel: res.channel, marketSegment: res.market_segment, externalRef: res.external_ref, companyId: res.company_id,
+      id: res.id, confirmationNo: res.confirmation_no, status: res.status, source: res.source, channel: res.channel, marketSegment: res.market_segment, segment: await this.segments.nameIn(trx, res.market_segment), externalRef: res.external_ref, companyId: res.company_id,
+      alerts: await this.alerts.openIn(trx, id),
       residency: res.residency, guest: { id: guest.id, fullName: guest.full_name, phone: guest.phone, email: guest.email, nationality: guest.nationality, vip: guest.vip },
       guarantee: { type: res.guarantee_type, atRisk: res.at_risk, deadline: res.guarantee_deadline, depositRequired: fmt(res.deposit_required_minor, cur), depositPaid: fmt(res.deposit_paid_minor, cur), reconfirmedAt: res.reconfirmed_at },
-      optionExpiresAt: res.option_expires_at, penalty: { amount: fmt(res.penalty_minor, cur), reason: res.penalty_reason, waived: res.penalty_waived },
+      optionExpiresAt: res.option_expires_at, penalty: { amount: fmt(res.penalty_minor, cur), reason: res.penalty_reason, waived: res.penalty_waived, onBill: fmt(BigInt(res.penalty_minor) > 0n ? await this.folios.penaltyOnBill(trx, id) : 0n, cur) },
       notes: { internal: res.notes_internal, guest: res.notes_guest, specialRequests: res.special_requests }, expectedArrival: res.expected_arrival ? String(res.expected_arrival).slice(0, 5) : null, totalExTax: fmt(total, cur), version: res.version, createdAt: res.created_at, cancelledAt: res.cancelled_at, cancelReason: res.cancel_reason,
       lines: lines.map((l) => {
         const a = assigns.filter((x) => x.assignment_ref === l.id);
@@ -348,7 +358,7 @@ export class ReservationsService {
       const { res } = await this.load(trx, propertyId, id, true);
       const m: Record<string, unknown> = { version: sql`version + 1` };
       if (i.notesInternal !== undefined) m.notes_internal = i.notesInternal; if (i.notesGuest !== undefined) m.notes_guest = i.notesGuest;
-      if (i.specialRequests !== undefined) m.special_requests = i.specialRequests; if (i.expectedArrival !== undefined) m.expected_arrival = i.expectedArrival || null; if (i.externalRef !== undefined) m.external_ref = i.externalRef; if (i.marketSegment !== undefined) m.market_segment = i.marketSegment;
+      if (i.specialRequests !== undefined) m.special_requests = i.specialRequests; if (i.expectedArrival !== undefined) m.expected_arrival = i.expectedArrival || null; if (i.externalRef !== undefined) m.external_ref = i.externalRef; if (i.marketSegment !== undefined) { await this.segments.checkChange(trx, i.marketSegment, res.market_segment); m.market_segment = i.marketSegment; }
       if (i.source !== undefined && i.source !== res.source) {           // correcting where a booking came from (an old "Other OTA" that was really Airbnb): not once money or commission rests on it
         const used = await sql<{ n: number }>`SELECT ((SELECT count(*) FROM commission_accrual WHERE tenant_id = ${currentTenant().tenantId} AND reservation_id = ${id}) + (SELECT count(*) FROM ota_receivable WHERE tenant_id = ${currentTenant().tenantId} AND reservation_id = ${id}))::int AS n`.execute(trx);
         if (used.rows[0]!.n > 0) throw new HttpException({ code: 'SOURCE_LOCKED', message: 'Commission has already been worked out for this stay, or an OTA fee has been claimed, so its source can no longer be changed' }, 409);
@@ -362,7 +372,7 @@ export class ReservationsService {
       const after = await trx.updateTable('reservation').set(m as never).where('id', '=', id).where('version', '=', i.version).returning('id').executeTakeFirst();
       if (!after) throw stale();
       await this.history(trx, propertyId, id, { action: 'UPDATE_DETAILS', details: { fields: Object.keys(i).filter((k) => k !== 'version') } });
-      await this.audit.record(trx, { action: 'reservation.update', resourceType: 'reservation', resourceId: id, propertyId, before: { notesInternal: res.notes_internal, externalRef: res.external_ref, source: res.source }, after: i });
+      await this.audit.record(trx, { action: 'reservation.update', resourceType: 'reservation', resourceId: id, propertyId, before: { notesInternal: res.notes_internal, externalRef: res.external_ref, source: res.source, marketSegment: res.market_segment }, after: i });
       return this.detail(trx, propertyId, id);
     });
   }
@@ -384,6 +394,12 @@ export class ReservationsService {
       const to = nextStatus(l.status, action);                                    // throws INVALID_STATE_TRANSITION
       const was = holdsInventory(l.status), will = holdsInventory(to);
       if (action === 'NO_SHOW' && p.business_date < l.arrival) throw new UnprocessableEntityException({ code: 'TOO_EARLY', message: `A no-show can only be recorded from the arrival date (${l.arrival})` });
+      // a night the audit charged while it kept this room for a late arrival (the only room charge a booking that is not checked in can have, a reopened day's
+      // included): the guest never came, so it comes off, and the no-show or cancellation fee takes its place. Nothing to do for any other booking.
+      if (action === 'NO_SHOW' || action === 'CANCEL') {
+        await resolveHolds(trx, l.id, action === 'NO_SHOW' ? 'NO_SHOW' : 'RELEASED', new Date(this.clock.now()));
+        await this.folios.reverseNightsFromIn(trx, propertyId, id, l.id, l.arrival, o.userId as string, `${o.reason} (night held for a late arrival, not stayed)`);
+      }
       if (action === 'CANCEL' || action === 'NO_SHOW') {
         const nights = (await trx.selectFrom('stay_night').select(['total_minor']).where('reservation_room_id', '=', l.id).orderBy('business_date').execute()).map((n) => ({ totalMinor: BigInt(n.total_minor) }));
         const snap = { nights: nights as never, subtotalMinor: BigInt(l.total_minor), policy: l.policy as never };
@@ -434,6 +450,21 @@ export class ReservationsService {
   async noShow(propertyId: string, id: string, userId: string, i: z.infer<typeof S.NoShow>) {
     if (i.waiveFee) { await this.requirePermission(userId, 'reservation.waive_fee', propertyId); await this.requireFreshMfa(); }
     return this.tdb.tx(async (trx) => { const r = await this.transition(trx, propertyId, id, 'NO_SHOW', { reason: i.reason, lineIds: i.lineIds, waive: i.waiveFee, userId, code: i.code ?? 'DID_NOT_ARRIVE', initiator: i.initiator }); return { ...r, reservation: await this.detail(trx, propertyId, id) }; });
+  }
+  /** Waives a cancellation or no-show fee that was already charged, such as one the night audit put on the bill. (Waiving it while cancelling is `waiveFee` above.) */
+  async waiveCharged(propertyId: string, id: string, userId: string, i: z.infer<typeof S.WaiveFee>) {
+    await this.requireFreshMfa();
+    return this.tdb.tx(async (trx) => {
+      const { res } = await this.load(trx, propertyId, id, true);
+      const w = await this.folios.waivePenalties(trx, propertyId, id, userId, i.reason);
+      await trx.updateTable('reservation').set({ penalty_waived: true, version: sql`version + 1` as never }).where('id', '=', id).execute();
+      const amount = fmt(w.off, w.currency);
+      await this.history(trx, propertyId, id, { action: 'FEE_WAIVED', reason: i.reason, details: { amount } });
+      await this.audit.record(trx, { action: 'reservation.waive_fee', resourceType: 'reservation', resourceId: id, propertyId, before: { penalty: res.penalty_minor, waived: res.penalty_waived, onBill: w.off.toString() },
+        after: { waived: true, balance: w.balance.toString() }, reasonCode: 'FEE_WAIVED', note: i.reason });
+      await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType: 'ReservationFeeWaived', propertyId, payload: { reservationId: id, confirmationNo: res.confirmation_no, folioId: w.folioId, amountMinor: w.off.toString(), currency: w.currency, reason: i.reason } });
+      return { waived: amount, balance: fmt(w.balance, w.currency), reservation: await this.detail(trx, propertyId, id) };
+    });
   }
   async reinstate(propertyId: string, id: string, userId: string, i: z.infer<typeof S.Reinstate>) {
     return this.tdb.tx(async (trx) => { await this.transition(trx, propertyId, id, 'REINSTATE', { reason: i.reason, userId }); return this.detail(trx, propertyId, id); });

@@ -3,13 +3,14 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import { en, type Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { money } from '../lib/format.js';
+import { dateTime, money } from '../lib/format.js';
 import { useStepUp } from '../lib/stepup.js';
 import { Link } from '../shell/router.js';
 import { businessDayChanged, useAuth, useLive } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import type { Amount } from './types.js';
 import { Waiting } from '../ui/Waiting.js';
+import { ContactSheet } from '../protect/Work.js';
 
 /** What stops a reopen, in words: "1 payment", not "1 payments" (the counted kinds have their own text for one). */
 const blockerKey = (kind: string, n: number): Key => (n === 1 && `reo.b1.${kind}` in en ? `reo.b1.${kind}` : `reo.b.${kind}`) as Key;
@@ -27,12 +28,14 @@ interface Report {
 
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 const when = (iso: string, locale: 'en' | 'ur') => new Date(iso).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
-/** One readable line per item, in the staff member's language where we wrote the words. */
-function describe(t: (k: Key, v?: Record<string, string | number>) => string, kind: string, it: Record<string, unknown>): string {
+/** One readable line per item, in the staff member's language where we wrote the words; a guest's promised time is on the hotel's clock. */
+function describe(t: (k: Key, v?: Record<string, string | number>) => string, kind: string, it: Record<string, unknown>, at: (iso: string) => string): string {
   switch (kind) {
+    case 'LATE_ARRIVAL_HELD': return [str(it.guest), str(it.confirmationNo), t('au.lateBy', { time: at(str(it.promisedUntil)) })].filter(Boolean).join(' · ');
     case 'OPEN_CASHIER_SESSION': return [str(it.cashier), str(it.register)].filter(Boolean).join(' · ');
     case 'DEPARTURE_OVERDUE': return [it.room ? `${t('d.room')} ${str(it.room)}` : '', str(it.confirmationNo), t('au.dueOn', { date: str(it.departure) })].filter(Boolean).join(' · ');
-    case 'ARRIVAL_PENDING': case 'HOLD_WITH_MONEY': return [str(it.guest), str(it.confirmationNo), str(it.arrival)].filter(Boolean).join(' · ');
+    case 'ARRIVAL_PENDING': return [str(it.guest), str(it.confirmationNo), str(it.arrival), it.lateUntil ? t('au.lateNotGuaranteed', { time: at(str(it.lateUntil)) }) : '', it.heldNight ? t('au.heldNightOff') : ''].filter(Boolean).join(' · ');
+    case 'HOLD_WITH_MONEY': return [str(it.guest), str(it.confirmationNo), str(it.arrival)].filter(Boolean).join(' · ');
     case 'PENDING_BANK_TRANSFER': return [str(it.amount), str(it.reference)].filter(Boolean).join(' · ');
     case 'VOID_WAITING': return [str(it.no), str(it.guest), money({ amount: str(it.amount), currency: str(it.currency) }), t(`pay.m.${str(it.method)}` as Key)].filter(Boolean).join(' · ');
     case 'EARLY_AUDIT': return str(it.localDate) && str(it.localDate) < str(it.businessDate)
@@ -51,6 +54,7 @@ export function NightAudit() {
   const days = useLive<{ items: Array<{ businessDate: string; occupancyPct: number; roomRevenue: Amount; roomsSold: number }> }>(can('report.view') ? `${base}/reports?limit=14` : null, 60_000);
   const withStepUp = useStepUp();
   const [reasons, setReasons] = useState<Record<string, string>>({}); const [run, setRun] = useState<Run | null>(null); const [report, setReport] = useState<string | null>(null);
+  const [late, setLate] = useState<string | null>(null);                                         // the booking whose guest just called to say they will come late
   const a = useAction();
   const s = st.data;
   if (!s) return <Waiting on={st} />;
@@ -79,7 +83,10 @@ export function NightAudit() {
       {s.exceptions.map((e) => (
         <div key={e.kind} className={`card inner stack${e.severity === 'BLOCKING' ? ' blocking' : ''}`}>
           <div className="row between"><strong>{t(`au.k.${e.kind}` as Key)}</strong><Badge tone={e.severity === 'BLOCKING' ? 'dirty' : 'warn'}>{e.severity === 'BLOCKING' ? t('au.blocking') : t('au.warning')} · {e.count}</Badge></div>
-          <ul className="small plain">{e.items.slice(0, 6).map((it, i) => <li key={i}>{describe(t, e.kind, it)}</li>)}</ul>
+          <ul className="small plain">{e.items.slice(0, 6).map((it, i) => <li key={i} className={e.kind === 'ARRIVAL_PENDING' && it.reservationId && can('revenue_protect.follow_up') ? 'row between' : undefined}>
+            <span>{describe(t, e.kind, it, (iso) => dateTime(iso, locale, property!.timezone))}</span>
+            {e.kind === 'ARRIVAL_PENDING' && !!it.reservationId && can('revenue_protect.follow_up') && <button className="small" onClick={() => setLate(str(it.reservationId))}>{t('au.arrivingLate')}</button>}
+          </li>)}</ul>
           {e.kind === 'VOID_WAITING' && <p className="small">{t('au.voidWaiting')}{can('refund.approve') && <> <Link to="/finance?tab=refunds">{t('au.voidWaitingOpen')}</Link></>}</p>}
           {e.severity === 'BLOCKING' && !e.overridable && <p className="error small">{t('au.cannotOverride')}</p>}
           {e.severity === 'BLOCKING' && e.overridable && (e.kind === 'EARLY_AUDIT' && !can('nightaudit.close_early')
@@ -102,6 +109,7 @@ export function NightAudit() {
         <ul className="plain rows">{days.data.items.map((d) => <li key={d.businessDate}><button className="row-card" onClick={() => setReport(d.businessDate)}><span className="rc-main"><strong>{d.businessDate}</strong><span className="muted small">{d.roomsSold} {t('au.sold')} · {d.occupancyPct}%</span></span><span className="rc-side"><strong>{money(d.roomRevenue)}</strong></span></button></li>)}</ul></>)}
       {can('nightaudit.reopen') && (s.lastCompleted || s.reopened) && <ReopenDay base={base} onDone={() => { st.reload(); days.reload(); setRun(null); businessDayChanged(); }} />}
       {report && <ReportSheet date={report} onClose={() => setReport(null)} />}
+      {late && <ContactSheet base={`/v1/properties/${property!.id}/revenue-protect`} id={late} outcome="LATE_ARRIVAL" onDone={() => { setLate(null); st.reload(); }} onClose={() => setLate(null)} />}
     </section>
   );
 }

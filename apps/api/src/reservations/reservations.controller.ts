@@ -35,6 +35,8 @@ export class ReservationsController {
   cancel(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Body() body: unknown) { return this.svc.cancel(pid, id, me(), parse(S.CancelReservation, body)); }
   @Post('reservations/:id/no-show') @RequirePermission('reservation.cancel', P) @HttpCode(200)
   noShow(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Body() body: unknown) { return this.svc.noShow(pid, id, me(), parse(S.NoShow, body ?? {})); }
+  @Post('reservations/:id/waive-fee') @RequirePermission('reservation.waive_fee', P) @HttpCode(200)
+  waiveFee(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Body() body: unknown) { return this.svc.waiveCharged(pid, id, me(), parse(S.WaiveFee, body)); }
   @Post('reservations/:id/reinstate') @RequirePermission('reservation.cancel', P) @HttpCode(200)
   reinstate(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Body() body: unknown) { return this.svc.reinstate(pid, id, me(), parse(S.Reinstate, body)); }
   @Post('reservations/:id/reconfirm') @RequirePermission('reservation.modify', P) @HttpCode(200)

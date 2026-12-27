@@ -4,6 +4,7 @@ import { ROLE_TEMPLATES } from '@hos/auth';
 import type { DB } from '@hos/db';
 import { DB_ADMIN } from '../db/db.module.js';
 import { newToken } from '../identity/tokens.js';
+import { seedStandardSegments } from '../reservations/segments.js';
 
 export interface CreateTenantInput {
   name: string; slug: string; ownerEmail: string; ownerName: string;
@@ -26,6 +27,7 @@ export class ProvisioningService {
       const le = await trx.insertInto('legal_entity').values({ tenant_id: tenantId, name: input.legalEntityName ?? input.name, ntn: null, strn: null, address: null })
         .returning('id').executeTakeFirstOrThrow();
 
+      await seedStandardSegments(trx, tenantId);                 // the standard market segments; the business can change them later
       const roleIds = new Map<string, string>();
       for (const t of ROLE_TEMPLATES) {
         const r = await trx.insertInto('role').values({ tenant_id: tenantId, key: t.key, name: t.name, is_system: true }).returning('id').executeTakeFirstOrThrow();

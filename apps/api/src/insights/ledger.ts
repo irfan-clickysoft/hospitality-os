@@ -77,7 +77,7 @@ export const refunds: Def = {
   },
 };
 
-const TXN: Record<string, string> = { ROOM: 'Room', ROOM_DISCOUNT: 'Room discount', DISCOUNT: 'Bill discount', EXTRA_BED: 'Extra bed', LATE_CHECKOUT: 'Late checkout', EARLY_CHECKIN: 'Early check-in', CANCEL_FEE: 'Cancellation fee', NO_SHOW_FEE: 'No-show fee', DAMAGE: 'Damage' };
+const TXN: Record<string, string> = { ROOM: 'Room', ROOM_DISCOUNT: 'Room discount', DISCOUNT: 'Bill discount', EXTRA_BED: 'Extra bed', LATE_CHECKOUT: 'Late checkout', EARLY_CHECKIN: 'Early check-in', CANCEL_FEE: 'Cancellation fee', NOSHOW_FEE: 'No-show fee', DAMAGE: 'Damage' };
 const txnName = (code: string) => TXN[code] ?? code.replace(/_/g, ' ').toLowerCase().replace(/^./, (m) => m.toUpperCase());
 
 /** Revenue as it was posted to bills for the business day. It is neither cash collected nor a forecast. */

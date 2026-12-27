@@ -48,6 +48,8 @@ export type PaymentProviders = Record<'PAYFAST', PaymentProvider>;
 
 /** The gateway's system this installation may use. A real business takes real money only; a test copy, a staging server (ONLINE_PAYMENT_SANDBOX=1) or a developer's machine never does. */
 export const expectedEnvironment = (env: NodeJS.ProcessEnv = process.env): Environment => (env.NODE_ENV === 'production' && env.HOS_TEST_COPY !== '1' && env.ONLINE_PAYMENT_SANDBOX !== '1' ? 'LIVE' : 'SANDBOX');
+/** A real business takes no money online until whoever runs its server says so with ONLINE_PAYMENT_LIVE=1. Closed unless it is said, so a release alone never opens it. Test money needs no such word. */
+export const onlinePaymentLocked = (env: NodeJS.ProcessEnv = process.env): boolean => expectedEnvironment(env) === 'LIVE' && env.ONLINE_PAYMENT_LIVE !== '1';
 
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';                       // 32 characters, none easily mistaken for another
 const REF = /^HOS[0-9A-Z]{17}$/;

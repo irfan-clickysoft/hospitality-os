@@ -397,7 +397,8 @@ export class FolioService {
     await this.post(trx, { folioId: f.id, propertyId, currency: f.currency, type: 'CHARGE', txnCode: kind, amount, businessDate: p.business_date, sourceType: 'PENALTY',
       idempotencyKey: `penalty:${reservationId}:${kind}:${cumulative}${undone ? `:after${undone}` : ''}`, description: SYSTEM_CODES[kind], userId: userId ?? undefined });
   }
-  async reversePenalties(trx: Trx, propertyId: string, reservationId: string, userId: string, reason: string) {
+  /** Takes the booking's cancellation and no-show fees off the bill, each with its tax and any discount given on it. Those already taken off are skipped. */
+  async reversePenalties(trx: Trx, propertyId: string, reservationId: string, userId: string, reason: string, reasonCode: 'REINSTATED' | 'FEE_WAIVED' = 'REINSTATED') {
     const f = await trx.selectFrom('folio').selectAll().where('reservation_id', '=', reservationId).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').executeTakeFirst();
     if (!f) return;
     const pen = await trx.selectFrom('folio_posting').selectAll().where('folio_id', '=', f.id).where('source_type', '=', 'PENALTY').where('posting_type', '=', 'CHARGE').execute();
@@ -408,13 +409,37 @@ export class FolioService {
     if (f.status === 'CLOSED') await trx.updateTable('folio').set({ status: 'OPEN', closed_at: null }).where('id', '=', f.id).execute();
     for (const x of pen) {
       if (done.has(x.id)) continue;
-      const rid = await this.post(trx, { folioId: f.id, propertyId, currency: f.currency, type: 'REVERSAL', txnCode: x.txn_code, amount: -BigInt(x.amount_minor), businessDate: p.business_date,
-        sourceType: 'REVERSAL', reversesId: x.id, description: `Reversal: ${x.description}`, reasonCode: 'REINSTATED', note: reason, userId });
-      const taxLines = await trx.selectFrom('folio_posting').selectAll().where('parent_posting_id', '=', x.id).where('posting_type', '=', 'TAX').execute();      // the tax that was charged on the fee goes back with it
-      for (const t of taxLines) await this.post(trx, { folioId: f.id, propertyId, currency: f.currency, type: 'REVERSAL', txnCode: t.txn_code, amount: -BigInt(t.amount_minor), businessDate: p.business_date, sourceType: 'REVERSAL',
-        reversesId: t.id, parentId: rid, description: `Reversal: ${t.description}`, reasonCode: 'REINSTATED', note: reason, userId,
-        tax: { code: t.tax_code!, versionId: t.tax_version_id, rateBp: t.tax_rate_bp, taxableMinor: t.taxable_minor === null ? null : -BigInt(t.taxable_minor) } });
+      await this.reverseTreeIn(trx, p.business_date, f, x, userId, reason, reasonCode);
     }
+  }
+  /** What the booking's cancellation and no-show fees still come to on its bill, with their tax and less any discount given on them. Zero once they were waived or taken off. */
+  async penaltyOnBill(trx: Trx, reservationId: string): Promise<bigint> {
+    const r = await sql<{ v: string }>`WITH RECURSIVE live AS (
+        SELECT p.id, p.amount_minor FROM folio_posting p JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id
+          WHERE p.tenant_id = ${currentTenant().tenantId} AND f.reservation_id = ${reservationId} AND f.folio_type = 'GUEST' AND f.status <> 'VOID' AND p.source_type = 'PENALTY' AND p.posting_type = 'CHARGE'
+            AND NOT EXISTS (SELECT 1 FROM folio_posting x WHERE x.tenant_id = p.tenant_id AND x.reverses_posting_id = p.id)
+        UNION ALL
+        SELECT k.id, k.amount_minor FROM folio_posting k JOIN live ON k.parent_posting_id = live.id
+          WHERE k.tenant_id = ${currentTenant().tenantId} AND NOT EXISTS (SELECT 1 FROM folio_posting x WHERE x.tenant_id = k.tenant_id AND x.reverses_posting_id = k.id))
+      SELECT coalesce(sum(amount_minor), 0)::text AS v FROM live`.execute(trx);
+    return BigInt(r.rows[0]!.v);
+  }
+  /**
+   * A manager waives the fees after they were charged: they come off the bill, which opens again if it was closed. What the guest already paid of them becomes credit.
+   * Not while the fee is somebody else's to pay: once it was moved to a company, a group bill or a booking site, taking it off here would leave the guest with credit for money they never paid.
+   */
+  async waivePenalties(trx: Trx, propertyId: string, reservationId: string, userId: string, reason: string) {
+    const g = await trx.selectFrom('folio').select('id').where('reservation_id', '=', reservationId).where('property_id', '=', propertyId).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').executeTakeFirst();
+    const f = g && await this.folioRow(trx, propertyId, g.id, true);
+    const off = f ? await this.penaltyOnBill(trx, reservationId) : 0n;
+    if (!f || off <= 0n) throw fail(409, 'NO_FEE_TO_WAIVE', 'There is no cancellation or no-show charge on this bill');
+    const own = await sql<{ paid: string; moved: boolean }>`SELECT coalesce((SELECT sum(CASE WHEN kind = 'REFUND' THEN -amount_minor ELSE amount_minor END) FROM payment WHERE tenant_id = ${currentTenant().tenantId} AND folio_id = ${f.id} AND status = 'CAPTURED'), 0)::text AS paid,
+      EXISTS (SELECT 1 FROM group_transfer_line l JOIN group_transfer t ON t.tenant_id = l.tenant_id AND t.id = l.transfer_id JOIN folio_posting p ON p.tenant_id = l.tenant_id AND p.id = l.posting_id
+        WHERE l.tenant_id = ${currentTenant().tenantId} AND p.folio_id = ${f.id} AND p.source_type = 'PENALTY' AND t.reversed_at IS NULL) AS moved`.execute(trx);
+    const credit = off - BigInt(f.balance_minor);
+    if (own.rows[0]!.moved || (credit > 0n && credit > BigInt(own.rows[0]!.paid))) throw fail(409, 'FEE_MOVED', 'This charge was moved to a company, a group bill or a booking site. Take it back from there first.');
+    await this.reversePenalties(trx, propertyId, reservationId, userId, reason, 'FEE_WAIVED');
+    return { folioId: f.id, off, balance: BigInt((await this.folioRow(trx, propertyId, f.id)).balance_minor), currency: f.currency };
   }
 
   // ───────────── invariants ─────────────

@@ -47,6 +47,7 @@ Only when the card was **actually tried and failed**: at the card terminal, thro
 2. For each booking, read the checks. Do not mark a no-show while any blocking check is red (for example, a late arrival was promised until 23:00).
 3. For an OTA booking: report the no-show in the extranet **before** the deadline shown, and record it with the reference (an *OTA no-show* case). That marks it.
 4. For other bookings: mark it from the booking or in the night audit, as before. Charge no more than the maximum shown.
+5. A guaranteed guest who calls to say they will come after the night audit: record **Will arrive late** with the time they gave (in the night audit, **Arriving late…**). The audit then keeps the room and charges that night instead of marking a no-show. When they come, check them in as usual, even on their departure date. If they have not come by the next audit, that night is taken off and the no-show fee charged.
 
 ## E. Managers
 

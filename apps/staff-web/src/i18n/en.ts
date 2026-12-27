@@ -1,5 +1,6 @@
 import { uxEn } from './ux.js';
 import { rvpEn } from './rvp.js';
+import { p1En } from './p1.js';
 /** English strings. Urdu (ur.ts) must define exactly the same keys — the compiler and a test enforce it. */
 export const en = {
   'app.name': 'Stay360',
@@ -57,7 +58,7 @@ export const en = {
   'd.noShow': 'Mark no-show',
   'd.noShowDefault': 'Guest did not arrive',
   'd.cancelNote': 'A late cancellation or no-show is charged under the booking’s rate rules.',
-  'd.waive': 'Waive the fee (manager)',
+  'd.waive': 'Waive the charge (manager)',
   'today.toArrive': 'To arrive',
   'today.inHouse': 'In house',
   'today.toLeave': 'To leave',
@@ -83,7 +84,7 @@ export const en = {
   'rs.deadline': 'deposit due by',
   'rs.depositNeeded': 'Deposit needed',
   'rs.optionUntil': 'Held until',
-  'rs.penalty': 'Fee',
+  'rs.feeCancel': 'Cancellation charge', 'rs.feeNoShow': 'No-show charge',
   'rs.waived': 'waived',
   'rs.confirmOption': 'Confirm this held booking',
   'src.WALK_IN': 'Walk-in',
@@ -286,7 +287,7 @@ export const en = {
   'au.k.LEDGER_INVARIANT': 'The bills do not add up',
   'au.k.INVENTORY_INVARIANT': 'Room counts do not match bookings',
   'au.k.EARLY_AUDIT': 'The day is not over yet',
-  'au.k.ARRIVAL_PENDING': 'Guests who have not arrived', 'au.k.HOLD_WITH_MONEY': 'Holds that ran out, but the guest has paid: confirm or cancel them',
+  'au.k.ARRIVAL_PENDING': 'Guests who have not arrived', 'au.k.LATE_ARRIVAL_HELD': 'Late arrivals held: room kept and tonight charged', 'au.k.HOLD_WITH_MONEY': 'Holds that ran out, but the guest has paid: confirm or cancel them',
   'au.k.PENDING_BANK_TRANSFER': 'Bank transfers waiting to be checked',
   'au.s.RUNNING': 'Running',
   'au.s.FAILED': 'Stopped',
@@ -568,5 +569,6 @@ export const en = {
   'rp.badPeriod': 'Check the dates: the end cannot be before the start.',
   ...uxEn,
   ...rvpEn,
+  ...p1En,
 } as const;
 export type Key = keyof typeof en;

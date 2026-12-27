@@ -164,9 +164,10 @@ export function BookingSheet({ id, onClose, onChanged }: { id: string; onClose: 
   );
 }
 
-function ContactSheet({ base, id, taskId, onDone, onClose }: { base: string; id: string; taskId?: string; onDone: () => void; onClose: () => void }) {
+/** Records a call or message with the guest. With `outcome` set the form is for that one outcome (the night audit's "Arriving late…"). */
+export function ContactSheet({ base, id, taskId, outcome: fixed, onDone, onClose }: { base: string; id: string; taskId?: string; outcome?: string; onDone: () => void; onClose: () => void }) {
   const { t } = useT();
-  const [how, setHow] = useState('PHONE'); const [outcome, setOutcome] = useState('NO_ANSWER'); const [at, setAt] = useState(toLocalInput(Date.now() + 3 * 3_600_000)); const [note, setNote] = useState('');
+  const [how, setHow] = useState('PHONE'); const [outcome, setOutcome] = useState(fixed ?? 'NO_ANSWER'); const [at, setAt] = useState(toLocalInput(Date.now() + 3 * 3_600_000)); const [note, setNote] = useState('');
   const { busy, problem, run } = useAction();
   const needsTime = outcome === 'PAYMENT_PROMISED' || outcome === 'LATE_ARRIVAL';
   const go = async () => {
@@ -176,7 +177,7 @@ function ContactSheet({ base, id, taskId, onDone, onClose }: { base: string; id:
   return (
     <Sheet title={t('rvp.logContact')} onClose={onClose}>
       <label>{t('rvp.how')}<select value={how} onChange={(e) => setHow(e.target.value)}>{HOWS.map((h) => <option key={h} value={h}>{t(`rvp.how.${h}` as Key)}</option>)}</select></label>
-      <label>{t('rvp.outcome')}<select value={outcome} onChange={(e) => setOutcome(e.target.value)}>{OUTCOMES.map((o) => <option key={o} value={o}>{t(`rvp.out.${o}` as Key)}</option>)}</select></label>
+      {fixed ? <p><strong>{t(`rvp.out.${fixed}` as Key)}</strong></p> : <label>{t('rvp.outcome')}<select value={outcome} onChange={(e) => setOutcome(e.target.value)}>{OUTCOMES.map((o) => <option key={o} value={o}>{t(`rvp.out.${o}` as Key)}</option>)}</select></label>}
       {needsTime && <label>{t(outcome === 'PAYMENT_PROMISED' ? 'rvp.promisedAt' : 'rvp.arrivalAt')}<input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} /></label>}
       {outcome === 'CANCELLATION_REQUESTED' && <p className="muted small">{t('rvp.cancelHint')}</p>}
       <label>{t('common.note')}<input value={note} onChange={(e) => setNote(e.target.value)} /></label>

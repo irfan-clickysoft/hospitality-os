@@ -7,7 +7,7 @@ import { useLive } from '../state.js';
 import { Field } from '../ui/ds.js';
 import { ErrorLine } from '../ui/kit.js';
 
-interface Setup { expectedEnvironment: 'SANDBOX' | 'LIVE'; callbackUrl: string | null; merchant: { environment: 'SANDBOX' | 'LIVE'; merchantId: string; active: boolean; ready: boolean } | null }
+interface Setup { expectedEnvironment: 'SANDBOX' | 'LIVE'; /** The real system, not opened for online payment yet: no keys are taken. */ locked: boolean; callbackUrl: string | null; merchant: { environment: 'SANDBOX' | 'LIVE'; merchantId: string; active: boolean; ready: boolean } | null }
 
 /** PayFast's keys for this gateway account, so guests can pay online into it. The secured key goes in and is never shown again. Which keys (test or live) is not a choice: the system it runs on decides. */
 export function GatewayKeys({ accountId, manage, onDirty }: { accountId: string; manage: boolean; onDirty: (dirty: boolean) => void }) {
@@ -18,6 +18,7 @@ export function GatewayKeys({ accountId, manage, onDirty }: { accountId: string;
   useEffect(() => { if (live.data) show(live.data); }, [live.data]);
   const dirty = !!d && (id.trim() !== (d.merchant?.merchantId ?? '') || !!key || active !== (d.merchant?.active ?? true)); useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   if (!d) return live.error ? <ErrorLine code={live.error.code} detail={live.error.message} /> : null;
+  if (d.locked) return <fieldset className="guestcard"><legend>{t('gw.title')}</legend><p>{t('gw.locked')}</p>{d.merchant && <p className="warnbox small">{t('gw.lockedKeys')}</p>}</fieldset>;
   const m = d.merchant; const other = !!m && m.environment !== d.expectedEnvironment; const keep = !!m && !other && m.merchantId === id.trim();      // the saved key stays only for the same merchant id
   const save = async () => { setSaved(false); const x = await run(() => withStepUp(() => api<Setup>('PUT', path, { environment: d.expectedEnvironment, merchantId: id.trim(), active, ...(key.trim() ? { securedKey: key.trim() } : {}) }))); if (x) { show(x); setSaved(true); } };
   return (

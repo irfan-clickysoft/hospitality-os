@@ -1,7 +1,13 @@
 /**
  * Before a booking is marked a no-show: has the guest really not come, is it late enough, did anyone promise a late arrival, what may be charged, what the OTA must be told,
- * and how many room nights go back on sale. The checks guide a person; the night audit's own no-show step is unchanged.
+ * and how many room nights go back on sale. The checks guide a person. The night audit applies one of them itself: a guaranteed booking whose late-arrival time has not
+ * passed is held, not marked a no-show (apps/api/src/night-audit/late-arrivals.ts).
  */
+
+/** The guarantees under which the room is kept for the guest all night, and the night may be charged if they do not come. */
+export const GUARANTEED_TYPES = ['DEPOSIT', 'COMPANY', 'OTA_PREPAID', 'CARD'] as const;
+export const isGuaranteed = (guaranteeType: string | null | undefined): boolean => (GUARANTEED_TYPES as readonly string[]).includes(guaranteeType ?? '');
+
 export interface NoShowLine { id: string; status: 'OPTION' | 'CONFIRMED' | 'CHECKED_IN' | 'CHECKED_OUT' | 'CANCELLED' | 'NO_SHOW'; arrival: string; departure: string; noShowFeeMinor: bigint }
 export interface NoShowInput {
   lines: NoShowLine[];

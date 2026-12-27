@@ -1,6 +1,7 @@
 import type { Key } from './en.js';
 import { uxUr } from './ux.js';
 import { rvpUr } from './rvp.js';
+import { p1Ur } from './p1.js';
 
 /** اردو — same keys as English; the compiler rejects a missing or extra key. */
 export const ur: Record<Key, string> = {
@@ -59,7 +60,7 @@ export const ur: Record<Key, string> = {
   'd.noShow': 'نو شو لکھیں',
   'd.noShowDefault': 'مہمان نہیں آیا',
   'd.cancelNote': 'دیر سے منسوخی یا نو شو پر بکنگ کے ریٹ کے قواعد کے مطابق چارج لگتا ہے۔',
-  'd.waive': 'فیس معاف کریں (مینیجر)',
+  'd.waive': 'چارج معاف کریں (مینیجر)',
   'today.toArrive': 'آنے والے',
   'today.inHouse': 'موجود مہمان',
   'today.toLeave': 'جانے والے',
@@ -85,7 +86,7 @@ export const ur: Record<Key, string> = {
   'rs.deadline': 'ایڈوانس کی آخری تاریخ',
   'rs.depositNeeded': 'ایڈوانس درکار',
   'rs.optionUntil': 'تک روکی گئی',
-  'rs.penalty': 'فیس',
+  'rs.feeCancel': 'منسوخی کا چارج', 'rs.feeNoShow': 'نو شو کا چارج',
   'rs.waived': 'معاف',
   'rs.confirmOption': 'روکی ہوئی بکنگ کی تصدیق کریں',
   'src.WALK_IN': 'واک اِن',
@@ -288,7 +289,7 @@ export const ur: Record<Key, string> = {
   'au.k.LEDGER_INVARIANT': 'بلوں کا حساب نہیں ملتا',
   'au.k.INVENTORY_INVARIANT': 'کمروں کی گنتی بکنگ سے نہیں ملتی',
   'au.k.EARLY_AUDIT': 'دن ابھی ختم نہیں ہوا',
-  'au.k.ARRIVAL_PENDING': 'جو مہمان نہیں پہنچے', 'au.k.HOLD_WITH_MONEY': 'جن کی مدت ختم ہو گئی مگر مہمان رقم دے چکا ہے: تصدیق کریں یا منسوخ کریں',
+  'au.k.ARRIVAL_PENDING': 'جو مہمان نہیں پہنچے', 'au.k.LATE_ARRIVAL_HELD': 'دیر سے آنے والے مہمان: کمرہ رکھا گیا اور آج رات کا چارج لگے گا', 'au.k.HOLD_WITH_MONEY': 'جن کی مدت ختم ہو گئی مگر مہمان رقم دے چکا ہے: تصدیق کریں یا منسوخ کریں',
   'au.k.PENDING_BANK_TRANSFER': 'تصدیق کے منتظر بینک ٹرانسفر',
   'au.s.RUNNING': 'جاری',
   'au.s.FAILED': 'رک گیا',
@@ -570,4 +571,5 @@ export const ur: Record<Key, string> = {
   'rp.badPeriod': 'تاریخیں دیکھیں: آخری تاریخ شروع سے پہلے نہیں ہو سکتی۔',
   ...uxUr,
   ...rvpUr,
+  ...p1Ur,
 };
