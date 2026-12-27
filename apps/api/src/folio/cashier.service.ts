@@ -14,6 +14,14 @@ import type * as S from './schemas.js';
 
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
 
+/**
+ * A paid-out's entry on the bill and, if it was moved to another window, the entries it became (each move reverses the old one and posts a new one).
+ * The cash stands as paid out while one of them is not reversed; once the last is reversed it was taken back as a mistake and is in the drawer again.
+ */
+const paidOutChain = sql`(WITH RECURSIVE c AS (SELECT p.id FROM folio_posting p WHERE p.tenant_id = o.tenant_id AND p.id = o.posting_id
+  UNION ALL SELECT n.id FROM c JOIN folio_posting n ON n.tenant_id = o.tenant_id AND n.source_type = 'WINDOW_MOVE' AND n.source_ref = c.id::text) SELECT id FROM c)`;
+const paidOutStands = sql`EXISTS (SELECT 1 FROM ${paidOutChain} k WHERE NOT EXISTS (SELECT 1 FROM folio_posting x WHERE x.tenant_id = o.tenant_id AND x.reverses_posting_id = k.id))`;
+
 @Injectable()
 export class CashierService {
   constructor(
@@ -66,21 +74,26 @@ export class CashierService {
     // security deposits are not payments, but cash taken or handed back for them is in the drawer all the same
     const hold = await sql<{ method: string; kind: string; n: number; total: string }>`SELECT method, 'DEPOSIT_HELD' AS kind, count(*)::int AS n, sum(amount_minor)::text AS total FROM security_deposit WHERE tenant_id = ${currentTenant().tenantId} AND cashier_session_id = ${sessionId} GROUP BY method
       UNION ALL SELECT method, 'DEPOSIT_RETURNED', count(*)::int, sum(amount_minor)::text FROM security_deposit_event WHERE tenant_id = ${currentTenant().tenantId} AND cashier_session_id = ${sessionId} AND kind = 'REFUND' GROUP BY method
-      UNION ALL SELECT 'CASH', 'PAID_OUT', count(*)::int, sum(amount_minor)::text FROM paid_out WHERE tenant_id = ${currentTenant().tenantId} AND cashier_session_id = ${sessionId} HAVING count(*) > 0`.execute(trx);   // cash paid out for guests (15.21)
+      UNION ALL SELECT 'CASH', 'PAID_OUT', count(*)::int, sum(o.amount_minor)::text FROM paid_out o WHERE o.tenant_id = ${currentTenant().tenantId} AND o.cashier_session_id = ${sessionId} AND ${paidOutStands} HAVING count(*) > 0`.execute(trx);   // cash paid out for guests (15.21), less any taken back as a mistake
     rows.rows.push(...hold.rows);
     let cashIn = 0n, cashOut = 0n;
     for (const r of rows.rows) if (r.method === 'CASH') { if (r.kind === 'REFUND' || r.kind === 'DEPOSIT_RETURNED' || r.kind === 'PAID_OUT') cashOut += BigInt(r.total); else cashIn += BigInt(r.total); }
     const expected = BigInt(openingFloat) + cashIn - cashOut - drops;
     return { tenders: rows.rows, cashIn, cashOut, drops, expected, dropCount: (await trx.selectFrom('cash_drop').select('id').where('cashier_session_id', '=', sessionId).execute()).length };
   }
-  /** Cash cancelled after the drawer was closed: why its expected amount is no longer the one it was closed with. */
+  /** Cash cancelled after the drawer was closed, and paid-outs taken back after it: why its expected amount is no longer the one it was closed with. */
   private async corrections(trx: Trx, s: { id: string; closed_at: Date | string | null }, cur: string) {
     if (!s.closed_at) return [];
+    const back = await sql<{ amount: string; payee: string; reason: string | null; at: Date; by: string | null }>`SELECT o.amount_minor::text AS amount, o.payee, x.note AS reason, x.created_at AS at, u.full_name AS by
+      FROM paid_out o JOIN LATERAL (SELECT y.note, y.posted_at AS created_at, y.created_by FROM folio_posting y WHERE y.tenant_id = o.tenant_id AND y.reverses_posting_id IN (SELECT id FROM ${paidOutChain}) ORDER BY y.seq DESC LIMIT 1) x ON true
+        LEFT JOIN staff_user u ON u.tenant_id = o.tenant_id AND u.id = x.created_by
+      WHERE o.tenant_id = ${currentTenant().tenantId} AND o.cashier_session_id = ${s.id} AND NOT ${paidOutStands} AND x.created_at > ${s.closed_at} ORDER BY x.created_at`.execute(trx);
     const r = await sql<{ receipt_no: string | null; amount: string; reason: string | null; at: Date; by: string | null; guest: string | null }>`SELECT p.receipt_no, p.amount_minor::text AS amount, p.void_reason AS reason, p.voided_at AS at, u.full_name AS by, coalesce(g.full_name, fg.full_name) AS guest
       FROM payment p JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id LEFT JOIN reservation r ON r.tenant_id = f.tenant_id AND r.id = f.reservation_id LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id LEFT JOIN guest fg ON fg.tenant_id = f.tenant_id AND fg.id = f.guest_id
         LEFT JOIN staff_user u ON u.tenant_id = p.tenant_id AND u.id = p.voided_by
       WHERE p.tenant_id = ${currentTenant().tenantId} AND p.cashier_session_id = ${s.id} AND p.method = 'CASH' AND p.status = 'VOIDED' AND p.voided_at > ${s.closed_at} ORDER BY p.voided_at`.execute(trx);
-    return r.rows.map((x) => ({ receiptNo: x.receipt_no, guest: x.guest, amount: fmt(x.amount, cur), reason: x.reason, at: x.at, by: x.by }));
+    return [...r.rows.map((x) => ({ kind: 'VOID' as const, receiptNo: x.receipt_no, guest: x.guest, amount: fmt(x.amount, cur), reason: x.reason, at: x.at, by: x.by })),
+      ...back.rows.map((x) => ({ kind: 'PAID_OUT' as const, receiptNo: null, guest: x.payee, amount: fmt(x.amount, cur), reason: x.reason, at: x.at, by: x.by }))];
   }
   /** Cash in this drawer the cashier asked finance to cancel, and nobody has answered yet. */
   private async waitingVoids(trx: Trx, sessionId: string) {

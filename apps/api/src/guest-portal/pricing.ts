@@ -19,12 +19,13 @@ export class GuestPricing {
 
   /** The booking's money in three figures: what it comes to with tax and anything added to the bill, what has been received, and what is still owed (less than nothing: to be paid back). */
   async money(trx: Trx, r: Selectable<DB['reservation']>, live: Array<Selectable<DB['reservation_room']>>) {
-    const f = await this.folio(trx, r.id); const pays = f ? await trx.selectFrom('payment').select(['kind', 'amount_minor']).where('folio_id', '=', f.id).where('status', '=', 'CAPTURED').execute() : [];
+    const bills = await this.bills(trx, r.id); const pays = bills.length ? await trx.selectFrom('payment').select(['kind', 'amount_minor']).where('folio_id', 'in', bills).where('status', '=', 'CAPTURED').execute() : [];
     const paid = pays.reduce((a, p) => a + (p.kind === 'REFUND' ? -BigInt(p.amount_minor) : BigInt(p.amount_minor)), 0n);
     const balance = await this.folios.bookingOwedIn(trx, r.property_id, r.id, r.residency);
     return { total: balance + paid, paid, balance, rooms: live.length };
   }
-  private folio(trx: Trx, reservationId: string) { return trx.selectFrom('folio').select('id').where('reservation_id', '=', reservationId).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').executeTakeFirst(); }
+  /** The stay's own bill and its other windows: what the booking owes is all of them (as `bookingOwedIn` counts it), so what was paid is too. */
+  private async bills(trx: Trx, reservationId: string) { return (await this.folios.stayFolios(trx, reservationId)).map((f) => f.id); }
 
   /** A cancelled booking: the fee, if one was charged, what the guest had paid, and what is owed either way. */
   async closed(trx: Trx, r: Selectable<DB['reservation']>) {
@@ -41,10 +42,10 @@ export class GuestPricing {
    */
   async payments(trx: Trx, r: Selectable<DB['reservation']>) {
     if (r.company_id) return null;
-    const f = await this.folio(trx, r.id);
-    const pays = f ? await trx.selectFrom('payment as p').leftJoin('payment_account as a', 'a.id', 'p.payment_account_id')
+    const bills = await this.bills(trx, r.id);
+    const pays = bills.length ? await trx.selectFrom('payment as p').leftJoin('payment_account as a', 'a.id', 'p.payment_account_id')
       .select(['p.id', 'p.kind', 'p.status', 'p.method', 'p.amount_minor', 'p.reference', 'p.receipt_no', 'p.business_date', 'a.name as account', 'a.kind as account_kind', 'a.bank_name', sql<string | null>`coalesce(a.last4, right(a.account_number, 4), right(a.iban, 4))`.as('last4')])
-      .where('p.folio_id', '=', f.id).where('p.status', 'in', ['CAPTURED', 'PENDING_VERIFICATION', 'REJECTED']).orderBy('p.created_at').execute() : [];
+      .where('p.folio_id', 'in', bills).where('p.status', 'in', ['CAPTURED', 'PENDING_VERIFICATION', 'REJECTED']).orderBy('p.created_at').execute() : [];
     const slips = await trx.selectFrom('payment_slip as s').leftJoin('payment_account as a', 'a.id', 's.payment_account_id')
       .select(['s.id', 's.payment_id', 's.status', 's.claimed_amount_minor', 's.reference', 's.bank', 's.content_type', 's.reject_reason', 's.submitted_at', 'a.name as account', 'a.bank_name', sql<string | null>`coalesce(a.last4, right(a.account_number, 4), right(a.iban, 4))`.as('last4')])
       .where('s.reservation_id', '=', r.id).where('s.source', '=', 'GUEST').orderBy('s.submitted_at').execute();
@@ -74,10 +75,10 @@ export class GuestPricing {
       const c = await trx.selectFrom('company').select('name').where('id', '=', r.company_id).executeTakeFirst();
       return { billedTo: 'COMPANY' as const, company: c?.name ?? null };
     }
-    const [nights, plans, folio] = await Promise.all([
+    const [nights, plans, bills] = await Promise.all([
       trx.selectFrom('stay_night').selectAll().where('reservation_room_id', 'in', live.map((l) => l.id)).orderBy('business_date').execute(),
       trx.selectFrom('rate_plan').select(['id', 'name', 'meal_plan']).where('id', 'in', [...new Set(live.map((l) => l.rate_plan_id))]).execute(),
-      this.folio(trx, r.id),
+      this.bills(trx, r.id),
     ]);
     const taxBy = new Map<string, { code: string; rateBp: number; taxMinor: bigint }>();
     for (const n of nights) {
@@ -101,7 +102,7 @@ export class GuestPricing {
         subtotal: fmt(sum((n) => BigInt(n.room_minor) + BigInt(n.extras_minor)), cur), discount: discount > 0n ? fmt(discount, cur) : null, total: fmt(sum((n) => BigInt(n.total_minor)), cur) };
     });
     const roomTotal = nights.reduce((a, n) => a + BigInt(n.total_minor), 0n); const taxTotal = taxes.reduce((a, e) => a + e.taxMinor, 0n);
-    const pays = folio ? await trx.selectFrom('payment').select(['kind', 'status', 'amount_minor']).where('folio_id', '=', folio.id).where('status', 'in', ['CAPTURED', 'PENDING_VERIFICATION']).execute() : [];
+    const pays = bills.length ? await trx.selectFrom('payment').select(['kind', 'status', 'amount_minor']).where('folio_id', 'in', bills).where('status', 'in', ['CAPTURED', 'PENDING_VERIFICATION']).execute() : [];
     const paid = pays.filter((p) => p.status === 'CAPTURED').reduce((a, p) => a + (p.kind === 'REFUND' ? -BigInt(p.amount_minor) : BigInt(p.amount_minor)), 0n);
     const checking = pays.filter((p) => p.status === 'PENDING_VERIFICATION' && p.kind !== 'REFUND').reduce((a, p) => a + BigInt(p.amount_minor), 0n);
     const balance = await this.folios.bookingOwedIn(trx, r.property_id, r.id, r.residency);

@@ -53,6 +53,9 @@ export async function rollNoShow(trx: Trx, deps: { res: ReservationsService; fol
   await trx.updateTable('reservation_room').set({ arrival: to, rolled_nights: line.rolled_nights + 1, version: sql`version + 1` } as never).where('id', '=', line.id).execute();
   // the night just ended is charged and closed: the booking now counts from its new arrival, as every booking does
   await deps.inv.release(trx, { propertyId, roomTypeId: line.room_type_id, arrival: line.arrival, departure: to, ref: { type: 'reservation', id: line.reservation_id } });
+  // and so does the room it was given: kept for the nights still to come, not for the one that is over
+  await trx.updateTable('room_assignment').set({ stay_range: sql`daterange(${to}::date, upper(stay_range))` as never }).where('assignment_ref', '=', line.id).where('status', '=', 'ASSIGNED')
+    .where(sql<boolean>`lower(stay_range) < ${to}::date AND upper(stay_range) > ${to}::date`).execute();
   await deps.res.history(trx, propertyId, line.reservation_id, { lineId: line.id, action: 'ROLLED_ON', from: null, to: null, reason: 'Night audit: guaranteed booking did not arrive; room kept', details: { from: line.arrival, to, nightCharged: posted.total.toString(), nightsKept: line.rolled_nights + 1, limit: p.rolling_no_show_nights } });
   return true;
 }
@@ -135,11 +138,14 @@ export class StayBatchService {
       const ln = await trx.selectFrom('reservation_room').select(['checked_out_business_date', 'original_departure']).where('id', '=', lineId).executeTakeFirstOrThrow();
       if (String(ln.checked_out_business_date ?? '').slice(0, 10) !== p.business_date) throw fail(422, 'TOO_LATE', 'A check-out can only be undone on the business day it happened');
       if (ln.original_departure) throw fail(422, 'LEFT_EARLY', 'This guest left before the booked departure and the nights not stayed went back on sale. Book the guest again instead.');
-      const a = await trx.selectFrom('room_assignment as a').innerJoin('room as r', 'r.id', 'a.room_id').select(['a.id', 'a.room_id', 'r.number']).where('a.assignment_ref', '=', lineId).where('a.end_reason', '=', 'CHECK_OUT').orderBy('a.ended_at', 'desc').executeTakeFirst();
-      if (a) {
-        const taken = await trx.selectFrom('room_assignment').select('id').where('room_id', '=', a.room_id).where('status', '=', 'IN_HOUSE').where('assignment_ref', '<>', lineId).executeTakeFirst();
-        if (taken) throw fail(409, 'ROOM_TAKEN', `Room ${a.number} has a new guest in it. Check the guest in again to another room instead.`);
-      }
+      const last = await trx.selectFrom('room_assignment as a').innerJoin('room as r', 'r.id', 'a.room_id').select(['a.id', 'a.room_id', 'a.end_reason', 'r.number']).where('a.assignment_ref', '=', lineId)
+        .where('a.end_reason', 'in', ['CHECK_OUT', 'STAY_ON']).orderBy('a.ended_at', 'desc').executeTakeFirst();
+      // a guest who stayed on in the same room on a booking of their own (a changeover) is in the house on that booking: the room is theirs there
+      if (last?.end_reason === 'STAY_ON') throw fail(409, 'STAYED_ON', `The guest stayed on in room ${last.number} on a booking of their own. Make any change on that booking instead.`);
+      if (!last) throw fail(409, 'NO_ROOM', 'This room line has no room to go back to. Check the guest in again instead.');
+      const a = last;
+      const taken = await trx.selectFrom('room_assignment').select('id').where('room_id', '=', a.room_id).where('status', '=', 'IN_HOUSE').where('assignment_ref', '<>', lineId).executeTakeFirst();
+      if (taken) throw fail(409, 'ROOM_TAKEN', `Room ${a.number} has a new guest in it. Check the guest in again to another room instead.`);
       const folio = await this.folios.ensureGuestFolio(trx, propertyId, id);
       const fr = await this.folios.folioRow(trx, propertyId, folio.id, true);
       if (fr.status === 'CLOSED') {
@@ -149,13 +155,13 @@ export class StayBatchService {
       for (const w of (await this.folios.stayFolios(trx, id)).filter((x) => x.folio_type === 'WINDOW' && x.status === 'CLOSED'))   // its bill windows reopen with it
         await trx.updateTable('folio').set({ status: 'OPEN', closed_at: null, version: sql`version + 1` } as never).where('id', '=', w.id).execute();
       await this.res.transition(trx, propertyId, id, 'REOPEN', { reason: `Check-out undone: ${i.reason}`, lineIds: [lineId], userId });
-      if (a) {
+      {
         try { await trx.updateTable('room_assignment').set({ status: 'IN_HOUSE', ended_at: null, end_reason: null } as never).where('id', '=', a.id).execute(); }
         catch (e) { if ((e as { code?: string }).code === '23P01') throw fail(409, 'ROOM_TAKEN', `Room ${a.number} is booked by someone else during this stay`); throw e; }
         await trx.updateTable('housekeeping_task').set({ status: 'CANCELLED', skip_reason: 'Check-out undone' } as never).where('source_key', '=', `CHECKOUT_CLEAN:${a.room_id}:${lineId}`).where('status', '=', 'PENDING').execute();
       }
       await trx.updateTable('reservation_room').set({ checked_out_at: null, checked_out_business_date: null } as never).where('id', '=', lineId).execute();
-      await this.audit.record(trx, { action: 'frontdesk.undo_check_out', resourceType: 'reservation', resourceId: id, propertyId, after: { lineId, room: a?.number ?? null }, note: i.reason });
+      await this.audit.record(trx, { action: 'frontdesk.undo_check_out', resourceType: 'reservation', resourceId: id, propertyId, after: { lineId, room: a.number }, note: i.reason });
       return this.res.detail(trx, propertyId, id);
     });
   }
@@ -203,7 +209,7 @@ export class StayBatchService {
       const best = [...free].sort((a, b) => score(b.id) - score(a.id))[0]!;      // stable: ties keep the room order
       const fits = matchRoom(plan.facts.get(best.id)!, w);
       if (!i.dryRun) {
-        try { await this.res.assignRoom(propertyId, t.reservation_id, t.line_id, best.id); }
+        try { await this.res.assignRoom(propertyId, t.reservation_id, t.line_id, best.id, { onlyIfNone: true }); }
         catch (e) { unassigned.push({ reservationId: t.reservation_id, lineId: t.line_id, confirmationNo: t.confirmation_no, guest: t.guest, ...problemOf(e) }); continue; }
       }
       taken.add(best.id); chosenFor.set(t.reservation_id, [...(chosenFor.get(t.reservation_id) ?? []), best.id]);

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpException, Inject, Injectable, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, HttpException, Inject, Injectable, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
 import type { DB, RouteKey } from '@hos/db';
@@ -8,6 +8,7 @@ import { AuthorizationService } from '../authz/authorization.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { TenantDb } from '../db/tenant-db.js';
+import { IdempotencyService, hashRequest } from '../idempotency/idempotency.service.js';
 import { businessDate, uuid as uuidS } from '../property-setup/schemas.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { FolioService, fmt, routeKey } from './folio.service.js';
@@ -52,6 +53,7 @@ export class BillWindowsService {
     @Inject(FolioService) private readonly folios: FolioService,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(AuthorizationService) private readonly authz: AuthorizationService,
+    @Inject(IdempotencyService) private readonly idem: IdempotencyService,
   ) {}
 
   private async stay(trx: Trx, propertyId: string, id: string) {
@@ -85,6 +87,7 @@ export class BillWindowsService {
       const ids = bills.map((b) => b.id);
       const postings = await trx.selectFrom('folio_posting').selectAll().where('folio_id', 'in', ids).orderBy('seq').execute();
       const reversed = new Set(postings.filter((x) => x.reverses_posting_id).map((x) => x.reverses_posting_id));
+      const nightly = new Set((await this.folios.nightPostings(trx, ids)).filter((x) => x.origin === 'ROOM_NIGHT').map((x) => x.id));     // moves as a whole night
       const coIds = [...new Set(bills.filter((b) => b.folio_type === 'WINDOW').map((b) => b.company_id).filter((x): x is string => !!x))];
       const companies = new Map((coIds.length ? await trx.selectFrom('company').select(['id', 'name']).where('id', 'in', coIds).execute() : []).map((c) => [c.id, c.name]));
       const routes = await trx.selectFrom('folio_route').select(['route_key', 'folio_id']).where('reservation_id', '=', id).execute();
@@ -101,7 +104,7 @@ export class BillWindowsService {
           id: b.id, no: b.window_no ?? 1, folioNo: b.folio_no, label: b.label, status: b.status, payer: b.folio_type === 'GUEST' ? { kind: 'GUEST', name: r.full_name } : payerOf(b), balance: fmt(b.balance_minor, cur),
           charges: postings.filter((x) => x.folio_id === b.id && x.posting_type === 'CHARGE' && !x.reverses_posting_id).map((x) => {
             const net = postings.filter((k) => k.parent_posting_id === x.id && !reversed.has(k.id)).reduce((a, k) => a + BigInt(k.amount_minor), BigInt(x.amount_minor));
-            return { id: x.id, txnCode: x.txn_code, description: x.description, businessDate: x.business_date, amount: fmt(x.amount_minor, cur), withTaxAndDiscounts: fmt(net, cur), reversed: reversed.has(x.id), routeKey: routeKey(x.txn_code), movedFrom: x.source_type === 'WINDOW_MOVE' };
+            return { id: x.id, txnCode: x.txn_code, description: x.description, businessDate: x.business_date, amount: fmt(x.amount_minor, cur), withTaxAndDiscounts: fmt(net, cur), reversed: reversed.has(x.id), routeKey: routeKey(x.txn_code), movedFrom: x.source_type === 'WINDOW_MOVE', roomNight: nightly.has(x.id) };
           }),
         })),
         routes: routes.map((x) => ({ key: x.route_key, folioId: x.folio_id })),
@@ -198,46 +201,72 @@ export class BillWindowsService {
       if (to.id === from.id) throw fail(422, 'SAME_WINDOW', 'It is already on that window');
       if (to.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'The bill it would go to is closed');
       if (to.currency !== from.currency) throw fail(422, 'CURRENCY_MISMATCH', 'The two bills are in different currencies');
-      const kids = await trx.selectFrom('folio_posting').selectAll().where('parent_posting_id', '=', orig.id).where('posting_type', '=', 'DISCOUNT').execute();
-      const undone = new Set((await trx.selectFrom('folio_posting').select('reverses_posting_id').where('reverses_posting_id', 'in', [orig.id, ...kids.map((k) => k.id)]).execute()).map((x) => x.reverses_posting_id));
-      if (undone.has(orig.id)) throw fail(409, 'ALREADY_REVERSED', 'That charge was reversed');
-      const disc = kids.filter((k) => !undone.has(k.id)).reduce((a, k) => a + BigInt(k.amount_minor), 0n);
+      if (await trx.selectFrom('folio_posting').select('id').where('reverses_posting_id', '=', orig.id).executeTakeFirst()) throw fail(409, 'ALREADY_REVERSED', 'That charge was reversed');
+      // what moves: the charge with the discounts given on it. A room night moves whole, as routing sends it: its room, the packages carved out of it, its extras and the
+      // discount it was booked with (posted beside the room, not under it), so that neither window is left with part of a night
+      const night = (await this.folios.nightPostings(trx, [from.id])).filter((x) => x.origin === 'ROOM_NIGHT');
+      const key = night.find((x) => x.id === orig.id)?.ref;
+      const together = key ? night.filter((x) => x.ref === key).map((x) => x.id) : [orig.id];
+      const rows = await trx.selectFrom('folio_posting').selectAll().where('id', 'in', together).orderBy('seq').execute();
+      const charges = rows.filter((x) => x.posting_type === 'CHARGE');
+      const booked = rows.filter((x) => x.posting_type === 'DISCOUNT' && (!x.parent_posting_id || !together.includes(x.parent_posting_id)));
       const where = i.toFolioId ? `window ${to.window_no ?? 1}` : 'another stay';
-      await this.folios.reversePostingIn(trx, propertyId, orig.id, me(), `Moved to ${where}: ${i.reason}`, 'MOVED');
       const p = await this.folios.property(trx, propertyId);
       const sameStay = !!i.toFolioId;
-      const newId = await this.folios.post(trx, { folioId: to.id, propertyId, currency: to.currency, type: 'CHARGE', txnCode: orig.txn_code, amount: BigInt(orig.amount_minor), quantity: Number(orig.quantity), unitPrice: orig.unit_price_minor ? BigInt(orig.unit_price_minor) : undefined,
-        businessDate: p.business_date, sourceType: 'WINDOW_MOVE', sourceRef: orig.id, description: orig.description ?? undefined, lineId: sameStay ? orig.reservation_room_id ?? undefined : undefined, note: i.reason, userId: me(), noRoute: true });
-      if (disc < 0n) await this.folios.post(trx, { folioId: to.id, propertyId, currency: to.currency, type: 'DISCOUNT', txnCode: kids[0]!.txn_code, taxAs: orig.txn_code, amount: disc, businessDate: p.business_date, sourceType: 'WINDOW_MOVE', parentId: newId,
-        description: kids[0]!.description ?? 'Discount', lineId: sameStay ? orig.reservation_room_id ?? undefined : undefined, note: i.reason, userId: me(), noRoute: true });
+      const base = { folioId: to.id, propertyId, currency: to.currency, businessDate: p.business_date, sourceType: 'WINDOW_MOVE', note: i.reason, userId: me(), noRoute: true } as const;
+      const newIds = new Map<string, string>();
+      for (const c of charges) {
+        const kids = await trx.selectFrom('folio_posting').selectAll().where('parent_posting_id', '=', c.id).where('posting_type', '=', 'DISCOUNT').execute();
+        const undone = new Set((kids.length ? await trx.selectFrom('folio_posting').select('reverses_posting_id').where('reverses_posting_id', 'in', kids.map((k) => k.id)).execute() : []).map((x) => x.reverses_posting_id));
+        const disc = kids.filter((k) => !undone.has(k.id)).reduce((a, k) => a + BigInt(k.amount_minor), 0n);
+        const lineId = sameStay ? c.reservation_room_id ?? undefined : undefined;
+        await this.folios.reversePostingIn(trx, propertyId, c.id, me(), `Moved to ${where}: ${i.reason}`, 'MOVED');
+        const newId = await this.folios.post(trx, { ...base, type: 'CHARGE', txnCode: c.txn_code, amount: BigInt(c.amount_minor), quantity: Number(c.quantity), unitPrice: c.unit_price_minor ? BigInt(c.unit_price_minor) : undefined,
+          sourceRef: c.id, description: c.description ?? undefined, lineId });
+        newIds.set(c.id, newId);
+        if (disc < 0n) await this.folios.post(trx, { ...base, type: 'DISCOUNT', txnCode: kids[0]!.txn_code, taxAs: c.txn_code, amount: disc, parentId: newId, description: kids[0]!.description ?? 'Discount', lineId });
+      }
+      const room = charges.find((c) => c.txn_code === 'ROOM') ?? charges[0];
+      for (const d of booked) {
+        await this.folios.reversePostingIn(trx, propertyId, d.id, me(), `Moved to ${where}: ${i.reason}`, 'MOVED');
+        await this.folios.post(trx, { ...base, type: 'DISCOUNT', txnCode: d.txn_code, amount: BigInt(d.amount_minor), sourceRef: d.id, parentId: room ? newIds.get(room.id) : undefined, description: d.description ?? undefined,
+          lineId: sameStay ? d.reservation_room_id ?? undefined : undefined });
+      }
+      const newId = newIds.get(orig.id)!;
       await this.audit.record(trx, { action: 'folio.charge_moved', resourceType: 'folio_posting', resourceId: orig.id, propertyId, before: { folioId: from.id, window: from.window_no ?? 1, reservationId: id },
-        after: { folioId: to.id, window: to.window_no ?? 1, reservationId: to.reservation_id, postingId: newId, amount: orig.amount_minor }, reasonCode: 'MOVED', note: i.reason });
+        after: { folioId: to.id, window: to.window_no ?? 1, reservationId: to.reservation_id, postingId: newId, amount: orig.amount_minor, ...(key ? { night: key, withIt: rows.filter((x) => x.id !== orig.id).map((x) => x.id) } : {}) }, reasonCode: 'MOVED', note: i.reason });
       return { postingId: newId, folioId: to.id };
     });
   }
 
   /** Cash paid out of the drawer for the guest (a taxi, a purchase), charged to the stay's bill (or the window it is routed to, or the one given). */
-  async paidOut(propertyId: string, id: string, body: unknown) {
+  async paidOut(propertyId: string, id: string, key: string | undefined, body: unknown) {
+    if (!key) throw fail(400, 'IDEMPOTENCY_KEY_REQUIRED', 'Send an Idempotency-Key header (8–200 characters) with every paid-out, so that one sent twice pays out once');
     const i = parse(PaidOut, body);
+    const hash = hashRequest('POST', `/v1/properties/${propertyId}/reservations/${id}/paid-outs`, i);
     return this.tdb.tx(async (trx) => {
-      const r = await this.stay(trx, propertyId, id);
-      const session = await trx.selectFrom('cashier_session').select(['id']).where('property_id', '=', propertyId).where('user_id', '=', me()).where('status', '=', 'OPEN').executeTakeFirst();
-      if (!session) throw fail(409, 'NO_OPEN_SESSION', 'Open your cashier session before paying cash out');
-      const live = await trx.selectFrom('reservation_room').select('id').where('reservation_id', '=', id).where('status', '=', 'CHECKED_IN').executeTakeFirst();
-      if (!live) throw fail(409, 'NOT_IN_HOUSE', 'Cash is paid out only for a guest in the house');
-      const target = i.folioId ? await this.window(trx, id, i.folioId) : await this.folios.ensureGuestFolio(trx, propertyId, id);
-      if (target.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'That bill is closed');
-      const amount = Money.parse(i.amount, r.currency).minor;
-      if (amount <= 0n) throw fail(422, 'AMOUNT_INVALID', 'The amount must be more than zero');
-      const p = await this.folios.property(trx, propertyId);
-      const postingId = await this.folios.post(trx, { folioId: target.id, propertyId, currency: r.currency, type: 'CHARGE', txnCode: 'PAID_OUT', amount, businessDate: p.business_date, sourceType: 'PAID_OUT',
-        description: `Paid out: ${i.payee}`, note: i.reason, sessionId: session.id, lineId: live.id, userId: me(), noRoute: !!i.folioId });
-      const posted = await trx.selectFrom('folio_posting').select('folio_id').where('id', '=', postingId).executeTakeFirstOrThrow();
-      const row = await trx.insertInto('paid_out').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, folio_id: posted.folio_id, posting_id: postingId, cashier_session_id: session.id, amount_minor: amount.toString(),
-        payee: i.payee, reason: i.reason, receipt_ref: i.receiptRef ?? null, created_by: me() }).returning('id').executeTakeFirstOrThrow();
-      await this.audit.record(trx, { action: 'folio.paid_out', resourceType: 'reservation', resourceId: id, propertyId, after: { amount: amount.toString(), payee: i.payee, postingId, session: session.id }, note: i.reason });
-      return { id: row.id, postingId, folioId: posted.folio_id, amount: fmt(amount, r.currency) };
+      const r = await this.idem.run(trx, key, hash, async () => ({ statusCode: 201, body: await this.paidOutIn(trx, propertyId, id, i) }));
+      return { ...r.body, replayed: r.replayed };
     });
+  }
+  private async paidOutIn(trx: Trx, propertyId: string, id: string, i: z.infer<typeof PaidOut>) {
+    const r = await this.stay(trx, propertyId, id);
+    const session = await trx.selectFrom('cashier_session').select(['id']).where('property_id', '=', propertyId).where('user_id', '=', me()).where('status', '=', 'OPEN').executeTakeFirst();
+    if (!session) throw fail(409, 'NO_OPEN_SESSION', 'Open your cashier session before paying cash out');
+    const live = await trx.selectFrom('reservation_room').select('id').where('reservation_id', '=', id).where('status', '=', 'CHECKED_IN').executeTakeFirst();
+    if (!live) throw fail(409, 'NOT_IN_HOUSE', 'Cash is paid out only for a guest in the house');
+    const target = i.folioId ? await this.window(trx, id, i.folioId) : await this.folios.ensureGuestFolio(trx, propertyId, id);
+    if (target.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'That bill is closed');
+    const amount = Money.parse(i.amount, r.currency).minor;
+    if (amount <= 0n) throw fail(422, 'AMOUNT_INVALID', 'The amount must be more than zero');
+    const p = await this.folios.property(trx, propertyId);
+    const postingId = await this.folios.post(trx, { folioId: target.id, propertyId, currency: r.currency, type: 'CHARGE', txnCode: 'PAID_OUT', amount, businessDate: p.business_date, sourceType: 'PAID_OUT',
+      description: `Paid out: ${i.payee}`, note: i.reason, sessionId: session.id, lineId: live.id, userId: me(), noRoute: !!i.folioId });
+    const posted = await trx.selectFrom('folio_posting').select('folio_id').where('id', '=', postingId).executeTakeFirstOrThrow();
+    const row = await trx.insertInto('paid_out').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, folio_id: posted.folio_id, posting_id: postingId, cashier_session_id: session.id, amount_minor: amount.toString(),
+      payee: i.payee, reason: i.reason, receipt_ref: i.receiptRef ?? null, created_by: me() }).returning('id').executeTakeFirstOrThrow();
+    await this.audit.record(trx, { action: 'folio.paid_out', resourceType: 'reservation', resourceId: id, propertyId, after: { amount: amount.toString(), payee: i.payee, postingId, session: session.id }, note: i.reason });
+    return { id: row.id, postingId, folioId: posted.folio_id, amount: fmt(amount, r.currency) };
   }
 
   async addFixed(propertyId: string, id: string, body: unknown) {
@@ -311,7 +340,7 @@ export class BillWindowsController {
   @Post('reservations/:id/postings/:postingId/move') @RequirePermission('folio.adjust', P) @HttpCode(200)
   move(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('postingId', uuid()) post: string, @Body() b: unknown) { return this.s.move(pid, id, post, b); }
   @Post('reservations/:id/paid-outs') @RequirePermission('folio.paid_out', P)
-  paidOut(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Body() b: unknown) { return this.s.paidOut(pid, id, b); }
+  paidOut(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Headers('idempotency-key') key: string | undefined, @Body() b: unknown) { return this.s.paidOut(pid, id, key, b); }
   @Post('reservations/:id/fixed-charges') @RequirePermission('folio.post', P)
   addFixed(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Body() b: unknown) { return this.s.addFixed(pid, id, b); }
   @Post('reservations/:id/fixed-charges/:fcId/stop') @RequirePermission('folio.post', P) @HttpCode(200)

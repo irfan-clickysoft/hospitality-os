@@ -89,9 +89,9 @@ describe('paid-outs, fixed charges and the credit limit', () => {
     await checkIn(w, r, w.room['103']!);
     const desk = await staff(w, 'front_desk_agent');
     // a paid-out needs the cashier's own open drawer
-    await code(call('POST', u(w, `reservations/${r.id}/paid-outs`), desk, { amount: '1500', payee: 'Rickshaw driver', reason: 'Taxi from the station' }), 409, 'NO_OPEN_SESSION');
+    await code(call('POST', u(w, `reservations/${r.id}/paid-outs`), desk, { amount: '1500', payee: 'Rickshaw driver', reason: 'Taxi from the station' }, key()), 409, 'NO_OPEN_SESSION');
     const sess = await ok(call('POST', u(w, 'cashier/sessions'), desk, { openingFloat: '5000' }), 201);
-    const po = await ok(call('POST', u(w, `reservations/${r.id}/paid-outs`), desk, { amount: '1500', payee: 'Rickshaw driver', reason: 'Taxi from the station', receiptRef: 'slip 22' }), 201);
+    const po = await ok(call('POST', u(w, `reservations/${r.id}/paid-outs`), desk, { amount: '1500', payee: 'Rickshaw driver', reason: 'Taxi from the station', receiptRef: 'slip 22' }, key()), 201);
     expect(po.amount.amount).toBe('1500.00');
     const fol = await ok(call('GET', u(w, `reservations/${r.id}/folio`), O()));
     const p = fol.postings.find((x: any) => x.txnCode === 'PAID_OUT');
@@ -100,7 +100,7 @@ describe('paid-outs, fixed charges and the credit limit', () => {
     expect(JSON.stringify(s)).toContain('PAID_OUT');
     expect(s.expected.amount).toBe('3500.00');
     const hk = await staff(w, 'housekeeper');
-    expect((await call('POST', u(w, `reservations/${r.id}/paid-outs`), hk, { amount: '100', payee: 'Shop', reason: 'Soap' })).statusCode).toBe(403);
+    expect((await call('POST', u(w, `reservations/${r.id}/paid-outs`), hk, { amount: '100', payee: 'Shop', reason: 'Soap' }, key())).statusCode).toBe(403);
 
     // parking every night, posted by the night audit; a cot once
     await ok(call('POST', u(w, `reservations/${r.id}/fixed-charges`), desk, { lineId: r.lines[0].id, txnCode: 'MISC', description: 'Parking', amount: '500', frequency: 'NIGHTLY', startDate: '2026-11-05' }), 201);

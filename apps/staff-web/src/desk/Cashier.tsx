@@ -20,7 +20,7 @@ interface Desk { name: string; left: Amount; closedAt: string }
 interface Session {
   id: string; registerName: string; userId: string; status: 'OPEN' | 'CLOSED' | 'REVIEWED'; closeNote?: string | null; openNote?: string | null; floatLeftBefore?: Amount | null; floatDiffers?: boolean; openedAt: string; openingFloat: Amount; closedAt: string | null; counted?: Amount | null; expected?: Amount | null; variance?: Amount | null;
   tenders?: Array<{ method: string; kind: string; count: number; total?: Amount }>; cash?: { receipts: Amount; refunds: Amount; drops: Amount }; dropCount?: number; reviewNote: string | null;
-  corrections?: Array<{ receiptNo: string | null; guest: string | null; amount: Amount; reason: string | null; at: string; by: string | null }>;
+  corrections?: Array<{ kind?: 'VOID' | 'PAID_OUT'; receiptNo: string | null; guest: string | null; amount: Amount; reason: string | null; at: string; by: string | null }>;
 }
 
 /** The drawer. Cash is counted blind: you see what moved, never the total you are supposed to be counting against. */
@@ -126,7 +126,7 @@ function SessionSheet({ id, onReview, onClose }: { id: string; onReview?: () => 
       </div>
       <ul className="plain small">{(d.tenders ?? []).map((x) => <li key={`${x.method}${x.kind}`} className="row between"><span>{t(`pay.m.${x.method}` as Key)} · {t(`pay.k.${x.kind}` as Key)}</span><span>{x.count}{x.total ? ` · ${money(x.total)}` : ''}</span></li>)}</ul>
       {(d.corrections ?? []).length > 0 && <div className="card inner stack small"><strong>{t('cash.corrected')}</strong>
-        {d.corrections!.map((x) => <span key={x.receiptNo ?? x.at}>{t('cash.correctedLine', { amount: money(x.amount), guest: x.guest ?? '—', by: x.by ?? '—', reason: x.reason ?? '' })}</span>)}</div>}
+        {d.corrections!.map((x) => <span key={`${x.kind ?? 'VOID'}${x.receiptNo ?? x.at}`}>{t(x.kind === 'PAID_OUT' ? 'cash.correctedPaidOut' : 'cash.correctedLine', { amount: money(x.amount), guest: x.guest ?? '—', by: x.by ?? '—', reason: x.reason ?? '' })}</span>)}</div>}
       {d.floatDiffers && d.floatLeftBefore && <p className="warnbox">{t('cash.floatDiffersDetail', { opened: money(d.openingFloat), left: money(d.floatLeftBefore) })}</p>}
       {d.openNote && <p className="small"><span className="muted">{t('cash.openNoteLabel')}:</span> {d.openNote}</p>}
       {d.closeNote && <p className="small"><span className="muted">{t('cash.closeNoteLabel')}:</span> {d.closeNote}</p>}

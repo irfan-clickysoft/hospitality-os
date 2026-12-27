@@ -36,7 +36,7 @@ export class PlatformJobs {
     @Inject(MailService) private readonly mail: MailService, @Inject(HoldsService) private readonly holds: HoldsService, @Inject(RevenueProtectScheduler) rp: RevenueProtectScheduler,
   ) {
     runner.add({ name: 'event-relay', everyMs: 5 * SECOND, run: async () => ({ ...(await this.relay.drain()) }) });
-    runner.add({ name: 'expire-holds', everyMs: 30 * SECOND, run: async () => ({ ...(await this.expireHolds()), sessionHolds: (await this.expireSessionHolds()).released }) });   // options, and rooms held while a booking was made (A7)
+    runner.add({ name: 'expire-holds', everyMs: 30 * SECOND, run: () => this.expireAllHolds() });   // options, and rooms held while a booking was made (A7)
     runner.add({ name: 'watch', everyMs: MINUTE, firstMs: MINUTE, run: () => this.watch() });                  // the others first: after a long stop they would all look dead
     if (process.env.ONLINE_PAYMENT_SCHEDULER !== '0') runner.add({ name: 'online-payments', everyMs: 5 * MINUTE, run: () => online.round() });
     if (process.env.REVENUE_PROTECT_SCHEDULER !== '0') runner.add({ name: 'revenue-protect', everyMs: 5 * MINUTE, run: () => rp.round() });
@@ -53,6 +53,15 @@ export class PlatformJobs {
       catch (e) { first ??= e; this.log.warn(`${job}: business ${tenantId}: ${message(e)}`); }
     }
     if (first) throw first;
+  }
+
+  /** Both kinds of hold: an option that cannot expire must not keep the rooms held while a booking was made from going back on sale, or the other way round. */
+  async expireAllHolds() {
+    let first: unknown = null, options = { expired: 0, waiting: 0 }, sessionHolds = 0;
+    try { options = await this.expireHolds(); } catch (e) { first = e; }
+    try { sessionHolds = (await this.expireSessionHolds()).released; } catch (e) { first ??= e; }
+    if (first) throw first;
+    return { ...options, sessionHolds };
   }
 
   /** Holds whose time has run out give their rooms back to sale, within a minute. */

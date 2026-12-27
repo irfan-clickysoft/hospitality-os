@@ -404,18 +404,46 @@ export class FolioService {
   }
 
   /**
-   * Takes off the bill the room charges (with their discounts and tax) for nights of a stay line from `from` onwards. Normally there are none: the night audit
-   * charges a night only once it is over. They exist only when a closed day was reopened and the guest then left early or the check-in was undone.
+   * The charges and discounts on these bills, not reversed, that are for one night of a room: posted for the night by the night audit (ROOM_NIGHT), a fixed charge
+   * of that night (FIXED_CHARGE), or one of those moved to another window (WINDOW_MOVE, followed back to where it began). Each with where it began, its room and its night.
+   */
+  async nightPostings(trx: Trx, folioIds: string[]): Promise<Array<{ id: string; origin: 'ROOM_NIGHT' | 'FIXED_CHARGE'; ref: string; lineId: string | null; night: string }>> {
+    if (!folioIds.length) return [];
+    const t = currentTenant().tenantId;
+    const r = await sql<{ id: string; origin: 'ROOM_NIGHT' | 'FIXED_CHARGE'; ref: string; line_id: string | null }>`WITH RECURSIVE chain AS (
+        SELECT p.id AS start, p.source_type, p.source_ref, p.reservation_room_id, 0 AS depth FROM folio_posting p
+         WHERE p.tenant_id = ${t} AND p.folio_id = ANY(${folioIds}::uuid[]) AND p.posting_type IN ('CHARGE','DISCOUNT') AND p.source_type IN ('ROOM_NIGHT','FIXED_CHARGE','WINDOW_MOVE')
+           AND NOT EXISTS (SELECT 1 FROM folio_posting x WHERE x.tenant_id = p.tenant_id AND x.reverses_posting_id = p.id)
+        UNION ALL
+        SELECT c.start, o.source_type, o.source_ref, o.reservation_room_id, c.depth + 1 FROM chain c
+          JOIN folio_posting o ON o.tenant_id = ${t} AND o.id = (CASE WHEN c.source_type = 'WINDOW_MOVE' THEN c.source_ref::uuid END)
+         WHERE c.depth < 20)
+      SELECT start AS id, source_type AS origin, source_ref AS ref, reservation_room_id AS line_id FROM chain WHERE source_type IN ('ROOM_NIGHT','FIXED_CHARGE') AND source_ref IS NOT NULL`.execute(trx);
+    return r.rows.map((x) => ({ id: x.id, origin: x.origin, ref: x.ref, lineId: x.line_id, night: x.ref.slice(x.ref.indexOf(':') + 1) }));
+  }
+
+  /** What the room nights of a stay line before `before` stand charged at on the stay's windows, before tax: the nights the audit kept the room for a guest who had not come. */
+  async nightsChargedBefore(trx: Trx, reservationId: string, lineId: string, before: string): Promise<bigint> {
+    const bills = await this.stayFolios(trx, reservationId);
+    const ids = (await this.nightPostings(trx, bills.map((b) => b.id))).filter((x) => x.origin === 'ROOM_NIGHT' && x.lineId === lineId && x.night < before).map((x) => x.id);
+    if (!ids.length) return 0n;
+    return (await trx.selectFrom('folio_posting').select('amount_minor').where('id', 'in', ids).execute()).reduce((a, x) => a + BigInt(x.amount_minor), 0n);
+  }
+
+  /**
+   * Takes off the bill the room charges (with their discounts and tax) for nights of a stay line from `from` onwards, with the fixed charges of those nights, wherever
+   * on the stay's windows they are now. Normally there are none: the night audit charges a night only once it is over. They exist when a closed day was reopened and
+   * the guest then left early or the check-in was undone, and when the audit charged a night it held for a late arrival who then cancelled or did not come.
    */
   async reverseNightsFromIn(trx: Trx, propertyId: string, reservationId: string, lineId: string, from: string, userId: string, reason: string): Promise<{ nights: string[]; total: bigint }> {
-    const bills = await this.stayFolios(trx, reservationId);                    // a night routed to another window is taken off there
+    const bills = await this.stayFolios(trx, reservationId);                    // a night routed or moved to another window is taken off there
     const f = bills.find((b) => b.folio_type === 'GUEST');
     if (!f) return { nights: [], total: 0n };
-    const posted = await trx.selectFrom('folio_posting').selectAll().where('folio_id', 'in', bills.map((b) => b.id)).where('source_type', '=', 'ROOM_NIGHT').where('posting_type', 'in', ['CHARGE', 'DISCOUNT'])
-      .where('source_ref', 'like', `${lineId}:%`).orderBy('seq').execute();
-    const late = posted.filter((x) => (x.source_ref ?? '').slice(lineId.length + 1) >= from);
-    if (!late.length) return { nights: [], total: 0n };
-    const done = new Set((await trx.selectFrom('folio_posting').select('reverses_posting_id').where('reverses_posting_id', 'in', late.map((x) => x.id)).execute()).map((x) => x.reverses_posting_id));
+    const nightOf = new Map((await this.nightPostings(trx, bills.map((b) => b.id))).filter((x) => x.lineId === lineId && x.night >= from).map((x) => [x.id, x.night]));
+    if (!nightOf.size) return { nights: [], total: 0n };
+    const found = await trx.selectFrom('folio_posting').selectAll().where('id', 'in', [...nightOf.keys()]).orderBy('seq').execute();
+    const late = found.filter((x) => !x.parent_posting_id || !nightOf.has(x.parent_posting_id));        // a discount given on one of them goes with it
+    const done = new Set<string | null>();
     const p = await this.property(trx, propertyId);
     for (const b of bills.filter((b) => late.some((x) => x.folio_id === b.id))) {
       await this.folioRow(trx, propertyId, b.id, true);
@@ -425,7 +453,7 @@ export class FolioService {
     for (const x of late) {
       if (done.has(x.id)) continue;
       await this.reverseTreeIn(trx, p.business_date, bills.find((b) => b.id === x.folio_id)!, x, userId, reason, 'NIGHT_NOT_STAYED');
-      nights.add((x.source_ref ?? '').slice(lineId.length + 1)); total += BigInt(x.amount_minor);
+      nights.add(nightOf.get(x.id)!); total += BigInt(x.amount_minor);
     }
     if (nights.size) await this.audit.record(trx, { action: 'folio.nights_not_stayed', resourceType: 'folio', resourceId: f.id, propertyId, after: { lineId, nights: [...nights].sort(), total: total.toString() }, reasonCode: 'NIGHT_NOT_STAYED', note: reason });
     return { nights: [...nights].sort(), total };

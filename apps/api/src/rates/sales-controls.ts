@@ -74,20 +74,22 @@ export class SalesControlsService {
     });
   }
 
-  /** Rooms sold on these plans, night by night and channel by channel (options, confirmed and in-house rooms). */
-  private async soldNights(trx: Trx, propertyId: string, planIds: string[], from: string, to: string) {
+  /** Rooms sold on these plans, night by night and channel by channel (options, confirmed and in-house rooms), leaving out the room line `except`. */
+  private async soldNights(trx: Trx, propertyId: string, planIds: string[], from: string, to: string, except: string | null = null) {
     if (!planIds.length) return [];
     return (await sql<{ plan: string; channel: string; d: string; n: number }>`SELECT rr.rate_plan_id AS plan, r.channel, (rr.arrival + g)::text AS d, count(*)::int AS n
       FROM reservation_room rr JOIN reservation r ON r.tenant_id = rr.tenant_id AND r.id = rr.reservation_id CROSS JOIN LATERAL generate_series(0, rr.departure - rr.arrival - 1) g
       WHERE rr.tenant_id = ${currentTenant().tenantId} AND rr.property_id = ${propertyId} AND rr.rate_plan_id = ANY(${planIds}::uuid[]) AND rr.status IN ('OPTION','CONFIRMED','CHECKED_IN')
-        AND rr.arrival + g >= ${from}::date AND rr.arrival + g < ${to}::date GROUP BY 1, 2, 3`.execute(trx)).rows;
+        AND rr.arrival + g >= ${from}::date AND rr.arrival + g < ${to}::date AND rr.id IS DISTINCT FROM ${except}::uuid GROUP BY 1, 2, 3`.execute(trx)).rows;
   }
 
   /**
    * The plans that have sold all the rooms a limit allows on a night of this stay, for this channel. With `lock` (when a booking is being made) sales on a
-   * limited plan are taken one at a time, so two desks cannot both sell the last room the limit allows.
+   * limited plan are taken one at a time, so two desks cannot both sell the last room the limit allows. `o.line` is a room being changed: it does not count
+   * against itself. `o.more` are rooms of the same request on the same plan already counted (one booking of several rooms): they count as sold.
    */
-  async limitReasons(trx: Trx, propertyId: string, planIds: string[], channel: string, arrival: string, departure: string, lock = false): Promise<Map<string, Array<{ code: string; message: string }>>> {
+  async limitReasons(trx: Trx, propertyId: string, planIds: string[], channel: string, arrival: string, departure: string, lock = false,
+    o: { line?: string; more?: Array<{ arrival: string; departure: string }> } = {}): Promise<Map<string, Array<{ code: string; message: string }>>> {
     const out = new Map<string, Array<{ code: string; message: string }>>();
     if (!planIds.length) return out;
     const lims = await trx.selectFrom('rate_plan_sell_limit').selectAll().where('property_id', '=', propertyId).where('rate_plan_id', 'in', planIds)
@@ -95,10 +97,11 @@ export class SalesControlsService {
     if (!lims.length) return out;
     const limited = [...new Set(lims.map((l) => l.rate_plan_id))].sort();
     if (lock) for (const id of limited) await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`sell-limit:${id}`}, 0))`.execute(trx);
-    const sold = await this.soldNights(trx, propertyId, limited, arrival, departure);
+    const sold = await this.soldNights(trx, propertyId, limited, arrival, departure, o.line ?? null);
     for (const l of lims) {
       for (let d = arrival < l.from_date ? l.from_date : arrival; d < departure && d <= l.to_date; d = addDays(d, 1)) {
-        const n = sold.filter((s) => s.plan === l.rate_plan_id && s.d === d && (!l.channel || s.channel === l.channel)).reduce((a, s) => a + s.n, 0);
+        const n = sold.filter((s) => s.plan === l.rate_plan_id && s.d === d && (!l.channel || s.channel === l.channel)).reduce((a, s) => a + s.n, 0)
+          + (o.more ?? []).filter((m) => m.arrival <= d && d < m.departure).length;
         if (n >= l.max_rooms && !out.has(l.rate_plan_id)) out.set(l.rate_plan_id, [{ code: 'SELL_LIMIT_REACHED', message: `This rate has sold all the rooms it may sell on ${d}` }]);
       }
     }
@@ -165,6 +168,16 @@ export class SalesControlsService {
     if (!r.rows[0]) throw fail(409, 'PROMO_USED_UP', 'This promotion ended or was used up since the quote. Search again.');
     return { id, code: r.rows[0].code };
   }
+}
+
+/**
+ * The nights a booking's promotion is for, when the discount on this room line came from it: a night moved or added outside them is not the promotion's to
+ * discount. Null when the line's discount is not a promotion's.
+ */
+export async function promoNights(trx: Trx, promoCodeId: string | null, line: object): Promise<{ code: string; from: string; to: string } | null> {
+  if (!promoCodeId || (line as { discount_code?: string | null }).discount_code !== 'PROMO') return null;
+  const r = await trx.selectFrom('promo_code').select(['code', 'stay_from', 'stay_to']).where('id', '=', promoCodeId).executeTakeFirst();
+  return r ? { code: r.code, from: r.stay_from, to: r.stay_to } : null;
 }
 
 @Controller('v1/properties/:propertyId')

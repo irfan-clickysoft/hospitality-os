@@ -14,7 +14,7 @@ import type { ReservationDetail } from './types.js';
 
 /** Phase 1, work package A5: a stay's bill in windows, routing, moving charges, paid-outs, fixed charges and the credit limit (docs/opera-gap-analysis/01-phase-1-plan.md). */
 interface Amount { amount: string; currency: string }
-interface Charge { id: string; txnCode: string; description: string | null; businessDate: string; amount: Amount; withTaxAndDiscounts: Amount; reversed: boolean; routeKey: string; movedFrom: boolean }
+interface Charge { id: string; txnCode: string; description: string | null; businessDate: string; amount: Amount; withTaxAndDiscounts: Amount; reversed: boolean; routeKey: string; movedFrom: boolean; roomNight?: boolean }
 interface Win { id: string; no: number; folioNo: string; label: string | null; status: string; payer: { kind: 'GUEST' | 'COMPANY' | 'OTHER'; name: string; companyId?: string }; balance: Amount; charges: Charge[] }
 interface Windows {
   windows: Win[]; routes: Array<{ key: string; folioId: string }>; total: Amount; credit: { limit: Amount | null; over: boolean; by: Amount | null };
@@ -145,6 +145,7 @@ function MoveCharge({ base, r, charge, windows, winName, onDone }: { base: strin
       </select></label>
       {to === 'STAY' && <label>{t('bw.confNo')}<input value={conf} dir="ltr" onChange={(e) => { setConf(e.target.value); setNoStay(false); }} /></label>}
       {noStay && <p className="error" role="alert">{t('bw.noStay')}</p>}
+      {charge.roomNight && <p className="muted small">{t('bw.wholeNight')}</p>}
       <label>{t('common.reason')}<input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} /></label>
       <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
       <div className="actions"><button className="primary" disabled={a.busy || reason.trim().length < 3 || (to === 'STAY' && conf.trim().length < 3)} onClick={async () => {
@@ -178,6 +179,7 @@ function WindowPay({ base, r, w, onDone }: { base: string; r: ReservationDetail;
 function PaidOut({ base, r, onDone }: { base: string; r: ReservationDetail; onDone: (m: string) => void }) {
   const { t } = useT();
   const [open, setOpen] = useState(false); const [f, setF] = useState({ amount: '', payee: '', reason: '', receiptRef: '' }); const a = useAction();
+  const [ik, setIk] = useState(key);           // one key for this paid-out: pressing again after a lost answer does not pay out twice
   if (!open) return <div className="actions"><button onClick={() => setOpen(true)}>{t('po.open')}</button></div>;
   const ready = Number(f.amount) > 0 && f.payee.trim().length >= 2 && f.reason.trim().length >= 3;
   return (
@@ -191,8 +193,8 @@ function PaidOut({ base, r, onDone }: { base: string; r: ReservationDetail; onDo
       </div>
       <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
       <div className="actions"><button className="primary" disabled={!ready || a.busy} onClick={async () => {
-        const x = await a.run(() => api<{ amount: Amount }>('POST', `${base}/reservations/${r.id}/paid-outs`, { amount: f.amount.trim(), payee: f.payee.trim(), reason: f.reason.trim(), ...(f.receiptRef.trim() ? { receiptRef: f.receiptRef.trim() } : {}) }));
-        if (x) { setOpen(false); setF({ amount: '', payee: '', reason: '', receiptRef: '' }); onDone(t('po.done', { amount: money(x.amount) })); }
+        const x = await a.run(() => api<{ amount: Amount }>('POST', `${base}/reservations/${r.id}/paid-outs`, { amount: f.amount.trim(), payee: f.payee.trim(), reason: f.reason.trim(), ...(f.receiptRef.trim() ? { receiptRef: f.receiptRef.trim() } : {}) }, { 'idempotency-key': ik }));
+        if (x) { setOpen(false); setF({ amount: '', payee: '', reason: '', receiptRef: '' }); setIk(key()); onDone(t('po.done', { amount: money(x.amount) })); }
       }}>{t('po.pay')}</button><button onClick={() => setOpen(false)}>{t('common.cancel')}</button></div>
     </fieldset>
   );

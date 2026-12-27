@@ -8,7 +8,9 @@ const owner = await session('owner@sunset.local');
 await owner.post('/v1/auth/locale', { locale: 'en' });
 const props = (await owner.get('/v1/me/properties')).items;
 const blvd = props.find((p) => p.name.endsWith('Boulevard')); const creek = props.find((p) => p.name.endsWith('Creek'));
-const bd = blvd.businessDate; const arrival = addDays(bd, 3);
+// five days out: past the demo rate's 72 hours of free cancellation at any time of day, so moving the booking waives no fee (a move that would waive one
+// needs someone who may waive fees, with a fresh code; the API tests cover that)
+const bd = blvd.businessDate; const arrival = addDays(bd, 5);
 const tag = String(Date.now()).slice(-6);
 const ik = () => ({ 'idempotency-key': `e2e-${Math.random().toString(36).slice(2)}` });
 const made = [];   // [propertyId, reservationId] to cancel at the end

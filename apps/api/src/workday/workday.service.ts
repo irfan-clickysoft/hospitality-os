@@ -135,12 +135,15 @@ export class WorkdayService {
           AND (l.arrival = ${bd}::date                                                       -- and late arrivals the night audit kept the room for last night
             OR EXISTS (SELECT 1 FROM late_arrival_hold h WHERE h.tenant_id = l.tenant_id AND h.reservation_room_id = l.id AND h.business_date = ${addDays(bd, -1)}::date AND h.outcome IN ('HELD','ARRIVED')))
         ORDER BY l.status DESC, g.full_name`.execute(trx);
-      const dep = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; status: string; guest: string; vip: boolean; type_code: string; arrival: string; departure: string; room_no: string | null; balance: string | null; folio_status: string | null; others_stay: boolean }>`
-        SELECT r.id AS reservation_id, l.id AS line_id, r.confirmation_no, l.status, g.full_name AS guest, g.vip, rt.code AS type_code, l.arrival::text, l.departure::text, rm.number AS room_no, f.balance_minor::text AS balance, f.status AS folio_status,
+      const dep = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; status: string; guest: string; vip: boolean; type_code: string; arrival: string; departure: string; room_no: string | null; balance: string | null; owed: string | null; credit: string | null; folio_status: string | null; others_stay: boolean }>`
+        SELECT r.id AS reservation_id, l.id AS line_id, r.confirmation_no, l.status, g.full_name AS guest, g.vip, rt.code AS type_code, l.arrival::text, l.departure::text, rm.number AS room_no, b.balance, b.owed, b.credit, f.status AS folio_status,
           EXISTS (SELECT 1 FROM reservation_room o WHERE o.tenant_id = l.tenant_id AND o.reservation_id = l.reservation_id AND o.id <> l.id AND o.status = 'CHECKED_IN' AND o.departure > ${bd}::date) AS others_stay
         FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id JOIN room_type rt ON rt.id = l.room_type_id
         LEFT JOIN room_assignment a ON a.assignment_ref = l.id AND ((l.status = 'CHECKED_IN' AND a.status = 'IN_HOUSE') OR (l.status = 'CHECKED_OUT' AND a.status = 'ENDED' AND a.end_reason = 'CHECK_OUT')) LEFT JOIN room rm ON rm.id = a.room_id
         LEFT JOIN folio f ON f.tenant_id = r.tenant_id AND f.reservation_id = r.id AND f.folio_type = 'GUEST' AND f.status <> 'VOID'
+        -- every window of the stay: the guest leaves only once each is settled, so what one owes is owed even when the room is billed to another
+        LEFT JOIN LATERAL (SELECT sum(w.balance_minor)::text AS balance, sum(w.balance_minor) FILTER (WHERE w.balance_minor > 0)::text AS owed, (-sum(w.balance_minor) FILTER (WHERE w.balance_minor < 0))::text AS credit
+          FROM folio w WHERE w.tenant_id = r.tenant_id AND w.reservation_id = r.id AND w.folio_type IN ('GUEST','WINDOW') AND w.status <> 'VOID') b ON true
         WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND ((l.status = 'CHECKED_IN' AND l.departure <= ${bd}::date) OR (l.status = 'CHECKED_OUT' AND l.checked_out_business_date = ${bd}::date))
         ORDER BY l.status DESC, l.departure, g.full_name`.execute(trx);
       const inHouse = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'CHECKED_IN'`.execute(trx)).rows[0]!.n;
@@ -169,8 +172,11 @@ export class WorkdayService {
         if (d.status === 'CHECKED_IN') {
           // other rooms of the booking stay on: this one may leave, and the bill is settled when the last room does
           if (d.others_stay) blockers.push({ code: 'BILL_STAYS_OPEN', level: 'INFO' });
-          else if (bal > 0n) blockers.push({ code: 'BALANCE_DUE', level: 'ACTION', amount: fmt(bal, cur) });
-          else if (bal < 0n) blockers.push({ code: 'OVERPAID', level: 'INFO', amount: fmt(-bal, cur) });
+          else {
+            const owed = BigInt(d.owed ?? '0'), credit = BigInt(d.credit ?? '0');
+            if (owed > 0n) blockers.push({ code: 'BALANCE_DUE', level: 'ACTION', amount: fmt(owed, cur) });
+            if (credit > 0n) blockers.push({ code: 'OVERPAID', level: 'INFO', amount: fmt(credit, cur) });
+          }
           if (d.departure < bd) blockers.push({ code: 'OVERDUE_DEPARTURE', level: 'ACTION' });
         }
         blockers.sort((x, y) => RANK[x.level] - RANK[y.level]);

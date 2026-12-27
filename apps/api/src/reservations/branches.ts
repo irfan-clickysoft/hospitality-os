@@ -122,6 +122,19 @@ export class BranchesService {
       WHERE p.tenant_id = ${t} AND f.reservation_id = ${id} AND p.posting_type IN ('CHARGE','TAX','DISCOUNT','ADJUSTMENT','REVERSAL') AND p.txn_code NOT LIKE 'BRANCH_TRANSFER%'`.execute(trx);
     if (BigInt(charged.rows[0]!.n) !== 0n) throw fail(409, 'HAS_CHARGES', 'This booking has charges on its bill. Settle or reverse them before moving it');
     if (bills.some((b) => b.folio_type === 'WINDOW' && BigInt(b.balance_minor) !== 0n)) throw fail(409, 'HAS_CHARGES', 'A bill window of this booking has a balance');
+    // the booking here ends without a fee. Where cancelling it now would carry one (inside its cancellation window, or a rate that cannot be refunded), the move
+    // waives that fee, so it needs what waiving it on a cancellation needs: the right to waive fees here, with a fresh code
+    const pFrom = await this.res.prop(trx, fromPid);
+    let fee = 0n; for (const l of live) fee += (await this.res.lineFee(trx, pFrom, l, 'CANCEL', now)).fee;
+    if (fee > 0n) {
+      if ((await this.authz.check(userId, { permission: 'reservation.waive_fee', scope: { propertyId: fromPid } })).effect !== 'ALLOW') {
+        throw fail(403, 'MOVE_WAIVES_FEE', `Cancelling this booking here now carries a fee of ${fmt(fee, res.currency).amount}. Moving it waives that fee, so it needs someone who may waive fees.`, { fee: fmt(fee, res.currency), permission: 'reservation.waive_fee' });
+      }
+      await this.res.requireFreshMfa();
+    }
+    // a bank transfer still being checked is not yet money held, so it cannot go with the booking; checked later here, it would land on the cancelled booking
+    const checking = bills.length ? await trx.selectFrom('payment').select(['id', 'amount_minor']).where('folio_id', 'in', bills.map((b) => b.id)).where('status', '=', 'PENDING_VERIFICATION').execute() : [];
+    if (checking.length) throw fail(409, 'PAYMENT_BEING_CHECKED', `A payment of ${fmt(checking.reduce((a, x) => a + BigInt(x.amount_minor), 0n), res.currency).amount} on this booking is still being checked. Verify or reject it before moving the booking.`, { payments: checking.map((x) => x.id) });
     const guestBill = bills.find((b) => b.folio_type === 'GUEST');
     const held = guestBill && BigInt(guestBill.balance_minor) < 0n ? -BigInt(guestBill.balance_minor) : 0n;
     if (held > 0n && from.currency !== to.currency) throw fail(409, 'CURRENCY_MISMATCH', `The deposit is in ${from.currency} and ${to.name} works in ${to.currency}. Refund it here and take it again there`);

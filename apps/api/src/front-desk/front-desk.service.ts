@@ -18,6 +18,7 @@ import { HousekeepingService } from '../housekeeping/housekeeping.service.js';
 import { IdempotencyService, hashRequest } from '../idempotency/idempotency.service.js';
 import { AvailabilityError, InventoryService } from '../inventory/inventory.service.js';
 import { OutboxService } from '../outbox/outbox.service.js';
+import { promoNights } from '../rates/sales-controls.js';
 import { RatesService } from '../rates/rates.service.js';
 import { QuoteRequest } from '../rates/schemas.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
@@ -463,7 +464,7 @@ export class FrontDeskService {
       let rates: Map<string, bigint> | null = null;
       if (room.typeId !== line.room_type_id) {
         try {
-          const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: room.typeId, arrival: line.arrival, departure: line.departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds, channel: res.channel, residency: res.residency, companyId: res.company_id });
+          const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: room.typeId, arrival: line.arrival, departure: line.departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds, channel: res.channel, residency: res.residency, companyId: res.company_id , sell: { line: line.id } });
           rates = new Map(quote.nights.map((n) => [n.date, n.totalMinor] as const));
         } catch { rates = null; }
       }
@@ -495,7 +496,7 @@ export class FrontDeskService {
       negotiated = i.quoteToken; planId = c.planId;
     }
     if (!planId) {                                                                         // the walk-in rack rate: the cheapest-sorted public plan that matches the guest's residency
-      const plans = await trx.selectFrom('rate_plan').select(['id', 'residency', 'audience', 'channels']).where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').orderBy('sort_order').orderBy('code').execute();
+      const plans = await trx.selectFrom('rate_plan').select(['id', 'residency', 'audience', 'channels']).where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').where('promo_only', '=', false).orderBy('sort_order').orderBy('code').execute();   // never a plan only a promotion code opens
       planId = plans.find((x) => x.audience === 'PUBLIC' && (x.residency === 'ANY' || x.residency === residency) && x.channels.includes('WALKIN'))?.id;
       if (!planId) throw fail(422, 'NO_RATE_PLAN', 'No public rate plan is set up for walk-ins');
     }
@@ -540,7 +541,7 @@ export class FrontDeskService {
     let newRate: Map<string, bigint> | null = null;       // the new room type's own price for each night, when the guest is charged that
     if (i.kind === 'NEW_RATE' || i.kind === 'NEW_RATE_OFF') {
       try {
-        const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: line.room_type_id, arrival: line.arrival, departure: line.departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds, channel: res.channel, residency: res.residency, companyId: res.company_id });
+        const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: line.room_type_id, arrival: line.arrival, departure: line.departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds, channel: res.channel, residency: res.residency, companyId: res.company_id , sell: { line: line.id } });
         newRate = new Map(quote.nights.map((n) => [n.date, n.totalMinor] as const));
       } catch { throw fail(422, 'NO_RATE_FOR_ROOM_TYPE', 'This room type has no price on the guest\'s rate plan. Give an amount on or off the price instead.'); }
       if (rows.some((n) => !newRate!.has(n.business_date))) throw fail(422, 'NO_RATE_FOR_ROOM_TYPE', 'This room type has no price for some of these nights. Give an amount on or off the price instead.');
@@ -616,7 +617,7 @@ export class FrontDeskService {
     nightsOf(line.arrival, departure);
     const from = line.departure;
     const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: line.room_type_id, arrival: line.arrival, departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds,
-      channel: res.channel, residency: res.residency, companyId: res.company_id });
+      channel: res.channel, residency: res.residency, companyId: res.company_id , sell: { line: line.id } });
     // The guest is already here, so the rules about booking ahead, arrival days and minimum stay (met already) do not apply to the extra nights; closed nights, the longest stay and the rate's own limits still do.
     const real = quote.reasons.filter((r) => !['BOOK_TOO_LATE', 'BOOK_TOO_EARLY', 'CLOSED_TO_ARRIVAL', 'MIN_LOS'].includes(r.code));
     if (real.length) throw new HttpException({ code: 'NOT_SELLABLE', message: 'These nights cannot be sold on this rate', reasons: real }, 409);
@@ -626,7 +627,8 @@ export class FrontDeskService {
     const last = await trx.selectFrom('stay_night').select(['room_minor', 'extras_minor', 'discount_minor']).where('reservation_room_id', '=', lineId).where('business_date', '<', from).orderBy('business_date', 'desc').limit(1).executeTakeFirst();
     const lastGross = last ? BigInt(last.room_minor) + BigInt(last.extras_minor) : 0n, lastCut = last ? BigInt(last.discount_minor) : 0n;
     const carry = lastGross > 0n && lastCut > 0n ? { gross: lastGross, cut: lastCut, pct: Number((lastCut * 10000n) / lastGross) / 100 } : null;
-    const guestCuts = added.map((n) => (carry ? ((n.room + n.extras) * carry.cut) / carry.gross : 0n));
+    const promo = await promoNights(trx, res.promo_code_id, line);          // a promotion's share off is for its own nights only
+    const guestCuts = added.map((n) => (carry && !(promo && (n.date < promo.from || n.date > promo.to)) ? ((n.room + n.extras) * carry.cut) / carry.gross : 0n));
     // the guest's own room: free for the extra nights?
     const cur = await this.liveAssignment(trx, lineId);
     let roomFree = true; let blocked = false;

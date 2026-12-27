@@ -24,7 +24,7 @@ import { AlertsService } from './alerts.js';
 import { SegmentsService } from './segments.js';
 import { QuoteSigner } from '../rates/quote-signer.js';
 import { RatesService } from '../rates/rates.service.js';
-import { SalesControlsService } from '../rates/sales-controls.js';
+import { SalesControlsService, promoNights } from '../rates/sales-controls.js';
 import { planPackageSnaps } from '../rates/packages.js';
 import { readSnap, type PackageSnap } from '../rates/package-split.js';
 import { HoldsService } from './holds.js';
@@ -170,7 +170,8 @@ export class ReservationsService {
       if (claims.propertyId !== propertyId) throw new UnprocessableEntityException({ code: 'QUOTE_INVALID', message: 'This quote belongs to another property' });
       if (claims.discountPct > 0 && !claims.discountApproved) throw new ForbiddenException({ code: 'APPROVAL_REQUIRED', message: 'This discount needs approval before it can be booked' });
       const { quote } = await this.rates.priceOne(trx, propertyId, claims.planId, { roomTypeId: claims.roomTypeId, arrival: claims.arrival, departure: claims.departure, adults: claims.adults,
-        children: claims.children, extraBeds: claims.extraBeds, channel: claims.channel, residency: claims.residency as 'RESIDENT' | 'NON_RESIDENT', companyId: claims.companyId });
+        children: claims.children, extraBeds: claims.extraBeds, channel: claims.channel, residency: claims.residency as 'RESIDENT' | 'NON_RESIDENT', companyId: claims.companyId,
+        sell: { more: verified.filter((v) => v.claims.planId === claims.planId && v.claims.channel === claims.channel).map((v) => ({ arrival: v.claims.arrival, departure: v.claims.departure })) } });     // the rooms before it in this booking count too
       if (!quote.sellable) throw new HttpException({ code: 'NOT_SELLABLE', message: 'This rate is no longer available for these dates', reasons: quote.reasons }, 409);
       const exact = claims.nightCutsMinor && claims.nightCutsMinor.length === quote.nights.length ? claims.nightCutsMinor.map((c, k) => (BigInt(c) > quote.nights[k]!.totalMinor ? quote.nights[k]!.totalMinor : BigInt(c))) : null;
       const nightCuts = exact ?? (claims.nightBp && claims.nightBp.length === quote.nights.length ? perNightDiscounts(quote.nights.map((n) => n.totalMinor), claims.nightBp) : null);
@@ -402,6 +403,14 @@ export class ReservationsService {
 
   // ───────────── lifecycle ─────────────
   /** Applies a state-machine action to the given lines (all active lines by default), moving inventory accordingly. */
+  /** The fee one room would carry if it were cancelled (or marked a no-show) at `now`, under the terms it was booked on. An unconfirmed option never carries one. */
+  async lineFee(trx: Trx, p: { check_in_time: string; timezone: string }, l: { id: string; status: string; arrival: string; total_minor: string | number | bigint; policy: unknown }, action: 'CANCEL' | 'NO_SHOW', now: number) {
+    const nights = (await trx.selectFrom('stay_night').select(['total_minor']).where('reservation_room_id', '=', l.id).orderBy('business_date').execute()).map((n) => ({ totalMinor: BigInt(n.total_minor) }));
+    const snap = { nights: nights as never, subtotalMinor: BigInt(l.total_minor), policy: l.policy as never };
+    const hrs = hoursBeforeArrival(l.arrival, p.check_in_time, p.timezone, now);
+    const fee = l.status === 'OPTION' ? 0n : action === 'CANCEL' ? cancellationFee(snap, hrs) : noShowFee(snap);
+    return { fee, hrs };
+  }
   async transition(trx: Trx, propertyId: string, id: string, action: ResAction, o: { reason: string; lineIds?: string[]; waive?: boolean; userId: string | null; code?: CancelCode; initiator?: Initiator; /** When it was asked for, if that was earlier than now: a guest who cancels in time pays no late fee because the desk answered later. */ at?: number }) {
     const p = await this.prop(trx, propertyId);
     const cancelCode: CancelCode | null = action === 'EXPIRE' ? 'OPTION_EXPIRED' : o.code ?? null; const cancelInitiator: Initiator | null = o.initiator ?? (cancelCode ? CANCEL_REASONS[cancelCode] : null);
@@ -424,11 +433,11 @@ export class ReservationsService {
         await this.folios.reverseNightsFromIn(trx, propertyId, id, l.id, l.arrival, o.userId as string, `${o.reason} (night held for a late arrival, not stayed)`);
       }
       if (action === 'CANCEL' || action === 'NO_SHOW') {
-        const nights = (await trx.selectFrom('stay_night').select(['total_minor']).where('reservation_room_id', '=', l.id).orderBy('business_date').execute()).map((n) => ({ totalMinor: BigInt(n.total_minor) }));
-        const snap = { nights: nights as never, subtotalMinor: BigInt(l.total_minor), policy: l.policy as never };
-        const hrs = hoursBeforeArrival(l.arrival, p.check_in_time, p.timezone, now);
-        const fee = l.status === 'OPTION' ? 0n : action === 'CANCEL' ? cancellationFee(snap, hrs) : noShowFee(snap);        // an unconfirmed option never carries a fee
-        penalty += fee; feeDetails.push({ lineId: l.id, hoursBeforeArrival: Math.round(hrs * 10) / 10, fee: fee.toString() });
+        const { fee: full, hrs } = await this.lineFee(trx, p, l, action, now);
+        // a booking the night audit rolled on (17.18) has paid for the nights it was kept already: they count towards its fee, which adds only what goes beyond them
+        const rolled = l.rolled_nights > 0 ? await this.folios.nightsChargedBefore(trx, id, l.id, l.arrival) : 0n;
+        const fee = full > rolled ? full - rolled : 0n;
+        penalty += fee; feeDetails.push({ lineId: l.id, hoursBeforeArrival: Math.round(hrs * 10) / 10, fee: fee.toString(), ...(rolled > 0n ? { keptNightsCharged: rolled.toString(), feeBeforeThem: full.toString() } : {}) });
       }
       if (was !== will) {                                                          // checking in or undoing it keeps the room the booking already has
         if (was) await this.giveBackInventory(trx, propertyId, id, l, was);
@@ -577,7 +586,7 @@ export class ReservationsService {
       await this.inv.lockNights(trx, propertyId, [line.room_type_id, next.roomTypeId], from, to);
 
       const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: next.roomTypeId, arrival: next.arrival, departure: next.departure, adults: next.adults, children: next.children, extraBeds: next.extraBeds,
-        channel: res.channel, residency: res.residency, companyId: res.company_id });
+        channel: res.channel, residency: res.residency, companyId: res.company_id, sell: { line: line.id } });
       if (!quote.sellable) throw new HttpException({ code: 'NOT_SELLABLE', message: 'The new dates or room cannot be sold on this rate', reasons: quote.reasons }, 409);
 
       // kept nights keep their original price unless the room type / occupancy changed (or the rate is explicitly kept)
@@ -591,7 +600,8 @@ export class ReservationsService {
       // the discount goes night by night: a night that stays costs what was agreed for it, whatever the other nights have off
       const had = [...oldNights.values()].map((n) => ({ date: n.business_date, gross: BigInt(n.room_minor) + BigInt(n.extras_minor), cut: BigInt(n.discount_minor) })).sort((a, b) => a.date.localeCompare(b.date));
       const now = nights.map((n) => ({ date: n.date, gross: n.room + n.extras }));
-      const cuts = had.length ? carriedCuts(had, now) : perNightDiscounts(now.map((n) => n.gross), now.map(() => toBp(Number(line.discount_pct))));
+      const promo = await promoNights(trx, res.promo_code_id, line);       // a promotion discounts only the nights it is for
+      const cuts = (had.length ? carriedCuts(had, now) : perNightDiscounts(now.map((n) => n.gross), now.map(() => toBp(Number(line.discount_pct))))).map((c, k) => (promo && (now[k]!.date < promo.from || now[k]!.date > promo.to) ? 0n : c));
       const discount = cuts.reduce((a, c) => a + c, 0n);
       if (userId !== null) {          // the same limits as any discount: carrying it onto more nights, or onto another type of room, is giving it again. The same nights on other dates are what was agreed.
         const will = now.map((n, k) => ({ ...n, cut: cuts[k]! })); const top = next.roomTypeId !== line.room_type_id ? Math.max(...will.map(cutPct)) : givenAgain(had, will);
@@ -699,13 +709,15 @@ export class ReservationsService {
     return room;
   }
 
-  async assignRoom(propertyId: string, id: string, lineId: string, roomId: string) {
+  /** Gives a room to a room line, in place of the one it had. With `onlyIfNone` (batch assignment) a line that has a room by now, given by the desk while the batch ran, keeps it. */
+  async assignRoom(propertyId: string, id: string, lineId: string, roomId: string, o: { onlyIfNone?: boolean } = {}) {
     return this.tdb.tx(async (trx) => {
-      const { lines } = await this.load(trx, propertyId, id, true);
+      const { lines } = await this.load(trx, propertyId, id, true);        // the lines are locked: a desk assignment of the same line waits for this one, or this one for it
       const line = lines.find((l) => l.id === lineId);
       if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
       if (line.status !== 'CONFIRMED' && line.status !== 'OPTION') throw new ConflictException({ code: 'NOT_MODIFIABLE', message: 'A room can only be assigned to a live, not yet arrived booking here' });
       const prev = await trx.selectFrom('room_assignment as a').innerJoin('room as r', 'r.id', 'a.room_id').select(['r.number']).where('a.assignment_ref', '=', lineId).where('a.status', '=', 'ASSIGNED').executeTakeFirst();
+      if (prev && o.onlyIfNone) throw new ConflictException({ code: 'ROOM_GIVEN_MEANWHILE', message: `Room ${prev.number} was given to this booking meanwhile; it keeps it`, room: prev.number });
       await this.endAssignment(trx, lineId, 'REASSIGNED');
       const room = await this.assignIn(trx, propertyId, line, roomId, 'ASSIGN');
       await this.history(trx, propertyId, id, { lineId, action: prev ? 'ROOM_MOVED' : 'ROOM_ASSIGNED', details: { from: prev?.number ?? null, to: room.number } });

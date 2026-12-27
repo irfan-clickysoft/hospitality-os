@@ -279,7 +279,7 @@ export class RatesService {
 
   /** Prices one stay on one plan with the CURRENT rates. Used by reservations to re-verify a quote at booking/modification time. */
   async priceOne(trx: Trx, propertyId: string, planId: string, r: { roomTypeId: string; arrival: string; departure: string; adults: number; children: number; extraBeds: number;
-    channel: string; residency: 'RESIDENT' | 'NON_RESIDENT'; companyId: string | null }) {
+    channel: string; residency: 'RESIDENT' | 'NON_RESIDENT'; companyId: string | null; /** for a sell limit: the room being changed, and rooms of the same request on this plan */ sell?: { line?: string; more?: Array<{ arrival: string; departure: string }> } }) {
     const p = await this.prop(trx, propertyId);
     const row = await this.planRow(trx, propertyId, planId);
     const baseId = row.kind === 'DERIVED' ? row.parent_rate_plan_id! : row.id;
@@ -290,7 +290,7 @@ export class RatesService {
       limits: { maxAdults: rt.max_adults, maxChildren: rt.max_children, maxOccupancy: rt.max_occupancy, baseOccupancy: rt.base_occupancy },
       req: { roomTypeId: r.roomTypeId, arrival: r.arrival, departure: r.departure, adults: r.adults, children: r.children, extraBeds: r.extraBeds, channel: r.channel as never, residency: r.residency,
         companyId: r.companyId, today: p.business_date, weekendDays: p.weekend_days } });
-    const limit = (await this.sales.limitReasons(trx, propertyId, [planId], r.channel, r.arrival, r.departure, true)).get(planId);       // a sell limit reached since the quote (A7)
+    const limit = (await this.sales.limitReasons(trx, propertyId, [planId], r.channel, r.arrival, r.departure, true, r.sell ?? {})).get(planId);       // a sell limit reached since the quote (A7)
     if (limit?.length) { quote.reasons.push(...(limit as typeof quote.reasons)); (quote as { sellable: boolean }).sellable = false; }
     return { quote, currency: p.currency, businessDate: p.business_date };
   }
@@ -301,6 +301,8 @@ export class RatesService {
   /** A signed quote for exactly one room/plan with no discount — used by flows that price and book in one step (walk-ins). */
   async issueQuoteToken(trx: Trx, propertyId: string, planId: string, r: Parameters<RatesService['priceOne']>[3]): Promise<string> {
     if (r.companyId) await this.companies.assertBookable(trx, r.companyId);
+    // a plan only a promotion code opens is sold through a quote made with the code, never priced here without one
+    if ((await this.planRow(trx, propertyId, planId)).promo_only) throw new HttpException({ code: 'PROMO_CODE_NEEDED', message: 'This rate is sold only with its promotion code. Search with the code and book from that price.' }, 422);
     const { quote, currency } = await this.priceOne(trx, propertyId, planId, r);
     if (!quote.sellable) throw new HttpException({ code: 'NOT_SELLABLE', message: 'This rate is not available for these dates', reasons: quote.reasons }, 409);
     const nightsHash = Buffer.from(quote.nights.map((n) => `${n.date}:${n.totalMinor}`).join('|')).toString('base64url').slice(0, 64);

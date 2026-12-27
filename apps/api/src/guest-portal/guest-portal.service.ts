@@ -75,7 +75,7 @@ export class GuestPortalService {
           OR p.business_date <= coalesce(CASE WHEN r.status IN ('CANCELLED', 'NO_SHOW') THEN (SELECT max(coalesce(l.cancelled_business_date, CASE WHEN l.status = 'NO_SHOW' THEN l.arrival END))
                  FROM reservation_room l WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id) END,
                (SELECT max(l.departure) FROM reservation_room l WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id), p.business_date) + ${LINK_DAYS}::int
-          OR EXISTS (SELECT 1 FROM folio f WHERE f.tenant_id = r.tenant_id AND f.reservation_id = r.id AND f.folio_type = 'GUEST' AND f.status = 'OPEN' AND f.balance_minor <> 0)
+          OR EXISTS (SELECT 1 FROM folio f WHERE f.tenant_id = r.tenant_id AND f.reservation_id = r.id AND f.folio_type IN ('GUEST','WINDOW') AND f.status = 'OPEN' AND f.balance_minor <> 0)
         ) AS live
       FROM reservation r JOIN property p ON p.tenant_id = r.tenant_id AND p.id = r.property_id
       WHERE ${where}${lock ? sql` FOR UPDATE OF r` : sql``}`.execute(trx)).rows[0];

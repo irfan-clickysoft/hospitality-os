@@ -43,7 +43,7 @@ describe('a paid-out in the books', () => {
     const desk = await person(w, 'front_desk_agent');
     const sess = await ok(call('POST', u(w, 'cashier/sessions'), desk.h, { openingFloat: '5000' }), 201);
     await ok(call('POST', u(w, `reservations/${r.id}/payments`), desk.h, { method: 'CASH', amount: '3000' }, key()), 201);
-    const po = await ok(call('POST', u(w, `reservations/${r.id}/paid-outs`), desk.h, { amount: '1500', payee: 'Rickshaw driver', reason: 'Taxi from the station' }), 201);
+    const po = await ok(call('POST', u(w, `reservations/${r.id}/paid-outs`), desk.h, { amount: '1500', payee: 'Rickshaw driver', reason: 'Taxi from the station' }, key()), 201);
 
     // the guest owes it, and the drawer holds that much less: Dr the guest's account, Cr cash, no revenue
     const lines = await voucherLines(po.postingId);

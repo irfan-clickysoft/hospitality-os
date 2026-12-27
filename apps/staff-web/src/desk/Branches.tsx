@@ -3,6 +3,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
+import { useStepUp } from '../lib/stepup.js';
 import { addDays, money } from '../lib/format.js';
 import { navigate } from '../shell/router.js';
 import { useAuth } from '../state.js';
@@ -113,7 +114,7 @@ export function MoveBranchSheet({ r, onClose }: { r: ReservationDetail; onClose:
   const live = r.lines.filter((l) => l.status === 'CONFIRMED' || l.status === 'OPTION');
   const [to, setTo] = useState(others[0]?.id ?? ''); const [opts, setOpts] = useState<Record<string, Option[]>>({}); const [pick, setPick] = useState<Record<string, string>>({});
   const [reason, setReason] = useState(''); const [done, setDone] = useState<{ id: string; conf: string; deposit: Amount | null } | null>(null);
-  const load = useAction(); const a = useAction();
+  const load = useAction(); const a = useAction(); const withStepUp = useStepUp();
   useEffect(() => {
     if (!to) return; setOpts({}); setPick({});
     void load.run(async () => {
@@ -152,7 +153,7 @@ export function MoveBranchSheet({ r, onClose }: { r: ReservationDetail; onClose:
           <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
           <div className="actions"><button className="primary" disabled={!ready || a.busy || load.busy} onClick={async () => {
             const lines = live.map((l) => ({ lineId: l.id, quoteToken: (opts[l.id] ?? []).find((o) => `${o.roomType.id}:${o.plan.id}` === pick[l.id])!.quoteToken! }));
-            const x = await a.run(() => api<{ to: { reservationId: string; confirmationNo: string }; deposit: Amount | null }>('POST', `/v1/properties/${property!.id}/reservations/${r.id}/move-branch`, { toPropertyId: to, lines, reason: reason.trim() }, ik()));
+            const x = await a.run(() => withStepUp(() => api<{ to: { reservationId: string; confirmationNo: string }; deposit: Amount | null }>('POST', `/v1/properties/${property!.id}/reservations/${r.id}/move-branch`, { toPropertyId: to, lines, reason: reason.trim() }, ik())));
             if (x) setDone({ id: x.to.reservationId, conf: x.to.confirmationNo, deposit: x.deposit });
           }}>{t('mb.move', { branch: branch?.name ?? '' })}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
         </div>)}
