@@ -51,6 +51,15 @@ export async function resetDatabaseForTests(ownerUrl: string): Promise<void> {
   if (!/_test$/.test(dbName)) throw new Error(`Refusing to reset "${dbName}": database name must end with _test`);
   const c = new pg.Client({ connectionString: ownerUrl });
   await c.connect();
-  try { await c.query('DROP OWNED BY hos_owner CASCADE'); } finally { await c.end(); }
+  try {
+    // tables go first, a few at a time and each batch in its own transaction: dropping the whole schema at once needs a lock per
+    // object, and a full schema has outgrown a default server's lock table (max_locks_per_transaction 64), "out of shared memory"
+    for (;;) {
+      const { rows } = await c.query<{ t: string }>("SELECT format('%I.%I', schemaname, tablename) AS t FROM pg_tables WHERE tableowner = 'hos_owner' LIMIT 25");
+      if (!rows.length) break;
+      await c.query(`DROP TABLE IF EXISTS ${rows.map((r) => r.t).join(', ')} CASCADE`);
+    }
+    await c.query('DROP OWNED BY hos_owner CASCADE');
+  } finally { await c.end(); }
   await migrate(ownerUrl);
 }

@@ -1,0 +1,36 @@
+/** Phase 1, work package A6: booking across branches and moving a booking between branches. Same keys in both languages. */
+export const a6En = {
+  'crs.nav': 'All branches', 'crs.title': 'Book any branch', 'crs.help': 'Prices the same stay at every branch you may book at, side by side. Book the one the guest wants from here.',
+  'crs.arrival': 'Arrival', 'crs.nights': 'Nights', 'crs.adults': 'Adults', 'crs.children': 'Children', 'crs.foreign': 'Foreign guest (non-resident rates)', 'crs.search': 'Search all branches',
+  'crs.for': 'From {from}, {nights} night(s)', 'crs.hidden': '{n} branch(es) not shown: you may not book there', 'crs.none': 'There is no branch you may book at.', 'crs.full': 'No room free for these dates.',
+  'crs.room': 'Room', 'crs.plan': 'Rate', 'crs.left': 'Free', 'crs.price': 'Price (before tax)', 'crs.soldOut': 'Sold out', 'crs.cheapest': 'Cheapest', 'crs.book': 'Book',
+  'crs.bookAt': 'Book {room} at {branch}', 'crs.guest': 'Guest', 'crs.change': 'Change', 'crs.find': 'Find a guest', 'crs.findHint': 'Name or phone', 'crs.orNew': 'Or a new guest:',
+  'crs.name': 'Full name', 'crs.phone': 'Phone', 'crs.source': 'How they booked', 'crs.confirm': 'Confirm booking',
+  'crs.booked': 'Booked at {branch}: {conf}.', 'crs.open': 'Open it at {branch}',
+  'mb.open': 'Move to another branch', 'mb.title': 'Move booking {conf} to another branch',
+  'mb.help': 'Each room is booked at the other branch for the same dates and guests, at its prices. The deposit, notes and alerts go along; this booking ends without a fee.',
+  'mb.to': 'Move to', 'mb.room': 'Room {n} ({type}) there', 'mb.pricing': 'Pricing…', 'mb.noRoom': 'No room free there', 'mb.reasonHint': 'e.g. Guest prefers that branch',
+  'mb.move': 'Move to {branch}', 'mb.done': 'Moved to {branch} as {conf}.', 'mb.depositMoved': 'The deposit of {amount} went with it.', 'mb.noBranch': 'You work at no other branch.',
+  'mb.deposit': 'deposit {amount}', 'hist.MOVED_TO_BRANCH': 'Moved to another branch', 'hist.MOVED_FROM_BRANCH': 'Moved here from another branch', 'cr.MOVED_BRANCH': 'Moved to another branch',
+  'err.NO_RIGHTS_AT_BRANCH': 'You may not make bookings at that branch.', 'err.LINES_MISMATCH': 'A move keeps the dates and guests of each room. Change the booking first, then move it.',
+  'err.NOT_MOVABLE': 'Only a booking whose guests have not arrived can move to another branch.', 'err.IN_GROUP': 'A booking of a group moves with its group.',
+  'err.HAS_CHARGES': 'This booking has charges on its bill. Settle or reverse them before moving it.',
+};
+
+export const a6Ur: Record<keyof typeof a6En, string> = {
+  'crs.nav': 'تمام برانچیں', 'crs.title': 'کسی بھی برانچ میں بکنگ', 'crs.help': 'ایک ہی قیام کی قیمت ہر اس برانچ میں ساتھ ساتھ دکھاتا ہے جہاں آپ بکنگ کر سکتے ہیں۔ مہمان جو برانچ چاہے یہیں سے بک کریں۔',
+  'crs.arrival': 'آمد', 'crs.nights': 'راتیں', 'crs.adults': 'بالغ', 'crs.children': 'بچے', 'crs.foreign': 'غیر ملکی مہمان (غیر رہائشی ریٹ)', 'crs.search': 'تمام برانچوں میں تلاش کریں',
+  'crs.for': '{from} سے، {nights} رات', 'crs.hidden': '{n} برانچ نہیں دکھائی گئی: وہاں آپ بکنگ نہیں کر سکتے', 'crs.none': 'کوئی برانچ نہیں جہاں آپ بکنگ کر سکیں۔', 'crs.full': 'ان تاریخوں میں کوئی کمرہ خالی نہیں۔',
+  'crs.room': 'کمرہ', 'crs.plan': 'ریٹ', 'crs.left': 'خالی', 'crs.price': 'قیمت (ٹیکس سے پہلے)', 'crs.soldOut': 'سب بک', 'crs.cheapest': 'سب سے سستا', 'crs.book': 'بک کریں',
+  'crs.bookAt': '{branch} میں {room} بک کریں', 'crs.guest': 'مہمان', 'crs.change': 'بدلیں', 'crs.find': 'مہمان تلاش کریں', 'crs.findHint': 'نام یا فون', 'crs.orNew': 'یا نیا مہمان:',
+  'crs.name': 'پورا نام', 'crs.phone': 'فون', 'crs.source': 'بکنگ کیسے آئی', 'crs.confirm': 'بکنگ کی تصدیق کریں',
+  'crs.booked': '{branch} میں بک ہو گئی: {conf}۔', 'crs.open': '{branch} میں کھولیں',
+  'mb.open': 'دوسری برانچ میں منتقل کریں', 'mb.title': 'بکنگ {conf} دوسری برانچ میں منتقل کریں',
+  'mb.help': 'ہر کمرہ دوسری برانچ میں انہی تاریخوں اور مہمانوں کے لیے وہاں کی قیمت پر بک ہو گا۔ ڈپازٹ، نوٹس اور الرٹس ساتھ جائیں گے؛ یہ بکنگ بغیر فیس کے ختم ہو گی۔',
+  'mb.to': 'کہاں', 'mb.room': 'وہاں کمرہ {n} ({type})', 'mb.pricing': 'قیمت دیکھی جا رہی ہے…', 'mb.noRoom': 'وہاں کوئی کمرہ خالی نہیں', 'mb.reasonHint': 'مثلاً مہمان وہ برانچ چاہتا ہے',
+  'mb.move': '{branch} میں منتقل کریں', 'mb.done': '{branch} میں {conf} کے طور پر منتقل ہو گئی۔', 'mb.depositMoved': '{amount} کا ڈپازٹ ساتھ گیا۔', 'mb.noBranch': 'آپ کسی اور برانچ میں کام نہیں کرتے۔',
+  'mb.deposit': 'ڈپازٹ {amount}', 'hist.MOVED_TO_BRANCH': 'دوسری برانچ میں منتقل', 'hist.MOVED_FROM_BRANCH': 'دوسری برانچ سے یہاں منتقل', 'cr.MOVED_BRANCH': 'دوسری برانچ میں منتقل',
+  'err.NO_RIGHTS_AT_BRANCH': 'آپ اس برانچ میں بکنگ نہیں کر سکتے۔', 'err.LINES_MISMATCH': 'منتقلی میں ہر کمرے کی تاریخیں اور مہمان وہی رہتے ہیں۔ پہلے بکنگ بدلیں، پھر منتقل کریں۔',
+  'err.NOT_MOVABLE': 'صرف وہ بکنگ منتقل ہو سکتی ہے جس کے مہمان ابھی نہیں آئے۔', 'err.IN_GROUP': 'گروپ کی بکنگ اپنے گروپ کے ساتھ منتقل ہوتی ہے۔',
+  'err.HAS_CHARGES': 'اس بکنگ کے بل پر چارجز ہیں۔ منتقل کرنے سے پہلے انہیں ادا یا واپس کریں۔',
+};

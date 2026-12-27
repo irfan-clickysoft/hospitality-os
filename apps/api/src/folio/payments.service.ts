@@ -141,7 +141,10 @@ export class PaymentsService {
              coalesce(sum(p.amount_minor) FILTER (WHERE p.kind = 'REFUND' AND o.kind = 'DEPOSIT'),0)::text AS ref
       FROM payment p JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id LEFT JOIN payment o ON o.tenant_id = p.tenant_id AND o.id = p.refund_of_payment_id
       WHERE p.tenant_id = ${currentTenant().tenantId} AND f.reservation_id = ${reservationId} AND p.status = 'CAPTURED'`.execute(trx);
-    const paid = BigInt(sums.rows[0]!.dep) - BigInt(sums.rows[0]!.ref);
+    // a deposit that came with the booking from another branch counts as paid here, and no longer counts at the branch it left (Phase 1 A6)
+    const moved = BigInt((await sql<{ m: string }>`SELECT coalesce(sum(p.amount_minor), 0)::text AS m FROM folio_posting p JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id
+      WHERE p.tenant_id = ${currentTenant().tenantId} AND f.reservation_id = ${reservationId} AND p.txn_code IN ('BRANCH_TRANSFER_IN','BRANCH_TRANSFER_OUT')`.execute(trx)).rows[0]!.m);
+    const paid = BigInt(sums.rows[0]!.dep) - BigInt(sums.rows[0]!.ref) - moved;
     const required = BigInt(res.deposit_required_minor);
     const set: Record<string, unknown> = { deposit_paid_minor: (paid < 0n ? 0n : paid).toString() };
     let secured = false;

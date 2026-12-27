@@ -7,8 +7,9 @@ import { useAuth, useLive } from '../state.js';
 import { Chip, ErrorLine } from '../ui/kit.js';
 import type { Amount } from './types.js';
 import { Waiting } from '../ui/Waiting.js';
+import { PromoCodes, SellLimits } from './SalesControls.js';
 
-interface Plan { id: string; code: string; name: string; kind: 'BASE' | 'DERIVED'; parentPlanId: string | null; derive: { type: string; value: number | string; roundTo: string } | null; extraBed: Amount; status: string; version: number }
+interface Plan { promoOnly?: boolean; id: string; code: string; name: string; kind: 'BASE' | 'DERIVED'; parentPlanId: string | null; derive: { type: string; value: number | string; roundTo: string } | null; extraBed: Amount; status: string; version: number }
 interface PlanDetail extends Plan { baseRates: Array<{ roomTypeId: string; amount: Amount; weekendAmount: Amount | null; extraAdult: Amount; extraChild: Amount }> }
 interface RoomType { id: string; code: string; name: string; maxAdults: number; maxOccupancy: number; baseOccupancy: number; status: string; version: number }
 interface Property { id: string; weekendDays: number[]; version: number }
@@ -31,6 +32,8 @@ export function Rates() {
         <WeekendCard base={base} />
         <div className="chips">{list.map((p) => <Chip key={p.id} active={plan?.id === p.id} onClick={() => setPick(p.id)}>{p.name}</Chip>)}</div>
         {plan && <PlanEditor key={plan.id} base={base} plan={plan} all={list} onSaved={plans.reload} />}
+        {plan && <SellLimits key={`sl-${plan.id}`} base={base} plan={plan} onSaved={plans.reload} />}
+        <PromoCodes base={base} plans={list} />
         <p className="muted small">{t('rt.taxNote')}</p>
       </>}
     </section>

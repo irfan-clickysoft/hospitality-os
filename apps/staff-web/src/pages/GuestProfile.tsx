@@ -5,13 +5,14 @@ import { useAuth, useLive, useWork } from '../state.js';
 import { Banner, Field, SaveState, SidePanel, StatusBadge, type SaveStatus } from '../ui/ds.js';
 import { ErrorLine } from '../ui/kit.js';
 import { Waiting } from '../ui/Waiting.js';
+import { GuestExtras } from '../desk/GuestExtras.js';
 
 interface Guest { id: string; fullName: string; phone: string | null; email: string | null; nationality: string | null; residency: string; vip: boolean; doNotRent: boolean; notes: string | null; version: number }
-type Form = { phone: string; email: string; notes: string; vip: boolean };
-const formOf = (g: Guest): Form => ({ phone: g.phone ?? '', email: g.email ?? '', notes: g.notes ?? '', vip: g.vip });
+type Form = { phone: string; email: string; notes: string };
+const formOf = (g: Guest): Form => ({ phone: g.phone ?? '', email: g.email ?? '', notes: g.notes ?? '' });
 
-/** A guest's record beside the list: contact details, preference notes and VIP, saved as you type (saving / saved / could not save / offline / changed by someone else). */
-export function GuestProfile({ id, stays, onClose }: { id: string; stays: React.ReactNode; onClose: () => void }) {
+/** A guest's record beside the list: contact details and notes, then stays and spending, VIP level, preferences, consent and possible duplicates (A4); saved as you type (saving / saved / could not save / offline / changed by someone else). */
+export function GuestProfile({ id, stays, onClose, onOpen }: { id: string; stays: React.ReactNode; onClose: () => void; onOpen?: (id: string) => void }) {
   const { t } = useT();
   const { can } = useAuth();
   const work = useWork();
@@ -26,7 +27,7 @@ export function GuestProfile({ id, stays, onClose }: { id: string; stays: React.
     setSave({ kind: 'saving' }); setErr(undefined);
     const v = latest.current;
     try {
-      const out = await api<Guest>('PATCH', `/v1/guests/${id}`, { phone: v.phone.trim() || null, email: v.email.trim() || null, notes: v.notes.trim() || null, vip: v.vip, version: version.current });
+      const out = await api<Guest>('PATCH', `/v1/guests/${id}`, { phone: v.phone.trim() || null, email: v.email.trim() || null, notes: v.notes.trim() || null, version: version.current });
       version.current = out.version; dirty.current = false; setSave({ kind: 'saved', at: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) });
     } catch (e) {
       if (e instanceof ApiError && (e.code === 'VERSION_CONFLICT' || e.status === 412)) { setSave({ kind: 'conflict' }); return; }
@@ -47,10 +48,10 @@ export function GuestProfile({ id, stays, onClose }: { id: string; stays: React.
         <Field label={t('ci.phone')}>{(p) => <input {...p} type="tel" dir="ltr" value={f.phone} disabled={!editable} onChange={(e) => edit({ phone: e.target.value })} />}</Field>
         <Field label={t('gp.email')}>{(p) => <input {...p} type="email" dir="ltr" value={f.email} disabled={!editable} onChange={(e) => edit({ email: e.target.value })} />}</Field>
         <Field label={t('gp.notes')} hint={t('gp.notesHint')}>{(p) => <textarea {...p} value={f.notes} maxLength={2000} disabled={!editable} onChange={(e) => edit({ notes: e.target.value })} />}</Field>
-        <label className="check"><input type="checkbox" checked={f.vip} disabled={!editable} onChange={(e) => edit({ vip: e.target.checked }, true)} /> {t('gp.vip')}</label>
         <ErrorLine code={err} />
         {!editable && <p className="muted small">{t('perm.readOnly')}</p>}
         {g.data.doNotRent && <p className="muted small">{t('gp.dnrNote')}</p>}
+        <GuestExtras id={id} editable={editable} onOpen={onOpen} onChanged={() => { if (!dirty.current) g.reload(); }} />
         <h3>{t('gp.stays')}</h3>
         {stays}
       </>)}

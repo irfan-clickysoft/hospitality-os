@@ -7,6 +7,7 @@ import { Chip, HkBadge, Sheet } from '../ui/kit.js';
 import { NewBooking } from './NewBooking.js';
 import { navigate } from '../shell/router.js';
 import { RoomPicker } from './RoomPicker.js';
+import { AutoAssign } from './StayBatch.js';
 import type { RackData, RackRoom } from './types.js';
 import { api } from '../api/client.js';
 import { useAction } from '../lib/action.js';
@@ -41,6 +42,7 @@ export function Rack() {
         <button className="small" onClick={() => setFrom(addDays(d.from, -7))} aria-label={t('rack.prev')}>‹</button>
         <button className="small" onClick={() => setFrom(null)}>{t('rack.today')}</button>
         <button className="small" onClick={() => setFrom(addDays(d.from, 7))} aria-label={t('rack.next')}>›</button>
+        <AutoAssign base={base} bd={d.businessDate} onDone={() => live.reload()} />
         {can('reservation.create') && <button className="primary small" onClick={() => setBook({ arrival: d.businessDate })}>{t('bk.new')}</button>}
       </div></div>
       <div className="chips"><Chip active={typeFilter === 'ALL'} onClick={() => setTypeFilter('ALL')}>{t('board.filter.all')}</Chip>{d.roomTypes.map((rt) => <Chip key={rt.id} active={typeFilter === rt.id} onClick={() => setTypeFilter(rt.id)}>{rt.name}</Chip>)}</div>
