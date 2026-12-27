@@ -111,8 +111,8 @@ Today the meal plan on a rate plan is a label: breakfast is neither posted nor c
 
 **Done when:**
 
-- A property can define a package: its parts, each with a price, revenue code, tax code and posting rhythm (each night, once per stay, per adult or per child); what it leaves out, printed on the confirmation; and, for a promotion, the dates it can be sold.
-- A rate plan can include packages. The booking shows one price per night, and the night audit posts the room and each part to their own codes, so the day's revenue shows rooms and food apart. Existing breakfast, half-board and full-board rate plans move to packages with no change to what a guest pays.
+- A property can define a package: its parts, each with a price, revenue code, tax code and posting rhythm (each night, once per stay, per adult or per child); what it leaves out, shown to the desk and on the guest's booking page; and, for a promotion, the dates it can be sold.
+- A rate plan can include packages. The booking shows one price per night, and the night audit posts the room and each part to their own codes, so the day's revenue shows rooms and food apart. Existing breakfast, half-board and full-board rate plans keep working as today until the owner gives them packages; a rate's price does not change when it does, and each part is then taxed by its own code.
 - Tax can be worked out from a price that includes it, and a guest's exemption certificate removes the tax it covers, with the certificate recorded on the bill.
 - The kitchen or the desk marks a part as used (a breakfast served, a transfer made); a report shows used and unused parts by day.
 - Add-ons (an airport transfer, a cake, late check-out) can be booked with the stay and reach the bill on their date.
@@ -428,7 +428,7 @@ The same as Phase 1's ([definition of done](01-phase-1-plan.md#definition-of-don
 
 | WP | Status | Pull request | Notes |
 |---|---|---|---|
-| D1 | In progress | – | Started 27 December 2026 |
+| D1 | In progress | – | Started 27 December 2026. Slice 1 built: packages with parts and exclusions, rates that include them, the night audit posting each part to its own code with its own tax, inclusions shown to the desk and the guest. Eight register items completed (08.10, 09.01–09.03, 09.06, 09.09, 09.10, 18.08); 04.26, 09.05 and 09.14 partly, 09.14 waiting for the accountant's tax codes. Next: add-ons and transfers booked with the stay, then consumption, then tax-inclusive prices. |
 | D2–D10 | Not started | – | In the order above |
 | E1–E3 | Waiting for gate | – | See Gates |
 | F1–F3 | On request | – | See Gates |

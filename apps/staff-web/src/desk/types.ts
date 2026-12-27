@@ -9,6 +9,8 @@ export interface Line {
   total: Amount; assignedRoom: { id: string; number: string } | null; allowedActions: string[]; version: number; nightPrices: Array<{ date: string; total: string; gross?: string; discount?: string }>;
   /** a group guest's booking of their own that carries on after the group (stayOn), or the group booking this one carries on from (continues) */
   stayOn?: LineLink | null; continues?: LineLink | null;
+  /** what the rate includes, as it was booked (Phase 2, D1) */
+  packages?: Array<{ name: string; exclusions: string[]; parts: Array<{ name: string; price: string; basis: string; rhythm: string }> }>;
 }
 export interface LineLink { reservationId: string; lineId: string; confirmationNo: string; status: string; arrival: string; departure: string }
 export interface BookingAlert { id: string; moment: 'CHECK_IN' | 'CHECK_OUT'; message: string; createdAt: string; createdBy: string | null; doneAt: string | null; doneBy: string | null; removedAt: string | null; state: 'OPEN' | 'DONE' | 'REMOVED' }

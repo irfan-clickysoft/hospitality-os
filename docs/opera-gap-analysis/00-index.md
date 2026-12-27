@@ -2,7 +2,7 @@
 
 **Status, 26 December 2026:** an analysis, not a plan anyone has approved. It reads the code at commit `8416ded` (#242): 124 database migrations, 794 API routes, the staff app and the guest pages. The test suite was not run for it. The OPERA Cloud side is the feature overview the founder prepared, in 30 areas, and Oracle's Property Management data sheet, which added 25 features checked against the code on 26 December 2026 ([review](02-property-management-datasheet-review.md)).
 
-Stay360 covers **70%** of OPERA Cloud's functional scope today (areas 2–30, 538 features). If every item planned for each phase is delivered, that becomes 74% after Phase 1, 91% after Phase 2 and 100% after Phase 3.
+Stay360 covers **72%** of OPERA Cloud's functional scope today (areas 2–30, 538 features). If every item planned for each phase is delivered, that becomes 76% after Phase 1, 91% after Phase 2 and 100% after Phase 3.
 
 The same register drives a dashboard (private to its owner until shared): https://claude.ai/artifact/CZ5oChtqnLM9CQk9KWsQbU
 
@@ -36,7 +36,7 @@ An area's score is the average of its features' scores, each feature counting th
 
 | Features (areas 2–30) | Completed | Requires improvement | Partially completed | Missing | Requires integration |
 |---:|---:|---:|---:|---:|---:|
-| 538 | 341 | 6 | 65 | 102 | 24 |
+| 538 | 349 | 6 | 65 | 94 | 24 |
 
 ## Score by area
 
@@ -45,12 +45,12 @@ An area's score is the average of its features' scores, each feature counting th
 | 1. Product ecosystem | P1 | 11 | 1 | 1 | 6 | 0 | 3 | 43% | 57% | 95% | 100% |
 | 2. Management dashboard | P1 | 18 | 17 | 0 | 0 | 0 | 1 | 94% | 94% | 94% | 100% |
 | 3. Property configuration | P1 | 20 | 14 | 1 | 4 | 0 | 1 | 84% | 84% | 92% | 100% |
-| 4. Reservation management | P1 | 31 | 23 | 1 | 4 | 0 | 3 | 83% | 84% | 95% | 100% |
+| 4. Reservation management | P1 | 31 | 23 | 1 | 5 | 0 | 2 | 85% | 85% | 95% | 100% |
 | 5. Room availability and inventory | P1 | 18 | 15 | 1 | 1 | 0 | 1 | 90% | 97% | 100% | 100% |
 | 6. Front desk management | P1 | 28 | 23 | 0 | 0 | 2 | 3 | 82% | 82% | 89% | 100% |
 | 7. Guest profile and CRM | P1 | 22 | 16 | 0 | 3 | 0 | 3 | 80% | 80% | 93% | 100% |
-| 8. Rate and pricing management | P1 | 27 | 20 | 0 | 2 | 1 | 4 | 78% | 78% | 100% | 100% |
-| 9. Packages and additional services | P2 | 17 | 3 | 0 | 4 | 0 | 10 | 29% | 29% | 82% | 100% |
+| 8. Rate and pricing management | P1 | 27 | 21 | 0 | 2 | 1 | 3 | 81% | 81% | 100% | 100% |
+| 9. Packages and additional services | P2 | 17 | 9 | 0 | 3 | 0 | 5 | 62% | 62% | 82% | 100% |
 | 10. Channel manager and distribution | P1 | 17 | 0 | 0 | 1 | 2 | 14 | 3% | 82% | 94% | 100% |
 | 11. Corporate and travel agency management | P2 | 15 | 6 | 2 | 4 | 0 | 3 | 63% | 65% | 93% | 100% |
 | 12. Housekeeping management | P1 | 28 | 25 | 0 | 1 | 0 | 2 | 91% | 91% | 100% | 100% |
@@ -59,7 +59,7 @@ An area's score is the average of its features' scores, each feature counting th
 | 15. Billing and cashiering | P1 | 30 | 24 | 1 | 0 | 2 | 3 | 82% | 82% | 97% | 100% |
 | 16. Accounts receivable | P2 | 16 | 14 | 0 | 2 | 0 | 0 | 94% | 94% | 100% | 100% |
 | 17. Deposit, cancellation and no-show management | P1 | 19 | 18 | 0 | 1 | 0 | 0 | 97% | 100% | 100% | 100% |
-| 18. Night audit and end-of-day | P1 | 18 | 14 | 0 | 3 | 0 | 1 | 86% | 86% | 97% | 100% |
+| 18. Night audit and end-of-day | P1 | 18 | 15 | 0 | 3 | 0 | 0 | 92% | 92% | 97% | 100% |
 | 19. Group and block management | P2 | 24 | 17 | 0 | 2 | 0 | 5 | 75% | 75% | 88% | 100% |
 | 20. Sales CRM and pipeline | P2 | 15 | 3 | 0 | 5 | 0 | 7 | 37% | 37% | 77% | 100% |
 | 21. Events, weddings and banquets | P2 | 20 | 6 | 0 | 4 | 0 | 10 | 40% | 40% | 70% | 100% |
@@ -79,9 +79,9 @@ An area's score is the average of its features' scores, each feature counting th
 | Section | Features | Today | After P1 | After P2 | After P3 |
 |---|---:|---:|---:|---:|---:|
 | A. Core PMS | 137 | 85% | 86% | 94% | 100% |
-| B. Revenue and commercial | 76 | 47% | 65% | 93% | 100% |
+| B. Revenue and commercial | 76 | 56% | 74% | 93% | 100% |
 | C. Housekeeping and operations | 54 | 93% | 93% | 100% | 100% |
-| D. Finance and accounting | 83 | 89% | 89% | 98% | 100% |
+| D. Finance and accounting | 83 | 90% | 91% | 98% | 100% |
 | E. Sales, events and banquets | 59 | 53% | 53% | 79% | 100% |
 | F. Guest experience and loyalty | 37 | 20% | 24% | 84% | 100% |
 | G. Reporting and BI | 30 | 85% | 85% | 92% | 100% |
@@ -93,8 +93,8 @@ The windows are a proposal. They depend on the size of the team and on the found
 
 | Phase | Window | Theme | Items (areas 2–31) | Core | Optional | Enterprise | S | M | L | XL | Measure at the end |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| Phase 1 | Jan–Jun 2027 | Complete the core PMS and open distribution | 27 | 27 | 0 | 0 | 3 | 14 | 6 | 4 | Founder Priority 1 areas from 82% to 87% |
-| Phase 2 | Jul–Dec 2027 | Enterprise capabilities | 122 | 32 | 81 | 9 | 61 | 49 | 12 | 0 | Founder Priority 2 areas from 49% to 81% |
+| Phase 1 | Jan–Jun 2027 | Complete the core PMS and open distribution | 27 | 27 | 0 | 0 | 3 | 14 | 6 | 4 | Founder Priority 1 areas from 83% to 87% |
+| Phase 2 | Jul–Dec 2027 | Enterprise capabilities | 114 | 25 | 80 | 9 | 55 | 47 | 12 | 0 | Founder Priority 2 areas from 52% to 81% |
 | Phase 3 | 2028 | Differentiators and long tail | 66 | 0 | 43 | 23 | 30 | 30 | 5 | 1 | Founder Priority 3 list from 48% to 100% |
 
 **Phase 1** — booking engine and channel manager (following the channel-manager blueprint); central reservations across Creek, Boulevard and Ramna on one screen; billing windows and automatic routing; guest profile merge, structured preferences, VIP levels and consent; waitlist, copy booking, market segment, alerts, group check-in and check-out, undo check-out; traces, guest messages and wake-up calls; housekeeping auto-allocation and discrepancies; online deposits live once the owner signs off PayFast testing.
@@ -109,8 +109,8 @@ Two choices differ from the founder's first priority tables: loyalty is in Phase
 
 | Tier | Open | Phase 1 | Phase 2 | Phase 3 |
 |---|---:|---:|---:|---:|
-| Core | 59 | 27 | 32 | 0 |
-| Optional | 124 | 0 | 81 | 43 |
+| Core | 52 | 27 | 25 | 0 |
+| Optional | 123 | 0 | 80 | 43 |
 | Enterprise | 32 | 0 | 9 | 23 |
 
 ## Keeping the register current
