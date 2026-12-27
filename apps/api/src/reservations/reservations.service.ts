@@ -354,6 +354,7 @@ export class ReservationsService {
       if (q.arrivalFrom) qb = qb.where('rr.arrival', '>=', q.arrivalFrom);
       if (q.arrivalTo) qb = qb.where('rr.arrival', '<=', q.arrivalTo);
       if (q.source) qb = qb.where('r.source', '=', q.source);
+      if (q.segment) qb = qb.where('r.market_segment', '=', q.segment);
       if (q.atRisk) qb = qb.where('r.at_risk', '=', q.atRisk === 'true');
       if (q.q) {
         const t = q.q.trim(); const digits = t.replace(/\D/g, '');
