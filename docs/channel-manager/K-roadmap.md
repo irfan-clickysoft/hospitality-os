@@ -276,7 +276,7 @@ flowchart LR
 | **Requirements** | CHM-RATE-012 and new requirements written at the start of the phase |
 | **Depends on** | The test in D §D.7 for direct connections; Agoda and Expedia approval |
 | **Vendor cost** | OTA fees not published; second region |
-| **Risks** | Building for volume that does not come → each item needs its own business case |
+| **Risks** | Building for volume that does not come → each item needs its own business case. Expedia may ask for a yearly card security certificate, which is not in P5-02 (D §D.7) |
 | **Testing** | Agoda and Expedia certification tests; scale test; every L scenario repeated against each direct adapter |
 | **Accepted when** | Agoda's certification passed and 2–3 pilot hotels live; scale test at 1,000 simulated hotels meets the targets in L |
 | **Go-live** | Hotels move to a direct connection one at a time, using WF-25. Way back: choose the provider again in the extranet. |

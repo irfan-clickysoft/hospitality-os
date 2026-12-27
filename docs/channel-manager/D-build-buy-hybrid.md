@@ -151,6 +151,8 @@ If 1, 2 or 5 fails, repeat the trial with Su, then NextPax. The architecture doe
 
 **Booking.com direct** is reviewed every six months by checking the portal notice. Nothing is built for it before the notice is lifted *and* Stay360 is told it meets the minimum number of properties.
 
+**Expedia direct** has two hurdles that the estimate in K (P5-02, 384 hours) does not cover. Its documentation asks every connectivity provider for a current card security certificate (PCI DSS Attestation of Compliance), renewed each year; whether that also holds for a provider that never receives card numbers is not known. The guide for one of its interfaces describes a start with at least 10 live hotels. Both were read through a search index on 25–26 December 2026, not on the pages themselves. The application asks about both; estimate P5-02 again after the answer.
+
 ---
 
 ## D.8 Hotels that already have a channel manager
