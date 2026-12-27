@@ -93,9 +93,10 @@ describe('background jobs', () => {
   const state = (name: string) => adminDb.selectFrom('platform_job').selectAll().where('name', '=', name).executeTakeFirstOrThrow();
 
   it('with two servers a job runs once per turn, and again when its turn comes', async () => {
-    const [one, two] = [new JobRunner(adminDb), new JobRunner(adminDb)]; let runs = 0; const j = job('t-once', async () => { runs++; await pause(60); return { runs }; }, 300);
+    const [one, two] = [new JobRunner(adminDb), new JobRunner(adminDb)]; let runs = 0; const j = job('t-once', async () => { runs++; await pause(60); return { runs }; });
+    const later = (seconds: number) => sql`UPDATE platform_job SET last_started_at = last_started_at - ${seconds} * interval '1 second' WHERE name = 't-once'`.execute(adminDb);      // time passes by hand, so a slow machine changes nothing
     expect((await Promise.all([one.runDue(j), two.runDue(j), one.runDue(j), two.runDue(j)])).sort()).toEqual(['done', 'not-due', 'not-due', 'not-due']);
-    expect(runs).toBe(1); expect(await two.runDue(j)).toBe('not-due'); await pause(320); expect(await two.runDue(j)).toBe('done');
+    expect(runs).toBe(1); await later(30); expect(await two.runDue(j)).toBe('not-due'); await later(30); expect(await two.runDue(j)).toBe('done');
     expect(await state('t-once')).toMatchObject({ leased_by: null, failures: 0, last_result: { runs: 2 } });
   });
 

@@ -1,6 +1,6 @@
 # Phase 1 plan: complete the core PMS and open distribution
 
-**Status, 26 December 2026:** a plan to work from, built from the gap register ([00-index](00-index.md), [register.csv](register.csv)). Phase 1 started on 26 December 2026 with work package **A1** (see [Progress](#progress)). Nothing in Track B or Track C starts before its gate below is passed.
+**Status, 27 December 2026:** a plan to work from, built from the gap register ([00-index](00-index.md), [register.csv](register.csv)). Phase 1 started on 26 December 2026. **Track A (A1–A8) is done:** merged into main in [PR 251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) on 27 December 2026, and live on staging and production since the same day (release `afb4e70936c2`; see [Progress](#progress)). Nothing in Track B or Track C starts before its gate below is passed.
 
 **Window:** January to June 2027 for Track A. Track B follows the channel-manager blueprint, whose own timing runs past June (below).
 
@@ -353,4 +353,17 @@ A feature counts as completed in the register only when all of these hold:
 
 | WP | Status | Pull request | Notes |
 |---|---|---|---|
-| A1 | In progress | – | Market segments (04.18, 25.11) and booking alerts (04.21) done, migration 0127, branch `claude/busy-turing-cm4trh`. Copying a booking (04.15) is next |
+| A1 | Done | [247](https://github.com/irfan-clickysoft/hospitality-os/pull/247), [251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) | Market segments (04.18, 25.11) and booking alerts (04.21) merged in PR 247; copy a booking (04.15) |
+| A2 | Done | [251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) | Guest messages, wake-up calls, traces and scheduled reminders, files on a booking (06.21, 06.22, 14.02, 14.03, 14.05, 14.13, 04.30); migration 0129 |
+| A3 | Done | [251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) | Group check-in and check-out, undo check-out, batch room assignment, group rates, rolling no-shows (06.05, 06.24, 06.25, 06.10, 08.09, 19.07, 17.18); migration 0131 |
+| A4 | Done | [251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) | Guest preferences, VIP levels, consent, spend history, duplicates and merge (07.10–07.13, 07.18–07.20, 14.09, 14.11); migration 0130 |
+| A5 | Done | [251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) | Bill windows, routing, moving charges, paid-outs, fixed charges, credit limit (15.02, 15.03, 15.08, 15.21, 15.27, 09.15, 15.28); migration 0132 |
+| A6 | Done | [251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) | Central reservations across branches and moving a booking between branches (27.01, 27.05, 27.06); migration 0133 |
+| A7 | Done | [251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) | Waiting list, sell limits, promotion codes, rooms held while booking (04.13, 05.10, 08.07, 05.18); migration 0134 |
+| A8 | Done | [251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) | Housekeeping share-out by credits, floor and skill; room discrepancies (12.05, 12.14); migration 0135 |
+| M (01.01) | Done, closed with A1–A8 | [251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) | Stay360 PMS roll-up |
+| B1–B4 | Waiting for gate | – | Founder's channel decisions (N-01, N-07, N-15) and a signed provider contract |
+| C1 | Waiting for gate | – | Owner signs off PayFast testing |
+| C2 | Waiting for gate | – | Meta business verification |
+
+Each work package has API tests (`apps/api/test/p1-a*.test.ts`) and a browser test (`apps/staff-web/e2e`). The register rows above are marked `Completed` with their evidence. Staging and production have run Track A, with migrations 0129–0135, since 27 December 2026: production since 08:53 UTC, in release `afb4e70936c2`.

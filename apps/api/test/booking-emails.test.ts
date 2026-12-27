@@ -182,17 +182,20 @@ describe('the way out of offers', () => {
     const link = /To stop them at any time:\n(\S+)/.exec(to(b.email)[0]!.text)![1]!;
     const token = new URL(link).searchParams.get('t')!;
     expect(readStopToken(token)).toEqual({ tenantId: T.tenantId, guestId: b.guestId });
-    const consent = (g: string) => adminDb.selectFrom('guest_consent').select('withdrawn_at').where('guest_id', '=', g).where('kind', '=', 'OFFERS').executeTakeFirstOrThrow();
+    const consent = async (g: string) => (await adminDb.selectFrom('guest_consent').select(['channel', 'granted', 'source']).where('guest_id', '=', g).where('purpose', '=', 'MARKETING').orderBy('channel').execute());
     expect(await ok(inject('POST', '/v1/public-offers/stop', { token }))).toMatchObject({ stopped: true });
-    expect((await consent(b.guestId)).withdrawn_at).not.toBeNull();
-    expect((await consent(other.guestId)).withdrawn_at).toBeNull();
+    expect(await consent(b.guestId)).toEqual(['EMAIL', 'SMS', 'WHATSAPP'].map((channel) => ({ channel, granted: false, source: 'EMAIL_LINK' })));
+    expect((await consent(other.guestId)).every((c) => c.granted && c.source === 'BOOKING_PAGE')).toBe(true);
     expect(await ok(inject('POST', '/v1/public-offers/stop', { token }))).toMatchObject({ stopped: true });   // pressed twice: the same answer
-    expect(await adminDb.selectFrom('audit_log').select('action').where('resource_id', '=', b.guestId).where('action', '=', 'guest_consent.withdraw').execute()).toHaveLength(1);
+    expect(await adminDb.selectFrom('audit_log').select('action').where('resource_id', '=', b.guestId).where('action', '=', 'guest.consent').execute()).toHaveLength(1);
+    // the desk sees it on the guest's profile, given and taken back by the guest themselves
+    const shown = (await H.ok(H.call('GET', `/v1/guests/${b.guestId}/profile`))) as { consent: Array<{ channel: string; purpose: string; granted: boolean; source: string; by: string | null }> };
+    expect(shown.consent.filter((c) => c.purpose === 'MARKETING').map((c) => [c.channel, c.granted, c.source, c.by]).sort()).toEqual([['EMAIL', false, 'EMAIL_LINK', null], ['SMS', false, 'EMAIL_LINK', null], ['WHATSAPP', false, 'EMAIL_LINK', null]]);
     // a changed or made-up token stops nothing
     const forged = stopToken(T.tenantId, other.guestId).replace(/\.(.)/, (_, c: string) => `.${c === 'A' ? 'B' : 'A'}`);
     expect((await inject('POST', '/v1/public-offers/stop', { token: forged })).statusCode).toBe(404);
     expect((await inject('POST', '/v1/public-offers/stop', { token: 'not-a-token-at-all' })).statusCode).toBe(404);
-    expect((await consent(other.guestId)).withdrawn_at).toBeNull();
+    expect((await consent(other.guestId)).every((c) => c.granted)).toBe(true);
   });
 });
 

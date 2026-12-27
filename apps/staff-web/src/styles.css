@@ -113,6 +113,7 @@ a.button { display: inline-flex; align-items: center; min-height: var(--tap); pa
 /* rooms night by night (groups): a short number box, not a full-width field */
 input.plan-num { width: 6rem; max-width: 100%; }
 fieldset.plan { min-width: 0; }   /* a fieldset grows to fit its table by default: on a phone that pushed the whole sheet off the screen */
+.ok-text { color: var(--ok-fg); }
 
 /* Administration → Booking page (docs/booking-page.md, step 6): the reception card with its QR code, and the page's preview */
 .qr { display: block; inline-size: 168px; block-size: 168px; }
@@ -121,10 +122,10 @@ fieldset.plan { min-width: 0; }   /* a fieldset grows to fit its table by defaul
 .bp-frame-box { display: flex; justify-content: center; overflow: hidden; }
 .bp-frame-fit { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 .bp-frame { position: absolute; inset-block-start: 0; left: 0; border: 0; transform-origin: 0 0; }
-/* the reception card prints alone on one page: its print copy sits straight under <body>, and everything else there is left out */
 /* the booking page's website button, as the website will show it (BookingPage.tsx) */
 .bp-button-code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .8rem; }
 .bp-button-preview { inline-size: 100%; block-size: 150px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+/* the reception card prints alone on one page: its print copy sits straight under <body>, and everything else there is left out */
 .qr-print { display: none; }
 @media print {
   body.printing-card > :not(.qr-print) { display: none !important; }

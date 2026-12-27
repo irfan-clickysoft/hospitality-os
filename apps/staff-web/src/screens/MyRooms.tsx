@@ -7,6 +7,7 @@ import { useAuth, useLive, useWork } from '../state.js';
 import { Badge, Empty, ErrorLine, HkBadge, PriorityBadge, Sheet } from '../ui/kit.js';
 import { ReportIssueSheet } from './Issues.js';
 import { Waiting } from '../ui/Waiting.js';
+import { FoundButtons } from './Allocation.js';
 
 interface Task { id: string; roomId: string; roomNumber: string; floor: string | null; dnd: boolean; type: string; priority: number; status: string; notes: string | null; inspection: string | null; inspectionNote: string | null; reworkCount: number }
 
@@ -68,6 +69,7 @@ export function MyRooms() {
                 {(i.status === 'PENDING' || i.status === 'IN_PROGRESS') && i.type === 'STAYOVER' && <button onClick={() => toggleDnd(i)}>{i.dnd ? t('act.dndOff') : t('act.dndOn')}</button>}
                 {can('housekeeping.update') && <button className="link" onClick={() => setReportFor(i)}>{t('act.report')}</button>}
               </div>
+              {(i.status === 'PENDING' || i.status === 'IN_PROGRESS') && (i.type === 'STAYOVER' || i.type === 'ON_DEMAND') && <FoundButtons base={base} roomId={i.roomId} roomNumber={i.roomNumber} />}
             </li>
           ))}
         </ul>

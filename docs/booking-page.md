@@ -171,7 +171,7 @@ Each step is a pull request of its own. The page stays **off** for every branch 
 - **Built, 26 December 2026.** What there is now:
   - Migration `0138_booking_confirm.sql`:
     - the guest's details on the hold, cleared when the hold ends;
-    - `guest_consent` for the yes to offers, with the words agreed to;
+    - the yes to offers, with the words agreed to and the booking. Since main's guest profile (migration 0130, live since 27 December 2026) the yes is kept in its `guest_consent`, where the desk sees and changes it: "offers and news" by WhatsApp, SMS and email, from *the guest, on the booking page*. The guest's latest word stands;
     - `guest_bank_account`, the account each branch's guests transfer to;
     - a hold's new end, `CALL_BACK`.
   - `PATCH …/holds/:token/guest` takes full name, mobile, email, nationality, requests, arrival time and the offers box. No ID number (B-6). The answer is the hold with a summary:
@@ -303,7 +303,7 @@ Each step is a pull request of its own. The page stays **off** for every branch 
   - **The reminder** goes 6 hours before the deadline. It does not go within 6 hours of booking, nor in the last hour before the deadline. It does not go when money was paid, a transfer waits to be checked, or the guest sent a receipt (the same test that keeps the hold from expiring).
   - **The way out of offers (CHM-NOT-002):** every email ends with the guest's choice.
     - A guest who did not tick the box is told that no offers will come.
-    - A guest who ticked it gets a signed link to `/book/stop-offers`. The link only opens a screen: one press there takes back every yes to offers that guest gave the business, and notes it in the audit log. It takes a press because some mail programs open every link to check it.
+    - A guest who ticked it gets a signed link to `/book/stop-offers`. The link only opens a screen: one press there takes back every yes to offers that guest gave the business, by any way and wherever it was given (the desk then sees *No*, from *the guest, from the link in an email*), and notes it in the audit log. It takes a press because some mail programs open every link to check it.
     - The link has no end date: a way out must keep working. It names only the business and the guest, and is signed so nobody can stop another guest's offers.
   - **Urdu rules:** `policyWordsUr` in `@hos/rates` writes the cancellation, no-show and advance rules in Urdu. The page now shows them, in place of the English with an "In English" label.
   - **Tests:** `apps/api/test/booking-emails.test.ts` (12 tests) uses a stand-in mail service and covers:

@@ -65,10 +65,11 @@ export class CashierService {
     const drops = (await trx.selectFrom('cash_drop').select('amount_minor').where('cashier_session_id', '=', sessionId).execute()).reduce((a, x) => a + BigInt(x.amount_minor), 0n);
     // security deposits are not payments, but cash taken or handed back for them is in the drawer all the same
     const hold = await sql<{ method: string; kind: string; n: number; total: string }>`SELECT method, 'DEPOSIT_HELD' AS kind, count(*)::int AS n, sum(amount_minor)::text AS total FROM security_deposit WHERE tenant_id = ${currentTenant().tenantId} AND cashier_session_id = ${sessionId} GROUP BY method
-      UNION ALL SELECT method, 'DEPOSIT_RETURNED', count(*)::int, sum(amount_minor)::text FROM security_deposit_event WHERE tenant_id = ${currentTenant().tenantId} AND cashier_session_id = ${sessionId} AND kind = 'REFUND' GROUP BY method`.execute(trx);
+      UNION ALL SELECT method, 'DEPOSIT_RETURNED', count(*)::int, sum(amount_minor)::text FROM security_deposit_event WHERE tenant_id = ${currentTenant().tenantId} AND cashier_session_id = ${sessionId} AND kind = 'REFUND' GROUP BY method
+      UNION ALL SELECT 'CASH', 'PAID_OUT', count(*)::int, sum(amount_minor)::text FROM paid_out WHERE tenant_id = ${currentTenant().tenantId} AND cashier_session_id = ${sessionId} HAVING count(*) > 0`.execute(trx);   // cash paid out for guests (15.21)
     rows.rows.push(...hold.rows);
     let cashIn = 0n, cashOut = 0n;
-    for (const r of rows.rows) if (r.method === 'CASH') { if (r.kind === 'REFUND' || r.kind === 'DEPOSIT_RETURNED') cashOut += BigInt(r.total); else cashIn += BigInt(r.total); }
+    for (const r of rows.rows) if (r.method === 'CASH') { if (r.kind === 'REFUND' || r.kind === 'DEPOSIT_RETURNED' || r.kind === 'PAID_OUT') cashOut += BigInt(r.total); else cashIn += BigInt(r.total); }
     const expected = BigInt(openingFloat) + cashIn - cashOut - drops;
     return { tenders: rows.rows, cashIn, cashOut, drops, expected, dropCount: (await trx.selectFrom('cash_drop').select('id').where('cashier_session_id', '=', sessionId).execute()).length };
   }

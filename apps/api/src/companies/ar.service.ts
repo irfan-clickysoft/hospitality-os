@@ -46,6 +46,11 @@ export class ArService {
   private async billIn(trx: Trx, propertyId: string, reservationId: string, userId: string, i: z.infer<typeof S.BillToCompany>) {
     const res = await trx.selectFrom('reservation as r').innerJoin('guest as g', 'g.id', 'r.guest_id').select(['r.id', 'r.company_id', 'r.confirmation_no', 'g.full_name']).where('r.id', '=', reservationId).where('r.property_id', '=', propertyId).executeTakeFirst();
     if (!res) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Reservation not found' });
+    if (i.folioId) {
+      const w = await trx.selectFrom('folio').select(['id', 'company_id']).where('id', '=', i.folioId).where('reservation_id', '=', reservationId).where('folio_type', '=', 'WINDOW').where('status', '<>', 'VOID').executeTakeFirst();
+      if (!w) throw fail(422, 'WINDOW_UNKNOWN', 'That is not one of this stay\'s windows');
+      return this.billFolioIn(trx, { propertyId, folioId: w.id, reservationId, defaultCompanyId: w.company_id ?? res.company_id, confirmationNo: res.confirmation_no, guestName: res.full_name, userId, i });
+    }
     const folio = await this.folios.ensureGuestFolio(trx, propertyId, reservationId);
     return this.billFolioIn(trx, { propertyId, folioId: folio.id, reservationId, defaultCompanyId: res.company_id, confirmationNo: res.confirmation_no, guestName: res.full_name, userId, i });
   }

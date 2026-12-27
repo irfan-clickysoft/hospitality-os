@@ -1,3 +1,4 @@
+import { rollNoShow } from '../front-desk/stay-batch.js';
 import { ScheduledReportsService } from '../insights/scheduled.service.js';
 import { OwnerDigestService } from '../insights/owner-digest.js';
 import { takeBookingSnapshot } from '../insights/snapshots.js';
@@ -234,17 +235,25 @@ export class NightAuditService {
         return heldLines(trx, propertyId, bd);
       });
       const due = await this.tdb.tx((trx) => trx.selectFrom('reservation_room').select(['reservation_id']).where('property_id', '=', propertyId).where('status', '=', 'CONFIRMED').where('arrival', '<=', bd).groupBy('reservation_id').execute());
-      let lines = 0, reservations = 0;
+      let lines = 0, reservations = 0, rolled_on = 0;
       for (const r of due) {
         await this.tdb.tx(async (trx) => {
           const { lines: ls } = await this.res.load(trx, propertyId, r.reservation_id, true);
-          const ids = ls.filter((l) => l.status === 'CONFIRMED' && l.arrival <= bd && !held.has(l.id)).map((l) => l.id);
-          if (!ids.length) return;
-          await this.res.transition(trx, propertyId, r.reservation_id, 'NO_SHOW', { reason: 'Night audit: did not arrive', lineIds: ids, userId, code: 'DID_NOT_ARRIVE', initiator: 'SYSTEM' });
-          lines += ids.length; reservations++;
+          const missing = ls.filter((l) => l.status === 'CONFIRMED' && l.arrival <= bd && !held.has(l.id));
+          const ids: string[] = []; const kept: string[] = [];
+          for (const l of missing) {                                             // a guaranteed booking may be kept and moved on a night instead (17.18)
+            const rolled = Number((l as { rolled_nights?: number }).rolled_nights ?? 0);
+            if (await rollNoShow(trx, { res: this.res, folios: this.folios, inv: this.inv }, propertyId, { id: l.id, reservation_id: r.reservation_id, room_type_id: l.room_type_id, arrival: l.arrival, departure: l.departure, rolled_nights: rolled }, bd, userId)) { rolled_on += 1; continue; }
+            (rolled > 0 ? kept : ids).push(l.id);
+          }
+          if (ids.length) await this.res.transition(trx, propertyId, r.reservation_id, 'NO_SHOW', { reason: 'Night audit: did not arrive', lineIds: ids, userId, code: 'DID_NOT_ARRIVE', initiator: 'SYSTEM' });
+          // kept nights already charged: the no-show fee is not charged on top
+          if (kept.length) await this.res.transition(trx, propertyId, r.reservation_id, 'NO_SHOW', { reason: 'Night audit: did not arrive after the nights kept', lineIds: kept, userId, code: 'DID_NOT_ARRIVE', initiator: 'SYSTEM', waive: true });
+          if (!ids.length && !kept.length) return;
+          lines += ids.length + kept.length; reservations++;
         });
       }
-      return { reservations, lines, ...(held.size ? { lateArrivalsHeld: held.size } : {}) };
+      return { reservations, lines, ...(held.size ? { lateArrivalsHeld: held.size } : {}), ...(rolled_on ? { rolledOn: rolled_on } : {}) };
     }
     if (key === 'OPTIONS') { const o = await this.res.expireOptions(propertyId); const g = await this.groups.releaseDue(propertyId, bd); const c = await this.commissions.accrueDue(propertyId, bd); return { ...o, ...(g.groups ? { groupsReleased: g.groups, groupRoomNightsReleased: g.roomNights } : {}), ...(c.accrued ? { commissionsAccrued: c.accrued } : {}) }; }
     if (key === 'ROOM_CHARGES') {
@@ -320,7 +329,7 @@ export class NightAuditService {
       SELECT p.txn_code, l.room_type_id, r.source, count(*)::int AS n, sum(p.amount_minor)::text AS amount
       FROM folio_posting p LEFT JOIN reservation_room l ON l.tenant_id = p.tenant_id AND l.id = p.reservation_room_id
         LEFT JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id LEFT JOIN reservation r ON r.tenant_id = f.tenant_id AND r.id = f.reservation_id
-      WHERE p.tenant_id = ${t} AND p.property_id = ${propertyId} AND p.business_date = ${bd}::date AND p.payment_id IS NULL AND p.txn_code NOT IN ('TAX','AR_TRANSFER','OTA_TRANSFER','GROUP_TRANSFER','GROUP_TRANSFER_IN','GROUP_TRANSFER_OUT','GROUP_TRANSFER_BACK') AND p.posting_type IN ('CHARGE','DISCOUNT','REVERSAL','ADJUSTMENT')
+      WHERE p.tenant_id = ${t} AND p.property_id = ${propertyId} AND p.business_date = ${bd}::date AND p.payment_id IS NULL AND p.txn_code NOT IN ('TAX','AR_TRANSFER','OTA_TRANSFER','GROUP_TRANSFER','GROUP_TRANSFER_IN','GROUP_TRANSFER_OUT','GROUP_TRANSFER_BACK','BRANCH_TRANSFER_IN','BRANCH_TRANSFER_OUT') AND p.posting_type IN ('CHARGE','DISCOUNT','REVERSAL','ADJUSTMENT')
       GROUP BY p.txn_code, l.room_type_id, r.source ORDER BY p.txn_code`.execute(trx);
     let room = 0n, fees = 0n, other = 0n;
     for (const r of rev.rows) { const a = BigInt(r.amount); if (['ROOM', 'ROOM_EXTRAS', 'ROOM_DISCOUNT'].includes(r.txn_code)) room += a; else if (r.txn_code === 'CANCEL_FEE' || r.txn_code === 'NOSHOW_FEE') fees += a; else other += a; }

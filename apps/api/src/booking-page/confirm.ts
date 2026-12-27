@@ -14,7 +14,7 @@ import { endOfDateIn, ReservationsService } from '../reservations/reservations.s
 import type { CreateReservation } from '../reservations/schemas.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { closedFor, transferAccountOf, transferOk, type Place } from './booking-page.service.js';
-import { BookingHoldService, NO_GUEST, OFFERS_WORDS, type HoldRow } from './holds.js';
+import { BookingHoldService, NO_GUEST, OFFERS_BY, OFFERS_WORDS, type HoldRow } from './holds.js';
 
 type Trx = Transaction<DB>;
 type Residency = 'RESIDENT' | 'NON_RESIDENT';
@@ -133,7 +133,11 @@ export class BookingConfirmService {
       throw e;
     }
     await trx.updateTable('booking_hold').set({ status: 'CONVERTED', reservation_id: made.id, ended_at: new Date(now), language: i.language, ...NO_GUEST }).where('id', '=', h.id).execute();
-    if (g.offers) await trx.insertInto('guest_consent').values({ tenant_id: currentTenant().tenantId, guest_id: made.guest.id, kind: 'OFFERS', source: 'BOOKING_PAGE', reservation_id: made.id, words: OFFERS_WORDS, given_at: new Date(now) }).execute();
+    if (g.offers) {                                                         // a yes to offers by each way the words name; the guest's latest word stands
+      const yes = { granted: true, source: 'BOOKING_PAGE' as const, recorded_by: null, recorded_at: new Date(now), words: OFFERS_WORDS, reservation_id: made.id };
+      await trx.insertInto('guest_consent').values(OFFERS_BY.map((channel) => ({ tenant_id: currentTenant().tenantId, guest_id: made.guest.id, channel, purpose: 'MARKETING' as const, ...yes })))
+        .onConflict((oc) => oc.columns(['tenant_id', 'guest_id', 'channel', 'purpose']).doUpdateSet(yes)).execute();
+    }
     return { ...(await this.answer(trx, at, made.id)), replayed: false };
   }
 

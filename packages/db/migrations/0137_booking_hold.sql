@@ -60,5 +60,5 @@ END $$;
 -- The room ledger says what each change was for: a web hold is a new kind of reference. NOT VALID, then VALIDATE: the ledger is long, and
 -- checking it this way does not stop room counts being written meanwhile.
 ALTER TABLE inventory_movement DROP CONSTRAINT inventory_movement_ref_type_check;
-ALTER TABLE inventory_movement ADD CONSTRAINT inventory_movement_ref_type_check CHECK (ref_type IN ('reservation','group','room_block','booking_hold')) NOT VALID;
+ALTER TABLE inventory_movement ADD CONSTRAINT inventory_movement_ref_type_check CHECK (ref_type IN ('reservation','group','room_block','session_hold','booking_hold')) NOT VALID;
 ALTER TABLE inventory_movement VALIDATE CONSTRAINT inventory_movement_ref_type_check;

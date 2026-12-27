@@ -9,7 +9,7 @@ import { idSearchHashes } from '../front-desk/id-documents.js';
 import { normalizePhone } from './phone.js';
 import { residencyOf, type CreateGuest, type UpdateGuest } from './schemas.js';
 
-const dto = (g: any) => ({ id: g.id, fullName: g.full_name, phone: g.phone, email: g.email, nationality: g.nationality, residency: g.residency, vip: g.vip, doNotRent: g.do_not_rent, notes: g.notes, version: g.version });
+const dto = (g: any) => ({ id: g.id, fullName: g.full_name, phone: g.phone, email: g.email, nationality: g.nationality, residency: g.residency, vip: g.vip, doNotRent: g.do_not_rent, notes: g.notes, version: g.version, vipLevelId: g.vip_level_id ?? null, mergedInto: g.merged_into ?? null });
 
 @Injectable()
 export class GuestsService {
@@ -22,7 +22,7 @@ export class GuestsService {
     {
       const norm = normalizePhone(i.phone);
       if (!i.allowDuplicate && (norm || i.email)) {
-        const dup = await trx.selectFrom('guest').selectAll().where((eb) => eb.or([...(norm ? [eb('phone_norm', '=', norm)] : []), ...(i.email ? [eb('email', '=', i.email)] : [])])).limit(5).execute();
+        const dup = await trx.selectFrom('guest').selectAll().where('merged_into', 'is', null).where((eb) => eb.or([...(norm ? [eb('phone_norm', '=', norm)] : []), ...(i.email ? [eb('email', '=', i.email)] : [])])).limit(5).execute();
         if (dup.length) throw new HttpException({ code: 'DUPLICATE_GUEST', message: 'A guest with this phone number or email already exists. Use the existing profile or confirm it is a different person.', candidates: dup.map(dto) }, 409);
       }
       const g = await trx.insertInto('guest').values({ tenant_id: currentTenant().tenantId, full_name: i.fullName.trim(), phone: i.phone ?? null, phone_norm: norm, email: i.email ?? null,
@@ -49,7 +49,7 @@ export class GuestsService {
     const tokens = text.split(/\s+/).map((t) => t.replace(/[%_]/g, '')).filter((t) => t.length >= 2).slice(0, 5);
     const hashes = idSearchHashes(text);
     const out = await this.tdb.tx(async (trx) => {
-      const rows = await trx.selectFrom('guest').selectAll().where((eb) => eb.or([
+      const rows = await trx.selectFrom('guest').selectAll().where('merged_into', 'is', null).where((eb) => eb.or([
         sql<boolean>`full_name % ${text}`,
         ...(tokens.length ? [eb.and(tokens.map((t) => sql<boolean>`full_name ILIKE ${'%' + t + '%'}`))] : []),
         ...(norm ? [eb('phone_norm', 'like', `%${norm.slice(-9)}`)] : []), eb('email', '=', text),

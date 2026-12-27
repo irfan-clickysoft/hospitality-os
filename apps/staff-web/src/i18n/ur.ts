@@ -2,6 +2,13 @@ import type { Key } from './en.js';
 import { uxUr } from './ux.js';
 import { rvpUr } from './rvp.js';
 import { p1Ur } from './p1.js';
+import { a2Ur } from './a2.js';
+import { a4Ur } from './a4.js';
+import { a3Ur } from './a3.js';
+import { a5Ur } from './a5.js';
+import { a6Ur } from './a6.js';
+import { a7Ur } from './a7.js';
+import { a8Ur } from './a8.js';
 import { bpUr } from './bp.js';
 
 /** اردو — same keys as English; the compiler rejects a missing or extra key. */
@@ -573,5 +580,12 @@ export const ur: Record<Key, string> = {
   ...uxUr,
   ...rvpUr,
   ...p1Ur,
+  ...a2Ur,
+  ...a4Ur,
+  ...a3Ur,
+  ...a5Ur,
+  ...a6Ur,
+  ...a7Ur,
+  ...a8Ur,
   ...bpUr,
 };

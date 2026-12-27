@@ -177,7 +177,7 @@ export class BookingEmails implements OnModuleInit {
       trx.selectFrom('tenant').select(['name', 'slug']).where('id', '=', currentTenant().tenantId).executeTakeFirstOrThrow(),
       trx.selectFrom('reservation_room as l').innerJoin('room_type as rt', (j) => j.onRef('rt.tenant_id', '=', 'l.tenant_id').onRef('rt.id', '=', 'l.room_type_id'))
         .select(['rt.name', 'l.arrival', 'l.departure', 'l.adults', 'l.children', 'l.status', 'l.policy']).where('l.reservation_id', '=', r.id).orderBy('l.line_no').execute(),
-      trx.selectFrom('guest_consent').select('id').where('guest_id', '=', r.guest_id).where('kind', '=', 'OFFERS').where('withdrawn_at', 'is', null).executeTakeFirst(),
+      trx.selectFrom('guest_consent').select('channel').where('guest_id', '=', r.guest_id).where('purpose', '=', 'MARKETING').where('granted', '=', true).executeTakeFirst(),   // a yes to offers by any way, here or at the desk
     ]);
     if (!g.email) return { skip: WHY.NO_ADDRESS };
     const shown = row.kind === 'LAPSED' ? lines : lines.filter((l) => l.status === 'OPTION' || l.status === 'CONFIRMED' || l.status === 'CHECKED_IN');
@@ -213,15 +213,16 @@ export class BookingEmails implements OnModuleInit {
     };
   }
 
-  /** The guest follows the link in an email: every yes to offers they gave this business is taken back. Asking twice answers the same. */
+  /** The guest follows the link in an email: every yes to offers they gave this business, by any way and wherever given, is taken back. Asking twice answers the same. */
   async stopOffers(token: string, ip?: string) {
     const who = readStopToken(token);
     if (!who) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid. To stop offers, tell the hotel.' });
     return runWithTenant({ tenantId: who.tenantId, ip }, () => this.tdb.tx(async (trx) => {
       const t = await trx.selectFrom('tenant').select('name').where('id', '=', who.tenantId).executeTakeFirst();
       if (!t) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid. To stop offers, tell the hotel.' });
-      const r = await trx.updateTable('guest_consent').set({ withdrawn_at: new Date(this.clock.now()) }).where('guest_id', '=', who.guestId).where('kind', '=', 'OFFERS').where('withdrawn_at', 'is', null).executeTakeFirst();
-      if (Number(r.numUpdatedRows ?? 0n) > 0) await this.audit.record(trx, { action: 'guest_consent.withdraw', resourceType: 'guest', resourceId: who.guestId, note: 'The guest stopped offers from the link in an email' });
+      const r = await trx.updateTable('guest_consent').set({ granted: false, source: 'EMAIL_LINK', recorded_by: null, recorded_at: new Date(this.clock.now()), words: null, reservation_id: null })
+        .where('guest_id', '=', who.guestId).where('purpose', '=', 'MARKETING').where('granted', '=', true).returning('channel').execute();
+      if (r.length) await this.audit.record(trx, { action: 'guest.consent', resourceType: 'guest', resourceId: who.guestId, before: { purpose: 'MARKETING', granted: r.map((x) => x.channel).sort() }, after: { purpose: 'MARKETING', granted: [] }, note: 'The guest stopped offers from the link in an email' });
       return { stopped: true, business: t.name };
     }));
   }

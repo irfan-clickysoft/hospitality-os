@@ -4,7 +4,7 @@ import { consumeApproval } from '../discounts/approval-store.js';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
 import type { z } from 'zod';
-import type { DB, ResStatus } from '@hos/db';
+import type { DB, ResStatus, RoomMatch } from '@hos/db';
 import { carriedCuts, cutPct, givenAgain, perNightDiscounts, toBp } from '../rates/night-discount.js';
 import { Money, addDays, hoursBeforeArrival, nightsOf } from '@hos/domain-types';
 import { cancellationFee, depositFor, noShowFee, type CancellationRule, type DepositRule } from '@hos/rates';
@@ -24,9 +24,12 @@ import { AlertsService } from './alerts.js';
 import { SegmentsService } from './segments.js';
 import { QuoteSigner } from '../rates/quote-signer.js';
 import { RatesService } from '../rates/rates.service.js';
+import { SalesControlsService } from '../rates/sales-controls.js';
+import { HoldsService } from './holds.js';
 import { TermsService } from '../revenue-protect/terms.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { resolveHolds } from '../night-audit/late-arrivals.js';
+import { matchRoom, prepareVip, roomFactsAt, roomWantsOf } from '../guests/profile.js';
 import type * as S from './schemas.js';
 import { allowedActions, deriveStatus, holdsInventory, isActive, nextStatus, type ResAction } from './state-machine.js';
 
@@ -60,6 +63,8 @@ export class ReservationsService {
     @Inject(TenantDb) private readonly tdb: TenantDb,
     @Inject(InventoryService) private readonly inv: InventoryService,
     @Inject(RatesService) private readonly rates: RatesService,
+    @Inject(SalesControlsService) private readonly sales: SalesControlsService,
+    @Inject(HoldsService) private readonly holds: HoldsService,
     @Inject(QuoteSigner) private readonly signer: QuoteSigner,
     @Inject(GuestsService) private readonly guests: GuestsService,
     @Inject(FolioService) private readonly folios: FolioService,
@@ -174,7 +179,7 @@ export class ReservationsService {
       }
       verified.push({ claims, quote, discountMinor, nightCuts });
     }
-    if (verified.some((v) => v.discountMinor > 0n && !v.claims.approvalId) && !i.discountReason) throw new UnprocessableEntityException({ code: 'DISCOUNT_REASON_REQUIRED', message: 'Say why the discount is given.' });
+    if (verified.some((v) => v.discountMinor > 0n && !v.claims.approvalId && !v.claims.promoId) && !i.discountReason) throw new UnprocessableEntityException({ code: 'DISCOUNT_REASON_REQUIRED', message: 'Say why the discount is given.' });
     const first = verified[0]!.claims;
     if (verified.some((v) => v.claims.channel !== first.channel || v.claims.residency !== first.residency || (v.claims.companyId ?? null) !== (first.companyId ?? null))) {
       throw new UnprocessableEntityException({ code: 'MIXED_QUOTES', message: 'All rooms in one reservation must come from the same channel, residency and company' });
@@ -183,6 +188,7 @@ export class ReservationsService {
     // 2. the guest (existing or created in this transaction) — local/foreign rate must match the guest
     let guest = i.guestId ? await trx.selectFrom('guest').selectAll().where('id', '=', i.guestId).executeTakeFirst() : null;
     if (i.guestId && !guest) throw new UnprocessableEntityException({ code: 'REFERENCE_INVALID', message: 'Guest not found' });
+    if (guest?.merged_into) guest = await trx.selectFrom('guest').selectAll().where('id', '=', guest.merged_into).executeTakeFirstOrThrow();   // a merged profile books under the one it was merged into
     if (!guest && i.guest) { const g = await this.guests.createIn(trx, i.guest); guest = await trx.selectFrom('guest').selectAll().where('id', '=', g.id).executeTakeFirstOrThrow(); }
     if (guest!.do_not_rent) throw new UnprocessableEntityException({ code: 'GUEST_BLOCKED', message: 'This guest is flagged "do not rent". Ask a manager.' });
     if (guest!.residency !== first.residency) {
@@ -193,7 +199,14 @@ export class ReservationsService {
     const cctx = { propertyId, stage: 'BOOKING' as const, nationality: guest!.nationality ?? null, residency: first.residency as 'RESIDENT' | 'NON_RESIDENT', guests: Math.max(...verified.map((v) => v.claims.adults + v.claims.children)), nights: Math.max(...verified.map((v) => nightsOf(v.claims.arrival, v.claims.departure).length)), businessDate: p.business_date };
     const enforced = await this.compliance.enforce(trx, cctx, userId, null, i.complianceApproval);
 
-    // 3. take the inventory atomically (rolls back everything if any night is full)
+    // 3. take the inventory atomically (rolls back everything if any night is full); rooms this person held while making it are given back first (A7)
+    if (i.holdIds?.length) {
+      if (!userId) throw new UnprocessableEntityException({ code: 'HOLDS_NEED_STAFF', message: 'Rooms held at the desk are given back by the person who held them' });   // the booking page holds its own way
+      await this.holds.consume(trx, propertyId, userId, i.holdIds);
+    }
+    const promoIds = [...new Set(verified.map((v) => v.claims.promoId).filter((x): x is string => !!x))];
+    if (promoIds.length > 1) throw new UnprocessableEntityException({ code: 'MIXED_QUOTES', message: 'One booking can use one promotion code' });
+    const promo = promoIds[0] ? await this.sales.usePromo(trx, propertyId, promoIds[0], p.business_date) : null;
     const hold = !!i.hold; const newId = randomUUID();
     for (const v of verified) await this.takeInventory(trx, propertyId, newId, { room_type_id: v.claims.roomTypeId, arrival: v.claims.arrival, departure: v.claims.departure }, hold ? 'held' : 'reserved');
 
@@ -211,6 +224,8 @@ export class ReservationsService {
     const optionExpiresAt = hold ? holdExpiry(i.hold!, now, p.timezone, p.business_date, verified.map((v) => v.claims.arrival).sort()[0]!) : null;
     const confirmOnPayment = !!i.confirmOnPayment;
     const segment = await this.segments.resolveIn(trx, i.marketSegment, { source: i.source, companyId: first.companyId ?? null, group: !!opts.group });
+    const copiedFrom = i.copiedFrom ? await trx.selectFrom('reservation').select(['id', 'confirmation_no']).where('id', '=', i.copiedFrom).where('property_id', '=', propertyId).executeTakeFirst() : undefined;
+    if (i.copiedFrom && !copiedFrom) throw new NotFoundException({ code: 'COPY_SOURCE_NOT_FOUND', message: 'The booking to copy was not found at this property' });
 
     // 5. numbers, header, lines, price snapshot
     const seq = (await sql<{ v: string }>`INSERT INTO property_counter (tenant_id, property_id, name, value) VALUES (${currentTenant().tenantId}, ${propertyId}, 'confirmation', 1)
@@ -222,7 +237,7 @@ export class ReservationsService {
       external_ref: i.externalRef ?? null, company_id: first.companyId ?? null, residency: first.residency as 'RESIDENT' | 'NON_RESIDENT', currency: p.currency, option_expires_at: optionExpiresAt,
       guarantee_type: guaranteeType, at_risk: needsGuarantee, guarantee_deadline: needsGuarantee && terms.dueAt ? new Date(terms.dueAt) : confirmOnPayment ? optionExpiresAt : null,
       deposit_required_minor: needsGuarantee || guaranteeType === 'COMPANY' || confirmOnPayment ? depositTotal.toString() : '0', confirm_on_payment: confirmOnPayment, notes_internal: i.notesInternal ?? null, notes_guest: i.notesGuest ?? null,
-      special_requests: i.specialRequests ?? null, expected_arrival: i.expectedArrival ?? null, created_by: userId,
+      special_requests: i.specialRequests ?? null, expected_arrival: i.expectedArrival ?? null, created_by: userId, promo_code_id: promo?.id ?? null,
     } as never).returningAll().executeTakeFirstOrThrow();
 
     await this.terms.record(trx, { propertyId, reservationId: res.id, reason: 'BOOKED', terms, requirement, userId });
@@ -232,6 +247,7 @@ export class ReservationsService {
       let disc: { code: string | null; note: string | null; approvedBy: string | null; approvedAt: Date | null; approvalId: string | null } = { code: null, note: null, approvedBy: null, approvedAt: null, approvalId: null };
       if (v.discountMinor > 0n) {
         disc = { code: i.discountReason?.code ?? null, note: i.discountReason?.note ?? null, approvedBy: null, approvedAt: null, approvalId: null };
+        if (c.promoId && promo) disc = { code: 'PROMO', note: `Promotion ${promo.code}`, approvedBy: null, approvedAt: null, approvalId: null };
         if (c.approvalId) {
           const ap = userId ? await consumeApproval(trx, c.approvalId, userId) : undefined;      // a manager's approval is for the person who asked for it
           if (!ap) throw new HttpException({ code: 'APPROVAL_INVALID', message: 'The manager’s approval for this discount can no longer be used (used up, expired or withdrawn). Ask again.' }, 409);
@@ -248,7 +264,13 @@ export class ReservationsService {
       await this.insertNights(trx, propertyId, lineId, q.nights.map((n) => ({ date: n.date, source: n.source, room: n.roomMinor, extras: n.totalMinor - n.roomMinor })), v.discountMinor, v.nightCuts);
       await this.history(trx, propertyId, res.id, { lineId, action: 'CREATE', from: null, to: status, reason: userId ? null : 'Booked by the guest on the website', details: { roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, total: fmt(q.subtotalMinor - v.discountMinor, p.currency).amount } });
     }
-    await this.audit.record(trx, { action: 'reservation.create', resourceType: 'reservation', resourceId: res.id, propertyId, after: { confirmationNo, status, source: i.source, lines: verified.length, guestId: guest!.id } });
+    if (copiedFrom) {                                                               // a copy: both bookings say so; nothing else (money, notes of payment) comes across
+      await this.history(trx, propertyId, res.id, { action: 'COPIED_FROM', details: { reservationId: copiedFrom.id, confirmationNo: copiedFrom.confirmation_no } });
+      await this.history(trx, propertyId, copiedFrom.id, { action: 'COPIED_TO', details: { reservationId: res.id, confirmationNo } });
+    }
+    // the amenity for housekeeping and the alert for the desk. A booking with no staff member is the booking page's, made for a new guest record, never a VIP
+    const vip = userId ? await prepareVip(trx, propertyId, res.id, guest!.id, verified.map((v) => v.claims.arrival).sort()[0]!, userId) : null;
+    await this.audit.record(trx, { action: 'reservation.create', resourceType: 'reservation', resourceId: res.id, propertyId, after: { confirmationNo, status, source: i.source, lines: verified.length, vip, guestId: guest!.id, ...(copiedFrom ? { copiedFrom: copiedFrom.confirmation_no } : {}) } });
     await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationCreated', propertyId, businessDate: p.business_date, payload: {
       reservationId: res.id, confirmationNo, status, channel: first.channel, source: i.source, guestId: guest!.id, atRisk: needsGuarantee, depositRequiredMinor: res.deposit_required_minor, guaranteeDeadline: res.guarantee_deadline, currency: p.currency } });
     if (status === 'CONFIRMED') await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationConfirmed', propertyId, payload: { reservationId: res.id, confirmationNo } });
@@ -694,7 +716,8 @@ export class ReservationsService {
     });
   }
   /** Physical rooms of the type that are free (no overlapping assignment, no block) for the whole stay. */
-  async availableRooms(propertyId: string, roomTypeId: string | undefined, arrival: string, departure: string) {
+  /** Free rooms for the dates. Given a guest, each room says which of the guest's room preferences it meets, and the rooms that meet most come first (07.12). */
+  async availableRooms(propertyId: string, roomTypeId: string | undefined, arrival: string, departure: string, guestId?: string) {
     nightsOf(arrival, departure);
     return this.tdb.tx(async (trx) => {
       await this.prop(trx, propertyId);
@@ -704,7 +727,13 @@ export class ReservationsService {
           AND NOT EXISTS (SELECT 1 FROM room_assignment a WHERE a.room_id = r.id AND a.status IN ('ASSIGNED','IN_HOUSE') AND a.stay_range && daterange(${arrival}::date, ${departure}::date))
           AND NOT EXISTS (SELECT 1 FROM room_block b WHERE b.room_id = r.id AND b.cancelled_at IS NULL AND b.start_date < ${departure}::date AND b.end_date > ${arrival}::date)
         ORDER BY lpad(regexp_replace(r.number, '\\D', '', 'g'), 8, '0'), r.number`.execute(trx);
-      return rows.rows.map((r) => ({ id: r.id, number: r.number, floorId: r.floor_id, roomTypeId: r.room_type_id }));
+      const items = rows.rows.map((r) => ({ id: r.id, number: r.number, floorId: r.floor_id, roomTypeId: r.room_type_id, fits: [] as RoomMatch[] }));
+      if (!guestId) return { items, wants: [] };
+      const wants = await roomWantsOf(trx, guestId);
+      if (!wants.length) return { items, wants };
+      const facts = await roomFactsAt(trx, propertyId);
+      for (const it of items) it.fits = matchRoom(facts.get(it.id)!, wants.map((w) => w.match));
+      return { items: [...items].sort((a, b) => b.fits.length - a.fits.length), wants };
     });
   }
 }

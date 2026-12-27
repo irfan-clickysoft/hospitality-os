@@ -34,7 +34,7 @@ const AVAIL_EXPR = sql`(physical - out_of_order - out_of_service - blocked - res
 type Trx = Transaction<DB>;
 
 /** What a change to the counters was for: kept with every movement. */
-export interface InventoryRef { type: 'reservation' | 'group' | 'room_block' | 'booking_hold'; id: string }
+export interface InventoryRef { type: 'reservation' | 'group' | 'room_block' | 'booking_hold' | 'session_hold'; id: string }
 type Cause = 'RESERVE' | 'RELEASE' | 'HOLD' | 'RELEASE_HOLD' | 'BLOCK' | 'UNBLOCK' | 'OOO' | 'OOS' | 'PHYSICAL' | 'OVERBOOK';
 type Counter = 'physical' | 'out_of_order' | 'out_of_service' | 'blocked' | 'reserved' | 'held' | 'overbook_limit';
 const DELTA: Record<Counter, string> = { physical: 'delta_physical', out_of_order: 'delta_ooo', out_of_service: 'delta_oos', blocked: 'delta_blocked', reserved: 'delta_reserved', held: 'delta_held', overbook_limit: 'delta_overbook' };
@@ -290,7 +290,10 @@ export class InventoryService {
           UNION ALL
           SELECT rr.room_type_id, rr.arrival + g, NULL, NULL, (rr.status <> 'OPTION')::int, (rr.status = 'OPTION')::int FROM reservation_room rr CROSS JOIN LATERAL generate_series(0, rr.departure - rr.arrival - 1) g
           WHERE rr.tenant_id = ${t} AND rr.property_id = ${propertyId} AND rr.status IN ('CONFIRMED','CHECKED_IN','OPTION')
-          UNION ALL
+          UNION ALL                                                                 -- rooms held for a few minutes while someone makes a booking (A7)
+          SELECT h.room_type_id, h.arrival + g, NULL, NULL, 0, h.rooms FROM inventory_session_hold h CROSS JOIN LATERAL generate_series(0, h.departure - h.arrival - 1) g
+          WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.released_at IS NULL
+          UNION ALL                                                                 -- and while a guest gives their details on the booking page
           SELECT l.room_type_id, l.arrival + g, NULL, NULL, 0, 1 FROM booking_hold_line l JOIN booking_hold h ON h.tenant_id = l.tenant_id AND h.id = l.hold_id
             CROSS JOIN LATERAL generate_series(0, l.departure - l.arrival - 1) g
           WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.status = 'ACTIVE') u GROUP BY 1, 2 HAVING max(u.reserved) IS NOT NULL)

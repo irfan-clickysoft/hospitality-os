@@ -90,9 +90,9 @@ describe('paying at the hotel', () => {
     // the hold is done with: the details live on in the booking, not on the hold
     expect(await adminDb.selectFrom('booking_hold').select(['status', 'reservation_id', 'guest_name', 'guest_phone', 'guest_email']).where('reservation_id', '=', r.id).execute())
       .toEqual([{ status: 'CONVERTED', reservation_id: r.id, guest_name: null, guest_phone: null, guest_email: null }]);
-    // the yes to offers is kept apart, with the words agreed to
-    expect(await adminDb.selectFrom('guest_consent').select(['guest_id', 'kind', 'source', 'words']).where('reservation_id', '=', r.id).execute())
-      .toEqual([{ guest_id: r.guest_id, kind: 'OFFERS', source: 'BOOKING_PAGE', words: d.offersWords.en }]);
+    // the yes to offers is kept where the desk keeps consent, for each way the words name, with the words agreed to and no staff member
+    expect(await adminDb.selectFrom('guest_consent').select(['guest_id', 'channel', 'purpose', 'granted', 'source', 'recorded_by', 'words']).where('reservation_id', '=', r.id).orderBy('channel').execute())
+      .toEqual(['EMAIL', 'SMS', 'WHATSAPP'].map((channel) => ({ guest_id: r.guest_id, channel, purpose: 'MARKETING', granted: true, source: 'BOOKING_PAGE', recorded_by: null, words: d.offersWords.en })));
     // the guest's own page opens from the link in the answer
     expect(x.guestPage).toMatch(/^#\/b\//);
     const gp = await ok(inject('GET', `/v1/guest/booking/${x.guestPage.slice(4)}`));

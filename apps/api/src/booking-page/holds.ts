@@ -30,6 +30,8 @@ export interface HoldRow { id: string; property_id: string; status: string; expi
 export const NO_GUEST = { guest_name: null, guest_phone: null, guest_email: null, guest_nationality: null, requests: null, arrival_time: null, offers: false } as const;
 /** The words of the offers box, kept with the guest's yes. */
 export const OFFERS_WORDS = 'Send me offers and news from this hotel by WhatsApp, SMS or email. I can ask you to stop at any time.';
+/** The ways to reach the guest that OFFERS_WORDS names: a yes is kept for each. */
+export const OFFERS_BY = ['WHATSAPP', 'SMS', 'EMAIL'] as const;
 export const OFFERS_WORDS_UR = 'مجھے اس ہوٹل کی پیشکشیں اور خبریں واٹس ایپ، ایس ایم ایس یا ای میل پر بھیجیں۔ میں کسی بھی وقت بند کروا سکتا/سکتی ہوں۔';
 
 /**

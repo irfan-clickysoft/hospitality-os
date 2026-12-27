@@ -133,6 +133,19 @@ describe('the price search', () => {
     await setPage(H, { hiddenPlanIds: [], maxRooms: 3 });
   });
 
+  it('leaves off a price that has sold all a sell limit allows, for the website or for every channel', async () => {
+    const s = await settingsOf(H);
+    const visitors = (s.prices as Array<{ id: string; name: string }>).find((p) => p.name === 'Visitors Rate')!.id;
+    const q = (adults: number) => `arrival=2026-11-12&departure=2026-11-14&adults=${adults}&abroad=1`;   // a new search each time: the same one is answered from a few seconds' cache
+    expect((await offers(q(1))).offers.length).toBeGreaterThan(0);
+    const lim = await H.ok(H.call('POST', H.u(`rate-plans/${visitors}/sell-limits`), { from: '2026-11-13', to: '2026-11-13', maxRooms: 0, channel: 'DIRECT' }), 201);
+    expect(await offers(q(2))).toMatchObject({ offers: [], unavailable: { code: 'SOLD_OUT' } });
+    await H.ok(H.call('DELETE', H.u(`rate-plans/${visitors}/sell-limits/${lim.id}`)));
+    const ota = await H.ok(H.call('POST', H.u(`rate-plans/${visitors}/sell-limits`), { from: '2026-11-13', to: '2026-11-13', maxRooms: 0, channel: 'OTA' }), 201);   // another channel's limit does not touch the page
+    expect((await offers(q(3))).offers.length).toBeGreaterThan(0);
+    await H.ok(H.call('DELETE', H.u(`rate-plans/${visitors}/sell-limits/${ota.id}`)));
+  });
+
   it('leaves out rooms that are taken, and says so when nothing is free', async () => {
     await setPage(H, { state: 'ON' });
     for (let k = 0; k < 2; k++) await H.book({ type: 'DLX', arrival: '2026-11-20', departure: '2026-11-22' });
