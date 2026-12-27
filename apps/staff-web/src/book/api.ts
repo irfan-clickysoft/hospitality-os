@@ -52,13 +52,30 @@ export interface BusinessOffers extends Search {
   /** In the order of `branches`. `problem`: why this branch cannot take the search (a date past its year ahead, say); the others still answer. */
   branches: Array<{ code: string; found: Offers | null; problem: { code: string; message: string } | null }>;
 }
+/**
+ * A random name this browser gives itself for the day, sent with each search so the branch can count how many people searched, not who:
+ * phones behind one address (one Wi-Fi, or a mobile network that shares addresses) count as many. A new one each day; kept only in this
+ * browser. Where the browser keeps nothing, one for as long as the page is open.
+ */
+let named: { day: string; id: string } | null = null;
+export function visitName(now = new Date(), store: Pick<Storage, 'getItem' | 'setItem'> | null = typeof localStorage === 'undefined' ? null : localStorage): string {
+  const day = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+  try { const v = JSON.parse(store?.getItem('hos-visit') ?? 'null') as { day?: string; id?: string } | null; if (v?.day === day && /^[A-Za-z0-9_-]{16,64}$/.test(v.id ?? '')) return v.id!; } catch { /* nothing kept, or not readable */ }
+  if (named?.day !== day) {
+    const b = new Uint8Array(18); crypto.getRandomValues(b);
+    named = { day, id: btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') };
+  }
+  try { store?.setItem('hos-visit', JSON.stringify(named)); } catch { /* private browsing: kept for this page only */ }
+  return named.id;
+}
+const seen = () => ({ 'x-visit': visitName() });
 const searchQuery = (s: Search) => new URLSearchParams({ arrival: s.arrival, departure: s.departure, adults: String(s.adults), children: String(s.children), abroad: s.abroad ? '1' : '0' });
 /** Under /v1/public-business/<business>: the branches and one search. Rooms are then held at the branch's own address, with pageApi. */
 export function businessApi(business: string) {
   const base = `/v1/public-business/${encodeURIComponent(business)}`;
   return {
     page: () => api<BusinessPage>('GET', base),
-    offers: (s: Search) => api<BusinessOffers>('GET', `${base}/offers?${searchQuery(s)}`),
+    offers: (s: Search) => api<BusinessOffers>('GET', `${base}/offers?${searchQuery(s)}`, undefined, seen()),
   };
 }
 
@@ -68,7 +85,7 @@ export function pageApi(business: string, branch: string) {
   const hold = (token: string) => `${base}/holds/${encodeURIComponent(token)}`;
   return {
     page: () => api<BranchPage>('GET', base),
-    offers: (s: Search) => api<Offers>('GET', `${base}/offers?${searchQuery(s)}`),
+    offers: (s: Search) => api<Offers>('GET', `${base}/offers?${searchQuery(s)}`, undefined, seen()),
     /** One room per token: the same price twice holds two rooms of it. */
     hold: (tokens: string[]) => api<Hold & { token: string }>('POST', `${base}/holds`, { rooms: tokens.map((priceToken) => ({ priceToken })) }),
     read: (token: string) => api<Hold>('GET', hold(token)),

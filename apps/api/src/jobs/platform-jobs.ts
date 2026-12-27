@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { sql, type Kysely } from 'kysely';
 import type { DB } from '@hos/db';
+import { addDays } from '@hos/domain-types';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { BookingEmails } from '../booking-page/email-sender.js';
 import { BookingHoldService } from '../booking-page/holds.js';
@@ -70,7 +71,12 @@ export class PlatformJobs {
 
   /** The booking page's holds whose time has run out give their rooms back, within a minute (docs/booking-page.md, step 2). */
   async expireWebHolds() {
-    const due = (await sql<{ tenant_id: string }>`SELECT DISTINCT tenant_id FROM booking_hold WHERE status = 'ACTIVE' AND expires_at <= ${new Date(this.clock.now())}`.execute(this.admin!)).rows;
+    const now = this.clock.now();
+    // also the businesses with a visitor's hashed address to forget (a day after their hold ended), though none of their holds is due
+    const due = (await sql<{ tenant_id: string }>`SELECT DISTINCT tenant_id FROM booking_hold WHERE (status = 'ACTIVE' AND expires_at <= ${new Date(now)})
+      OR (visitor IS NOT NULL AND status <> 'ACTIVE' AND ended_at < ${new Date(now - 86_400_000)})`.execute(this.admin!)).rows;
+    // who was counted on a booking page two days ago and before is no longer needed: each day's count is kept, not who made it
+    await sql`DELETE FROM booking_page_seen WHERE day < ${addDays(new Date(now).toISOString().slice(0, 10), -2)}`.execute(this.admin!);
     let expired = 0;
     await this.each('expire-web-holds', due.map((t) => t.tenant_id), async () => { expired += (await this.webHolds.expire()).expired; });
     return { expired };

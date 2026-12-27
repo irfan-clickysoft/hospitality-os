@@ -2,7 +2,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { BranchPage, BusinessPage, Offer } from './api.js';
+import { visitName, type BranchPage, type BusinessPage, type Offer } from './api.js';
 import { limitsOf } from './Business.js';
 import { addressOf, announcement, askedSearch, businessOf, byRoom, clockText, emailOk, firstSearch, fits, guestPageHref, holdTokens, phoneOk, roomChoices, searchProblem, withinRooms, withoutSearch } from './flow.js';
 import { firstLocale, say } from './locale.js';
@@ -128,5 +128,24 @@ describe('the booking page’s rules', () => {
   });
   it('sends the guest to their own booking page at the site’s root', () => {
     expect(guestPageHref('#/b/abc')).toBe('/#/b/abc');
+  });
+});
+
+describe('the name a browser gives itself for the day (step 9)', () => {
+  const box = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, m }; };
+  it('keeps one name all day, a new one the next day, and only letters the server accepts', () => {
+    const b = box();
+    const a = visitName(new Date(2026, 10, 2, 9), b);
+    expect(a).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+    expect(visitName(new Date(2026, 10, 2, 23, 59), b)).toBe(a);
+    const next = visitName(new Date(2026, 10, 3, 0, 1), b);
+    expect(next).not.toBe(a); expect(next).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+    expect(JSON.parse(b.m.get('hos-visit')!)).toEqual({ day: '2026-11-3', id: next });
+  });
+  it('keeps a name for the open page where the browser keeps nothing', () => {
+    const none = { getItem: () => { throw new Error('private'); }, setItem: () => { throw new Error('private'); } };
+    const a = visitName(new Date(2026, 10, 4, 9), none);
+    expect(visitName(new Date(2026, 10, 4, 10), none)).toBe(a);
+    expect(visitName(new Date(2026, 10, 4, 10), null)).toBe(a);
   });
 });

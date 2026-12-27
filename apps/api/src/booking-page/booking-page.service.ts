@@ -1,3 +1,4 @@
+import { createHmac, hkdfSync } from 'node:crypto';
 import { ConflictException, HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import { resolveTenantBySlug, type DB } from '@hos/db';
@@ -16,8 +17,20 @@ import { RatesService } from '../rates/rates.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { WHY } from './emails.js';
 import type { ChangeSettingsT, OfferSearchT } from './schemas.js';
+import { visitorAddress } from './visitor.js';
 
 export type Trx = Transaction<DB>;
+/** Whether a search is counted for the day (not the manager's preview, nor a test booking's), and the name the visitor's browser gives itself today, if it sent one. */
+export type Count = { visit: string | null } | false;
+/** One branch's day on the booking page, for the pilot (docs/booking-page-pilot.md). */
+export interface PilotDay {
+  day: string; searches: number; soldOut: number; visitors: number;
+  /** Holds made that day, and how they ended: booked, ran out, the guest went back, the desk is to call. `open`: still holding rooms. */
+  holds: number; booked: number; ranOut: number; wentBack: number; callBacks: number; open: number;
+  /** Of that day's bookings paid by bank transfer: paid, lapsed (no transfer in time), still waiting, cancelled for another reason. */
+  transfers: { made: number; paid: number; lapsed: number; waiting: number; cancelled: number };
+}
+const pct = (a: number, b: number) => (b > 0 ? Math.round((a * 1000) / b) / 10 : null);
 /** One answer for every address that has no open page: an unknown business or branch, a page that is OFF, in TEST or PAUSED, a branch not yet live. */
 export const NO_PAGE = () => new NotFoundException({ code: 'NOT_FOUND', message: 'There is no booking page at this address.' });
 const CLOSED_BUSINESS = ['CANCELLED', 'ARCHIVED', 'SUSPENDED'];
@@ -86,6 +99,7 @@ export interface OnlineCheck { code: string; done: boolean; count?: number; deta
 @Injectable()
 export class BookingPageService {
   private readonly cache = new Map<string, { at: number; value: unknown }>();
+  private readonly seenKey = Buffer.from(hkdfSync('sha256', Buffer.from(process.env.APP_ENCRYPTION_KEY ?? '', 'base64'), Buffer.alloc(0), 'hos-booking-seen-v1', 32));
   constructor(
     @Inject(DB_APP) private readonly db: Kysely<DB>,
     @Inject(TenantDb) private readonly tdb: TenantDb,
@@ -299,12 +313,12 @@ export class BookingPageService {
    * One search across the branches: each branch's answer as its own page gives it, counted at that branch. A branch that cannot take the search
    * (a date past its year ahead, say) says why beside its name; the others still answer.
    */
-  async businessOffers(trx: Trx, at: Place[], i: OfferSearchT) {
+  async businessOffers(trx: Trx, at: Place[], i: OfferSearchT, count: Count = { visit: null }) {
     if (i.departure <= i.arrival) throw new HttpException({ code: 'VALIDATION_FAILED', message: 'The departure date must be after the arrival date.' }, 400);
     const branches: Array<{ code: string; found: Awaited<ReturnType<BookingPageService['offers']>> | null; problem: { code: string; message: string } | null }> = [];
     for (const p of at) {
       const code = (await trx.selectFrom('property').select('code').where('id', '=', p.propertyId).executeTakeFirstOrThrow()).code.toLowerCase();
-      try { branches.push({ code, found: await this.offers(trx, p, i), problem: null }); }
+      try { branches.push({ code, found: await this.offers(trx, p, i, count), problem: null }); }
       catch (e) {
         if (!(e instanceof HttpException) || e.getStatus() !== 400) throw e;
         const r = e.getResponse() as { code?: string; message?: string };
@@ -360,8 +374,9 @@ export class BookingPageService {
   /**
    * The rooms a visitor can book for their dates, each on every public price the page shows, with tax and a signed price token.
    * An answer is kept 30 seconds for the same search. Every search is counted for the day; one that finds nothing is counted as sold out.
+   * Each visitor is counted once a day: by the random name their browser gives itself for the day, or else by their address.
    */
-  async offers(trx: Trx, at: Place, i: OfferSearchT, count = true) {
+  async offers(trx: Trx, at: Place, i: OfferSearchT, count: Count = { visit: null }) {
     const { tenantId, propertyId, settings: s } = at;
     const p = await trx.selectFrom('property').select(['timezone', 'currency', 'business_date']).where('id', '=', propertyId).executeTakeFirstOrThrow();
     const now = this.clock.now(); const today = civilDateIn(p.timezone, now);
@@ -385,8 +400,15 @@ export class BookingPageService {
         this.cache.set(key, { at: now, value: answer });
       }
     }
-    if (count) await trx.insertInto('booking_page_day').values({ tenant_id: tenantId, property_id: propertyId, day: today, searches: 1, sold_out: answer.offers.length ? 0 : 1 })
-      .onConflict((oc) => oc.columns(['tenant_id', 'property_id', 'day']).doUpdateSet((eb) => ({ searches: eb('booking_page_day.searches', '+', 1), sold_out: eb('booking_page_day.sold_out', '+', answer.offers.length ? 0 : 1) }))).execute();
+    if (count) {
+      // a keyed hash of who searched, new each day: it cannot be turned back into an address or a name, nor matched across days
+      const who = count.visit ? `v:${count.visit}` : `a:${visitorAddress(currentTenant().ip)}`;
+      const visitor = createHmac('sha256', this.seenKey).update(`${tenantId}|${propertyId}|${today}|${who}`).digest('base64url');
+      const first = await trx.insertInto('booking_page_seen').values({ tenant_id: tenantId, property_id: propertyId, day: today, visitor }).onConflict((oc) => oc.doNothing()).returning('day').executeTakeFirst();
+      const v = first ? 1 : 0, out = answer.offers.length ? 0 : 1;
+      await trx.insertInto('booking_page_day').values({ tenant_id: tenantId, property_id: propertyId, day: today, searches: 1, sold_out: out, visitors: v })
+        .onConflict((oc) => oc.columns(['tenant_id', 'property_id', 'day']).doUpdateSet((eb) => ({ searches: eb('booking_page_day.searches', '+', 1), sold_out: eb('booking_page_day.sold_out', '+', out), visitors: eb('booking_page_day.visitors', '+', v) }))).execute();
+    }
     return answer;
   }
 
@@ -417,12 +439,62 @@ export class BookingPageService {
     for (const k of this.cache.keys()) if (k.startsWith(`${tenantId}:${propertyId}:`)) this.cache.delete(k);
   }
 
-  /** The day counts for the manager: searches, and searches that found nothing. */
+  /**
+   * How the page is doing, for the branch's manager and the pilot (docs/booking-page-pilot.md): each day from `from` to `to` (at most 93), and
+   * the period's totals. Searches and visitors are counted as they happen. Holds are read by the day they were made, and each as it stands now:
+   * booked, ran out, the guest went back, or the desk is to call; a booking paid by bank transfer as paid, lapsed, still waiting or cancelled.
+   */
   async days(propertyId: string, from: string, to: string) {
+    if (to < from) throw new HttpException({ code: 'VALIDATION_FAILED', message: 'The last day must not be before the first.' }, 400);
+    if (diffDays(to, from) > 92) throw new HttpException({ code: 'VALIDATION_FAILED', message: 'Choose at most 93 days.' }, 400);
     return this.tdb.tx(async (trx) => {
       await this.branchOf(trx, propertyId);
-      const rows = await trx.selectFrom('booking_page_day').select(['day', 'searches', 'sold_out']).where('property_id', '=', propertyId).where('day', '>=', from).where('day', '<=', to).orderBy('day').execute();
-      return { items: rows.map((r) => ({ day: r.day, searches: r.searches, soldOut: r.sold_out })) };
+      const { timezone: tz } = await trx.selectFrom('property').select('timezone').where('id', '=', propertyId).executeTakeFirstOrThrow();
+      const counted = await trx.selectFrom('booking_page_day').select(['day', 'searches', 'sold_out', 'visitors']).where('property_id', '=', propertyId).where('day', '>=', from).where('day', '<=', to).execute();
+      const holds = (await sql<{ day: string; status: string; transfer: string | null; waiting_call: boolean | null }>`
+        SELECT to_char(h.created_at AT TIME ZONE ${tz}, 'YYYY-MM-DD') AS day, h.status,
+          CASE WHEN r.id IS NULL OR NOT r.confirm_on_payment THEN NULL
+               WHEN r.status = 'OPTION' THEN 'WAITING'
+               WHEN EXISTS (SELECT 1 FROM reservation_room x WHERE x.tenant_id = r.tenant_id AND x.reservation_id = r.id AND x.cancel_code = 'OPTION_EXPIRED') THEN 'LAPSED'
+               WHEN r.status = 'CANCELLED' THEN 'CANCELLED' ELSE 'PAID' END AS transfer,
+          c.status = 'NEW' AS waiting_call
+        FROM booking_hold h
+        LEFT JOIN reservation r ON r.tenant_id = h.tenant_id AND r.id = h.reservation_id
+        LEFT JOIN callback_request c ON c.tenant_id = h.tenant_id AND c.id = h.callback_id
+        WHERE h.property_id = ${propertyId} AND h.created_at >= ${new Date(zonedToUtcMs(from, '00:00', tz))} AND h.created_at < ${new Date(zonedToUtcMs(addDays(to, 1), '00:00', tz))}`.execute(trx)).rows;
+      const byDay = new Map<string, PilotDay>();
+      for (let d = from; d <= to; d = addDays(d, 1)) {
+        byDay.set(d, { day: d, searches: 0, soldOut: 0, visitors: 0, holds: 0, booked: 0, ranOut: 0, wentBack: 0, callBacks: 0, open: 0, transfers: { made: 0, paid: 0, lapsed: 0, waiting: 0, cancelled: 0 } });
+      }
+      for (const c of counted) { const x = byDay.get(String(c.day)); if (x) { x.searches = c.searches; x.soldOut = c.sold_out; x.visitors = c.visitors; } }
+      let callsWaiting = 0;
+      for (const h of holds) {
+        const x = byDay.get(h.day); if (!x) continue;
+        x.holds++;
+        if (h.status === 'CONVERTED') x.booked++; else if (h.status === 'EXPIRED') x.ranOut++; else if (h.status === 'RELEASED') x.wentBack++; else if (h.status === 'ACTIVE') x.open++;
+        else if (h.status === 'CALL_BACK') { x.callBacks++; if (h.waiting_call) callsWaiting++; }
+        if (h.transfer) { x.transfers.made++; x.transfers[h.transfer.toLowerCase() as 'paid' | 'lapsed' | 'waiting' | 'cancelled']++; }
+      }
+      const items = [...byDay.values()];
+      const sum = (f: (x: PilotDay) => number) => items.reduce((a, x) => a + f(x), 0);
+      const t = {
+        searches: sum((x) => x.searches), soldOut: sum((x) => x.soldOut), visitors: sum((x) => x.visitors), holds: sum((x) => x.holds), booked: sum((x) => x.booked),
+        ranOut: sum((x) => x.ranOut), wentBack: sum((x) => x.wentBack), callBacks: sum((x) => x.callBacks), open: sum((x) => x.open),
+        transfers: { made: sum((x) => x.transfers.made), paid: sum((x) => x.transfers.paid), lapsed: sum((x) => x.transfers.lapsed), waiting: sum((x) => x.transfers.waiting), cancelled: sum((x) => x.transfers.cancelled) },
+      };
+      // confirmed: booked, less bank transfers that lapsed or are still waiting (a booking paid at the hotel is confirmed when made)
+      const confirmed = t.booked - t.transfers.lapsed - t.transfers.waiting;
+      return {
+        from, to, items,
+        totals: {
+          ...t, confirmed, callBacksWaiting: callsWaiting,
+          // the pilot's figures, as I §I.7 defines them: booking page conversion, confirmed bookings for every 100 visitors who searched with dates;
+          // hold abandonment, holds that ran out of every 100 made. Also bookings for every 100 searches, and transfers that lapsed of every 100
+          // that ended (paid or lapsed). Null when there is nothing to divide by.
+          conversionPct: pct(confirmed, t.visitors), ranOutPct: pct(t.ranOut, t.holds), bookedPerSearchPct: pct(t.booked, t.searches),
+          lapsedPct: pct(t.transfers.lapsed, t.transfers.paid + t.transfers.lapsed),
+        },
+      };
     });
   }
 }

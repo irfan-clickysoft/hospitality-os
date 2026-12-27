@@ -6,6 +6,7 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { websiteButton } from '../lib/website-button.js';
 import { bookingLink } from '../lib/booking-link.js';
+import { lastDays, share, type Figures } from '../lib/booking-figures.js';
 import { dateTime, deadlineText, money, shortDate } from '../lib/format.js';
 import { Link } from '../shell/router.js';
 import { useAuth, useLive } from '../state.js';
@@ -110,6 +111,7 @@ function Screen({ pid, data, reload }: { pid: string; data: Settings; reload: ()
           </li>))}</ul>
       </div>
 
+      <PageFigures pid={pid} timeZone={property!.timezone} />
       <Unsent on={data.emailOn} rows={data.unsent} />
 
       <fieldset className="card stack" disabled={!mine || busy}>
@@ -261,7 +263,47 @@ function QrCode({ text, label }: { text: string; label: string }) {
 /** The card's line, printed in both languages whatever the screen's language. The Urdu wants checking by a native speaker. */
 const CARD = { en: 'Book your next stay with us online', ur: 'اپنا اگلا قیام ہمارے ساتھ آن لائن بک کریں' };
 
-/** The card for the reception desk: the hotel's name, the QR code, a line in English and in Urdu, and the address. Printing shows only the card. */
+/**
+ * How the page is doing over the last days (step 9, the pilot: docs/booking-page-pilot.md): visitors who searched, bookings and how many of
+ * them are confirmed for every 100 visitors, holds that ran out, bank transfers that lapsed and call-back requests, then each day. The guide under Help says what to look for.
+ */
+function PageFigures({ pid, timeZone }: { pid: string; timeZone: string }) {
+  const { t, locale } = useT();
+  const [days, setDays] = useState(14);
+  const { from, to } = lastDays(days, timeZone);
+  const f = useLive<Figures>(`/v1/properties/${pid}/booking-page/days?from=${from}&to=${to}`, 300_000);
+  const x = f.data?.totals;
+  return (
+    <div className="card stack">
+      <div className="row between">
+        <h3 id="h-bpfig">{t('bp.fig')}</h3>
+        <select aria-label={t('bp.figPeriod')} value={days} onChange={(e) => setDays(Number(e.target.value))}>
+          {[7, 14, 30].map((n) => <option key={n} value={n}>{t('bp.figLast', { n })}</option>)}
+        </select>
+      </div>
+      <p className="muted small">{t('bp.figHelp')}</p>
+      {!x ? <Waiting on={f} rows={2} /> : (<>
+        <div className="kpis" role="group" aria-labelledby="h-bpfig">
+          <div className="kpi static"><strong dir="ltr">{x.visitors}</strong><span>{t('bp.fig.visitors')}</span><span className="muted small">{t('bp.fig.searches', { n: x.searches })}</span></div>
+          <div className="kpi static"><strong dir="ltr">{x.booked}</strong><span>{t('bp.fig.booked')}</span><span className="muted small">{t('bp.fig.perVisitor', { n: x.confirmed, p: share(x.conversionPct) })}</span></div>
+          <div className={`kpi static${(x.ranOutPct ?? 0) >= 50 ? ' warn' : ''}`}><strong dir="ltr">{share(x.ranOutPct)}</strong><span>{t('bp.fig.ranOut')}</span><span className="muted small">{t('bp.fig.ofHolds', { n: x.ranOut, m: x.holds })}</span></div>
+          <div className={`kpi static${x.transfers.lapsed > 0 ? ' warn' : ''}`}><strong dir="ltr">{x.transfers.lapsed}</strong><span>{t('bp.fig.transfers')}</span><span className="muted small">{t('bp.fig.transferLine', { paid: x.transfers.paid, waiting: x.transfers.waiting })}</span></div>
+          <Link className={`kpi${x.callBacksWaiting > 0 ? ' warn' : ''}`} to="/reservations?tab=callbacks"><strong dir="ltr">{x.callBacks}</strong><span>{t('bp.fig.callBacks')}</span><span className="muted small">{t('bp.fig.toCall', { n: x.callBacksWaiting })}</span></Link>
+        </div>
+        <details>
+          <summary>{t('bp.fig.byDay')}</summary>
+          <div className="tablewrap"><table className="nighttable small">
+            <thead><tr>{(['bp.fig.day', 'bp.fig.v', 'bp.fig.s', 'bp.fig.none', 'bp.fig.h', 'bp.fig.b', 'bp.fig.r', 'bp.fig.w', 'bp.fig.c', 'bp.fig.l'] as Key[]).map((k) => <th key={k} scope="col">{t(k)}</th>)}</tr></thead>
+            <tbody>{[...f.data!.items].reverse().map((d) => (
+              <tr key={d.day}><th scope="row" dir="ltr">{shortDate(d.day, locale)}</th>{[d.visitors, d.searches, d.soldOut, d.holds, d.booked, d.ranOut, d.wentBack, d.callBacks, d.transfers.lapsed].map((v, i) => <td key={i} className="num" dir="ltr">{v}</td>)}</tr>))}
+            </tbody>
+          </table></div>
+        </details>
+      </>)}
+    </div>
+  );
+}
+
 /** The emails guests did not get, so someone can tell them another way; and, while email is off for the whole system, that guests get none. */
 function Unsent({ on, rows }: { on: boolean; rows: Unsent[] }) {
   const { t, locale } = useT(); const { property } = useAuth();
@@ -285,6 +327,7 @@ function Unsent({ on, rows }: { on: boolean; rows: Unsent[] }) {
   );
 }
 
+/** The card for the reception desk: the hotel's name, the QR code, a line in English and in Urdu, and the address. Printing shows only the card. */
 function ReceptionCard({ url, name }: { url: string; name: string }) {
   const { t } = useT();
   const print = () => {

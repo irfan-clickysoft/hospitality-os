@@ -63,6 +63,15 @@ export const bpEn = {
   'rd.who.page': 'Booking page · general managers and owners', 'rd.who.account': 'Booking page · finance',
   'ib.WEB_BOOKING': 'New booking from the website: {title}', 'ib.WEB_BOOKING_TRANSFER': 'New booking from the website, waiting for a bank transfer: {title}',
   'ib.seen': 'Seen',
+  'bp.fig': 'How the page is doing', 'bp.figLast': 'Last {n} days', 'bp.figPeriod': 'Period',
+  'bp.figHelp': 'From the page itself. Searches and visitors are counted as they happen; each hold is shown on the day it was made, as it ended. Your preview and test bookings are not counted. The guide under Help says what to look for.',
+  'bp.fig.visitors': 'Visitors who searched', 'bp.fig.searches': '{n} searches',
+  'bp.fig.booked': 'Bookings', 'bp.fig.perVisitor': '{n} confirmed: {p} of visitors',
+  'bp.fig.ranOut': 'Holds that ran out', 'bp.fig.ofHolds': '{n} of {m} holds',
+  'bp.fig.transfers': 'Bank transfers lapsed', 'bp.fig.transferLine': '{paid} paid, {waiting} waiting',
+  'bp.fig.callBacks': 'Call-back requests', 'bp.fig.toCall': '{n} still to call',
+  'bp.fig.byDay': 'Each day', 'bp.fig.day': 'Day', 'bp.fig.v': 'Visitors', 'bp.fig.s': 'Searches', 'bp.fig.none': 'Found nothing', 'bp.fig.h': 'Holds',
+  'bp.fig.b': 'Booked', 'bp.fig.r': 'Ran out', 'bp.fig.w': 'Went back', 'bp.fig.c': 'Call-backs', 'bp.fig.l': 'Transfers lapsed',
 };
 
 export const bpUr: Record<keyof typeof bpEn, string> = {
@@ -126,4 +135,13 @@ export const bpUr: Record<keyof typeof bpEn, string> = {
   'rd.who.page': 'بکنگ پیج · جنرل منیجر اور مالکان', 'rd.who.account': 'بکنگ پیج · فنانس',
   'ib.WEB_BOOKING': 'ویب سائٹ سے نئی بکنگ: {title}', 'ib.WEB_BOOKING_TRANSFER': 'ویب سائٹ سے نئی بکنگ، بینک ٹرانسفر کی منتظر: {title}',
   'ib.seen': 'دیکھ لیا',
+  'bp.fig': 'صفحہ کیسا چل رہا ہے', 'bp.figLast': 'پچھلے {n} دن', 'bp.figPeriod': 'مدت',
+  'bp.figHelp': 'یہ گنتی خود صفحے سے ہے۔ تلاشیں اور وزیٹر اسی وقت گنے جاتے ہیں؛ ہر ہولڈ اُس دن دکھایا جاتا ہے جس دن بنا، اور جیسے ختم ہوا۔ آپ کا پیش منظر اور ٹیسٹ بکنگز نہیں گنی جاتیں۔ ہیلپ میں گائیڈ بتاتی ہے کہ کیا دیکھنا ہے۔',
+  'bp.fig.visitors': 'تلاش کرنے والے وزیٹر', 'bp.fig.searches': '{n} تلاشیں',
+  'bp.fig.booked': 'بکنگز', 'bp.fig.perVisitor': '{n} پکی: وزیٹرز کا {p}',
+  'bp.fig.ranOut': 'جن ہولڈز کا وقت ختم ہو گیا', 'bp.fig.ofHolds': '{m} میں سے {n} ہولڈ',
+  'bp.fig.transfers': 'بینک ٹرانسفر جو وقت پر نہیں آئے', 'bp.fig.transferLine': '{paid} ادا ہو گئے، {waiting} کا انتظار',
+  'bp.fig.callBacks': 'کال بیک کی درخواستیں', 'bp.fig.toCall': '{n} کو ابھی کال کرنی ہے',
+  'bp.fig.byDay': 'ہر دن', 'bp.fig.day': 'دن', 'bp.fig.v': 'وزیٹر', 'bp.fig.s': 'تلاشیں', 'bp.fig.none': 'کچھ نہیں ملا', 'bp.fig.h': 'ہولڈ',
+  'bp.fig.b': 'بک ہوئیں', 'bp.fig.r': 'وقت ختم', 'bp.fig.w': 'واپس گئے', 'bp.fig.c': 'کال بیک', 'bp.fig.l': 'ٹرانسفر نہیں آیا',
 };

@@ -17,6 +17,8 @@ import { visitorAddress } from './visitor.js';
 const P = { scope: (req: any) => ({ propertyId: req.params.propertyId }) };
 const uuid = () => new ParseUUIDPipe();
 const Days = z.object({ from: businessDate, to: businessDate }).strict();
+/** The random name the page's browser gives itself for the day (`x-visit`), so that visitors behind one address count as many; anything else is ignored. */
+const visitOf = (req: FastifyRequest) => { const v = req.headers['x-visit']; return typeof v === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(v) ? v : null; };
 const TransferAccount = z.object({ paymentAccountId: z.string().uuid().nullable() }).strict();
 
 /** A branch's booking page, for its managers: the settings, a look at the page before it is public, and how many searched. */
@@ -73,7 +75,7 @@ export class PublicBookingPageController {
   offers(@Param() params: unknown, @Query() q: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     const a = this.guard(req, reply, 'offers', 120, params);
     const i = parse(OfferSearch, q);
-    return this.svc.open(a.business, a.branch, req.ip, (trx, at) => this.svc.offers(trx, at, i));
+    return this.svc.open(a.business, a.branch, req.ip, (trx, at) => this.svc.offers(trx, at, i, { visit: visitOf(req) }));
   }
 
   /** Hold the rooms of the chosen prices while the visitor gives their details. The answer carries the hold's token: the only way back to it. */
@@ -143,7 +145,7 @@ export class PublicBusinessPageController {
   offers(@Param() params: unknown, @Query() q: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     const b = this.guard(req, reply, 'bizoffers', 60, params);
     const i = parse(OfferSearch, q);
-    return this.svc.openBusiness(b, req.ip, (trx, at) => this.svc.businessOffers(trx, at, i));
+    return this.svc.openBusiness(b, req.ip, (trx, at) => this.svc.businessOffers(trx, at, i, { visit: visitOf(req) }));
   }
 }
 

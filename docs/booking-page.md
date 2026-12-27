@@ -1,6 +1,6 @@
 # Booking page: each branch's own page where guests book
 
-**Status, 27 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Steps 1 to 8 are built: the server, the page a guest books on at `/book/<business>/<branch>`, the emails a guest gets after booking, the manager's screen with the preview, the test booking, Selling online in the Setup check and new web bookings in the inbox, and the page of all a business's branches at `/book/<business>`, the button for the hotel's own website and link previews. Step 8 hardened it: a threat model and review ([booking-page-security.md](booking-page-security.md)), tests that one business never sees another's data, a load test, each visitor's own address behind proxies, and the browser test in the automatic checks (see below). The page is OFF for every branch until a manager turns it on, so nothing is public yet.**
+**Status, 27 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Steps 1 to 9 are built: the server, the page a guest books on at `/book/<business>/<branch>`, the emails a guest gets after booking, the manager's screen with the preview, the test booking, Selling online in the Setup check and new web bookings in the inbox, and the page of all a business's branches at `/book/<business>`, the button for the hotel's own website and link previews. Step 8 hardened it: a threat model and review ([booking-page-security.md](booking-page-security.md)), tests that one business never sees another's data, a load test, each visitor's own address behind proxies, and the browser test in the automatic checks. Step 9 added the staff guide under Help, in English and Urdu, the pilot's figures on the manager's screen, and the pilot's steps ([booking-page-pilot.md](booking-page-pilot.md)). The page is OFF for every branch until a manager turns it on, so nothing is public yet: the pilot at Creek starts with the Urdu review.**
 
 This is the "microsite" for each branch. It is one page per branch that shows the branch and takes bookings. There is also one page for all branches. It is Phase 1 of the roadmap (tasks P1-07 to P1-14 in [K §K.4](channel-manager/K-roadmap.md); P1-06 is not part of it). The requirements are written already, and this plan does not repeat them:
 
@@ -443,6 +443,38 @@ Each step is a pull request of its own. The page stays **off** for every branch 
 ### Step 9: pilot and guide
 - A guide for staff in English and Urdu: where web bookings appear, verifying transfers, call-back requests, turning the page off.
 - Creek in TEST, then ON for two weeks, then all branches (B-11). Watch the share of searches that become bookings ([I §I.7](channel-manager/I-financial-commission.md)), lapsed transfers, and call-back requests.
+- **Built, 27 December 2026.** The pilot itself is for people to do: **[booking-page-pilot.md](booking-page-pilot.md)** says who does what, the four
+  things to finish first, each stage with what to check, what the figures mean, when to pause at once, and a record to keep.
+  - **Main merged in again** (Phase 2's packages, D1). Its `0136_packages.sql` came first, so the booking page's migrations are now 0137 to 0142,
+    and 0143 for this step. Where the two met: a price that includes breakfast is now taxed on the page as on the bill (breakfast as food, the
+    rest as room), for the search and for the price again before booking. Before, the page would have shown the room's tax on the whole price.
+  - **The staff guide is in the app, under Help, in English and Urdu:** *Bookings from the website* (the Inbox, the email, changes),
+    *Web bookings paid by bank transfer* (slips, recording, the second person's approval, lapsing), *Call-back requests* (the reasons, calling
+    the same day, never telling a guest they are on a list) and *Your branch's booking page* (on, in test, paused, off; the test booking; the
+    figures), and the question *A guest says the website told them to call us*. The screens' help links open them; the Call-backs screen now
+    says that requests come from the booking page too.
+  - **The pilot's figures, on the manager's screen** (*How the page is doing*, the last 7, 14 or 30 days, and each day), from
+    `GET /v1/properties/:id/booking-page/days`, at most 93 days:
+    - **Conversion as I §I.7 defines it:** confirmed bookings (paid at the hotel, or the transfer paid) ÷ visitors who searched with dates.
+      Also bookings ÷ searches.
+    - **Hold abandonment (I §I.7):** holds that ran out ÷ holds made; and holds the guest went back from, and still open.
+    - **Bank transfers:** paid, lapsed, still waiting, cancelled; and **call-back requests**, with those not yet called.
+    - Searches and visitors are counted as they happen. Everything else is read from the holds as they stand, by the day each was made, so a
+      transfer that lapses tomorrow shows on the day it was booked. Previews and test bookings are not counted.
+  - **Each visitor once a day.** Many phones share one address on mobile networks here, so the page's browser gives itself a random name for
+    the day (`x-visit`, kept in the browser only) and sends it with each search; a browser that sends none is counted by its address. The server
+    keeps a keyed hash of it, new each day and for each branch, in `booking_page_seen`, and deletes it after two days; the day's count stays.
+    A name sent by anyone else can only make the count larger, never touch a booking.
+  - **Found and fixed:** step 8 forgot a visitor's address hash a day after their hold ended only at a business where some other hold was
+    running out; at a quiet branch it could stay. The 30-second job now visits those businesses too.
+  - **The Urdu for review:** `scripts/export-booking-page-urdu.ts` writes `docs/urdu-review-booking-page.csv`, every text a guest or staff
+    reads for the booking page, 371 of them, the emails each in full.
+  - **Tests:** `booking-pilot` (5: visitors once a day and phones behind one address apart, the figures with each way a hold ends and each
+    state of a transfer, the period, what is kept of visitors, breakfast taxed on the page as on the bill); in the web app, the day's name and
+    the figures' dates; in the browser test, the figures card with more than one visitor from one address.
+  - To know:
+    - Nothing of the pilot has started: it begins with the Urdu review and a pull request to `main`.
+    - The guide's and figures' Urdu is a first draft, with the rest.
 
 ---
 

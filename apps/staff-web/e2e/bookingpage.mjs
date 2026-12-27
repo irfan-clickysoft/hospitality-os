@@ -2,7 +2,7 @@
 // chooses bank transfer and books; the booking number and the account in full are shown, and their own booking page opens with the account too.
 // Then the same in Urdu (right to left) paying at the hotel; a reload while the room is held; giving the room back; a hold that runs out; an address with no page.
 // Then (step 5) the emails, and (step 6) the hotel's side: the manager's screen, the preview inside the staff app, the test booking that keeps nothing,
-// the card printed for reception, the web bookings in the inbox and Selling online in the Setup check. Then (step 7) what a shared link shows, the page
+// the card printed for reception, the web bookings in the inbox and Selling online in the Setup check; (step 9) how the page is doing. Then (step 7) what a shared link shows, the page
 // of all branches with one search and the hand-off to a branch, and the button for the hotel's own website, tried from its preview.
 // The accessibility check (axe-core, WCAG 2.2 AA) runs at every step in English (light and dark) and Urdu.
 // Run against the API (`pnpm --filter @hos/api dev`) and `pnpm build && pnpm preview` after scripts/reset-dev.sh. Needs DATABASE_URL_ADMIN: it stands in for the accountant's second factor.
@@ -256,6 +256,13 @@ if (process.env.MAIL_DEV_OUTBOX) {
   check('…and its QR code, drawn', ((await qr.locator('path').getAttribute('d')) ?? '').length > 500);
   check('what selling online needs is listed, with the state of each', (await page.getByText('A picture of every room type').count()) === 1 && (await page.getByText('A tax rate in force, so prices show their tax').count()) === 1);
   check('with every email sent, there is no list of emails guests did not get', (await page.getByRole('heading', { name: 'Emails guests did not get' }).count()) === 0);
+  // how the page is doing (step 9): every browser above reached the server from one address, so more than one visitor means each sent its own name for the day
+  const fig = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'How the page is doing' }) });
+  await fig.getByText('Visitors who searched').waitFor({ timeout: 30_000 });
+  const [visitors, searches] = psql(`SELECT coalesce(sum(visitors), 0) || '|' || coalesce(sum(searches), 0) FROM booking_page_day WHERE property_id = '${pid}'`).split('|').map(Number);
+  const madeHere = Number(psql(`SELECT count(*) FROM booking_hold WHERE property_id = '${pid}' AND status = 'CONVERTED'`));
+  const shownBooked = (await fig.locator('.kpi').nth(1).locator('strong').textContent())?.trim();
+  check(`how the page is doing: ${visitors} visitors from ${searches} searches, ${shownBooked} bookings shown`, visitors >= 2 && visitors <= searches && madeHere >= 2 && shownBooked === String(madeHere) && (await fig.locator('.kpi').first().locator('strong').textContent())?.trim() === String(visitors), `${madeHere} made`);
   // an email a guest did not get: the screen lists it, so someone can tell them another way (taken away again below)
   const NO_ADDRESS = 'The guest gave no usable email address.';
   psql(`INSERT INTO booking_email (tenant_id, property_id, reservation_id, kind, language, status, reason) SELECT tenant_id, property_id, id, 'REMINDER', 'en', 'SKIPPED', '${NO_ADDRESS}' FROM reservation WHERE property_id = '${pid}' AND source = 'WEBSITE' ORDER BY created_at DESC LIMIT 1`);
