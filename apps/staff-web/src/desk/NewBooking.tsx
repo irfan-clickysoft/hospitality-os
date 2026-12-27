@@ -32,7 +32,7 @@ const CHANNEL: Record<string, string> = { PHONE: 'PHONE', WHATSAPP: 'DIRECT', WE
 export interface CopyOf { id: string; confirmationNo: string; guest: GuestHit; source: string; companyId: string | null; marketSegment: string | null; nights: number; adults: number; children: number; notes: string | null; lines: Array<{ roomTypeId: string; ratePlanId: string }> }
 
 /** Quote → guest → book. The price shown is the one the server signed; the booking is refused if it changed. */
-export function NewBooking({ initial, businessDate, onClose, onOpenReservation, groupId, copyOf }: { initial: { arrival: string; roomTypeId?: string }; businessDate: string; onClose: () => void; onOpenReservation: (id: string) => void; groupId?: string; copyOf?: CopyOf }) {
+export function NewBooking({ initial, businessDate, today = businessDate, onClose, onOpenReservation, groupId, copyOf }: { initial: { arrival: string; roomTypeId?: string }; businessDate: string; /** the day a guest who arrives now is booked from, when that is not the business date */ today?: string; onClose: () => void; onOpenReservation: (id: string) => void; groupId?: string; copyOf?: CopyOf }) {
   const { t, locale } = useT();
   const { property, can } = useAuth();
   const base = `/v1/properties/${property!.id}`;
@@ -140,6 +140,7 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
         <div className="grid2"><label>{t('bk.arrival')}<input type="date" value={arrival} min={businessDate} onChange={(e) => setArrival(e.target.value)} dir="ltr" /></label><label>{t('bk.departure')}<input type="date" value={departure} min={addDays(arrival, 1)} onChange={(e) => { if (e.target.value) setNights(Math.min(60, Math.max(1, nightsBetween(arrival, e.target.value)))); }} dir="ltr" /></label></div>
         <div className="grid2"><label>{t('bk.nights')}<input type="number" min={1} max={60} value={nights} onChange={(e) => setNights(Math.max(1, Number(e.target.value) || 1))} dir="ltr" /></label></div>
         <p className="muted small">{shortDate(arrival, locale)} → {shortDate(departure, locale)}</p>
+        {arrival < today && <p className="warnbox small" role="status">{t('bk.lastNight', { date: shortDate(arrival, locale), today: shortDate(today, locale) })}</p>}
         <fieldset className="card inner stack"><legend>{t('bk.group')}</legend>
           <label>{t('bk.groupRooms')}<input type="number" min={1} max={MAX_ROOMS} value={roomsWanted} onChange={(e) => setRoomsWanted(Math.max(1, Math.min(MAX_ROOMS, Number(e.target.value) || 1)))} dir="ltr" /></label>
           <p className="muted small">{t('bk.groupHelp', { max: MAX_ROOMS })}</p></fieldset>

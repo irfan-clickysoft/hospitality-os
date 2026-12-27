@@ -4,6 +4,7 @@ import type { z } from 'zod';
 import type { DB } from '@hos/db';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
+import { arrivalDay } from '../folio/leaving-date.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { OutboxService } from '../outbox/outbox.service.js';
@@ -28,7 +29,7 @@ export class HousekeepingService {
   ) {}
 
   private async prop(trx: Trx, id: string) {
-    const p = await trx.selectFrom('property').select(['id', 'business_date', 'hk_require_inspection']).where('id', '=', id).executeTakeFirst();
+    const p = await trx.selectFrom('property').select(['id', 'business_date', 'timezone', 'hk_require_inspection']).where('id', '=', id).executeTakeFirst();
     if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Property not found' });
     return p;
   }
@@ -74,8 +75,9 @@ export class HousekeepingService {
     await trx.updateTable('room').set({ dnd: false }).where('id', '=', roomId).execute();
     // a pending stay-over service for this room is moot now
     await trx.updateTable('housekeeping_task').set({ status: 'CANCELLED', skip_reason: 'Guest left' }).where('room_id', '=', roomId).where('task_type', '=', 'STAYOVER').where('status', '=', 'PENDING').execute();
+    const today = arrivalDay({ businessDate: p.business_date, timezone: p.timezone, now: this.clock.now() });       // the guests of today count, also while last night's audit is late
     const arriving = await sql<{ vip: boolean }>`SELECT g.vip FROM room_assignment a JOIN reservation_room l ON l.id = a.assignment_ref JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id
-      WHERE a.room_id = ${roomId} AND a.status = 'ASSIGNED' AND l.status = 'CONFIRMED' AND l.arrival <= ${p.business_date}::date AND l.departure > ${p.business_date}::date LIMIT 1`.execute(trx);
+      WHERE a.room_id = ${roomId} AND a.status = 'ASSIGNED' AND l.status = 'CONFIRMED' AND l.arrival <= ${today}::date AND l.departure > ${p.business_date}::date LIMIT 1`.execute(trx);
     const priority = arriving.rows[0] ? (arriving.rows[0].vip ? 1 : 2) : 3;
     await this.insertTask(trx, propertyId, { roomId, type: 'CHECKOUT_CLEAN', date: p.business_date, priority, sourceKey: `CHECKOUT_CLEAN:${roomId}:${lineId}`, userId });
   }

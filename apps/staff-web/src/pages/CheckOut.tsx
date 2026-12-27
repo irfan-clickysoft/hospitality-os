@@ -42,7 +42,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
   const leavesOn = mineNow?.leavesOn ?? businessDate; const choices = mineNow?.leaveChoices ?? [];
   const [leftOn, setLeftOn] = useState(''); const picked = choices.slice(1).find((c) => c.date === leftOn);
   const goes = picked?.date ?? leavesOn; const early = goes < ln.departure;
-  const auditLate = businessDate < leavesOn;
+  const auditLate = businessDate < leavesOn && ln.arrival < leavesOn;      // somebody who only came this morning did not sleep here last night
   const overstayed = auditLate && businessDate <= ln.departure && leavesOn > ln.departure;
   // a guest who checks in and leaves the same day has had a short stay: how it is charged is chosen here, and the bill below follows the choice
   const pre = useLive<Preview>(can('frontdesk.check_out') && ln.status === 'CHECKED_IN' ? `/v1/properties/${property!.id}/reservations/${res.id}/rooms/${ln.id}/check-out-preview` : null, 15_000);

@@ -76,7 +76,7 @@ export interface RackRoom {
   blocks: Array<{ id: string; type: string; from: string; to: string; reason: string }>;
 }
 export interface RackData {
-  businessDate: string; from: string; to: string; days: string[];
+  businessDate: string; arrivalDate: string; from: string; to: string; days: string[];
   roomTypes: Array<{ id: string; code: string; name: string; availability: Array<{ date: string; sellable: number; reserved: number; held: number; available: number }> }>;
   rooms: RackRoom[]; unassigned: Array<{ lineId: string; reservationId: string; confirmationNo: string; roomTypeId: string; arrival: string; departure: string; status: string; guestName: string; atRisk: boolean }>;
   summary: { arrivals: { pending: number; checkedIn: number }; departures: { pending: number; checkedOut: number }; inHouse: number; overdueDepartures: number; noShowCandidates: number; atRisk: number;
