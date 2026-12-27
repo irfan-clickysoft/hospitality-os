@@ -140,6 +140,7 @@ try {
   check('the bill keeps the wrong lines, struck through', await seen(o.locator('.struck', { hasText: 'Minibar, juice' })) && await o.locator('.struck', { hasText: 'Laundry, 2 shirts' }).count() === 1);
   await o.screenshot({ path: `${shots}/bc-bill-owner.png`, fullPage: true });
 } catch (e) { console.log('ERROR', e.message); fail.push('error ' + e.message); for (const [i, c] of browser.contexts().entries()) for (const x of c.pages()) await x.screenshot({ path: `${shots}/bc-error-${i}.png` }).catch(() => {}); }
+await hira.post('/v1/auth/locale', { locale: 'en' });      // the language is kept on the account: the next test signs in as the same person and reads English
 await browser.close();
 console.log(fail.length ? `\n${fail.length} failed` : '\nAll passed');
 process.exit(fail.length ? 1 : 0);
