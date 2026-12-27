@@ -7,6 +7,7 @@ import { Public } from '../authz/decorators.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
 import { mediaUrl } from '../media/media.service.js';
 import { BookingPageService, type Place, type Trx } from './booking-page.service.js';
+import { visitorAddress } from './visitor.js';
 
 /**
  * The booking page's own HTML, written by the server (docs/booking-page.md, step 7). WhatsApp, Facebook and the like do not run the page's code,
@@ -62,9 +63,10 @@ export function headFor(share: Share | null, robots: 'index' | 'noindex'): strin
 /** The built page with its title, language and head tags written in. */
 export function writeInto(shell: string, title: string | null, lang: 'en' | 'ur', head: string): string {
   let out = shell;
-  if (title) out = out.replace(/<title>[^<]*<\/title>/, `<title>${esc(title)}</title>`);
-  if (lang === 'ur') out = out.replace(/<html lang="en" dir="ltr">/, '<html lang="ur" dir="rtl">');
-  return head ? out.replace('</head>', `  ${head}\n  </head>`) : out;
+  // each written in by a function: a string would have its $&, $' and $` patterns read, and a hotel's name may hold them
+  if (title) out = out.replace(/<title>[^<]*<\/title>/, () => `<title>${esc(title)}</title>`);
+  if (lang === 'ur') out = out.replace(/<html lang="en" dir="ltr">/, () => '<html lang="ur" dir="rtl">');
+  return head ? out.replace('</head>', () => `  ${head}\n  </head>`) : out;
 }
 
 /** Where the built page is: BOOK_PAGE_HTML, or the staff app's build beside this server (apps/staff-web/dist; the API image copies it there). */
@@ -168,8 +170,9 @@ export class BookPagesController {
     const a = Address.safeParse(params ?? {});
     if (!a.success) return send(404, null, headFor(null, 'noindex'), 'noindex');
     // so many views from one address: the page still opens, without what a shared link shows (many phones share one address on a mobile network)
-    if (!this.limiter.allow(`bookpage:html:${req.ip}`, 300, 600_000)) return send(200, null, '', 'index');
-    const base = (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.host}`).replace(/\/$/, '');
+    if (!this.limiter.allow(`bookpage:html:${visitorAddress(req.ip)}`, 300, 600_000)) return send(200, null, '', 'index');
+    // the live system's own address; the address a request names is used only on a developer's machine, where it cannot be set wrong by a visitor
+    const base = (process.env.PUBLIC_BASE_URL || (process.env.NODE_ENV === 'production' ? '' : `${req.protocol}://${req.host}`)).replace(/\/$/, '');
     try {
       const share = a.data.branch
         ? await this.svc.open(a.data.business, a.data.branch, req.ip, (trx, at) => this.pages.branch(trx, at, base, lang))

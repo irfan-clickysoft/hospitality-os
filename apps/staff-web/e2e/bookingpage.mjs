@@ -233,8 +233,9 @@ if (process.env.MAIL_DEV_OUTBOX) {
   if (link) {
     const u = new globalThis.URL(link);
     await page.goto(`${BASE}${u.pathname}${u.search}`); await page.getByRole('heading', { name: 'Stop offers' }).waitFor({ timeout: 30_000 });
-    const yes = () => psql("SELECT count(*) FROM guest_consent c JOIN guest g ON g.id = c.guest_id WHERE g.email = 'bilal.web@example.com' AND c.kind = 'OFFERS' AND c.withdrawn_at IS NULL");
-    check('opening the link stops nothing by itself (a mail program may open links)', yes() === '1');
+    // the yes is kept where the desk keeps consent: offers and news by WhatsApp, SMS and email
+    const yes = () => psql("SELECT count(*) FROM guest_consent c JOIN guest g ON g.id = c.guest_id WHERE g.email = 'bilal.web@example.com' AND c.purpose = 'MARKETING' AND c.granted");
+    check('opening the link stops nothing by itself (a mail program may open links)', yes() === '3');
     await audit(page, 'English · stop offers');
     await page.getByRole('button', { name: 'Stop offers' }).click();
     await page.getByText(/will not send you offers any more/).waitFor({ timeout: 30_000 });

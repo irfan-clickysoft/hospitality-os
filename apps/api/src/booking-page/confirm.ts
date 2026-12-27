@@ -14,7 +14,7 @@ import { endOfDateIn, ReservationsService } from '../reservations/reservations.s
 import type { CreateReservation } from '../reservations/schemas.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { closedFor, transferAccountOf, transferOk, type Place } from './booking-page.service.js';
-import { BookingHoldService, NO_GUEST, OFFERS_BY, OFFERS_WORDS, type HoldRow } from './holds.js';
+import { BookingHoldService, NO_GUEST, OFFERS_BY, OFFERS_WORDS, OFFERS_WORDS_UR, type HoldRow } from './holds.js';
 
 type Trx = Transaction<DB>;
 type Residency = 'RESIDENT' | 'NON_RESIDENT';
@@ -49,6 +49,12 @@ function deskMustCall(e: unknown): string | null {
   return null;
 }
 const codeOf = (e: unknown) => (e instanceof HttpException ? (e.getResponse() as { code?: string }).code : undefined);
+/** An error from making the booking, as the guest is told it: its code and words only, never what else the booking code put with it for staff. */
+const plain = (e: unknown) => {
+  if (!(e instanceof HttpException)) return e;
+  const r = e.getResponse() as { code?: string; message?: string | string[] } | string;
+  return typeof r === 'string' ? new HttpException(r, e.getStatus()) : new HttpException({ code: r.code, message: r.message }, e.getStatus());
+};
 
 /**
  * The booking page's last steps (docs/booking-page.md, step 3): the guest's details, what they will pay and how, and the booking itself. A hold
@@ -77,8 +83,8 @@ export class BookingConfirmService {
     const g: Guest = { name: i.fullName, phone: i.phone, email: i.email.toLowerCase(), nationality: i.nationality, requests: i.requests || null, arrivalTime: i.arrivalTime ?? null, offers: i.offers };
     await trx.updateTable('booking_hold').set({ guest_name: g.name, guest_phone: g.phone, guest_email: g.email, guest_nationality: g.nationality, requests: g.requests, arrival_time: g.arrivalTime, offers: g.offers }).where('id', '=', h.id).execute();
     const held = { ...h, guest_name: g.name, guest_phone: g.phone, guest_email: g.email, guest_nationality: g.nationality, requests: g.requests, arrival_time: g.arrivalTime, offers: g.offers };
-    const blocked = await this.doNotRent(trx, g);
-    if (blocked) return this.callBack(trx, at, held, g, blocked);
+    // not here whether the guest is marked "do not rent": the answer would tell anyone who typed a number or email whether that person is on the
+    // list. Confirming checks it (docs/booking-page-security.md, T5).
     const priced = await this.price(trx, at, h, residencyOf(g.nationality));
     const trial = await this.trial(trx, at, h, priced, g);
     if (typeof trial === 'string') return this.callBack(trx, at, held, g, trial);
@@ -106,6 +112,7 @@ export class BookingConfirmService {
     if (i.pay === 'AT_HOTEL' ? !at.settings.pay_at_hotel : !transferOk(at.settings, stay.arrival, today))
       throw fail(422, 'PAYMENT_NOT_OFFERED', i.pay === 'AT_HOTEL' ? 'This hotel asks for payment by bank transfer.' : 'Bank transfer is not offered for these dates. Pay at the hotel, or call us.');
 
+    await this.holds.mayBook(trx, h);
     const blocked = await this.doNotRent(trx, g);
     if (blocked) return this.callBack(trx, at, h, g, blocked);
     const priced = await this.price(trx, at, h, residencyOf(g.nationality));
@@ -130,11 +137,11 @@ export class BookingConfirmService {
     } catch (e) {
       const why = deskMustCall(e);
       if (why) return this.callBack(trx, at, h, g, why);
-      throw e;
+      throw plain(e);
     }
     await trx.updateTable('booking_hold').set({ status: 'CONVERTED', reservation_id: made.id, ended_at: new Date(now), language: i.language, ...NO_GUEST }).where('id', '=', h.id).execute();
     if (g.offers) {                                                         // a yes to offers by each way the words name; the guest's latest word stands
-      const yes = { granted: true, source: 'BOOKING_PAGE' as const, recorded_by: null, recorded_at: new Date(now), words: OFFERS_WORDS, reservation_id: made.id };
+      const yes = { granted: true, source: 'BOOKING_PAGE' as const, recorded_by: null, recorded_at: new Date(now), words: i.language === 'ur' ? OFFERS_WORDS_UR : OFFERS_WORDS, reservation_id: made.id };
       await trx.insertInto('guest_consent').values(OFFERS_BY.map((channel) => ({ tenant_id: currentTenant().tenantId, guest_id: made.guest.id, channel, purpose: 'MARKETING' as const, ...yes })))
         .onConflict((oc) => oc.columns(['tenant_id', 'guest_id', 'channel', 'purpose']).doUpdateSet(yes)).execute();
     }
@@ -213,7 +220,7 @@ export class BookingConfirmService {
     } catch (e) {
       const why = deskMustCall(e);
       if (why) return why;
-      throw e;
+      throw plain(e);
     } finally {
       await sql`ROLLBACK TO SAVEPOINT booking_page_trial`.execute(trx);
     }

@@ -87,6 +87,7 @@ services:
     ports: ["${HOS_BIND:-127.0.0.1}:${HOS_LOCAL_PORT:-8081}:80"]
     environment:
       SITE_ADDRESS: ":80"                                   # plain http inside; HTTPS is done by the proxy in front
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-private_ranges}   # the proxy in front reaches this container from a private network (deploy/Caddyfile)
 
 volumes:
   hos_pgdata:

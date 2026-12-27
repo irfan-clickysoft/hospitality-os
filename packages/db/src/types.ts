@@ -39,7 +39,7 @@ export interface BookingPageTable { tenant_id: string; property_id: string; stat
   welcome: string | null; welcome_ur: string | null; direct_benefit: string | null; direct_benefit_ur: string | null; version: Generated<number>; updated_by: string | null; updated_at: TsGen }
 export interface BookingPageDayTable { tenant_id: string; property_id: string; day: D; searches: Generated<number>; sold_out: Generated<number> }
 export interface BookingHoldTable { tenant_id: string; id: Generated<string>; property_id: string; token_hash: string; status: Generated<'ACTIVE' | 'CONVERTED' | 'EXPIRED' | 'RELEASED' | 'CALL_BACK'>; expires_at: ColumnType<Date, Date | string, Date | string>;
-  visitor: string; currency: string; reservation_id: string | null; created_at: TsGen; ended_at: TsNull;
+  visitor: string | null; currency: string; reservation_id: string | null; created_at: TsGen; ended_at: TsNull;
   guest_name: string | null; guest_phone: string | null; guest_email: string | null; guest_nationality: string | null; requests: string | null; arrival_time: string | null; offers: Generated<boolean>; callback_id: string | null; language: Generated<'en' | 'ur'>;
   desk_seen_at: TsNull; desk_seen_by: string | null }
 export interface BookingEmailTable { tenant_id: string; id: Generated<string>; property_id: string; reservation_id: string; kind: 'BOOKED' | 'CONFIRMED' | 'REMINDER' | 'LAPSED'; language: 'en' | 'ur';

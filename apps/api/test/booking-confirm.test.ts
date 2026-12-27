@@ -228,7 +228,10 @@ describe('bookings the desk must finish (B-10)', () => {
     await H.ok(H.call('PATCH', `/v1/guests/${bad.id}`, { doNotRent: true, version: bad.version }, H.OM));
     const was = await night('STD', '2026-11-10');
     const h = await hold();
-    const a = await ok(details(h, me({ fullName: 'New Name', phone: '+92 345 1112223' })));
+    // giving details answers as for anyone, so that typing someone's number or email never tells whether they are on the list; confirming checks
+    const d = await ok(details(h, me({ fullName: 'New Name', phone: '+92 345 1112223' })));
+    expect(d.status).toBe('ACTIVE'); expect(d.summary.total).toMatch(/^\d+\.\d\d$/);
+    const a = await ok(confirm(h, { pay: 'AT_HOTEL', total: d.summary.total }));
     expect(a).toMatchObject({ status: 'CALL_US', phoneEnding: '2223', replayed: false });
     expect(a.message).not.toMatch(/rent|blocked|compliance|rule/i);
     expect(await night('STD', '2026-11-10')).toEqual(was);                        // the room went back to sale

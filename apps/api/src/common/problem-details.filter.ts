@@ -27,7 +27,8 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     } else if (err instanceof RangeError) {
       status = 400; code = 'VALIDATION_FAILED'; detail = err.message;
     } else {
-      this.log.error(`${req?.method} ${req?.url}: ${(err as Error)?.stack ?? err}`);
+      // the route, not the address: an address can hold a hold's or a guest's token, which a log must not keep
+      this.log.error(`${req?.method} ${req?.routeOptions?.url ?? req?.url?.split('?')[0]} [${correlationId ?? '-'}]: ${(err as Error)?.stack ?? err}`);
     }
     reply.status(status).header('content-type', 'application/problem+json').send({
       ...extra, type: `https://docs.hospitality-os/errors/${code.toLowerCase()}`, title: code, status, code, detail, correlationId,

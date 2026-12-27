@@ -10,12 +10,21 @@ import { AvailabilityError, HorizonError, InventoryService } from '../inventory/
 import { QuoteSigner, type QuoteClaims } from '../rates/quote-signer.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { BookingPageService, closedFor, type Place } from './booking-page.service.js';
+import { visitorAddress } from './visitor.js';
 
 type Trx = Transaction<DB>;
 /** At most this many open holds per visitor (F §F.3.5). */
 export const HOLDS_PER_VISITOR = 3;
 /** Web holds never take more than this share of a room type's rooms on a night, and always at least one room, so a script cannot empty the hotel. */
 export const WEB_SHARE_PCT = 20;
+/**
+ * In one day, one visitor (one address, or one IPv6 /64) may hold rooms at one business this many times, and book this many times. Well above
+ * what guests sharing a mobile network's address need, and far below what a script would use to fill the hotel or keep the web's share held
+ * (docs/booking-page-security.md, T2 and T3).
+ */
+export const HOLDS_PER_VISITOR_PER_DAY = 40;
+export const BOOKINGS_PER_VISITOR_PER_DAY = 10;
+const DAY_MS = 86_400_000;
 const fail = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
 const GONE = () => new NotFoundException({ code: 'NOT_FOUND', message: 'This hold was not found. Search again.' });
 const TAKEN = () => fail(409, 'NOT_AVAILABLE', 'Someone has just taken these rooms. Search again for what is free.');
@@ -24,7 +33,7 @@ const hashOf = (token: string) => createHash('sha256').update(token).digest('hex
 export const HoldBody = z.object({ rooms: z.array(z.object({ priceToken: z.string().min(20).max(4000) }).strict()).min(1).max(10) }).strict();
 export const HoldToken = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 
-export interface HoldRow { id: string; property_id: string; status: string; expires_at: Date; currency: string; reservation_id: string | null; callback_id: string | null; ended_at: Date | null;
+export interface HoldRow { id: string; property_id: string; status: string; expires_at: Date; currency: string; reservation_id: string | null; callback_id: string | null; ended_at: Date | null; visitor?: string | null;
   guest_name: string | null; guest_phone: string | null; guest_email: string | null; guest_nationality: string | null; requests: string | null; arrival_time: string | null; offers: boolean }
 /** The guest's details on a hold, cleared once it ends. */
 export const NO_GUEST = { guest_name: null, guest_phone: null, guest_email: null, guest_nationality: null, requests: null, arrival_time: null, offers: false } as const;
@@ -51,7 +60,7 @@ export class BookingHoldService {
   ) {}
 
   /** The same visitor at one business always gives the same value; it cannot be turned back into the address, nor matched across businesses. */
-  private visitorOf(ip: string | undefined) { return createHmac('sha256', this.key).update(`${currentTenant().tenantId}|${ip ?? '-'}`).digest('hex'); }
+  private visitorOf(ip: string | undefined) { return createHmac('sha256', this.key).update(`${currentTenant().tenantId}|${visitorAddress(ip)}`).digest('hex'); }   // an IPv6 visitor by their /64
 
   /** Takes the rooms of the chosen price tokens, one room each, for the page's hold time. */
   async create(trx: Trx, at: Place, tokens: string[], ip: string | undefined) {
@@ -72,12 +81,14 @@ export class BookingHoldService {
     const visitor = this.visitorOf(ip);
     await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`booking-hold|${currentTenant().tenantId}|${visitor}`}, 0))`.execute(trx);
     const open = await trx.selectFrom('booking_hold').select(({ fn }) => fn.countAll<string>().as('n')).where('visitor', '=', visitor).where('status', '=', 'ACTIVE').where('expires_at', '>', new Date(now)).executeTakeFirstOrThrow();
+    const today = await trx.selectFrom('booking_hold').select(({ fn }) => fn.countAll<string>().as('n')).where('visitor', '=', visitor).where('created_at', '>', new Date(now - DAY_MS)).executeTakeFirstOrThrow();
+    if (Number(today.n) >= HOLDS_PER_VISITOR_PER_DAY) throw fail(429, 'HOLDS_TODAY', 'You have held rooms here many times today. Call us to book, or try again tomorrow.');
     if (Number(open.n) >= HOLDS_PER_VISITOR) throw fail(429, 'TOO_MANY_HOLDS', 'You are already holding rooms in other windows. Finish or cancel one of those bookings first, or wait a few minutes.');
 
     const types = [...new Set(claims.map((c) => c.roomTypeId))];
     await this.inv.lockNights(trx, propertyId, types, first.arrival, first.departure);            // every room type of the stay at once, in a fixed order: no deadlocks between holds
     const token = randomBytes(16).toString('base64url'); const expiresAt = new Date(now + s.hold_minutes * 60_000);
-    const hold = await trx.insertInto('booking_hold').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, token_hash: hashOf(token), expires_at: expiresAt, visitor, currency: p.currency })
+    const hold = await trx.insertInto('booking_hold').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, token_hash: hashOf(token), expires_at: expiresAt, visitor, currency: p.currency, created_at: new Date(now) })
       .returning('id').executeTakeFirstOrThrow();
     await trx.insertInto('booking_hold_line').values(claims.map((c, k) => ({ tenant_id: currentTenant().tenantId, hold_id: hold.id, line_no: k + 1, property_id: propertyId, room_type_id: c.roomTypeId, rate_plan_id: c.planId,
       arrival: c.arrival, departure: c.departure, adults: c.adults, children: c.children, residency: c.residency as 'RESIDENT' | 'NON_RESIDENT', subtotal_minor: c.subtotalMinor, deposit_minor: c.depositDueMinor, nights_hash: c.nightsHash }))).execute();
@@ -119,7 +130,7 @@ export class BookingHoldService {
   }
 
   async find(trx: Trx, propertyId: string, token: string, lock = false) {
-    let q = trx.selectFrom('booking_hold').select(['id', 'property_id', 'status', 'expires_at', 'currency', 'reservation_id', 'callback_id', 'ended_at', 'guest_name', 'guest_phone', 'guest_email', 'guest_nationality', 'requests', 'arrival_time', 'offers'])
+    let q = trx.selectFrom('booking_hold').select(['id', 'property_id', 'status', 'expires_at', 'currency', 'visitor', 'reservation_id', 'callback_id', 'ended_at', 'guest_name', 'guest_phone', 'guest_email', 'guest_nationality', 'requests', 'arrival_time', 'offers'])
       .where('token_hash', '=', hashOf(token)).where('property_id', '=', propertyId);
     if (lock) q = q.forUpdate();
     const h = await q.executeTakeFirst();
@@ -140,6 +151,14 @@ export class BookingHoldService {
     const lines = await trx.selectFrom('booking_hold_line').select(['room_type_id', 'arrival', 'departure']).where('hold_id', '=', h.id).orderBy('line_no').execute();
     if (lines.length) await this.inv.lockNights(trx, h.property_id, lines.map((l) => l.room_type_id), lines.map((l) => l.arrival).sort()[0]!, lines.map((l) => l.departure).sort()[lines.length - 1]!);
     for (const l of lines) await this.inv.releaseHold(trx, { propertyId: h.property_id, roomTypeId: l.room_type_id, arrival: l.arrival, departure: l.departure, rooms: 1, ref: { type: 'booking_hold', id: h.id } });
+  }
+  /** Before a hold is booked: the visitor who held it may book only so many times a day here. One visitor at a time, as for holding. */
+  async mayBook(trx: Trx, h: { visitor?: string | null }) {
+    if (!h.visitor) return;
+    await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`booking-hold|${currentTenant().tenantId}|${h.visitor}`}, 0))`.execute(trx);
+    const booked = await trx.selectFrom('booking_hold').select(({ fn }) => fn.countAll<string>().as('n')).where('visitor', '=', h.visitor).where('status', '=', 'CONVERTED')
+      .where('ended_at', '>', new Date(this.clock.now() - DAY_MS)).executeTakeFirstOrThrow();
+    if (Number(booked.n) >= BOOKINGS_PER_VISITOR_PER_DAY) throw fail(429, 'BOOKINGS_TODAY', 'You have made several bookings here today. To book more, call us.');
   }
   /** Gives the hold's rooms back and closes it, forgetting the guest's details. The caller has locked the hold. */
   private async end(trx: Trx, h: { id: string; property_id: string }, status: 'RELEASED' | 'EXPIRED') {
@@ -164,6 +183,9 @@ export class BookingHoldService {
         });
       } catch (e) { failure ??= e; }
     }
+    // the keyed hash of each visitor's address is kept one day after their hold ends, for the day's limits, and then forgotten
+    await this.tdb.tx((trx) => trx.updateTable('booking_hold').set({ visitor: null }).where('visitor', 'is not', null).where('status', '<>', 'ACTIVE')
+      .where('ended_at', '<', new Date(now.getTime() - DAY_MS)).execute());
     if (failure) throw failure;
     return { expired };
   }

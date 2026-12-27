@@ -32,7 +32,7 @@ describe('the booking page’s words', () => {
     expect(codes.size).toBeGreaterThan(15);
     const known = new Set(['NOT_FOUND']);                       // no page (its own screen), or a hold that has gone (the "ended" screen)
     for (const c of codes) if (!known.has(c)) expect(troubleKey(c), c).not.toBe('generic');
-    expect(troubleKey('OFFLINE')).toBe('offline'); expect(troubleKey('RATE_LIMITED')).toBe('busy'); expect(troubleKey('SOMETHING_NEW')).toBe('generic');
+    expect(troubleKey('OFFLINE')).toBe('offline'); expect(troubleKey('RATE_LIMITED')).toBe('busy'); expect(troubleKey('HOLDS_TODAY')).toBe('e.HOLDS_TODAY'); expect(troubleKey('BOOKINGS_TODAY')).toBe('e.BOOKINGS_TODAY'); expect(troubleKey('SOMETHING_NEW')).toBe('generic');
   });
   it('fills in placeholders and keeps a missing one visible', () => {
     expect(say('en', 'nightsN', { n: 3 })).toBe('3 nights');

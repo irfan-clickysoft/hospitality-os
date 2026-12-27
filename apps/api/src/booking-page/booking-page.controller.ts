@@ -12,6 +12,7 @@ import { BookingEmails } from './email-sender.js';
 import { BookingHoldService, HoldBody, HoldToken } from './holds.js';
 import { BookingTrial, TrialBody } from './trial.js';
 import { ChangeSettings, OfferSearch, PageAddress } from './schemas.js';
+import { visitorAddress } from './visitor.js';
 
 const P = { scope: (req: any) => ({ propertyId: req.params.propertyId }) };
 const uuid = () => new ParseUUIDPipe();
@@ -56,7 +57,7 @@ export class PublicBookingPageController {
     @Inject(RateLimiter) private readonly limiter: RateLimiter) {}
   private guard(req: FastifyRequest, reply: FastifyReply, key: string, n: number, params: unknown) {
     reply.header('Cache-Control', 'no-store').header('X-Robots-Tag', 'noindex').header('Referrer-Policy', 'no-referrer');
-    if (!this.limiter.allow(`bookpage:${key}:${req.ip}`, n, 600_000)) throw new HttpException({ code: 'RATE_LIMITED', message: 'Too many searches. Wait a few minutes and try again.' }, 429);
+    if (!this.limiter.allow(`bookpage:${key}:${visitorAddress(req.ip)}`, n, 600_000)) throw new HttpException({ code: 'RATE_LIMITED', message: 'Too many searches. Wait a few minutes and try again.' }, 429);
     const a = PageAddress.safeParse(params);
     if (!a.success) throw NO_PAGE();
     return a.data;
@@ -125,7 +126,7 @@ export class PublicBusinessPageController {
   constructor(@Inject(BookingPageService) private readonly svc: BookingPageService, @Inject(RateLimiter) private readonly limiter: RateLimiter) {}
   private guard(req: FastifyRequest, reply: FastifyReply, key: string, n: number, params: unknown) {
     reply.header('Cache-Control', 'no-store').header('X-Robots-Tag', 'noindex').header('Referrer-Policy', 'no-referrer');
-    if (!this.limiter.allow(`bookpage:${key}:${req.ip}`, n, 600_000)) throw new HttpException({ code: 'RATE_LIMITED', message: 'Too many searches. Wait a few minutes and try again.' }, 429);
+    if (!this.limiter.allow(`bookpage:${key}:${visitorAddress(req.ip)}`, n, 600_000)) throw new HttpException({ code: 'RATE_LIMITED', message: 'Too many searches. Wait a few minutes and try again.' }, 429);
     const a = BusinessAddress.safeParse(params);
     if (!a.success) throw NO_PAGE();
     return a.data.business;
@@ -137,10 +138,10 @@ export class PublicBusinessPageController {
     return this.svc.openBusiness(b, req.ip, (trx, at) => this.svc.businessPage(trx, at));
   }
 
-  /** One search: the same limit as a branch's, though it searches each branch. */
+  /** One search across the branches, with a lower limit than a branch's own: it prices each of them. */
   @Public() @Get('offers')
   offers(@Param() params: unknown, @Query() q: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
-    const b = this.guard(req, reply, 'offers', 120, params);
+    const b = this.guard(req, reply, 'bizoffers', 60, params);
     const i = parse(OfferSearch, q);
     return this.svc.openBusiness(b, req.ip, (trx, at) => this.svc.businessOffers(trx, at, i));
   }
@@ -154,7 +155,7 @@ export class PublicOffersController {
   @Public() @Post('stop') @HttpCode(200)
   stop(@Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     reply.header('Cache-Control', 'no-store').header('X-Robots-Tag', 'noindex').header('Referrer-Policy', 'no-referrer');
-    if (!this.limiter.allow(`offers-stop:${req.ip}`, 30, 600_000)) throw new HttpException({ code: 'RATE_LIMITED', message: 'Too many tries. Wait a few minutes and try again.' }, 429);
+    if (!this.limiter.allow(`offers-stop:${visitorAddress(req.ip)}`, 30, 600_000)) throw new HttpException({ code: 'RATE_LIMITED', message: 'Too many tries. Wait a few minutes and try again.' }, 429);
     return this.emails.stopOffers(parse(StopBody, body ?? {}).token, req.ip);
   }
 }
