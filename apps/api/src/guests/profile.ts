@@ -53,7 +53,9 @@ export async function seedGuestLists(trx: Trx, tenantId: string) {
 }
 
 /** What room choice knows about a room, for the guest's room preferences. */
-export interface RoomFacts { floorRank: number | null; floorsTop: number | null; floorsBottom: number | null; smoking: boolean; accessible: boolean; bedConfig: string | null; connecting: boolean }
+export interface RoomFacts { floorRank: number | null; floorsTop: number | null; floorsBottom: number | null; smoking: boolean; accessible: boolean; bedConfig: string | null; connecting: boolean; bedType?: string | null }
+/** One big bed: a double, queen or king. Two beds: twin. Where a room (or its type) has a bed type from the list (D4, 03.08) it decides; else the words describing the beds. */
+const BIG_BED = ['DOUBLE', 'QUEEN', 'KING'];
 /** Which of the guest's room rules a room meets. High floor: the top half of the floors; low floor: the bottom half. */
 export function matchRoom(r: RoomFacts, wants: RoomMatch[]): RoomMatch[] {
   const bed = (r.bedConfig ?? '').toLowerCase();
@@ -65,8 +67,8 @@ export function matchRoom(r: RoomFacts, wants: RoomMatch[]): RoomMatch[] {
       case 'NON_SMOKING': return !r.smoking;
       case 'SMOKING': return r.smoking;
       case 'ACCESSIBLE': return r.accessible;
-      case 'TWIN': return /twin|2\s*single|two single/.test(bed);
-      case 'DOUBLE': return /double|king|queen/.test(bed);
+      case 'TWIN': return r.bedType ? r.bedType === 'TWIN' : /twin|2\s*single|two single/.test(bed);
+      case 'DOUBLE': return r.bedType ? BIG_BED.includes(r.bedType) : /double|king|queen/.test(bed);
       case 'CONNECTING': return r.connecting;
       default: return false;
     }
@@ -80,12 +82,13 @@ export async function roomWantsOf(trx: Trx, guestId: string): Promise<Array<{ ma
 }
 /** The facts of each room at a property, for matching. */
 export async function roomFactsAt(trx: Trx, propertyId: string): Promise<Map<string, RoomFacts>> {
-  const rows = await sql<{ id: string; rank: number | null; smoking: boolean; accessible: boolean; bed_config: string | null; connecting_room_id: string | null }>`
-    SELECT r.id, f.sort_order AS rank, r.smoking, r.accessible, r.bed_config, r.connecting_room_id FROM room r LEFT JOIN floor f ON f.tenant_id = r.tenant_id AND f.id = r.floor_id
+  const rows = await sql<{ id: string; rank: number | null; smoking: boolean; accessible: boolean; bed_config: string | null; bed_type: string | null; connecting_room_id: string | null }>`
+    SELECT r.id, f.sort_order AS rank, r.smoking, r.accessible, coalesce(r.bed_config, t.bed_config) AS bed_config, coalesce(r.bed_type, t.bed_type) AS bed_type, r.connecting_room_id
+    FROM room r LEFT JOIN floor f ON f.tenant_id = r.tenant_id AND f.id = r.floor_id JOIN room_type t ON t.tenant_id = r.tenant_id AND t.id = r.room_type_id
     WHERE r.tenant_id = ${currentTenant().tenantId} AND r.property_id = ${propertyId}`.execute(trx);
   const ranks = rows.rows.map((r) => r.rank).filter((x): x is number => x !== null);
   const top = ranks.length ? Math.max(...ranks) : null; const bottom = ranks.length ? Math.min(...ranks) : null;
-  return new Map(rows.rows.map((r) => [r.id, { floorRank: r.rank, floorsTop: top, floorsBottom: bottom, smoking: !!r.smoking, accessible: !!r.accessible, bedConfig: r.bed_config, connecting: !!r.connecting_room_id }]));
+  return new Map(rows.rows.map((r) => [r.id, { floorRank: r.rank, floorsTop: top, floorsBottom: bottom, smoking: !!r.smoking, accessible: !!r.accessible, bedConfig: r.bed_config, bedType: r.bed_type, connecting: !!r.connecting_room_id }]));
 }
 
 /** When a VIP books: housekeeping gets the level's amenity as a trace on the arrival day, and the desk gets the level's alert at check-in. */

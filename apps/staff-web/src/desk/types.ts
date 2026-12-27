@@ -5,7 +5,7 @@ export interface ListItem {
   externalRef: string | null; total: Amount; deposit: { required: Amount; paid: Amount };
 }
 export interface Line {
-  id: string; lineNo: number; status: string; roomType: { id: string; code: string; name: string }; ratePlan: { id: string; code: string; name: string }; arrival: string; departure: string; nights: number; adults: number; children: number; extraBeds: number;
+  id: string; lineNo: number; status: string; roomType: { id: string; code: string; name: string }; ratePlan: { id: string; code: string; name: string }; arrival: string; departure: string; nights: number; adults: number; children: number; extraBeds: number; bedWish?: 'TWIN' | 'DOUBLE' | null;
   total: Amount; assignedRoom: { id: string; number: string } | null; allowedActions: string[]; version: number; nightPrices: Array<{ date: string; total: string; gross?: string; discount?: string }>;
   /** a group guest's booking of their own that carries on after the group (stayOn), or the group booking this one carries on from (continues) */
   stayOn?: LineLink | null; continues?: LineLink | null;

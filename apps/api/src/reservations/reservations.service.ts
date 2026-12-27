@@ -35,6 +35,8 @@ import { resolveHolds } from '../night-audit/late-arrivals.js';
 import { matchRoom, prepareVip, roomFactsAt, roomWantsOf } from '../guests/profile.js';
 import type * as S from './schemas.js';
 import { allowedActions, deriveStatus, holdsInventory, isActive, nextStatus, type ResAction } from './state-machine.js';
+import { callOffMoves } from '../front-desk/move-calloff.js';
+import { rankRooms, type BedWish } from '../front-desk/room-choice.js';
 
 type Trx = Transaction<DB>;
 /** What a booking line's rate includes, as it was booked (D1): each package with its parts and what it leaves out. */
@@ -124,6 +126,7 @@ export class ReservationsService {
     await trx.updateTable('reservation').set({ deposit_required_minor: total.d }).where('id', '=', res.id).execute();
   }
   async endAssignment(trx: Trx, lineId: string, reason: string) {
+    await callOffMoves(trx, lineId, reason === 'CANCEL' ? 'The booking was cancelled' : reason === 'NO_SHOW' ? 'The guest did not arrive' : 'The room or dates of the booking changed');
     await trx.updateTable('room_assignment').set({ status: 'ENDED', ended_at: sql`now()` as never, end_reason: reason }).where('assignment_ref', '=', lineId).where('status', 'in', ['ASSIGNED', 'IN_HOUSE']).execute();
   }
   private invArgs(propertyId: string, id: string, l: { room_type_id: string; arrival: string; departure: string }) { return { propertyId, roomTypeId: l.room_type_id, arrival: l.arrival, departure: l.departure, ref: { type: 'reservation' as const, id } }; }
@@ -324,7 +327,7 @@ export class ReservationsService {
         const a = assigns.filter((x) => x.assignment_ref === l.id);
         const live = a.find((x) => x.status === 'ASSIGNED' || x.status === 'IN_HOUSE');
         return { id: l.id, lineNo: l.line_no, status: l.status, roomType: types.find((t) => t.id === l.room_type_id), ratePlan: plan.find((p) => p.id === l.rate_plan_id), arrival: l.arrival, departure: l.departure,
-          nights: nightsOf(l.arrival, l.departure).length, adults: l.adults, children: l.children, extraBeds: l.extra_beds, subtotal: fmt(l.subtotal_minor, cur), discount: { pct: Number(l.discount_pct), amount: fmt(l.discount_minor, cur) },
+          nights: nightsOf(l.arrival, l.departure).length, adults: l.adults, children: l.children, extraBeds: l.extra_beds, bedWish: l.bed_wish ?? null, subtotal: fmt(l.subtotal_minor, cur), discount: { pct: Number(l.discount_pct), amount: fmt(l.discount_minor, cur) },
           total: fmt(l.total_minor, cur), depositDue: fmt(l.deposit_due_minor, cur), policy: l.policy, version: l.version, assignedRoom: live ? { id: live.room_id, number: live.number } : null,
           stayOn: link(l.id, 'NEXT'), continues: link(l.id, 'PREV'), ...(l.package_parts ? { packages: packagesView(readSnap(l.package_parts), cur) } : {}),
           assignmentHistory: a.map((x) => ({ roomNumber: x.number, status: x.status, endedAt: x.ended_at, endReason: x.end_reason })), allowedActions: allowedActions(l.status),
@@ -719,25 +722,26 @@ export class ReservationsService {
       return this.detail(trx, propertyId, id);
     });
   }
-  /** Physical rooms of the type that are free (no overlapping assignment, no block) for the whole stay. */
-  /** Free rooms for the dates. Given a guest, each room says which of the guest's room preferences it meets, and the rooms that meet most come first (07.12). */
-  async availableRooms(propertyId: string, roomTypeId: string | undefined, arrival: string, departure: string, guestId?: string) {
+  /**
+   * Free rooms for the dates: no stay overlaps them and no block. Best first (D4, 05.15): the beds the booking asks for, then the guest's room
+   * preferences (07.12), then for an arrival today a room that is clean and empty, then the room whose other bookings the stay fits between with no
+   * night left empty. Each room says why (`rank`); `fits` keeps the preferences it meets.
+   */
+  async availableRooms(propertyId: string, roomTypeId: string | undefined, arrival: string, departure: string, guestId?: string, bedWish?: BedWish | null) {
     nightsOf(arrival, departure);
     return this.tdb.tx(async (trx) => {
-      await this.prop(trx, propertyId);
+      const p = await this.prop(trx, propertyId);
       const rows = await sql<{ id: string; number: string; floor_id: string | null; room_type_id: string }>`
         SELECT r.id, r.number, r.floor_id, r.room_type_id FROM room r
         WHERE r.tenant_id = ${currentTenant().tenantId} AND r.property_id = ${propertyId} AND (${roomTypeId ?? null}::uuid IS NULL OR r.room_type_id = ${roomTypeId ?? null}::uuid) AND r.status = 'ACTIVE'
           AND NOT EXISTS (SELECT 1 FROM room_assignment a WHERE a.room_id = r.id AND a.status IN ('ASSIGNED','IN_HOUSE') AND a.stay_range && daterange(${arrival}::date, ${departure}::date))
           AND NOT EXISTS (SELECT 1 FROM room_block b WHERE b.room_id = r.id AND b.cancelled_at IS NULL AND b.start_date < ${departure}::date AND b.end_date > ${arrival}::date)
         ORDER BY lpad(regexp_replace(r.number, '\\D', '', 'g'), 8, '0'), r.number`.execute(trx);
-      const items = rows.rows.map((r) => ({ id: r.id, number: r.number, floorId: r.floor_id, roomTypeId: r.room_type_id, fits: [] as RoomMatch[] }));
-      if (!guestId) return { items, wants: [] };
-      const wants = await roomWantsOf(trx, guestId);
-      if (!wants.length) return { items, wants };
+      const wants = guestId ? await roomWantsOf(trx, guestId) : [];
       const facts = await roomFactsAt(trx, propertyId);
-      for (const it of items) it.fits = matchRoom(facts.get(it.id)!, wants.map((w) => w.match));
-      return { items: [...items].sort((a, b) => b.fits.length - a.fits.length), wants };
+      const ranks = await rankRooms(trx, propertyId, rows.rows.map((r) => r.id), arrival, departure, { bd: p.business_date, wish: bedWish ?? null, wants: wants.map((w) => w.match), facts });
+      const items = rows.rows.map((r) => { const k = ranks.get(r.id)!; return { id: r.id, number: r.number, floorId: r.floor_id, roomTypeId: r.room_type_id, fits: k.fits, rank: k }; });
+      return { items: [...items].sort((a, b) => b.rank.score - a.rank.score), wants, bedWish: bedWish ?? null };      // stable: equal rooms keep the room order
     });
   }
 }

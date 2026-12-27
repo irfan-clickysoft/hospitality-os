@@ -32,6 +32,7 @@ import { idHash, last4, maskId, normaliseIdNumber, type IdType } from './id-docu
 import { PreCheckinService } from '../guest-portal/pre-checkin.js';
 import { parseRule, percentFor, share } from './short-stay.js';
 import type * as S from './schemas.js';
+import { callOffMoves } from './move-calloff.js';
 
 type Trx = Transaction<DB>;
 type Occupant = z.infer<typeof S.Occupant>;
@@ -385,6 +386,7 @@ export class FrontDeskService {
       }
       balance = BigInt((await this.folios.folioRow(trx, propertyId, folio.id)).balance_minor);
       if (assignment) {
+        await callOffMoves(trx, lineId, 'The guest checked out');
         await trx.updateTable('room_assignment').set({ end_reason: continuing ? 'STAY_ON' : 'CHECK_OUT', ...(early ? { stay_range: this.until(newDeparture) as never } : {}) }).where('id', '=', assignment.assignmentId).execute();
         if (!continuing) await this.hk.onRoomVacated(trx, propertyId, assignment.room_id, lineId, 'CHECK_OUT', userId ?? undefined);
       }
@@ -401,6 +403,7 @@ export class FrontDeskService {
   private until(date: string) { return sql`daterange(lower(stay_range), GREATEST(lower(stay_range) + 1, ${date}::date))`; }
   /** Closes the old room's occupancy (keeping the history) and opens the new one from today until `to`. Food still on its way goes to the new room. */
   private async rehouse(trx: Trx, propertyId: string, lineId: string, assignmentId: string, target: { id: string; number: string }, bd: string, to: string) {
+    await callOffMoves(trx, lineId, 'The guest moved to another room');
     await trx.updateTable('room_assignment').set({ status: 'ENDED', ended_at: new Date(this.clock.now()), end_reason: 'ROOM_MOVE', stay_range: this.until(bd) as never }).where('id', '=', assignmentId).execute();
     try {
       await sql`INSERT INTO room_assignment (tenant_id, property_id, room_id, assignment_ref, stay_range, status)
@@ -412,7 +415,11 @@ export class FrontDeskService {
     await foodChangesRoom(trx, lineId, target.number);
   }
   async moveRoom(propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.MoveRoom>) {
-    return this.tdb.tx(async (trx) => {
+    return this.tdb.tx(async (trx) => this.moveRoomIn(trx, propertyId, id, lineId, userId, i));
+  }
+  /** The in-house move inside a caller's transaction: a room move planned for today (D4) runs it with the plan's room and reason. */
+  async moveRoomIn(trx: Trx, propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.MoveRoom>) {
+    {
       const p = await this.res.prop(trx, propertyId);
       const bd = p.business_date;
       const { lines } = await this.res.load(trx, propertyId, id, true);
@@ -447,7 +454,7 @@ export class FrontDeskService {
       await this.audit.record(trx, { action: types ? 'frontdesk.room_move_type_change' : 'frontdesk.room_move', resourceType: 'reservation', resourceId: id, propertyId, before: { room: cur.number, ...(types ? { roomType: types.from } : {}) }, after: { room: target.number, ...(types ? { roomType: types.to, rateKept: true } : {}) }, note: i.reason });
       await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType: 'RoomChanged', propertyId, payload: { reservationId: id, lineId, roomId: i.roomId, roomNumber: target.number, previousRoomNumber: cur.number, inHouse: true } });
       return this.res.detail(trx, propertyId, id);
-    });
+    }
   }
 
   /** What the rest of a stay costs now, and what it would cost in another room type: lets the desk see the new room's rate before moving the guest there. */
@@ -707,6 +714,7 @@ export class FrontDeskService {
         await this.audit.record(trx, { action: 'frontdesk.room_move', resourceType: 'reservation', resourceId: id, propertyId, before: { room: cur.number }, after: { room: target.number }, note: why });
         await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: id, eventType: 'RoomChanged', propertyId, payload: { reservationId: id, lineId, roomId: target.id, roomNumber: target.number, previousRoomNumber: cur.number, inHouse: true } });
       } else if (cur) {
+        await callOffMoves(trx, lineId, 'The stay was extended');
         await trx.updateTable('room_assignment').set({ stay_range: sql`daterange(lower(stay_range), ${i.departure}::date)` as never }).where('id', '=', cur.assignmentId).execute()
           .catch((e) => { if ((e as { code?: string }).code === '23P01') throw fail(409, 'ROOM_NOT_FREE_FOR_EXTENSION', `Room ${cur.number} is booked by someone else for some of the extra nights. Move the guest first.`); throw e; });
       }
@@ -1057,6 +1065,14 @@ export class FrontDeskService {
             UNION ALL SELECT 'atRisk' FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id WHERE l.tenant_id = ${tenantId} AND l.property_id = ${propertyId} AND l.status = 'CONFIRMED' AND r.at_risk
           ) t WHERE k IS NOT NULL GROUP BY k`.execute(trx),
       ]);
+      // a room held for a guest's planned move (D4) shows from the night they move in, marked as a move
+      const holds = await sql<typeof stays.rows[number]>`
+        SELECT a.id AS assignment_id, a.room_id, 'ASSIGNED' AS a_status, NULL AS end_reason, lower(a.stay_range)::text AS lower, upper(a.stay_range)::text AS upper, l.id AS line_id, 'MOVE_IN' AS line_status,
+               l.arrival::text AS arrival, l.departure::text AS departure, r.id AS reservation_id, r.confirmation_no, r.at_risk, r.source, g.full_name AS guest_name, g.vip, l.adults, l.children
+        FROM room_move m JOIN room_assignment a ON a.tenant_id = m.tenant_id AND a.id = m.hold_id JOIN reservation_room l ON l.tenant_id = m.tenant_id AND l.id = m.reservation_room_id
+          JOIN reservation r ON r.tenant_id = m.tenant_id AND r.id = m.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
+        WHERE m.tenant_id = ${tenantId} AND m.property_id = ${propertyId} AND m.status = 'PLANNED' AND a.status = 'ASSIGNED' AND lower(a.stay_range) < ${to}::date AND upper(a.stay_range) > ${from}::date`.execute(trx);
+      stays.rows.push(...holds.rows);
       const n = Object.fromEntries(counts.rows.map((c) => [c.k, c.n])) as Record<string, number>;
       const typeOrder = new Map(types.map((t, k) => [t.id, k]));
       const numKey = (s: string) => Number(s.replace(/\D/g, '') || 0);

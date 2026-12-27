@@ -52,5 +52,5 @@ export class ReservationsController {
   @Delete('reservations/:id/rooms/:lineId/assignment') @RequirePermission('reservation.modify', P)
   unassign(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('lineId', uuid()) line: string) { return this.svc.unassignRoom(pid, id, line); }
   @Get('available-rooms') @RequirePermission('reservation.view', P)
-  availableRooms(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { const x = parse(S.AvailableRoomsQuery, q); return this.svc.availableRooms(pid, x.roomTypeId, x.arrival, x.departure, x.guestId); }
+  availableRooms(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { const x = parse(S.AvailableRoomsQuery, q); return this.svc.availableRooms(pid, x.roomTypeId, x.arrival, x.departure, x.guestId, x.bedWish); }
 }

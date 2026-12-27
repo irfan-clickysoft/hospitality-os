@@ -22,10 +22,11 @@ import { OnlineDepositRule } from './OnlineDepositRule.js';
 interface Prop { id: string; code: string; name: string; status: string; timezone: string; currency?: string; businessDate?: string; weekendDays?: number[]; version?: number; city?: string | null; mapsUrl?: string | null; terms?: string | null; registrationStrict?: boolean; registrationRules?: string | null; nicopAloneOk?: boolean; checkInTime?: string; checkOutTime?: string }
 interface Status { property: Prop & { version: number; weekendDays: number[] }; steps: Record<string, boolean>; counts: { floors: number; roomTypes: number; rooms: number }; blockers: string[]; readyToGoLive: boolean }
 interface Floor { id: string; name: string }
-interface RoomType { id: string; code: string; name: string; description: string | null; maxAdults: number; maxChildren: number; maxOccupancy: number; baseOccupancy: number; bedConfig: string | null; sizeSqm: number | null; status: string; version: number; amenityIds: string[] }
+interface RoomType { id: string; code: string; name: string; description: string | null; maxAdults: number; maxChildren: number; maxOccupancy: number; baseOccupancy: number; bedConfig: string | null; bedType?: string | null; sizeSqm: number | null; status: string; version: number; amenityIds: string[] }
 interface Amenity { id: string; code: string; nameEn: string; nameUr: string | null; category: string }
 import { Branding } from './Branding.js';
 import { Waiting } from '../ui/Waiting.js';
+import { BedTypeSelect } from '../desk/RoomChoice.js';
 const ZONES = ['Asia/Karachi', 'Asia/Dubai', 'Asia/Riyadh', 'Europe/London', 'America/New_York', 'UTC'];
 const DAYS: Array<[number, Key]> = [[1, 'ps.d1'], [2, 'ps.d2'], [3, 'ps.d3'], [4, 'ps.d4'], [5, 'ps.d5'], [6, 'ps.d6'], [7, 'ps.d7']];
 const codeFrom = (name: string) => name.replace(/[^A-Za-z0-9]+/g, '').toUpperCase().slice(0, 6);
@@ -213,14 +214,14 @@ function AddFloor({ base, onDone }: { base: string; onDone: () => void }) {
 
 function RoomTypePanel({ base, rt, amenities, onAmenity, onClose, onDone }: { base: string; rt: RoomType | null; amenities: Amenity[]; onAmenity: () => void; onClose: () => void; onDone: () => void }) {
   const { t, locale } = useT();
-  const [f, setF] = useState({ code: rt?.code ?? '', name: rt?.name ?? '', description: rt?.description ?? '', maxAdults: String(rt?.maxAdults ?? 2), maxChildren: String(rt?.maxChildren ?? 0), maxOccupancy: String(rt?.maxOccupancy ?? 2), baseOccupancy: String(rt?.baseOccupancy ?? 2), bedConfig: rt?.bedConfig ?? '', sizeSqm: rt?.sizeSqm ? String(rt.sizeSqm) : '' });
+  const [f, setF] = useState({ code: rt?.code ?? '', name: rt?.name ?? '', description: rt?.description ?? '', maxAdults: String(rt?.maxAdults ?? 2), maxChildren: String(rt?.maxChildren ?? 0), maxOccupancy: String(rt?.maxOccupancy ?? 2), baseOccupancy: String(rt?.baseOccupancy ?? 2), bedConfig: rt?.bedConfig ?? '', bedType: rt?.bedType ?? '', sizeSqm: rt?.sizeSqm ? String(rt.sizeSqm) : '' });
   const [picked, setPicked] = useState<string[]>(rt?.amenityIds ?? []); const [newAm, setNewAm] = useState('');
   const { busy, problem, run } = useAction(); const am = useAction();
   const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }));
   const n = (s: string) => Number(s);
   const valid = f.name.trim().length >= 2 && /^[A-Za-z0-9_-]{1,20}$/.test(f.code) && n(f.maxAdults) >= 1 && n(f.maxOccupancy) >= 1 && n(f.baseOccupancy) >= 1 && n(f.baseOccupancy) <= n(f.maxOccupancy);
   const groups = useMemo(() => { const m = new Map<string, Amenity[]>(); for (const a of amenities) m.set(a.category, [...(m.get(a.category) ?? []), a]); return [...m.entries()]; }, [amenities]);
-  const body = () => ({ code: f.code.trim(), name: f.name.trim(), description: f.description.trim() || null, maxAdults: n(f.maxAdults), maxChildren: n(f.maxChildren) || 0, maxOccupancy: n(f.maxOccupancy), baseOccupancy: n(f.baseOccupancy), bedConfig: f.bedConfig.trim() || null, sizeSqm: f.sizeSqm ? n(f.sizeSqm) : null });
+  const body = () => ({ code: f.code.trim(), name: f.name.trim(), description: f.description.trim() || null, maxAdults: n(f.maxAdults), maxChildren: n(f.maxChildren) || 0, maxOccupancy: n(f.maxOccupancy), baseOccupancy: n(f.baseOccupancy), bedConfig: f.bedConfig.trim() || null, bedType: f.bedType || null, sizeSqm: f.sizeSqm ? n(f.sizeSqm) : null });
   const save = async () => {
     const out = await run(async () => {
       let id = rt?.id;
@@ -249,6 +250,7 @@ function RoomTypePanel({ base, rt, amenities, onAmenity, onClose, onDone }: { ba
         <Field label={t('ps.maxChildren')}>{(p) => <input {...p} inputMode="numeric" dir="ltr" value={f.maxChildren} onChange={(e) => set({ maxChildren: e.target.value })} />}</Field>
         <Field label={t('ps.maxOcc')} required>{(p) => <input {...p} inputMode="numeric" dir="ltr" value={f.maxOccupancy} onChange={(e) => set({ maxOccupancy: e.target.value })} />}</Field>
         <Field label={t('ps.baseOcc')} required hint={t('ps.baseOccHint')} error={n(f.baseOccupancy) > n(f.maxOccupancy) ? t('ps.baseOccErr') : undefined}>{(p) => <input {...p} inputMode="numeric" dir="ltr" value={f.baseOccupancy} onChange={(e) => set({ baseOccupancy: e.target.value })} />}</Field>
+        <Field label={t('bed.type')} hint={t('bed.typeHint')}>{(p) => <BedTypeSelect {...p} value={f.bedType} onChange={(v) => set({ bedType: v })} />}</Field>
         <Field label={t('ps.bed')}>{(p) => <input {...p} value={f.bedConfig} placeholder={t('ps.bedEx')} onChange={(e) => set({ bedConfig: e.target.value })} />}</Field>
         <Field label={t('ps.size')}>{(p) => <input {...p} inputMode="decimal" dir="ltr" value={f.sizeSqm} onChange={(e) => set({ sizeSqm: e.target.value })} />}</Field>
       </div>

@@ -94,6 +94,7 @@ a.button { display: inline-flex; align-items: center; min-height: var(--tap); pa
 .bar.st-option { background: var(--warn-bg); border-color: var(--cleaning); color: var(--ink); border-style: dashed; }
 .bar.st-checked_in, .bar-key.st-checked_in { background: var(--clean-bg); color: var(--clean); border-color: var(--clean); }
 .bar.st-departed, .bar-key.st-departed, .bar.st-checked_out { background: var(--bg); color: var(--muted); border-color: var(--line); }
+.bar.st-move_in, .bar-key.st-move_in { background: var(--card); color: var(--ink); border-color: var(--brand); border-style: dashed; }   /* a room held for a planned move (D4) */
 .bar.risk { border-style: dashed; border-color: var(--urgent); } .bar.block, .bar-key.block { background-image: repeating-linear-gradient(45deg, transparent 0 6px, rgba(0,0,0,.12) 6px 12px); color: var(--muted); border-color: var(--line); pointer-events: none; }
 .bar-key { display: inline-block; padding: 0 10px; margin-inline-end: 8px; border-radius: 6px; border: 1px solid; font-size: .75rem; }
 /* wide screens (desk PC / tablet landscape): side navigation, roomier content */
