@@ -85,6 +85,14 @@ export class NightAuditService {
         FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id WHERE l.tenant_id = ${currentTenant().tenantId} AND l.property_id = ${propertyId} AND l.status = 'CHECKED_IN' AND l.departure <= ${bd}::date ORDER BY l.departure`.execute(trx);
       push('DEPARTURE_OVERDUE', 'BLOCKING', true, 'These guests were due to leave. Check them out or extend the stay — otherwise their extra night is not charged.', overdue.rows.map((r) => ({ confirmationNo: r.confirmation_no, room: r.room, departure: r.departure })));
 
+      // D4: a day-use guest still in the room. The audit charges the day price; a guest who stays the night should pay for it, so day use comes off first
+      const dayUse = await sql<{ reservation_id: string; confirmation_no: string; guest: string; to: string; room: string | null }>`SELECT l.reservation_id, r.confirmation_no, g.full_name AS guest, to_char(l.day_use_to, 'HH24:MI') AS to,
+          (SELECT rm.number FROM room_assignment a JOIN room rm ON rm.id = a.room_id WHERE a.assignment_ref = l.id AND a.status = 'IN_HOUSE' LIMIT 1) AS room
+        FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id
+        WHERE l.tenant_id = ${currentTenant().tenantId} AND l.property_id = ${propertyId} AND l.status = 'CHECKED_IN' AND l.day_use_from IS NOT NULL AND l.arrival = ${bd}::date ORDER BY l.day_use_to, r.confirmation_no`.execute(trx);
+      push('DAY_USE_IN_HOUSE', 'WARNING', false, 'These day-use guests are still in their room. Check them out. If one is staying the night, take day use off the booking first, or the audit charges only the day price.',
+        dayUse.rows.map((x) => ({ reservationId: x.reservation_id, confirmationNo: x.confirmation_no, guest: x.guest, room: x.room, until: x.to })));
+
       // a guaranteed guest who said they will come after the audit is held: the room is kept and tonight charged, not a no-show
       const promises = await latePromises(trx, propertyId, bd, this.clock.now());
       const held = promises.filter((x) => x.guaranteed);

@@ -119,9 +119,10 @@ export class WorkdayService {
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const arr = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; status: string; guest: string; vip: boolean; do_not_rent: boolean; residency: string; source: string; at_risk: boolean; special: string | null; eta: string | null;
-        type_code: string; type_name: string; arrival: string; departure: string; adults: number; children: number; room_id: string | null; room_no: string | null; hk: string | null; blocked: boolean; deposit_paid: string; deposit_required: string; pre_checkin: boolean; held_late: boolean }>`
+        type_code: string; type_name: string; arrival: string; departure: string; adults: number; children: number; room_id: string | null; room_no: string | null; hk: string | null; blocked: boolean; deposit_paid: string; deposit_required: string; pre_checkin: boolean; held_late: boolean; du_from: string | null; du_to: string | null }>`
         SELECT r.id AS reservation_id, l.id AS line_id, r.confirmation_no, l.status, g.full_name AS guest, g.vip, g.do_not_rent, r.residency, r.source, r.at_risk, r.special_requests AS special, to_char(r.expected_arrival, 'HH24:MI') AS eta,
           rt.code AS type_code, rt.name AS type_name, l.arrival::text, l.departure::text, l.adults, l.children, rm.id AS room_id, rm.number AS room_no, rm.hk_status AS hk,
+          to_char(l.day_use_from, 'HH24:MI') AS du_from, to_char(l.day_use_to, 'HH24:MI') AS du_to,
           (rm.id IS NOT NULL AND EXISTS (SELECT 1 FROM room_block b WHERE b.tenant_id = rm.tenant_id AND b.room_id = rm.id AND b.cancelled_at IS NULL AND b.start_date <= ${bd}::date AND b.end_date > ${bd}::date)) AS blocked,
           r.deposit_paid_minor::text AS deposit_paid, r.deposit_required_minor::text AS deposit_required,
           EXISTS (SELECT 1 FROM pre_checkin pc WHERE pc.tenant_id = r.tenant_id AND pc.reservation_id = r.id) AS pre_checkin,
@@ -132,13 +133,15 @@ export class WorkdayService {
           AND (l.arrival = ${bd}::date                                                       -- and late arrivals the night audit kept the room for last night
             OR EXISTS (SELECT 1 FROM late_arrival_hold h WHERE h.tenant_id = l.tenant_id AND h.reservation_room_id = l.id AND h.business_date = ${addDays(bd, -1)}::date AND h.outcome IN ('HELD','ARRIVED')))
         ORDER BY l.status DESC, g.full_name`.execute(trx);
-      const dep = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; status: string; guest: string; vip: boolean; type_code: string; arrival: string; departure: string; room_no: string | null; balance: string | null; folio_status: string | null; others_stay: boolean }>`
+      const dep = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; status: string; guest: string; vip: boolean; type_code: string; arrival: string; departure: string; room_no: string | null; balance: string | null; folio_status: string | null; others_stay: boolean; du_from: string | null; du_to: string | null }>`
         SELECT r.id AS reservation_id, l.id AS line_id, r.confirmation_no, l.status, g.full_name AS guest, g.vip, rt.code AS type_code, l.arrival::text, l.departure::text, rm.number AS room_no, f.balance_minor::text AS balance, f.status AS folio_status,
+          to_char(l.day_use_from, 'HH24:MI') AS du_from, to_char(l.day_use_to, 'HH24:MI') AS du_to,
           EXISTS (SELECT 1 FROM reservation_room o WHERE o.tenant_id = l.tenant_id AND o.reservation_id = l.reservation_id AND o.id <> l.id AND o.status = 'CHECKED_IN' AND o.departure > ${bd}::date) AS others_stay
         FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id JOIN room_type rt ON rt.id = l.room_type_id
         LEFT JOIN room_assignment a ON a.assignment_ref = l.id AND ((l.status = 'CHECKED_IN' AND a.status = 'IN_HOUSE') OR (l.status = 'CHECKED_OUT' AND a.status = 'ENDED' AND a.end_reason = 'CHECK_OUT')) LEFT JOIN room rm ON rm.id = a.room_id
         LEFT JOIN folio f ON f.tenant_id = r.tenant_id AND f.reservation_id = r.id AND f.folio_type = 'GUEST' AND f.status <> 'VOID'
-        WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND ((l.status = 'CHECKED_IN' AND l.departure <= ${bd}::date) OR (l.status = 'CHECKED_OUT' AND l.checked_out_business_date = ${bd}::date))
+        WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND ((l.status = 'CHECKED_IN' AND (l.departure <= ${bd}::date OR (l.day_use_from IS NOT NULL AND l.arrival = ${bd}::date)))   -- a day use (D4) leaves the day it came
+          OR (l.status = 'CHECKED_OUT' AND l.checked_out_business_date = ${bd}::date))
         ORDER BY l.status DESC, l.departure, g.full_name`.execute(trx);
       const inHouse = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'CHECKED_IN'`.execute(trx)).rows[0]!.n;
       const noShows = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM reservation_room l WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.status = 'CONFIRMED' AND l.arrival < ${bd}::date
@@ -158,7 +161,7 @@ export class WorkdayService {
           if (a.held_late) blockers.push({ code: 'LATE_ARRIVAL_HELD', level: 'INFO' });          // the room was kept last night and that night is already on the bill
         }
         blockers.sort((x, y) => RANK[x.level] - RANK[y.level]);
-        return { reservationId: a.reservation_id, lineId: a.line_id, confirmationNo: a.confirmation_no, status: a.status, guest: { name: a.guest, vip: a.vip }, roomType: { code: a.type_code, name: a.type_name }, adults: a.adults, children: a.children,
+        return { reservationId: a.reservation_id, lineId: a.line_id, confirmationNo: a.confirmation_no, status: a.status, guest: { name: a.guest, vip: a.vip }, roomType: { code: a.type_code, name: a.type_name }, adults: a.adults, children: a.children, dayUse: a.du_from ? { from: a.du_from, to: a.du_to } : null,
           room: a.room_id ? { id: a.room_id, number: a.room_no!, hkStatus: a.hk! } : null, specialRequests: a.special, expectedArrival: a.eta, source: a.source, blockers, preCheckin: a.pre_checkin, depositPaid: fmt(a.deposit_paid, cur), nights: Math.round((Date.parse(a.departure) - Date.parse(a.arrival)) / 86_400_000) };
       });
       const departures = dep.rows.map((d) => {
@@ -171,7 +174,7 @@ export class WorkdayService {
           if (d.departure < bd) blockers.push({ code: 'OVERDUE_DEPARTURE', level: 'ACTION' });
         }
         blockers.sort((x, y) => RANK[x.level] - RANK[y.level]);
-        return { reservationId: d.reservation_id, lineId: d.line_id, confirmationNo: d.confirmation_no, status: d.status, guest: { name: d.guest, vip: d.vip }, roomType: { code: d.type_code }, room: d.room_no, departure: d.departure, balance: fmt(bal, cur), blockers };
+        return { reservationId: d.reservation_id, lineId: d.line_id, confirmationNo: d.confirmation_no, status: d.status, guest: { name: d.guest, vip: d.vip }, roomType: { code: d.type_code }, room: d.room_no, departure: d.departure, dayUse: d.du_from ? { from: d.du_from, to: d.du_to } : null, balance: fmt(bal, cur), blockers };
       });
       const worst = (xs: Array<{ blockers: Blocker[] }>) => xs.filter((x) => x.blockers.some((b) => b.level !== 'INFO')).length;
       const closing = await this.closing(trx, propertyId, bd);

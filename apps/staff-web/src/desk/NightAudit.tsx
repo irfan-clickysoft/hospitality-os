@@ -32,6 +32,7 @@ const when = (iso: string, locale: 'en' | 'ur') => new Date(iso).toLocaleString(
 function describe(t: (k: Key, v?: Record<string, string | number>) => string, kind: string, it: Record<string, unknown>, at: (iso: string) => string): string {
   switch (kind) {
     case 'LATE_ARRIVAL_HELD': return [str(it.guest), str(it.confirmationNo), t('au.lateBy', { time: at(str(it.promisedUntil)) })].filter(Boolean).join(' · ');
+    case 'DAY_USE_IN_HOUSE': return [str(it.guest), it.room ? `${t('d.room')} ${str(it.room)}` : '', str(it.confirmationNo), t('au.dayUseUntil', { time: str(it.until) })].filter(Boolean).join(' · ');
     case 'OPEN_CASHIER_SESSION': return [str(it.cashier), str(it.register)].filter(Boolean).join(' · ');
     case 'DEPARTURE_OVERDUE': return [it.room ? `${t('d.room')} ${str(it.room)}` : '', str(it.confirmationNo), t('au.dueOn', { date: str(it.departure) })].filter(Boolean).join(' · ');
     case 'ARRIVAL_PENDING': return [str(it.guest), str(it.confirmationNo), str(it.arrival), it.lateUntil ? t('au.lateNotGuaranteed', { time: at(str(it.lateUntil)) }) : '', it.heldNight ? t('au.heldNightOff') : ''].filter(Boolean).join(' · ');

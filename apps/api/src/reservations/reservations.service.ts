@@ -327,7 +327,7 @@ export class ReservationsService {
         const a = assigns.filter((x) => x.assignment_ref === l.id);
         const live = a.find((x) => x.status === 'ASSIGNED' || x.status === 'IN_HOUSE');
         return { id: l.id, lineNo: l.line_no, status: l.status, roomType: types.find((t) => t.id === l.room_type_id), ratePlan: plan.find((p) => p.id === l.rate_plan_id), arrival: l.arrival, departure: l.departure,
-          nights: nightsOf(l.arrival, l.departure).length, adults: l.adults, children: l.children, extraBeds: l.extra_beds, bedWish: l.bed_wish ?? null, subtotal: fmt(l.subtotal_minor, cur), discount: { pct: Number(l.discount_pct), amount: fmt(l.discount_minor, cur) },
+          nights: nightsOf(l.arrival, l.departure).length, adults: l.adults, children: l.children, extraBeds: l.extra_beds, bedWish: l.bed_wish ?? null, dayUse: l.day_use_from ? { from: String(l.day_use_from).slice(0, 5), to: String(l.day_use_to).slice(0, 5) } : null, subtotal: fmt(l.subtotal_minor, cur), discount: { pct: Number(l.discount_pct), amount: fmt(l.discount_minor, cur) },
           total: fmt(l.total_minor, cur), depositDue: fmt(l.deposit_due_minor, cur), policy: l.policy, version: l.version, assignedRoom: live ? { id: live.room_id, number: live.number } : null,
           stayOn: link(l.id, 'NEXT'), continues: link(l.id, 'PREV'), ...(l.package_parts ? { packages: packagesView(readSnap(l.package_parts), cur) } : {}),
           assignmentHistory: a.map((x) => ({ roomNumber: x.number, status: x.status, endedAt: x.ended_at, endReason: x.end_reason })), allowedActions: allowedActions(l.status),
@@ -562,6 +562,7 @@ export class ReservationsService {
       const { res, lines } = await this.load(trx, propertyId, id, true);
       const line = lines.find((l) => l.id === lineId);
       if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
+      if (line.day_use_from) throw new ConflictException({ code: 'DAY_USE_SET', message: 'This is a day-use booking. Take day use off first, then change it.' });   // D4: the day price is cut from the night; repricing would lose it
       if (line.status !== 'OPTION' && line.status !== 'CONFIRMED') throw new ConflictException({ code: 'NOT_MODIFIABLE', message: `A ${line.status.toLowerCase().replace('_', ' ')} room cannot be changed here` });
       if (line.version !== i.version) throw stale();
       const next = { arrival: i.arrival ?? line.arrival, departure: i.departure ?? line.departure, roomTypeId: i.roomTypeId ?? line.room_type_id, adults: i.adults ?? line.adults, children: i.children ?? line.children, extraBeds: i.extraBeds ?? line.extra_beds };

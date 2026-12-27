@@ -103,7 +103,7 @@ export async function prepareVip(trx: Trx, propertyId: string, reservationId: st
 }
 
 /** Bookings, bills and records that belong to a guest, by table: all of them move to the profile kept in a merge. */
-const OWNED = ['reservation', 'folio', 'quotation', 'case_record', 'damage_case', 'gate_visit', 'lost_found'] as const;
+const OWNED = ['reservation', 'folio', 'quotation', 'case_record', 'damage_case', 'gate_visit', 'lost_found', 'room_share'] as const;   // room_share: a room they shared (D4)
 const SPEND: Record<string, string> = { ROOM: 'ROOM', ROOM_EXTRAS: 'ROOM', ROOM_DISCOUNT: 'ROOM', FNB: 'FOOD', FNB_DIGITAL: 'FOOD', LAUNDRY: 'LAUNDRY', TRANSPORT_OWNED: 'TRANSPORT', TRANSPORT_THIRDPARTY: 'TRANSPORT', HALL: 'HALL' };
 const NOT_SPEND = ['DEPOSIT', 'DEPOSIT_APPLIED', 'GROUP_TRANSFER', 'GROUP_TRANSFER_IN', 'GROUP_TRANSFER_OUT', 'BRANCH_TRANSFER_IN', 'BRANCH_TRANSFER_OUT'];
 
@@ -175,11 +175,15 @@ export class GuestProfileService {
       SELECT count(DISTINCT r.id)::int AS stays, coalesce(sum(CASE WHEN l.status = 'CHECKED_OUT' THEN (l.departure - l.arrival) ELSE greatest(0, (SELECT p.business_date FROM property p WHERE p.tenant_id = r.tenant_id AND p.id = r.property_id) - l.arrival) END), 0)::int AS nights,
              min(l.arrival)::text AS first, max(l.arrival)::text AS last
       FROM reservation r JOIN reservation_room l ON l.tenant_id = r.tenant_id AND l.reservation_id = r.id
-      WHERE r.tenant_id = ${currentTenant().tenantId} AND r.guest_id = ${id} AND l.status IN ('CHECKED_IN','CHECKED_OUT')`.execute(trx);
+      WHERE r.tenant_id = ${currentTenant().tenantId} AND l.status IN ('CHECKED_IN','CHECKED_OUT')
+        AND (r.guest_id = ${id} OR EXISTS (SELECT 1 FROM room_share s WHERE s.tenant_id = l.tenant_id AND s.reservation_room_id = l.id AND s.guest_id = ${id}))`.execute(trx);   // a room they shared (D4) is a stay of theirs
     const spend = await sql<{ txn_code: string; currency: string; minor: string }>`
       SELECT fp.txn_code, fp.currency, sum(fp.amount_minor)::text AS minor
       FROM folio_posting fp JOIN folio f ON f.tenant_id = fp.tenant_id AND f.id = fp.folio_id JOIN reservation r ON r.tenant_id = f.tenant_id AND r.id = f.reservation_id
-      WHERE fp.tenant_id = ${currentTenant().tenantId} AND r.guest_id = ${id} AND fp.posting_type IN ('CHARGE','DISCOUNT','ADJUSTMENT','REVERSAL') AND NOT (fp.txn_code = ANY(${NOT_SPEND}::text[])) AND fp.txn_code NOT LIKE 'PAY\\_%'
+      WHERE fp.tenant_id = ${currentTenant().tenantId}
+        AND ((r.guest_id = ${id} AND NOT EXISTS (SELECT 1 FROM room_share s WHERE s.tenant_id = f.tenant_id AND s.folio_id = f.id))      -- a sharer's own bill (D4) is their spend, not the booker's
+          OR EXISTS (SELECT 1 FROM room_share s WHERE s.tenant_id = f.tenant_id AND s.folio_id = f.id AND s.guest_id = ${id}))
+        AND fp.posting_type IN ('CHARGE','DISCOUNT','ADJUSTMENT','REVERSAL') AND NOT (fp.txn_code = ANY(${NOT_SPEND}::text[])) AND fp.txn_code NOT LIKE 'PAY\\_%'
       GROUP BY fp.txn_code, fp.currency`.execute(trx);
     const by = new Map<string, bigint>(); let cur = 'PKR'; let total = 0n;
     for (const s of spend.rows) { const k = SPEND[s.txn_code] ?? 'OTHER'; by.set(k, (by.get(k) ?? 0n) + BigInt(s.minor)); total += BigInt(s.minor); cur = s.currency; }

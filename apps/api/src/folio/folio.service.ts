@@ -208,10 +208,16 @@ export class FolioService {
     await this.folioRow(trx, propertyId, folio.id, true);
     const nights = await trx.selectFrom('stay_night').selectAll().where('reservation_room_id', '=', line.id).where('business_date', '<=', upTo).orderBy('business_date').execute();
     if (!nights.length) return { posted: 0, total: 0n };
-    const stay = await trx.selectFrom('reservation_room').select(['adults', 'children', 'arrival', 'departure', 'package_parts']).where('id', '=', line.id).executeTakeFirstOrThrow();
+    const stay = await trx.selectFrom('reservation_room').select(['adults', 'children', 'arrival', 'departure', 'package_parts', 'day_use_from']).where('id', '=', line.id).executeTakeFirstOrThrow();
     const snap = readSnap(stay.package_parts);
     const done = new Set((await trx.selectFrom('folio_posting').select('source_ref').where('source_type', '=', 'ROOM_NIGHT')   // on any of the stay's windows: the room may be routed to another
       .where('source_ref', 'in', nights.map((n) => `${line.id}:${n.business_date}`)).execute()).map((x) => x.source_ref));
+    // D4 slice 3: a guest sharing the room pays their share of each night (room, the packages the rate includes, the extra-person charge and the room
+    // discount) on a bill of their own, a window of the stay; the rest stays where the room is routed. A share ended, or a bill no longer open, takes no more.
+    const sharers = await trx.selectFrom('room_share as s').innerJoin('folio as f', (j) => j.onRef('f.id', '=', 's.folio_id').onRef('f.tenant_id', '=', 's.tenant_id'))
+      .select(['s.id', 's.folio_id', 's.share_bp']).where('s.reservation_room_id', '=', line.id).where('s.ended_at', 'is', null).where('s.share_bp', '>', 0)
+      .where('f.status', '=', 'OPEN').where('f.currency', '=', folio.currency).orderBy('s.created_at').execute();
+    for (const x of sharers) await this.folioRow(trx, propertyId, x.folio_id, true);
     let posted = 0, total = 0n;
     for (const n of nights) {
       const ref = `${line.id}:${n.business_date}`;
@@ -222,10 +228,30 @@ export class FolioService {
       // the packages the rate includes (D1) are carved out of the room: each part to its own charge code, routed with the room, so the night costs the same
       const parts = nightParts(snap, stay, { date: n.business_date, roomMinor: room, discountMinor: disc });
       const roomLeft = room - parts.reduce((a, x) => a + x.amount, 0n);
-      if (roomLeft > 0n) await this.post(trx, { ...base, type: 'CHARGE', txnCode: 'ROOM', amount: roomLeft, description: `Room ${n.business_date}` });
-      for (const x of parts) await this.post(trx, { ...base, type: 'CHARGE', txnCode: x.txnCode, routeAs: 'ROOM', amount: x.amount, description: `${x.names.join(', ')} ${n.business_date}` });
-      if (extras > 0n) await this.post(trx, { ...base, type: 'CHARGE', txnCode: 'ROOM_EXTRAS', amount: extras, description: `Room extras ${n.business_date}` });
-      if (disc > 0n) await this.post(trx, { ...base, type: 'DISCOUNT', txnCode: 'ROOM_DISCOUNT', amount: -disc, description: n.source === 'SHORT_STAY' ? `Short stay: part of the night ${n.business_date}` : `Room discount ${n.business_date}` });
+      // the booking's own part keeps the night's reference, so a night always shows as charged; the sharers' parts are ROOM_SHARE postings of their share.
+      // If the sharers take all of it, the first of them carries the reference instead.
+      const split = async (x: Omit<PostArgs, keyof typeof base>) => {
+        const neg = x.amount < 0n, abs = neg ? -x.amount : x.amount, sign = (v: bigint) => (neg ? -v : v);
+        let left = abs;
+        const parts: Array<{ sh: (typeof sharers)[number]; amount: bigint }> = [];
+        for (const sh of sharers) {
+          let part = (abs * BigInt(sh.share_bp) + 5000n) / 10000n;
+          if (part > left) part = left;                                       // rounding never makes the parts more than the whole
+          if (part === 0n) continue;
+          left -= part; parts.push({ sh, amount: part });
+        }
+        if (left > 0n) await this.post(trx, { ...base, ...x, amount: sign(left) });
+        let refTaken = left > 0n;
+        for (const { sh, amount } of parts) {
+          await this.post(trx, { ...base, ...x, folioId: sh.folio_id, noRoute: true, amount: sign(amount), description: `${x.description} (shared room, ${sh.share_bp / 100}%)`,
+            ...(refTaken ? { sourceType: 'ROOM_SHARE', sourceRef: `${sh.id}:${n.business_date}` } : {}) });
+          refTaken = true;
+        }
+      };
+      if (roomLeft > 0n) await split({ type: 'CHARGE', txnCode: 'ROOM', amount: roomLeft, description: `Room ${n.business_date}` });
+      for (const x of parts) await split({ type: 'CHARGE', txnCode: x.txnCode, routeAs: 'ROOM', amount: x.amount, description: `${x.names.join(', ')} ${n.business_date}` });
+      if (extras > 0n) await split({ type: 'CHARGE', txnCode: 'ROOM_EXTRAS', amount: extras, description: `Room extras ${n.business_date}` });
+      if (disc > 0n) await split({ type: 'DISCOUNT', txnCode: 'ROOM_DISCOUNT', amount: -disc, description: n.source === 'SHORT_STAY' ? `Short stay: part of the night ${n.business_date}` : stay.day_use_from ? `Day use: part of the night ${n.business_date}` : `Room discount ${n.business_date}` });
       posted++; total += room + extras - disc;
     }
     await this.postFixedCharges(trx, propertyId, folio, line.id, nights.map((n) => n.business_date), addDays(stay.departure, -1), p.business_date, userId);
@@ -438,9 +464,12 @@ export class FolioService {
     const bills = await this.stayFolios(trx, reservationId);                    // a night routed to another window is taken off there
     const f = bills.find((b) => b.folio_type === 'GUEST');
     if (!f) return { nights: [], total: 0n };
-    const posted = await trx.selectFrom('folio_posting').selectAll().where('folio_id', 'in', bills.map((b) => b.id)).where('source_type', '=', 'ROOM_NIGHT').where('posting_type', 'in', ['CHARGE', 'DISCOUNT'])
-      .where('source_ref', 'like', `${lineId}:%`).orderBy('seq').execute();
-    const late = posted.filter((x) => (x.source_ref ?? '').slice(lineId.length + 1) >= from);
+    // a night's part on a sharer's bill (D4) is reversed with it
+    const posted = await trx.selectFrom('folio_posting').selectAll().where('folio_id', 'in', bills.map((b) => b.id)).where('posting_type', 'in', ['CHARGE', 'DISCOUNT'])
+      .where((eb) => eb.or([eb.and([eb('source_type', '=', 'ROOM_NIGHT'), eb('source_ref', 'like', `${lineId}:%`)]), eb.and([eb('source_type', '=', 'ROOM_SHARE'), eb('reservation_room_id', '=', lineId)])]))
+      .orderBy('seq').execute();
+    const dateOf = (ref: string | null) => /(\d{4}-\d{2}-\d{2})$/.exec(ref ?? '')?.[1] ?? '';
+    const late = posted.filter((x) => dateOf(x.source_ref) >= from);
     if (!late.length) return { nights: [], total: 0n };
     const done = new Set((await trx.selectFrom('folio_posting').select('reverses_posting_id').where('reverses_posting_id', 'in', late.map((x) => x.id)).execute()).map((x) => x.reverses_posting_id));
     const p = await this.property(trx, propertyId);
@@ -452,7 +481,7 @@ export class FolioService {
     for (const x of late) {
       if (done.has(x.id)) continue;
       await this.reverseTreeIn(trx, p.business_date, bills.find((b) => b.id === x.folio_id)!, x, userId, reason, 'NIGHT_NOT_STAYED');
-      nights.add((x.source_ref ?? '').slice(lineId.length + 1)); total += BigInt(x.amount_minor);
+      nights.add(dateOf(x.source_ref)); total += BigInt(x.amount_minor);
     }
     if (nights.size) await this.audit.record(trx, { action: 'folio.nights_not_stayed', resourceType: 'folio', resourceId: f.id, propertyId, after: { lineId, nights: [...nights].sort(), total: total.toString() }, reasonCode: 'NIGHT_NOT_STAYED', note: reason });
     return { nights: [...nights].sort(), total };

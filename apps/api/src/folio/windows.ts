@@ -101,7 +101,11 @@ export class BillWindowsService {
       const total = bills.reduce((a, b) => a + BigInt(b.balance_minor), 0n);
       const limit = r.credit_limit_minor === null ? null : BigInt(r.credit_limit_minor);
       const cur = r.currency;
-      const payerOf = (b: (typeof bills)[number]) => b.company_id ? { kind: 'COMPANY', name: companies.get(b.company_id) ?? '', companyId: b.company_id } : b.payer_name ? { kind: 'OTHER', name: b.payer_name } : { kind: 'GUEST', name: r.full_name };
+      // a guest sharing the room (D4) pays their own window: it is in their name, not the booker's
+      const gIds = [...new Set(bills.filter((b) => b.folio_type === 'WINDOW' && b.guest_id && b.guest_id !== r.guest_id).map((b) => b.guest_id!))];
+      const others = new Map((gIds.length ? await trx.selectFrom('guest').select(['id', 'full_name']).where('id', 'in', gIds).execute() : []).map((g) => [g.id, g.full_name]));
+      const payerOf = (b: (typeof bills)[number]) => b.company_id ? { kind: 'COMPANY', name: companies.get(b.company_id) ?? '', companyId: b.company_id } : b.payer_name ? { kind: 'OTHER', name: b.payer_name }
+        : b.guest_id && others.has(b.guest_id) ? { kind: 'GUEST', name: others.get(b.guest_id)!, guestId: b.guest_id } : { kind: 'GUEST', name: r.full_name };
       return {
         reservationId: id, confirmationNo: r.confirmation_no, currency: cur,
         windows: bills.map((b) => ({

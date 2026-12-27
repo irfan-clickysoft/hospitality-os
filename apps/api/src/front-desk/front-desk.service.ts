@@ -288,7 +288,8 @@ export class FrontDeskService {
       if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
       const s = await this.shortStay(trx, propertyId, line as never, p.business_date, (await leavingDates(trx, propertyId, [lineId], this.clock.now())).get(lineId)!);
       const food = await openFood(trx, id, lines.some((l) => l.id !== lineId && l.status === 'CHECKED_IN') ? lineId : null);
-      if (!s.eligible) return { eligible: false, rule: s.rule, foodToApprove: food.toApprove, foodOpen: food.open };
+      const dayUse = line.day_use_from ? { from: String(line.day_use_from).slice(0, 5), to: String(line.day_use_to).slice(0, 5) } : null;   // priced for its hours already: no short-stay choice
+      if (!s.eligible || dayUse) return { eligible: false, rule: s.rule, foodToApprove: food.toApprove, foodOpen: food.open, dayUse };
       return { eligible: true, rule: s.rule, foodToApprove: food.toApprove, foodOpen: food.open, hoursStayed: Math.round(s.hours * 10) / 10, night: fmt(s.total, s.currency), default: s.rule ? 'RULE' : 'FULL_NIGHT',
         options: [...(s.rule ? [{ mode: 'RULE', percent: s.percent, charge: fmt(share(s.total, s.percent), s.currency) }] : []), { mode: 'FULL_NIGHT', percent: 100, charge: fmt(s.total, s.currency) }] };
     });
@@ -322,13 +323,15 @@ export class FrontDeskService {
         leaves = i.leftOn;
       }
       if (!continuing) await this.timing.require(trx, propertyId, line as never, 'LATE_CHECKOUT', leaves);
+      const dayUse = !!line.day_use_from;                                            // D4: a day-use booking is priced for its hours already, and leaving the day it came is the plan
+      if (i.shortStay && dayUse) throw fail(422, 'SHORT_STAY_NOT_ELIGIBLE', 'This is a day-use booking: its price is already set for the hours booked.');
       if (i.shortStay && !(await this.shortStay(trx, propertyId, line as never, bd, leaves)).eligible) throw fail(422, 'SHORT_STAY_NOT_ELIGIBLE', 'A short stay is a guest who checked in today and leaves today, before the booked departure');
-      if (leaves < line.departure && !i.reason) throw fail(422, 'REASON_REQUIRED', `This guest is booked until ${line.departure}. Give a reason for the early departure.`);
+      if (leaves < line.departure && !i.reason && !dayUse) throw fail(422, 'REASON_REQUIRED', `This guest is booked until ${line.departure}. Give a reason for the early departure.`);
       const newDeparture = chargedUntil(leaves, line);                                  // a stay is never shorter than one night
       const overstayNights = Math.max(0, diffDays(leaves, line.departure));
       const assignment = await this.liveAssignment(trx, lineId);
 
-      await this.res.transition(trx, propertyId, id, 'CHECK_OUT', { reason: i.reason ?? 'Checked out', lineIds: [lineId], userId });   // releases the whole booked range, so unused nights become sellable again
+      await this.res.transition(trx, propertyId, id, 'CHECK_OUT', { reason: i.reason ?? (dayUse ? 'Day use over' : 'Checked out'), lineIds: [lineId], userId });   // releases the whole booked range, so unused nights become sellable again
       const early = newDeparture < line.departure;
       let shortInfo: { mode: string; percent: number; hours: number; charged: string; waived: string } | null = null;
       if (early) {
@@ -336,7 +339,7 @@ export class FrontDeskService {
         await this.folios.reverseNightsFromIn(trx, propertyId, id, lineId, newDeparture, staffOnly(userId), `Left on ${leaves}: night not stayed`);   // only after a reopened day: a night the audit already charged
       }
       const ss = await this.shortStay(trx, propertyId, line as never, bd, leaves);         // also when only one night was booked: there is no other night to release, but the share of it is the same
-      if (ss.eligible) {
+      if (ss.eligible && !dayUse) {
         const mode = i.shortStay?.mode ?? (ss.rule ? 'RULE' : 'FULL_NIGHT');
         let target = mode === 'RULE' ? share(ss.total, ss.percent) : ss.total;
         if (mode === 'CUSTOM') {
@@ -350,7 +353,7 @@ export class FrontDeskService {
         if (cut > 0n) await trx.updateTable('stay_night').set({ discount_minor: (BigInt(ss.night.discount_minor) + cut).toString(), total_minor: target.toString(), source: 'SHORT_STAY' }).where('reservation_room_id', '=', lineId).where('business_date', '=', line.arrival).execute();
         shortInfo = { mode, percent: mode === 'RULE' ? ss.percent : mode === 'FULL_NIGHT' ? 100 : Number((target * 10000n / (ss.total || 1n))) / 100, hours: Math.round(ss.hours * 10) / 10, charged: target.toString(), waived: cut.toString() };
       }
-      if (early || ss.eligible) {
+      if (early || (ss.eligible && !dayUse)) {
         const sums = await sql<{ gross: string; disc: string; total: string }>`SELECT coalesce(sum(room_minor + extras_minor),0)::text AS gross, coalesce(sum(discount_minor),0)::text AS disc, coalesce(sum(total_minor),0)::text AS total FROM stay_night WHERE reservation_room_id = ${lineId}`.execute(trx);
         const s = sums.rows[0]!;
         await trx.updateTable('reservation_room').set({ ...(early ? { departure: newDeparture, original_departure: line.departure } : {}), subtotal_minor: s.gross, discount_minor: s.disc, total_minor: s.total }).where('id', '=', lineId).execute();
@@ -532,6 +535,7 @@ export class FrontDeskService {
     const { res, lines } = await this.res.load(trx, propertyId, id, lock);
     const line = lines.find((l) => l.id === lineId);
     if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
+    if (line.day_use_from) throw fail(409, 'DAY_USE_SET', 'This is a day-use booking. Take day use off first, then change it.');
     // a guest in the house, or a booking not yet arrived: nothing is on the bill yet for a booking to come, so every night of it can be changed
     const inHouse = line.status === 'CHECKED_IN';
     if (!inHouse && line.status !== 'CONFIRMED' && line.status !== 'OPTION') throw fail(409, 'NOT_CHECKED_IN', 'The price can only be changed for a booking to come or a guest in the house. For a finished stay, correct the bill.');
@@ -618,6 +622,7 @@ export class FrontDeskService {
     const { res, lines } = await this.res.load(trx, propertyId, id, lock);
     const line = lines.find((l) => l.id === lineId);
     if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
+    if (line.day_use_from) throw fail(409, 'DAY_USE_SET', 'This is a day-use booking. Take day use off first: then the night is charged in full and the stay can be extended.');
     if (line.status !== 'CHECKED_IN') throw fail(409, 'NOT_CHECKED_IN', 'Only a guest who is in the house can be extended here. Before check-in, change the dates on the booking.');
     if (res.group_id) throw fail(409, 'GROUP_BOOKING_STAY_ON', 'This booking is part of a group, and the group booking stays as agreed. Book the extra nights as a booking of the guest’s own (Stay on).');
     if (line.departure < p.business_date) throw fail(422, 'STAY_OVERDUE', `This guest should have left on ${line.departure}. Check them out and make a new booking for the extra nights.`);

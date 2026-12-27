@@ -30,6 +30,7 @@ import { BillWindows, CreditBadge } from '../desk/BillWindows.js';
 import { StayExtras } from '../desk/Extras.js';
 import { StayOffers } from '../desk/Offers.js';
 import { StayRoomChoice } from '../desk/RoomChoice.js';
+import { StaySharing } from '../desk/Sharing.js';
 import { MoveBranchSheet, mayMove, useOpenAt } from '../desk/Branches.js';
 import type { Line, ReservationDetail } from '../desk/types.js';
 import { Banner, ConfirmCard, InlineConfirm, ResStatus, RoomState, SaveState, Skeleton, StatusBadge, Tabs, type SaveStatus } from '../ui/ds.js';
@@ -362,6 +363,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
                     action={mayWaive(r, can) ? <button onClick={() => setDialog({ kind: 'waive' })}>{t('wf.go')}</button> : undefined} />}
                   <PreCheckinBlock r={r} />
                   <StayRoomChoice r={r} onChanged={stay.refresh} />
+                  <StaySharing r={r} onChanged={stay.refresh} />
                   <StayOffers r={r} onChanged={stay.refresh} />
                   <StayExtras r={r} onChanged={stay.refresh} />
                   <AlertsBlock r={r} onChanged={stay.refresh} />

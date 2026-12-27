@@ -53,7 +53,7 @@ export class TaxExemptionsService {
     const r = await sql<{ t: string | null }>`SELECT sum(p.amount_minor)::text AS t FROM folio_posting p JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id
         LEFT JOIN folio_posting par ON par.tenant_id = p.tenant_id AND par.id = p.parent_posting_id
       WHERE p.tenant_id = ${currentTenant().tenantId} AND f.reservation_id = ${rid} AND p.posting_type = 'TAX'
-        AND coalesce(CASE WHEN par.source_type IN ('ROOM_NIGHT', 'FIXED_CHARGE') THEN substring(par.source_ref from ':([0-9]{4}-[0-9]{2}-[0-9]{2})$')::date END, p.business_date) BETWEEN ${from}::date AND ${to}::date
+        AND coalesce(CASE WHEN par.source_type IN ('ROOM_NIGHT', 'ROOM_SHARE', 'FIXED_CHARGE') THEN substring(par.source_ref from ':([0-9]{4}-[0-9]{2}-[0-9]{2})$')::date END, p.business_date) BETWEEN ${from}::date AND ${to}::date
         ${covers.length ? sql`AND p.tax_code = ANY(${[...covers]}::text[])` : sql``}`.execute(trx);
     return BigInt(r.rows[0]?.t ?? '0');
   }

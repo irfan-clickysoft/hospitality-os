@@ -14,7 +14,7 @@ import type * as S from './schemas.js';
 type Trx = Transaction<DB>;
 /** The night a room night or a fixed charge is for: the date its reference ends with. */
 const nightOf = (r: { source_type: string; source_ref: string | null }): string | undefined =>
-  (r.source_type === 'ROOM_NIGHT' || r.source_type === 'FIXED_CHARGE') && r.source_ref ? /:(\d{4}-\d{2}-\d{2})$/.exec(r.source_ref)?.[1] : undefined;
+  (r.source_type === 'ROOM_NIGHT' || r.source_type === 'ROOM_SHARE' || r.source_type === 'FIXED_CHARGE') && r.source_ref ? /:(\d{4}-\d{2}-\d{2})$/.exec(r.source_ref)?.[1] : undefined;
 export interface Exemption { id: string; certificateNo: string; covers: string[]; from: string; to: string }
 /** Which tax codes a booking's certificates cover on a day (a certificate covering no codes in particular covers every tax). */
 export const exemptOn = (list: readonly Exemption[], date: string): ((code: string) => boolean) | undefined => {
