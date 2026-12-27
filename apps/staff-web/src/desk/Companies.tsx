@@ -8,6 +8,7 @@ import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { EmailSend } from './EmailSend.js';
+import { CompanyContacts, CompanyPeople } from './CompanyContacts.js';
 import { AccountPicker } from './AccountPicker.js';
 import type { Billing, CompanyLite } from './BillToCompany.js';
 import type { Amount } from './types.js';
@@ -127,6 +128,8 @@ function CompanySheet({ id, onChanged, onClose }: { id: string; onChanged: () =>
           {can('company.manage') && <button onClick={() => setDialog('edit')}>{t('common.edit')}</button>}
           {can('company.manage') && <button onClick={() => setDialog('status')}>{t('co.status')}</button>}
         </div>
+        <CompanyContacts companyId={c.id} archived={c.status === 'ARCHIVED'} />
+        <CompanyPeople companyId={c.id} />
         <h3>{t('ar.openItems')}</h3>
         {!items.data ? <Waiting on={items} /> : items.data.items.length === 0 ? <p className="muted small">{t('common.none')}</p> : (
           <ul className="plain small">{items.data.items.map((i) => (
