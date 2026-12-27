@@ -17,6 +17,8 @@ import { CompaniesService } from '../companies/companies.service.js';
 import { TaxService } from '../tax/tax.service.js';
 import { QuoteSigner } from './quote-signer.js';
 import { SalesControlsService } from './sales-controls.js';
+import { planPackageSnaps } from './packages.js';
+import { nightParts, nightTaxLines, type PackageSnap } from './package-split.js';
 import { nightBpFor, perNightDiscounts } from './night-discount.js';
 import type * as S from './schemas.js';
 
@@ -359,8 +361,11 @@ export class RatesService {
   }
 
   /** Tax on a priced stay, worked out the way the ledger will: per night, on room and extras, less each night's share of any discount (`shares`, one per night). */
-  private async taxOfStay(trx: Trx, propertyId: string, residency: 'RESIDENT' | 'NON_RESIDENT', nights: ReadonlyArray<{ date: string; roomMinor: bigint; totalMinor: bigint }>, shares: readonly bigint[]) {
-    const taxLines = nights.flatMap((n, k) => [{ date: n.date, txnCode: 'ROOM', netMinor: n.roomMinor }, { date: n.date, txnCode: 'ROOM_EXTRAS', netMinor: n.totalMinor - n.roomMinor }, { date: n.date, txnCode: 'ROOM', netMinor: -shares[k]! }]);
+  private async taxOfStay(trx: Trx, propertyId: string, residency: 'RESIDENT' | 'NON_RESIDENT', nights: ReadonlyArray<{ date: string; roomMinor: bigint; totalMinor: bigint }>, shares: readonly bigint[],
+    pkg?: { snap: PackageSnap | null | undefined; adults: number; children: number; arrival: string }) {
+    // what the plan includes (breakfast, say) is taxed as its own part of each night, as the bill will (D1)
+    const taxLines = nights.flatMap((n, k) => { const nt = { roomMinor: n.roomMinor, extrasMinor: n.totalMinor - n.roomMinor, discountMinor: shares[k]! };
+      return nightTaxLines(nightParts(pkg?.snap, { adults: pkg?.adults ?? 0, children: pkg?.children ?? 0, arrival: pkg?.arrival ?? '' }, { date: n.date, ...nt }), nt).map((l) => ({ date: n.date, ...l })); });
     const perDate = new Map<string, Array<{ txnCode: string; netMinor: bigint }>>();
     for (const l of taxLines) perDate.set(l.date, [...(perDate.get(l.date) ?? []), l]);
     const taxByCode = new Map<string, { code: string; rateBp: number; taxableMinor: bigint; taxMinor: bigint }>();
@@ -385,6 +390,7 @@ export class RatesService {
       this.inv.getAvailability(trx, propertyId, i.arrival, i.departure),
     ]);
     const limited = await this.sales.limitReasons(trx, propertyId, planRows.map((r) => r.id), 'DIRECT', i.arrival, i.departure);   // a price that has sold all a sell limit allows is not offered (A7)
+    const snaps = await planPackageSnaps(trx, planRows.map((r) => r.id), p.business_date);       // what each price includes, so its tax is the bill's (D1)
     const options = [];
     for (const t of types) {
       const nights = avail.find((a) => a.roomTypeId === t.id)?.nights ?? [];
@@ -396,7 +402,7 @@ export class RatesService {
         const q = priceStay({ plan: this.toDef(pr, cur), book: books.get(baseId)!, restrictions: restr.get(pr.id) ?? [], limits,
           req: { roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: 0, channel: 'DIRECT', residency: i.residency, companyId: null, today: p.business_date, weekendDays: p.weekend_days } });
         if (q.reasons.length || limited.has(pr.id)) continue;
-        const tax = await this.taxOfStay(trx, propertyId, i.residency, q.nights, q.nights.map(() => 0n));
+        const tax = await this.taxOfStay(trx, propertyId, i.residency, q.nights, q.nights.map(() => 0n), { snap: snaps.get(pr.id), adults: i.adults, children: i.children, arrival: i.arrival });
         const nightsHash = Buffer.from(q.nights.map((n) => `${n.date}:${n.totalMinor}`).join('|')).toString('base64url').slice(0, 64);
         options.push({
           roomTypeId: t.id, planId: pr.id, roomsLeft, nights: q.nights.map((n) => ({ date: n.date, totalMinor: n.totalMinor })), subtotalMinor: q.subtotalMinor,
@@ -417,7 +423,9 @@ export class RatesService {
   async pagePrice(trx: Trx, propertyId: string, planId: string, r: { roomTypeId: string; arrival: string; departure: string; adults: number; children: number; residency: 'RESIDENT' | 'NON_RESIDENT' }) {
     const { quote: q, currency } = await this.priceOne(trx, propertyId, planId, { ...r, extraBeds: 0, channel: 'DIRECT', companyId: null });
     if (q.reasons.length || !q.sellable) return { sellable: false as const, reasons: q.reasons.map((x) => x.code) };
-    const tax = await this.taxOfStay(trx, propertyId, r.residency, q.nights, q.nights.map(() => 0n));
+    const today = (await this.prop(trx, propertyId)).business_date;
+    const snap = (await planPackageSnaps(trx, [planId], today)).get(planId);
+    const tax = await this.taxOfStay(trx, propertyId, r.residency, q.nights, q.nights.map(() => 0n), { snap, adults: r.adults, children: r.children, arrival: r.arrival });
     const nightsHash = Buffer.from(q.nights.map((n) => `${n.date}:${n.totalMinor}`).join('|')).toString('base64url').slice(0, 64);
     return {
       sellable: true as const, currency, subtotalMinor: q.subtotalMinor, taxMinor: tax.total, taxes: tax.byCode.map((e) => ({ code: e.code, rateBp: e.rateBp, taxMinor: e.taxMinor })), depositDueMinor: q.depositDueMinor, policy: q.policy,
@@ -468,6 +476,7 @@ export class RatesService {
         for (const r of g.rows) { const m = held.get(r.rt) ?? new Map<string, number>(); m.set(r.d, r.left); held.set(r.rt, m); }
       }
       const options: Array<{ sortKey: bigint; roomOrder: number; [k: string]: unknown }> = [];
+      const snaps = await planPackageSnaps(trx, planRows.map((r) => r.id), p.business_date);      // what each plan includes, so the tax shown is the bill's (D1)
       for (const t of types) {
         if (i.roomTypeId && t.id !== i.roomTypeId) continue;
         const nights = avail.find((a) => a.roomTypeId === t.id)?.nights ?? [];
@@ -501,10 +510,10 @@ export class RatesService {
           // tax on top of the price, worked out the way the ledger will: per night, on room and extras, less the discount's share of that night
           const discountMinor = q.subtotalMinor - discounted;
           const shares = nightCuts ?? (discountMinor > 0n ? Money.ofMinor(discountMinor, cur).allocate(q.nights.map((n) => n.totalMinor)).map((m) => m.minor) : q.nights.map(() => 0n));
-          const { byCode: taxes, total: taxTotal } = await this.taxOfStay(trx, propertyId, i.residency, q.nights, shares);
+          const { byCode: taxes, total: taxTotal } = await this.taxOfStay(trx, propertyId, i.residency, q.nights, shares, { snap: snaps.get(pr.id), adults: i.adults, children: i.children, arrival: i.arrival });
           options.push({
             sortKey: discounted, roomOrder: types.indexOf(t),
-            roomType: { id: t.id, code: t.code, name: t.name }, plan: { id: pr.id, code: pr.code, name: pr.name, mealPlan: pr.meal_plan },
+            roomType: { id: t.id, code: t.code, name: t.name }, plan: { id: pr.id, code: pr.code, name: pr.name, mealPlan: pr.meal_plan, ...(snaps.get(pr.id) ? { includes: [...new Set(snaps.get(pr.id)!.parts.map((x) => x.name))], excludes: snaps.get(pr.id)!.packages.flatMap((x) => x.exclusions) } : {}) },
             sellable: eligible, available: rooms >= 1, roomsLeft: Math.max(0, rooms), bookable, reasons: reasons.map((r) => ({ code: r.code, message: r.message })),
             nights: q.nights.map((n, k) => ({ date: n.date, source: n.source, room: fmt(n.roomMinor, cur).amount, extras: fmt(n.totalMinor - n.roomMinor, cur).amount, total: fmt(n.totalMinor, cur).amount,
               discountPct: exactCuts ? (n.totalMinor > 0n ? Number((shares[k]! * 10000n) / n.totalMinor) / 100 : 0) : promoHere ? pctHere : (nightBp[k] ?? 0) / 100, discount: fmt(shares[k]!, cur).amount, payable: fmt(n.totalMinor - shares[k]!, cur).amount })),

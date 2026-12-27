@@ -18,6 +18,7 @@ import { SYSTEM_CODES } from './txn-codes.js';
 import { loadRefundRequests } from './refund-request-view.js';
 import { openRejections } from './open-rejections.js';
 import { chargedUntil, leavingChoices, leavingDates } from './leaving-date.js';
+import { nightParts, nightTaxLines, readSnap } from '../rates/package-split.js';
 
 export type Trx = Transaction<DB>;
 export const fmt = (m: bigint | string | number, cur: string) => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
@@ -31,6 +32,8 @@ export interface PostArgs {
   taxAs?: string;
   /** Put it on this folio as given, even where the stay routes charges of its kind to another window (a charge moved by hand). */
   noRoute?: boolean;
+  /** The kind of charge it is routed as, when it differs from its own: a package part included in the room rate goes where the room goes (D1). */
+  routeAs?: string;
   /** Set only on the reversal of a tax line, so tax reports net out. */
   tax?: { code: string; versionId: string | null; rateBp: number | null; taxableMinor: bigint | null };
 }
@@ -64,7 +67,7 @@ export class FolioService {
   async bookingOwedIn(trx: Trx, propertyId: string, reservationId: string, residency: 'RESIDENT' | 'NON_RESIDENT'): Promise<bigint> {
     const bills = await this.stayFolios(trx, reservationId);                    // the stay's own bill and its other windows: what the booking owes is all of them
     const owed = bills.reduce((a, f) => a + BigInt(f.balance_minor), 0n);
-    const lines = await trx.selectFrom('reservation_room').select('id').where('reservation_id', '=', reservationId).where('status', 'in', ['CONFIRMED', 'OPTION', 'CHECKED_IN']).execute();
+    const lines = await trx.selectFrom('reservation_room').select(['id', 'adults', 'children', 'arrival', 'package_parts']).where('reservation_id', '=', reservationId).where('status', 'in', ['CONFIRMED', 'OPTION', 'CHECKED_IN']).execute();
     if (!lines.length) return owed;
     const nights = await trx.selectFrom('stay_night').selectAll().where('reservation_room_id', 'in', lines.map((l) => l.id)).execute();
     const posted = new Set(bills.length ? (await trx.selectFrom('folio_posting').select('source_ref').where('folio_id', 'in', bills.map((f) => f.id)).where('source_type', '=', 'ROOM_NIGHT').execute()).map((x) => x.source_ref) : []);
@@ -72,7 +75,8 @@ export class FolioService {
     for (const n of nights) {
       if (posted.has(`${n.reservation_room_id}:${n.business_date}`)) continue;
       const net = BigInt(n.room_minor) + BigInt(n.extras_minor) - BigInt(n.discount_minor);
-      const tax = await this.tax.previewIn(trx, propertyId, { date: n.business_date, residency, lines: [{ txnCode: 'ROOM', netMinor: BigInt(n.room_minor) }, { txnCode: 'ROOM_EXTRAS', netMinor: BigInt(n.extras_minor) }, { txnCode: 'ROOM', netMinor: -BigInt(n.discount_minor) }] });
+      const l = lines.find((x) => x.id === n.reservation_room_id)!; const nt = { roomMinor: BigInt(n.room_minor), extrasMinor: BigInt(n.extras_minor), discountMinor: BigInt(n.discount_minor) };
+      const tax = await this.tax.previewIn(trx, propertyId, { date: n.business_date, residency, lines: nightTaxLines(nightParts(readSnap(l.package_parts), l, { date: n.business_date, ...nt }), nt) });
       total += net + tax.taxMinor;
     }
     return total;
@@ -156,7 +160,7 @@ export class FolioService {
       return parent && parent.folio_id !== a.folioId ? parent.folio_id : null;
     }
     const r = await sql<{ folio_id: string }>`SELECT r.folio_id FROM folio f
-      JOIN folio_route r ON r.tenant_id = f.tenant_id AND r.reservation_id = f.reservation_id AND r.route_key = ${routeKey(a.txnCode)}
+      JOIN folio_route r ON r.tenant_id = f.tenant_id AND r.reservation_id = f.reservation_id AND r.route_key = ${routeKey(a.routeAs ?? a.txnCode)}
       JOIN folio w ON w.tenant_id = r.tenant_id AND w.id = r.folio_id AND w.status = 'OPEN'
       WHERE f.tenant_id = ${currentTenant().tenantId} AND f.id = ${a.folioId} AND f.folio_type = 'GUEST'`.execute(trx);
     return r.rows[0]?.folio_id ?? null;
@@ -177,6 +181,8 @@ export class FolioService {
     await this.folioRow(trx, propertyId, folio.id, true);
     const nights = await trx.selectFrom('stay_night').selectAll().where('reservation_room_id', '=', line.id).where('business_date', '<=', upTo).orderBy('business_date').execute();
     if (!nights.length) return { posted: 0, total: 0n };
+    const stay = await trx.selectFrom('reservation_room').select(['adults', 'children', 'arrival', 'package_parts']).where('id', '=', line.id).executeTakeFirstOrThrow();
+    const snap = readSnap(stay.package_parts);
     const done = new Set((await trx.selectFrom('folio_posting').select('source_ref').where('source_type', '=', 'ROOM_NIGHT')   // on any of the stay's windows: the room may be routed to another
       .where('source_ref', 'in', nights.map((n) => `${line.id}:${n.business_date}`)).execute()).map((x) => x.source_ref));
     let posted = 0, total = 0n;
@@ -186,7 +192,11 @@ export class FolioService {
       const date = p.business_date;                                                             // always the open day: a night that was never audited never lands on a closed date, nor one the audit has not reached on a date still to come
       const base = { folioId: folio.id, propertyId, currency: folio.currency, businessDate: date, sourceType: 'ROOM_NIGHT', sourceRef: ref, lineId: line.id, userId, note: n.business_date !== p.business_date ? `Night of ${n.business_date}` : undefined };
       const room = BigInt(n.room_minor), extras = BigInt(n.extras_minor), disc = BigInt(n.discount_minor);
-      if (room > 0n) await this.post(trx, { ...base, type: 'CHARGE', txnCode: 'ROOM', amount: room, description: `Room ${n.business_date}` });
+      // the packages the rate includes (D1) are carved out of the room: each part to its own charge code, routed with the room, so the night costs the same
+      const parts = nightParts(snap, stay, { date: n.business_date, roomMinor: room, discountMinor: disc });
+      const roomLeft = room - parts.reduce((a, x) => a + x.amount, 0n);
+      if (roomLeft > 0n) await this.post(trx, { ...base, type: 'CHARGE', txnCode: 'ROOM', amount: roomLeft, description: `Room ${n.business_date}` });
+      for (const x of parts) await this.post(trx, { ...base, type: 'CHARGE', txnCode: x.txnCode, routeAs: 'ROOM', amount: x.amount, description: `${x.names.join(', ')} ${n.business_date}` });
       if (extras > 0n) await this.post(trx, { ...base, type: 'CHARGE', txnCode: 'ROOM_EXTRAS', amount: extras, description: `Room extras ${n.business_date}` });
       if (disc > 0n) await this.post(trx, { ...base, type: 'DISCOUNT', txnCode: 'ROOM_DISCOUNT', amount: -disc, description: n.source === 'SHORT_STAY' ? `Short stay: part of the night ${n.business_date}` : `Room discount ${n.business_date}` });
       posted++; total += room + extras - disc;
