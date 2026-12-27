@@ -17,6 +17,8 @@ import { CompaniesService } from '../companies/companies.service.js';
 import { TaxService } from '../tax/tax.service.js';
 import { QuoteSigner } from './quote-signer.js';
 import { SalesControlsService } from './sales-controls.js';
+import { planPackageSnaps } from './packages.js';
+import { nightParts, nightTaxLines } from './package-split.js';
 import { nightBpFor, perNightDiscounts } from './night-discount.js';
 import type * as S from './schemas.js';
 
@@ -385,6 +387,7 @@ export class RatesService {
         for (const r of g.rows) { const m = held.get(r.rt) ?? new Map<string, number>(); m.set(r.d, r.left); held.set(r.rt, m); }
       }
       const options: Array<{ sortKey: bigint; roomOrder: number; [k: string]: unknown }> = [];
+      const snaps = await planPackageSnaps(trx, planRows.map((r) => r.id), p.business_date);      // what each plan includes, so the tax shown is the bill's (D1)
       for (const t of types) {
         if (i.roomTypeId && t.id !== i.roomTypeId) continue;
         const nights = avail.find((a) => a.roomTypeId === t.id)?.nights ?? [];
@@ -418,7 +421,8 @@ export class RatesService {
           // tax on top of the price, worked out the way the ledger will: per night, on room and extras, less the discount's share of that night
           const discountMinor = q.subtotalMinor - discounted;
           const shares = nightCuts ?? (discountMinor > 0n ? Money.ofMinor(discountMinor, cur).allocate(q.nights.map((n) => n.totalMinor)).map((m) => m.minor) : q.nights.map(() => 0n));
-          const taxLines = q.nights.flatMap((n, k) => [{ date: n.date, txnCode: 'ROOM', netMinor: n.roomMinor }, { date: n.date, txnCode: 'ROOM_EXTRAS', netMinor: n.totalMinor - n.roomMinor }, { date: n.date, txnCode: 'ROOM', netMinor: -shares[k]! }]);
+          const taxLines = q.nights.flatMap((n, k) => { const nt = { roomMinor: n.roomMinor, extrasMinor: n.totalMinor - n.roomMinor, discountMinor: shares[k]! };
+            return nightTaxLines(nightParts(snaps.get(pr.id), { adults: i.adults, children: i.children, arrival: i.arrival }, { date: n.date, ...nt }), nt).map((l) => ({ date: n.date, ...l })); });
           const perDate = new Map<string, Array<{ txnCode: string; netMinor: bigint }>>();
           for (const l of taxLines) perDate.set(l.date, [...(perDate.get(l.date) ?? []), l]);
           const taxByCode = new Map<string, { code: string; rateBp: number; taxableMinor: bigint; taxMinor: bigint }>();
@@ -426,7 +430,7 @@ export class RatesService {
           const taxTotal = [...taxByCode.values()].reduce((a, e) => a + e.taxMinor, 0n);
           options.push({
             sortKey: discounted, roomOrder: types.indexOf(t),
-            roomType: { id: t.id, code: t.code, name: t.name }, plan: { id: pr.id, code: pr.code, name: pr.name, mealPlan: pr.meal_plan },
+            roomType: { id: t.id, code: t.code, name: t.name }, plan: { id: pr.id, code: pr.code, name: pr.name, mealPlan: pr.meal_plan, ...(snaps.get(pr.id) ? { includes: [...new Set(snaps.get(pr.id)!.parts.map((x) => x.name))], excludes: snaps.get(pr.id)!.packages.flatMap((x) => x.exclusions) } : {}) },
             sellable: eligible, available: rooms >= 1, roomsLeft: Math.max(0, rooms), bookable, reasons: reasons.map((r) => ({ code: r.code, message: r.message })),
             nights: q.nights.map((n, k) => ({ date: n.date, source: n.source, room: fmt(n.roomMinor, cur).amount, extras: fmt(n.totalMinor - n.roomMinor, cur).amount, total: fmt(n.totalMinor, cur).amount,
               discountPct: exactCuts ? (n.totalMinor > 0n ? Number((shares[k]! * 10000n) / n.totalMinor) / 100 : 0) : promoHere ? pctHere : (nightBp[k] ?? 0) / 100, discount: fmt(shares[k]!, cur).amount, payable: fmt(n.totalMinor - shares[k]!, cur).amount })),

@@ -203,7 +203,7 @@ describe('what Card settlements keeps', () => {
     const later = await h.book(); await h.businessDate('2026-11-06');                                   // paid on the 6th
     const now = { paymentId: (await ok(call('POST', h.u(`reservations/${later.id}/payments`), O, { method: 'CARD_SLIP', amount: '3000', cardLast4: '4242', approvalCode: 'A1B2C3', reference: `RRN${++n}`, paymentAccountId: pos }, key()), 201)).payment.id as string };
     expect((await ok(call('GET', CS(`/open?accountId=${pos}`), A))).start).toBeNull();                 // an account made since: no start of its own
-    await adminDb.updateTable('payment_account').set({ settle_from: '2026-11-06' } as never).where('id', '=', pos).execute();   // as 0137 sets it for an account that existed before
+    await adminDb.updateTable('payment_account').set({ settle_from: '2026-11-06' } as never).where('id', '=', pos).execute();   // as 0138 sets it for an account that existed before
     let open = await ok(call('GET', CS(`/open?accountId=${pos}`), A));
     expect(open.start).toEqual({ from: '2026-11-06', why: 'BEFORE_SETTLEMENTS' });
     expect(open.lines.map((l: any) => l.id)).toEqual([now.paymentId]);

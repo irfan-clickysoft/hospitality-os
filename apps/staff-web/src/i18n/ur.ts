@@ -9,6 +9,7 @@ import { a5Ur } from './a5.js';
 import { a6Ur } from './a6.js';
 import { a7Ur } from './a7.js';
 import { a8Ur } from './a8.js';
+import { d1Ur } from './d1.js';
 
 /** اردو — same keys as English; the compiler rejects a missing or extra key. */
 export const ur: Record<Key, string> = {
@@ -587,4 +588,5 @@ export const ur: Record<Key, string> = {
   ...a6Ur,
   ...a7Ur,
   ...a8Ur,
+  ...d1Ur,
 };

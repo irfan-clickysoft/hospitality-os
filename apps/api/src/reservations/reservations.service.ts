@@ -25,6 +25,8 @@ import { SegmentsService } from './segments.js';
 import { QuoteSigner } from '../rates/quote-signer.js';
 import { RatesService } from '../rates/rates.service.js';
 import { SalesControlsService } from '../rates/sales-controls.js';
+import { planPackageSnaps } from '../rates/packages.js';
+import { readSnap, type PackageSnap } from '../rates/package-split.js';
 import { HoldsService } from './holds.js';
 import { TermsService } from '../revenue-protect/terms.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
@@ -34,6 +36,9 @@ import type * as S from './schemas.js';
 import { allowedActions, deriveStatus, holdsInventory, isActive, nextStatus, type ResAction } from './state-machine.js';
 
 type Trx = Transaction<DB>;
+/** What a booking line's rate includes, as it was booked (D1): each package with its parts and what it leaves out. */
+const packagesView = (snap: PackageSnap | null, cur: string) => (snap?.packages ?? []).map((p) => ({ name: p.name, exclusions: p.exclusions,
+  parts: snap!.parts.filter((x) => x.packageId === p.id).map((x) => ({ name: x.name, price: Money.ofMinor(BigInt(x.priceMinor), cur).toDecimalString(), basis: x.basis, rhythm: x.rhythm })) }));
 const fmt = (m: bigint | string | number, cur: string) => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
 class PreviewDone { constructor(readonly result: unknown) {} }
 const stale = () => new HttpException({ code: 'VERSION_CONFLICT', message: 'This reservation was changed by someone else. Reload and try again.' }, 412);
@@ -248,8 +253,10 @@ export class ReservationsService {
           disc = { code: i.discountReason?.code ?? ap.code, note: i.discountReason?.note ?? ap.note, approvedBy: ap.decided_by, approvedAt: ap.decided_at, approvalId: ap.id };
         }
       }
+      const pkg = (await planPackageSnaps(trx, [c.planId], p.business_date)).get(c.planId) ?? null;     // what the rate includes, kept with the line (D1)
       const lineId = (await trx.insertInto('reservation_room').values({
         tenant_id: currentTenant().tenantId, property_id: propertyId, reservation_id: res.id, line_no: ++lineNo, room_type_id: c.roomTypeId, rate_plan_id: c.planId, arrival: c.arrival, departure: c.departure,
+        package_parts: pkg ? JSON.stringify(pkg) : null,
         adults: c.adults, children: c.children, extra_beds: c.extraBeds, status, subtotal_minor: q.subtotalMinor.toString(), discount_pct: String(v.nightCuts && q.subtotalMinor > 0n ? Number((v.discountMinor * 10000n) / q.subtotalMinor) / 100 : c.discountPct), discount_minor: v.discountMinor.toString(),
         total_minor: (q.subtotalMinor - v.discountMinor).toString(), deposit_due_minor: terms.perLineMinor[k]!,
         policy: JSON.stringify(q.policy),                                             // snapshot: later policy edits never change this booking
@@ -318,7 +325,7 @@ export class ReservationsService {
         return { id: l.id, lineNo: l.line_no, status: l.status, roomType: types.find((t) => t.id === l.room_type_id), ratePlan: plan.find((p) => p.id === l.rate_plan_id), arrival: l.arrival, departure: l.departure,
           nights: nightsOf(l.arrival, l.departure).length, adults: l.adults, children: l.children, extraBeds: l.extra_beds, subtotal: fmt(l.subtotal_minor, cur), discount: { pct: Number(l.discount_pct), amount: fmt(l.discount_minor, cur) },
           total: fmt(l.total_minor, cur), depositDue: fmt(l.deposit_due_minor, cur), policy: l.policy, version: l.version, assignedRoom: live ? { id: live.room_id, number: live.number } : null,
-          stayOn: link(l.id, 'NEXT'), continues: link(l.id, 'PREV'),
+          stayOn: link(l.id, 'NEXT'), continues: link(l.id, 'PREV'), ...(l.package_parts ? { packages: packagesView(readSnap(l.package_parts), cur) } : {}),
           assignmentHistory: a.map((x) => ({ roomNumber: x.number, status: x.status, endedAt: x.ended_at, endReason: x.end_reason })), allowedActions: allowedActions(l.status),
           nightPrices: nights.filter((n) => n.reservation_room_id === l.id).map((n) => ({ date: n.business_date, source: n.source, total: fmt(n.total_minor, cur).amount,
             gross: fmt(BigInt(n.room_minor) + BigInt(n.extras_minor), cur).amount, discount: fmt(n.discount_minor, cur).amount })) };
@@ -657,8 +664,10 @@ export class ReservationsService {
     if (!found) throw new HttpException({ code: 'NOT_SELLABLE', message: 'This room cannot be sold on the booking’s rate for these dates', reasons: why }, 409);
     await this.takeInventory(trx, propertyId, id, { room_type_id: i.roomTypeId, arrival, departure }, holdsInventory(status)!);
     const q = found.quote;
+    const pkg = (await planPackageSnaps(trx, [found.planId], p.business_date)).get(found.planId) ?? null;
     const lineId = (await trx.insertInto('reservation_room').values({
       tenant_id: currentTenant().tenantId, property_id: propertyId, reservation_id: id, line_no: Math.max(...lines.map((l) => l.line_no)) + 1, room_type_id: i.roomTypeId, rate_plan_id: found.planId, arrival, departure,
+      package_parts: pkg ? JSON.stringify(pkg) : null,
       adults: i.adults, children: i.children, extra_beds: 0, status, subtotal_minor: q.subtotalMinor.toString(), discount_pct: '0', discount_minor: '0', total_minor: q.subtotalMinor.toString(), deposit_due_minor: q.depositDueMinor.toString(), policy: JSON.stringify(q.policy),
     } as never).returning('id').executeTakeFirstOrThrow()).id;
     await this.insertNights(trx, propertyId, lineId, q.nights.map((n) => ({ date: n.date, source: n.source, room: n.roomMinor, extras: n.totalMinor - n.roomMinor })), 0n);
