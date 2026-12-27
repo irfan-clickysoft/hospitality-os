@@ -5,6 +5,7 @@ import { Money, addDays, civilDateIn } from '@hos/domain-types';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { TenantDb } from '../db/tenant-db.js';
+import { loadBillCorrections } from '../folio/bill-correction-view.js';
 import { FolioService } from '../folio/folio.service.js';
 import { openRejections } from '../folio/open-rejections.js';
 import { otherSales } from '../folio/other-sales.js';
@@ -356,6 +357,17 @@ export class WorkdayService {
           else if (q.status === 'APPROVED' && q.method !== null && q.method !== 'CASH' && (await approves(q.property_id))) items.push({ id: `REFUND_TO_SEND:${q.id}`, kind: 'REFUND_TO_SEND', level: 'ACTION', at: q.decided_at?.toISOString() ?? null, title: `${no} · ${q.guest ?? ''} · ${q.branch}`, amount });
           else if (q.status === 'APPROVED' && q.method === 'CASH' && q.property_id === propertyId && paysHere) items.push({ id: `REFUND_TO_PAY:${q.id}`, kind: 'REFUND_TO_PAY', level: 'ACTION', at: q.decided_at?.toISOString() ?? null, reservationId: q.reservation_id ?? undefined, guest: q.guest ?? undefined, title: no, amount });
           else if (q.status === 'REJECTED' && q.requested_by === userId) items.push({ id: `REFUND_TURNED_DOWN:${q.id}`, kind: 'REFUND_TURNED_DOWN', level: 'INFO', at: q.decided_at?.toISOString() ?? null, reservationId: q.reservation_id ?? undefined, guest: q.guest ?? undefined, title: `${no}: ${(q.decision_note ?? '').slice(0, 160)}`, amount });
+        }
+      }
+      // wrong lines on a bill: what the desks asked to have corrected, for whoever approves refunds there; and a request of yours that was turned down
+      {
+        const sc = await this.authz.allowedBranches(userId, 'refund.approve');
+        const mayDecide = sc.all ? sql`true` : sc.ids.length ? sql`q.property_id IN (${sql.join(sc.ids.map((i) => sql`${i}::uuid`))})` : sql`false`;
+        const fixes = await loadBillCorrections(trx, sql`AND ((q.status = 'REQUESTED' AND q.requested_by <> ${userId} AND ${mayDecide}) OR (q.status = 'REJECTED' AND q.requested_by = ${userId} AND q.decided_at > ${new Date(this.clock.now() - 3 * 86_400_000)}))`, userId, 100);
+        for (const q of fixes) {
+          const guest = q.guest ?? undefined; const reservationId = q.reservationId ?? undefined;
+          if (q.status === 'REQUESTED') items.push({ id: `BILL_FIX_TO_APPROVE:${q.id}`, kind: 'BILL_FIX_TO_APPROVE', level: 'ACTION', at: q.requestedAt, title: `${q.line.description} · ${q.guest ?? ''} · ${q.branch.name}`, amount: q.line.amount });
+          else items.push({ id: `BILL_FIX_TURNED_DOWN:${q.id}`, kind: 'BILL_FIX_TURNED_DOWN', level: 'INFO', at: q.decidedAt, reservationId, guest, title: `${q.line.description}: ${(q.decisionNote ?? '').slice(0, 160)}`, amount: q.line.amount });
         }
       }
       items.sort((a, b) => RANK[a.level] - RANK[b.level]);

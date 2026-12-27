@@ -39,6 +39,17 @@ export interface FolioView {
   postings: Posting[]; payments: PaymentRow[];
   /** refunds and voids asked for on this bill (an older server sends none) */
   requests?: RefundRequest[];
+  /** wrong lines the desk asked to have corrected (an older server sends none) */
+  corrections?: BillCorrection[];
+}
+/** A wrong line on the bill that the desk asked to have corrected: a manager or finance approves it, and the bill changes then. */
+export interface BillCorrection {
+  id: string; no: string; status: 'REQUESTED' | 'DONE' | 'REJECTED' | 'CANCELLED'; reason: string;
+  branch: { id: string; code: string; name: string }; reservationId: string | null; confirmationNo: string | null; folioId: string; folioNo: string; billOpen: boolean; guest: string | null; rooms: string | null;
+  line: { id: string; description: string; amount: Amount; date: string; addedBy: string | null; addedAt: string; stands: boolean };
+  /** the right amount; none when the line should not be on the bill at all */
+  right: Amount | null;
+  requestedBy: string | null; requestedAt: string; mine: boolean; decidedBy: string | null; decidedAt: string | null; decisionNote: string | null;
 }
 /** A refund or void the desk asked for: finance approves it before any money moves. */
 export interface RefundRequest {

@@ -14,6 +14,7 @@ import { PaymentSheet } from '../desk/PaymentSheet.js';
 import { SecurityDeposits } from '../desk/SecurityDeposits.js';
 import { PaymentFixSheet } from '../desk/ReservationParts.js';
 import { RefundRequestList, RefundRequestSheet, isOpenRequest } from '../desk/RefundRequests.js';
+import { CorrectLineSheet, CorrectionList, correctable, isOpenCorrection } from '../desk/BillCorrections.js';
 import type { Amount, ReservationDetail } from '../desk/types.js';
 import { Banner, Field, InlineConfirm, StatusBadge } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
@@ -98,8 +99,12 @@ export function CheckOut({ stay }: { stay: Stay }) {
   const toAsk = credit ? creditMinor - askedMinor : 0;
   const askFrom = toAsk > 0 ? (() => { const free = captured.filter((p) => !(f?.requests ?? []).some((q) => q.payment.id === p.id && isOpenRequest(q)));
     return [...free].sort((a, b) => minor(a.amount) - minor(b.amount)).find((p) => minor(p.amount) >= toAsk) ?? [...free].sort((a, b) => minor(b.amount) - minor(a.amount))[0]; })() : undefined;
-  const [asking, setAsking] = useState(false); const [extending, setExtending] = useState(false);
-  const lines = (f?.postings ?? []).filter((p) => !p.reversed && p.type !== 'PAYMENT' && (!partial || p.lineId === ln.id));
+  const [asking, setAsking] = useState(false); const [extending, setExtending] = useState(false); const [correcting, setCorrecting] = useState(false);
+  // a line the guest says is wrong is put right before they pay: here at once by someone who corrects bills, or asked for by the desk
+  const mayCorrect = can('folio.adjust') || can('folio.post');
+  const waitingFixes = (f?.corrections ?? []).filter(isOpenCorrection);
+  const wrongLines = correctable(f, can('folio.adjust')).filter((p) => (!partial || p.lineId === ln.id) && (can('folio.adjust') || !waitingFixes.some((c) => c.line.id === p.id)));
+  const lines = (f?.postings ?? []).filter((p) => !p.reversed && p.type !== 'PAYMENT' && p.type !== 'REVERSAL' && (!partial || p.lineId === ln.id));
   const roomTotal = mineOnly && roomAdd ? asAmount(minor(mineOnly.charged) + minor(roomAdd) - shortAdj, roomAdd.currency) : undefined;
   const needReason = early && reason.trim().length < 3;
   const customBad = chosen === 'CUSTOM' && (custom.why.trim().length < 3 || custom.amount.trim() === '' || !(parseFloat(custom.amount) >= 0) || chargeMinor > nightMinor);
@@ -144,6 +149,8 @@ export function CheckOut({ stay }: { stay: Stay }) {
                   ? <tr className="final"><th scope="row">{t('co.roomTotal')}</th><td className="num" dir="ltr">{roomTotal ? money(roomTotal) : '—'}</td></tr>
                   : <tr className="final"><th scope="row">{t('co.balanceAfter')}</th><td className="num" dir="ltr">{final ? money(final) : '—'}</td></tr>}</tfoot>
             </table>)}
+          {waitingFixes.length > 0 && <Banner level="ACTION" title={t('bc.coTitle')}><p>{t('bc.coText')}</p><CorrectionList items={waitingFixes} onChanged={() => { mine.current = true; stay.refresh(); }} /></Banner>}
+          {mayCorrect && wrongLines.length > 0 && <div><button className="link" disabled={offline} onClick={() => setCorrecting(true)}>{t('bc.lineWrong')}</button></div>}
           {auditLate && !overstayed && !picked && <p className="muted small"><Icon name="info" size={14} /> {t('co.auditLate', { date: day(businessDate) })}{choices.length > 1 && !can('reservation.override_rate') && ` ${t('co.leftOnAsk')}`}</p>}
           {overstayed && <Banner level="ACTION" title={t('co.overstayTitle', { date: day(ln.departure) })} action={!res.group && can('frontdesk.check_in') ? <button disabled={offline} onClick={() => setExtending(true)}>{t('ex.title')}</button> : undefined}>{t('co.overstay')}</Banner>}
           {choices.length > 1 && can('reservation.override_rate') && <Field label={t('co.leftOn')} hint={t('co.leftOnHint')}>{(p) => <select {...p} value={picked?.date ?? ''} onChange={(e) => { mine.current = true; setLeftOn(e.target.value); }}>
@@ -223,6 +230,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
       </div>
       {paying && <PaymentSheet asPanel reservationId={res.id} balance={final ?? null} onDone={() => { mine.current = true; stay.refresh(); }} onClose={() => setPaying(false)} />}
       {asking && askFrom && <RefundRequestSheet kind="REFUND" payment={askFrom} suggested={asAmount(Math.min(toAsk, minor(askFrom.amount)), cur).amount} onDone={() => { mine.current = true; stay.refresh(); }} onClose={() => setAsking(false)} />}
+      {correcting && f && <CorrectLineSheet f={f} lines={wrongLines} onDone={() => { mine.current = true; stay.refresh(); }} onClose={() => setCorrecting(false)} />}
       {extending && <ExtendStaySheet reservationId={res.id} line={ln} onDone={() => { mine.current = true; stay.settle(); folio.reload?.(); }} onClose={() => setExtending(false)} />}
       {refunding && refundFrom && <PaymentFixSheet kind="refund" payment={refundFrom} suggested={creditMinor > 0 ? asAmount(Math.min(creditMinor, minor(refundFrom.amount)), cur).amount : undefined} onDone={() => { mine.current = true; stay.refresh(); }} onClose={() => setRefunding(false)} />}
     </div>

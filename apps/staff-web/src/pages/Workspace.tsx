@@ -13,7 +13,7 @@ import { ComplianceNotes, type Hit } from '../desk/ComplianceBits.js';
 import { InvoicePanel } from '../desk/Invoices.js';
 import { AskOnlinePanel, DepositButtons, useOnline, type OnlineRequest } from '../desk/OnlineDeposit.js';
 import { PaymentSheet } from '../desk/PaymentSheet.js';
-import { CancelSheet, FolioPanel, PaymentFixSheet, PostingFixSheet, WaiveFeeSheet, mayWaive } from '../desk/ReservationParts.js';
+import { CancelSheet, FolioPanel, PaymentFixSheet, DiscountPostingSheet, WaiveFeeSheet, mayWaive } from '../desk/ReservationParts.js';
 import { StayDiscountSheet } from '../desk/StayDiscount.js';
 import { ExtendStaySheet } from '../desk/ExtendStay.js';
 import { ChangeoverSheet, StayOnSheet } from '../desk/StayOn.js';
@@ -35,7 +35,7 @@ import { useStay, type Changed, type Stay } from './useStay.js';
 import { bookingLink } from '../lib/booking-link.js';
 
 const minorOf = (a: { amount: string }) => Math.round(parseFloat(a.amount) * 100);
-type Dialog = null | { kind: 'pay' | 'deposit' | 'charge' | 'void' | 'refund' | 'cancel' | 'noshow' | 'staydiscount' | 'extend' | 'stayon' | 'changeover' | 'edit' | 'pdiscount' | 'reverse' | 'waive' | 'askonline'; request?: OnlineRequest; paymentId?: string; postingId?: string; lineId?: string };
+type Dialog = null | { kind: 'pay' | 'deposit' | 'charge' | 'void' | 'refund' | 'cancel' | 'noshow' | 'staydiscount' | 'extend' | 'stayon' | 'changeover' | 'edit' | 'pdiscount' | 'waive' | 'askonline'; request?: OnlineRequest; paymentId?: string; postingId?: string; lineId?: string };
 
 /** "Hira checked this guest in at 23:41" in words, for the conflict banner. */
 export function ConflictBanner({ stay }: { stay: Stay }) {
@@ -363,7 +363,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
       {panel === 'move' && r && line && <MovePanel stay={stay} onClose={() => setQuery({ panel: null })} onDone={(kind) => { stay.settle(); setQuery({ panel: null, done: flow ? null : kind }); }} />}
       {r && (dialog?.kind === 'pay' || dialog?.kind === 'deposit') && <PaymentSheet asPanel offerReceipt reservationId={r.id} balance={stay.folio.data?.folio?.balance ?? null} defaultKind={dialog.kind === 'deposit' ? 'DEPOSIT' : 'PAYMENT'} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'askonline' && online.data && <AskOnlinePanel reservationId={r.id} online={online.data} request={dialog.request} onDone={() => { online.reload(); stay.refresh(); }} onClose={() => setDialog(null)} />}
-      {dialog?.kind === 'charge' && stay.folio.data?.folio && <ChargeSheet folioId={stay.folio.data.folio.id} onDone={stay.refresh} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'charge' && stay.folio.data?.folio && <ChargeSheet folioId={stay.folio.data.folio.id} currency={stay.folio.data.folio.balance.currency} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {r && (dialog?.kind === 'cancel' || dialog?.kind === 'noshow') && <CancelSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId) ?? line ?? undefined} noShow={dialog.kind === 'noshow'} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'waive' && <WaiveFeeSheet r={r} balance={stay.folio.data?.folio?.balance ?? null} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'edit' && r.lines.find((l) => l.id === dialog.lineId) && <EditBookingSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId)!} businessDate={stay.businessDate} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}
@@ -371,7 +371,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
       {r && dialog?.kind === 'stayon' && r.lines.find((l) => l.id === dialog.lineId) && <StayOnSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId)!} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'changeover' && r.lines.find((l) => l.id === dialog.lineId)?.stayOn && <ChangeoverSheet r={r} line={r.lines.find((l) => l.id === dialog.lineId)!} businessDate={stay.businessDate} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}
       {r && dialog?.kind === 'staydiscount' && r.lines.find((l) => l.id === dialog.lineId) && <StayDiscountSheet reservationId={r.id} line={r.lines.find((l) => l.id === dialog.lineId)!} businessDate={stay.businessDate} onDone={() => stay.settle()} onClose={() => setDialog(null)} />}
-      {dialog && (dialog.kind === 'pdiscount' || dialog.kind === 'reverse') && dialog.postingId && stay.folio.data?.folio && stay.folio.data.postings.find((p) => p.id === dialog.postingId) && <PostingFixSheet kind={dialog.kind === 'pdiscount' ? 'discount' : 'reverse'} folioId={stay.folio.data.folio.id} posting={stay.folio.data.postings.find((p) => p.id === dialog.postingId)!} onDone={stay.refresh} onClose={() => setDialog(null)} />}
+      {dialog && dialog.kind === 'pdiscount' && dialog.postingId && stay.folio.data?.folio && stay.folio.data.postings.find((p) => p.id === dialog.postingId) && <DiscountPostingSheet folioId={stay.folio.data.folio.id} posting={stay.folio.data.postings.find((p) => p.id === dialog.postingId)!} onDone={stay.refresh} onClose={() => setDialog(null)} />}
       {dialog && (dialog.kind === 'void' || dialog.kind === 'refund') && dialog.paymentId && stay.folio.data && <PaymentFixSheet kind={dialog.kind} payment={stay.folio.data.payments.find((p) => p.id === dialog.paymentId)!} onDone={stay.refresh} onClose={() => setDialog(null)} />}
     </section>
   );
