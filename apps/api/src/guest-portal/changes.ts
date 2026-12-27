@@ -17,6 +17,8 @@ import { TaxService } from '../tax/tax.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { GuestPricing } from './pricing.js';
 import { requestNeeded } from './request-needed.js';
+import { nightParts, nightTaxLines } from '../rates/package-split.js';
+import { planPackageSnaps } from '../rates/packages.js';
 
 type Trx = Transaction<DB>;
 type Res = Selectable<DB['reservation']>; type Line = Selectable<DB['reservation_room']>;
@@ -164,6 +166,8 @@ export class GuestChangesService {
       const [avail, media] = await Promise.all([this.inv.getAvailability(trx, r.property_id, arrival, departure),
         types.length ? trx.selectFrom('room_type_media').select(['room_type_id', 'file_name']).where('room_type_id', 'in', types.map((t) => t.id)).where('kind', '=', 'IMAGE').orderBy('sort_order').orderBy('created_at').execute() : []]);
       const nights = Math.round((Date.parse(departure) - Date.parse(arrival)) / 86_400_000);
+      const today = (await trx.selectFrom('property').select('business_date').where('id', '=', r.property_id).executeTakeFirstOrThrow()).business_date;
+      const snaps = await planPackageSnaps(trx, plans, today);           // a room added gets what its rate includes today (D1)
       const items = [];
       for (const t of types) {
         const days = avail.find((a) => a.roomTypeId === t.id)?.nights ?? [];
@@ -172,7 +176,8 @@ export class GuestChangesService {
           const { quote } = await this.rates.priceOne(trx, r.property_id, planId, { roomTypeId: t.id, arrival, departure, adults: q.adults, children: q.children, extraBeds: 0, channel: r.channel, residency: r.residency, companyId: null });
           if (!quote.sellable) continue;
           let total = 0n;
-          for (const n of quote.nights) total += n.totalMinor + (await this.tax.previewIn(trx, r.property_id, { date: n.date, residency: r.residency, lines: [{ txnCode: 'ROOM', netMinor: n.roomMinor }, { txnCode: 'ROOM_EXTRAS', netMinor: n.totalMinor - n.roomMinor }] })).taxMinor;
+          for (const n of quote.nights) { const nt = { roomMinor: n.roomMinor, extrasMinor: n.totalMinor - n.roomMinor, discountMinor: 0n };
+            total += n.totalMinor + (await this.tax.previewIn(trx, r.property_id, { date: n.date, residency: r.residency, lines: nightTaxLines(nightParts(snaps.get(planId), { adults: q.adults, children: q.children, arrival }, { date: n.date, ...nt }), nt) })).taxMinor; }
           const photo = media.find((m) => m.room_type_id === t.id);
           items.push({ id: t.id, name: t.name, description: t.description, bedConfig: t.bed_config, sizeSqm: t.size_sqm, maxOccupancy: t.max_occupancy, photo: photo ? mediaUrl(tenantId, photo.file_name, '') : null, total: fmt(total, r.currency) });
           break;

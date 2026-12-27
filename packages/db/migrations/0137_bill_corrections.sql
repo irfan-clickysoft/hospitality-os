@@ -1,4 +1,4 @@
--- 0136 Wrong lines on a guest's bill. Someone at the desk who types 5,000 for 500 cannot take the line off: that needs a manager or finance.
+-- 0137 Wrong lines on a guest's bill. Someone at the desk who types 5,000 for 500 cannot take the line off: that needs a manager or finance.
 -- Until now they could only go and find one. Now the desk says what is wrong (take the line off, or what the right amount is) and why; whoever
 -- approves refunds and cancelled payments approves it, and only then does the bill change. Nothing is edited: the wrong line is reversed with its tax
 -- and discounts and stays on the bill struck through, and a line for the right amount is added.

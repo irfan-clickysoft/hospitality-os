@@ -27,7 +27,8 @@ export function RoomsSection({ page }: { page: Page }) {
         const facts: Array<[GuestIcon, string, string]> = [];
         if (r.roomType.bedConfig) facts.push(['bed', t('gk.beds'), own(r.roomType.bedConfig)]);
         if (r.roomType.sizeSqm) facts.push(['size', t('gk.size'), t('gk.sqm', { n: Number(r.roomType.sizeSqm) })]);
-        if (meal) facts.push(['meal', t('gk.meals'), meal]);
+        if (p?.includes?.length) facts.push(['meal', t('pk.includes'), p.includes.join(', ')]); else if (meal) facts.push(['meal', t('gk.meals'), meal]);
+        if (p?.excludes?.length) facts.push(['info', t('pk.excludes'), p.excludes.join(', ')]);
         const words = !again && !!(r.about || r.roomType.description);
         return (
           <article key={r.id} className={`gb-room bk-room${again ? ' again' : ''}`} aria-label={several ? `${t('gk.roomN', { n: i + 1 })}: ${name}` : name}>

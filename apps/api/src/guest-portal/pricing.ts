@@ -6,6 +6,7 @@ import { fmt } from '../companies/companies.service.js';
 import { FolioService } from '../folio/folio.service.js';
 import { openRejections } from '../folio/open-rejections.js';
 import { TaxService } from '../tax/tax.service.js';
+import { nightParts, nightTaxLines, readSnap } from '../rates/package-split.js';
 
 type Trx = Transaction<DB>;
 const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
@@ -80,7 +81,8 @@ export class GuestPricing {
     ]);
     const taxBy = new Map<string, { code: string; rateBp: number; taxMinor: bigint }>();
     for (const n of nights) {
-      const t = await this.tax.previewIn(trx, r.property_id, { date: n.business_date, residency: r.residency, lines: [{ txnCode: 'ROOM', netMinor: BigInt(n.room_minor) }, { txnCode: 'ROOM_EXTRAS', netMinor: BigInt(n.extras_minor) }, { txnCode: 'ROOM', netMinor: -BigInt(n.discount_minor) }] });
+      const l = live.find((x) => x.id === n.reservation_room_id)!; const nt = { roomMinor: BigInt(n.room_minor), extrasMinor: BigInt(n.extras_minor), discountMinor: BigInt(n.discount_minor) };
+      const t = await this.tax.previewIn(trx, r.property_id, { date: n.business_date, residency: r.residency, lines: nightTaxLines(nightParts(readSnap(l.package_parts), l, { date: n.business_date, ...nt }), nt) });
       for (const e of t.byCode) { const k = `${e.code}:${e.rateBp}`; const x = taxBy.get(k) ?? { code: e.code, rateBp: e.rateBp, taxMinor: 0n }; x.taxMinor += e.taxMinor; taxBy.set(k, x); }
     }
     const taxes = [...taxBy.values()].filter((e) => e.taxMinor !== 0n);
@@ -94,7 +96,8 @@ export class GuestPricing {
       }
       const sum = (f: (n: (typeof ns)[number]) => bigint) => ns.reduce((a, n) => a + f(n), 0n);
       const discount = sum((n) => BigInt(n.discount_minor));
-      return { ratePlan: plan?.name ?? null, mealPlan: plan?.meal_plan ?? null, periods: periods.map((p) => ({ from: p.from, to: p.to, nights: p.nights, rate: fmt(p.rate, cur), amount: fmt(p.rate * BigInt(p.nights), cur) })),
+      const snap = readSnap(l.package_parts);
+      return { ratePlan: plan?.name ?? null, mealPlan: plan?.meal_plan ?? null, ...(snap ? { includes: [...new Set(snap.parts.map((x) => x.name))], excludes: snap.packages.flatMap((x) => x.exclusions) } : {}), periods: periods.map((p) => ({ from: p.from, to: p.to, nights: p.nights, rate: fmt(p.rate, cur), amount: fmt(p.rate * BigInt(p.nights), cur) })),
         subtotal: fmt(sum((n) => BigInt(n.room_minor) + BigInt(n.extras_minor)), cur), discount: discount > 0n ? fmt(discount, cur) : null, total: fmt(sum((n) => BigInt(n.total_minor)), cur) };
     });
     const roomTotal = nights.reduce((a, n) => a + BigInt(n.total_minor), 0n); const taxTotal = taxes.reduce((a, e) => a + e.taxMinor, 0n);
