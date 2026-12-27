@@ -1,4 +1,4 @@
-import { Controller, Get, HttpException, Inject, Injectable, NotFoundException, Param, ParseUUIDPipe, Res, StreamableFile } from '@nestjs/common';
+import { Controller, Delete, Get, HttpException, Inject, Injectable, NotFoundException, Param, ParseUUIDPipe, Put, Res, StreamableFile } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import type { Transaction } from 'kysely';
 import { z } from 'zod';
@@ -116,7 +116,7 @@ export class PreCheckinService {
       const shown = await trx.selectFrom('property').select(['guest_info', 'registration_rules', 'terms_text', 'house_rules', 'house_rules_file']).where('id', '=', s.r.property_id).executeTakeFirstOrThrow();
       const agreed = { houseRules: rulesForGuests(shown).text, terms: shown.terms_text, document: !!shown.house_rules_file };          // what they accepted, in the words of that day
       const values = { agreed_text: JSON.stringify(agreed), guests: JSON.stringify(guests), arrival_time: i.arrivalTime ?? null, purpose_of_visit: i.purposeOfVisit || null, note: i.note || null, agreed_at: now, updated_at: now };
-      if (before) await trx.updateTable('pre_checkin').set({ ...values, edits: before.edits + 1 } as never).where('id', '=', before.id).execute();
+      if (before) await trx.updateTable('pre_checkin').set({ ...values, edits: before.edits + 1, checked_by: null, checked_at: null } as never).where('id', '=', before.id).execute();   // changed details are checked again
       else await trx.insertInto('pre_checkin').values({ tenant_id: currentTenant().tenantId, property_id: s.r.property_id, reservation_id: reservationId, ...values } as never).execute();
       if (i.arrivalTime) await trx.updateTable('reservation').set({ expected_arrival: i.arrivalTime } as never).where('id', '=', reservationId).execute();
       await this.audit.record(trx, { action: before ? 'pre_checkin.update' : 'pre_checkin.submit', resourceType: 'reservation', resourceId: reservationId, propertyId: s.r.property_id,
@@ -139,6 +139,7 @@ export class PreCheckinService {
       if (n >= MAX_FILES) throw fail(409, 'TOO_MANY_FILES', `Up to ${MAX_FILES} photos can be sent. Remove one first.`);
       const stored = await this.media.storePrivate(data, 'ID card');
       const ins = await trx.insertInto('pre_checkin_file').values({ tenant_id: currentTenant().tenantId, pre_checkin_id: row.id, guest_index: f.guestIndex ?? null, side: f.side, file_name: stored.fileName, content_type: stored.contentType, size_bytes: stored.size } as never).returning('id').executeTakeFirstOrThrow();
+      await trx.updateTable('pre_checkin').set({ checked_by: null, checked_at: null }).where('id', '=', row.id).execute();                       // a new photo is looked at again
       await this.audit.record(trx, { action: 'pre_checkin.add_id_copy', resourceType: 'reservation', resourceId: reservationId, propertyId: s.r.property_id, after: { fileId: ins.id, guestIndex: f.guestIndex ?? null, side: f.side } });
       return this.forGuest(trx, reservationId);
     });
@@ -152,6 +153,7 @@ export class PreCheckinService {
       const f = row ? await trx.selectFrom('pre_checkin_file').select(['id', 'file_name']).where('id', '=', fileId).where('pre_checkin_id', '=', row.id).executeTakeFirst() : undefined;
       if (!f) throw new NotFoundException({ code: 'NOT_FOUND', message: 'That photo is not on this booking' });
       await trx.deleteFrom('pre_checkin_file').where('id', '=', f.id).execute();
+      await trx.updateTable('pre_checkin').set({ checked_by: null, checked_at: null }).where('id', '=', row!.id).execute();
       await this.audit.record(trx, { action: 'pre_checkin.remove_id_copy', resourceType: 'reservation', resourceId: reservationId, propertyId: s.r.property_id, after: { fileId } });
       return f.file_name;
     });
@@ -168,10 +170,28 @@ export class PreCheckinService {
       const row = await this.row(trx, reservationId);
       if (!row) return { sent: false as const };
       const files = await this.files(trx, row.id);
-      return { sent: true as const, at: row.updated_at, firstAt: row.submitted_at, usedAt: row.used_at, guests: (row.guests as StoredGuest[]).map((g, k) => ({ index: k, ...publicGuest(g), hasId: !!g.idSealed })),
+      const checker = row.checked_by ? await trx.selectFrom('staff_user').select('full_name').where('id', '=', row.checked_by).executeTakeFirst() : undefined;
+      return { sent: true as const, at: row.updated_at, firstAt: row.submitted_at, usedAt: row.used_at, checked: row.checked_at ? { at: row.checked_at, by: checker?.full_name ?? null } : null, guests: (row.guests as StoredGuest[]).map((g, k) => ({ index: k, ...publicGuest(g), hasId: !!g.idSealed })),
         arrivalTime: row.arrival_time ? String(row.arrival_time).slice(0, 5) : null, purposeOfVisit: row.purpose_of_visit, note: row.note,
         files: files.map((f) => ({ id: f.id, guestIndex: f.guest_index, side: f.side, contentType: f.content_type, size: f.size_bytes, at: f.created_at })) };
     });
+  }
+
+  /**
+   * Someone at the desk has looked at the details and ID photos and they agree (D3 slice 2): where the branch offers it, the guest may now check
+   * themselves in on their booking page. `on: false` takes the mark off. New details or photos from the guest take it off too.
+   */
+  async setChecked(propertyId: string, reservationId: string, on: boolean) {
+    return this.tdb.tx(async (trx) => {
+      const r = await trx.selectFrom('reservation').select('id').where('id', '=', reservationId).where('property_id', '=', propertyId).executeTakeFirst();
+      if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Reservation not found' });
+      const row = await this.row(trx, reservationId);
+      if (!row) throw fail(409, 'PRE_CHECKIN_NOT_FOUND', 'The guest has not sent their details for this booking.');
+      if (on && !(row.guests as StoredGuest[])[0]?.idSealed) throw fail(422, 'PRE_CHECKIN_NO_ID', 'The guest did not send the main guest\'s ID number.');
+      await trx.updateTable('pre_checkin').set(on ? { checked_by: currentTenant().actorId!, checked_at: new Date() } : { checked_by: null, checked_at: null }).where('id', '=', row.id).execute();
+      await this.audit.record(trx, { action: on ? 'pre_checkin.checked' : 'pre_checkin.unchecked', resourceType: 'reservation', resourceId: reservationId, propertyId });
+      return { ok: true };
+    }).then(() => this.forDesk(propertyId, reservationId));
   }
 
   /** One ID photo, for staff who check guests in. Every opening is on the audit trail (sensitive-data access). */
@@ -189,7 +209,7 @@ export class PreCheckinService {
   }
 
   /** At check-in: the ID numbers the guest sent, for the people the desk took from the pre-check-in. Marks the pre-check-in as used. */
-  async idsForCheckIn(trx: Trx, reservationId: string, indexes: number[], userId: string): Promise<Map<number, { idType: IdType; idNumber: string; nationality: string | null; idExpiry: string | null }>> {
+  async idsForCheckIn(trx: Trx, reservationId: string, indexes: number[], userId: string | null): Promise<Map<number, { idType: IdType; idNumber: string; nationality: string | null; idExpiry: string | null }>> {
     const out = new Map<number, { idType: IdType; idNumber: string; nationality: string | null; idExpiry: string | null }>();
     if (!indexes.length) return out;
     const row = await trx.selectFrom('pre_checkin').selectAll().where('reservation_id', '=', reservationId).forUpdate().executeTakeFirst();
@@ -214,6 +234,11 @@ export class DeskPreCheckinController {
   constructor(@Inject(PreCheckinService) private readonly svc: PreCheckinService) {}
   @Get() @RequirePermission('reservation.view', P)
   get(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string) { return this.svc.forDesk(p, r); }
+  /** The details and ID photos are checked: the guest may check in on their booking page where the branch offers it. */
+  @Put('checked') @RequirePermission('frontdesk.check_in', P)
+  checked(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string) { return this.svc.setChecked(p, r, true); }
+  @Delete('checked') @RequirePermission('frontdesk.check_in', P)
+  unchecked(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string) { return this.svc.setChecked(p, r, false); }
   @Get('files/:fileId') @RequirePermission('frontdesk.check_in', P)
   async file(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string, @Param('fileId', uuid()) f: string, @Res({ passthrough: true }) reply: FastifyReply) {
     const x = await this.svc.fileForDesk(p, r, f);

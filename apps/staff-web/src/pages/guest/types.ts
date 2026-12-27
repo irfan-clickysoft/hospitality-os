@@ -47,6 +47,10 @@ export interface StayInfo {
 /** A common area or feature of the branch: a library, a meeting room for ten, parking. */
 export interface Feature { id: string; name: string; nameUr: string | null; description: string | null; capacity: number | null; hours: string | null; media: Media[] }
 export interface Slip { id: string; status: string; claimed: Amt | null; reference: string | null; rejectReason: string | null; submittedAt: string }
+/** Phase 2, D3: checking in or out on this page, where the branch offers it; `why` says what is missing while it is not ready. */
+export type SelfWhy = 'NOT_YET' | 'DETAILS' | 'DETAILS_CHECK' | 'ROOM' | 'PAY' | 'DESK';
+export interface SelfStep { ready: boolean; why: SelfWhy | null; on?: string; from?: string; owed?: Amt }
+export interface SelfService { checkIn: SelfStep | null; checkOut: SelfStep | null }
 /** Phase 2, D3: what the page asks the guest about themselves (where the branch asks), and what it tells them before they leave. */
 export interface About { options: Array<{ id: string; category: string; name: string; nameUr: string | null }>; chosen: string[]; occasions: Array<{ id?: string; kind: 'BIRTHDAY' | 'ANNIVERSARY' | 'OTHER'; month: number; day: number; note: string | null }> }
 export interface Departure { date: string; time: string; text: string | null }
@@ -57,5 +61,5 @@ export interface Page {
   booking: { confirmationNo: string; status: string; guestName: string; arrival: string | null; departure: string | null; canRequest: boolean; specialRequests: string | null };
   feedback: { canGive: boolean; given: boolean }; pricing: Pricing | null; payments: Payments | null; onlinePayment: OnlinePay | null; closed: Closed | null; rooms: Room[]; requests: Req[];
   payInto: Array<{ id: string; bankName: string; title: string | null; last4: string | null }>; slips: Slip[];
-  about?: About | null; departure?: Departure | null;
+  about?: About | null; departure?: Departure | null; selfService?: SelfService | null;
 }

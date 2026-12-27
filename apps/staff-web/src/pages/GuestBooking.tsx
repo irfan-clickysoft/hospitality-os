@@ -16,6 +16,7 @@ import { clock, comma, datePart, HotelWords, Own, scrollToId } from './guest/kit
 import { HotelSection } from './guest/Hotel.js';
 import { srcSet } from './guest/Media.js';
 import { M, MoneySummary, PaymentSection, useMoney } from './guest/Payments.js';
+import { SelfServiceSection } from './guest/SelfService.js';
 import { contacts, FindUs, hasRules, placeOf, RulesSection, TermsSection } from './guest/Place.js';
 import { arrivedSince, awaitingGateway, useReturned } from './guest/PayOnline.js';
 import { RoomsSection } from './guest/Rooms.js';
@@ -76,6 +77,7 @@ function Booking({ page, token, had, setPage, load }: { page: Page; token: strin
   /** Every part of the page once, with the tab it stands under in the section bar. Parts that answer the same question share a tab, and what is already in sight has none. A part with nothing to show is left out of both. */
   const parts: Record<string, { id: string; tab: Key | null; node: ReactNode } | null> = {
     pre: live && pre && !pre.checkedIn && (pre.canSend || pre.sent) ? { id: 'bk-pre', tab: stage === 'before' ? null : 'gk.n.pre', node: <PreCheckinBlock token={token} pre={pre} guestName={b.guestName} onChange={(x) => patch({ preCheckin: x })} onReadRules={() => scrollToId(hasRules(page) ? 'bk-rules' : 'bk-terms')} /> } : null,
+    self: live && page.selfService ? { id: 'bk-self', tab: null, node: <SelfServiceSection token={token} s={page.selfService} onDone={load} /> } : null,
     leave: live && page.departure ? { id: 'bk-leave', tab: null, node: <DepartureSection d={page.departure} page={page} owes={owes} /> } : null,
     about: live && page.about ? { id: 'bk-about', tab: 'gk.n.about', node: <AboutSection token={token} about={page.about} onChange={(x) => patch({ about: x })} /> } : null,
     stay: live && hasStayInfo(page.stay) ? { id: 'bk-stay', tab: 'gk.n.stay', node: <StaySection s={page.stay} /> } : null,
@@ -92,7 +94,7 @@ function Booking({ page, token, had, setPage, load }: { page: Page; token: strin
     fb: page.feedback.canGive || page.feedback.given ? { id: 'bk-fb', tab: 'gk.n.fb', node: <FeedbackSection token={token} given={page.feedback.given} onDone={load} /> } : null,
   };
   const ORDER: Record<Stage, string[]> = {
-    before: ['pre', 'pay', 'about', 'rooms', 'find', 'stay', 'hotel', 'change', 'ask', 'food', 'help', 'rules', 'terms'], here: ['leave', 'stay', 'food', 'help', 'ask', 'about', 'change', 'pay', 'rooms', 'hotel', 'pre', 'find', 'rules', 'terms'],
+    before: ['self', 'pre', 'pay', 'about', 'rooms', 'find', 'stay', 'hotel', 'change', 'ask', 'food', 'help', 'rules', 'terms'], here: ['self', 'leave', 'stay', 'food', 'help', 'ask', 'about', 'change', 'pay', 'rooms', 'hotel', 'pre', 'find', 'rules', 'terms'],
     after: ['fb', 'pay', 'food', 'help', 'ask', 'change', 'rooms', 'find', 'stay', 'hotel', 'rules', 'terms'], cancelled: ['pay', 'rooms', 'change', 'find', 'rules', 'terms'],
   };
   const shown = ORDER[stage].map((k) => parts[k]).filter((x): x is NonNullable<typeof x> => !!x);

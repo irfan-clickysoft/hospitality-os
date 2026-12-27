@@ -36,6 +36,8 @@ import type * as S from './schemas.js';
 type Trx = Transaction<DB>;
 type Occupant = z.infer<typeof S.Occupant>;
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
+/** A step only a member of staff may take: a guest checking themselves in or out on their booking page (no one signed in) is sent to the desk. */
+const staffOnly = (userId: string | null): string => { if (!userId) throw fail(409, 'SEE_DESK', 'This needs someone at the front desk'); return userId; };
 type Amt = { amount: string; currency: string };
 /** The parts of a priced option the stay-on uses. */
 type StayOnOption = { roomType: { id: string }; plan: { id: string }; quoteToken: string | null; nights: Array<{ date: string; total: string; payable: string }>; subtotal: Amt; discount: { pct: number; amount: string; status: 'APPLIED' | 'APPROVAL_REQUIRED' } | null;
@@ -108,7 +110,7 @@ export class FrontDeskService {
   }
   /** The room must be usable right now: active, not blocked for the rest of the stay, not still occupied, and clean. */
   /** `continuing`: the guest is already in this room (moving onto a booking of their own), so it need not be freshly cleaned. */
-  private async checkRoomReady(trx: Trx, propertyId: string, roomId: string, lineId: string, bd: string, departure: string, allowNotReady: boolean, userId: string, continuing = false) {
+  private async checkRoomReady(trx: Trx, propertyId: string, roomId: string, lineId: string, bd: string, departure: string, allowNotReady: boolean, userId: string | null, continuing = false) {
     const room = await trx.selectFrom('room').select(['id', 'number', 'status', 'hk_status']).where('id', '=', roomId).where('property_id', '=', propertyId).executeTakeFirst();
     if (!room) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room not found' });
     if (room.status !== 'ACTIVE') throw fail(422, 'ROOM_INACTIVE', 'This room is retired');
@@ -119,7 +121,7 @@ export class FrontDeskService {
     if (occupied) throw fail(409, 'ROOM_OCCUPIED', `Room ${room.number} still has a guest in it (booking ${occupied.no}). Check that guest out first.`);
     if (!continuing && (room.hk_status === 'DIRTY' || room.hk_status === 'CLEANING')) {
       if (!allowNotReady) throw fail(409, 'ROOM_NOT_READY', `Room ${room.number} has not been cleaned yet`, { roomId, hkStatus: room.hk_status });
-      await this.needOverride(userId, propertyId);
+      await this.needOverride(staffOnly(userId), propertyId);
     }
     return room;
   }
@@ -132,7 +134,8 @@ export class FrontDeskService {
     });
   }
 
-  async checkInIn(trx: Trx, propertyId: string, id: string, lineId: string, userId: string, i: { roomId?: string; occupants: Occupant[]; purposeOfVisit?: string | null; allowNotReady: boolean; complianceApproval?: { reason: string }; walkIn?: boolean; continuing?: boolean }) {
+  /** `userId` is null when the guest checks themselves in on their booking page (D3): every step that needs a member of staff then refuses. */
+  async checkInIn(trx: Trx, propertyId: string, id: string, lineId: string, userId: string | null, i: { roomId?: string; occupants: Occupant[]; purposeOfVisit?: string | null; allowNotReady: boolean; complianceApproval?: { reason: string }; walkIn?: boolean; continuing?: boolean }) {
     const p = await this.res.prop(trx, propertyId);
     const { res, lines } = await this.res.load(trx, propertyId, id, true);
     const line = lines.find((l) => l.id === lineId);
@@ -224,7 +227,7 @@ export class FrontDeskService {
   }
 
   /** People the desk took from the guest's pre-check-in: the ID number they sent is filled in here, on the server, so the full number never travels to the desk's screen. */
-  private async applyPreCheckin(trx: Trx, reservationId: string, userId: string, occupants: Occupant[]): Promise<Occupant[]> {
+  private async applyPreCheckin(trx: Trx, reservationId: string, userId: string | null, occupants: Occupant[]): Promise<Occupant[]> {
     const wanted = occupants.flatMap((o) => (o.fromPreCheckin !== null && o.fromPreCheckin !== undefined && !o.idNumber && !o.useIdOnFile ? [o.fromPreCheckin] : []));
     if (!wanted.length) return occupants;
     if (new Set(wanted).size !== wanted.length) throw fail(422, 'ID_INVALID', 'The same person from the guest\'s details is on the card twice');
@@ -293,8 +296,10 @@ export class FrontDeskService {
   async checkOut(propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.CheckOut>) {
     return this.tdb.tx((trx) => this.checkOutIn(trx, propertyId, id, lineId, userId, i));
   }
+  /** A check-out inside a transaction the caller holds; `userId` null for a guest checking out on their booking page (D3). */
+  checkOutTx(trx: Trx, propertyId: string, id: string, lineId: string, userId: string | null, i: z.infer<typeof S.CheckOut>) { return this.checkOutIn(trx, propertyId, id, lineId, userId, i); }
   /** `continuing`: the guest stays in the room on a booking of their own (a stay-on after a group), so there is no late check-out fee, the room is not marked for cleaning, and food still on its way goes with them. */
-  private async checkOutIn(trx: Trx, propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.CheckOut>, continuing = false) {
+  private async checkOutIn(trx: Trx, propertyId: string, id: string, lineId: string, userId: string | null, i: z.infer<typeof S.CheckOut>, continuing = false) {
     {
       const p = await this.res.prop(trx, propertyId);
       const bd = p.business_date;
@@ -311,7 +316,7 @@ export class FrontDeskService {
       const lastNight = leaves; const choices = leavingChoices(leaves, bd, line);
       if (i.leftOn && i.leftOn !== choices[0]) {
         if (!choices.includes(i.leftOn)) throw fail(422, 'VALIDATION_FAILED', choices.length > 1 ? `The guest can have left between ${choices.at(-1)} and ${choices[0]}.` : 'There is no other date this guest can have left on: the nights before it are closed, or are the first night of the stay.', { field: 'leftOn' });
-        await this.res.requirePermission(userId, 'reservation.override_rate', propertyId);
+        await this.res.requirePermission(staffOnly(userId), 'reservation.override_rate', propertyId);
         leaves = i.leftOn;
       }
       if (!continuing) await this.timing.require(trx, propertyId, line as never, 'LATE_CHECKOUT', leaves);
@@ -326,14 +331,14 @@ export class FrontDeskService {
       let shortInfo: { mode: string; percent: number; hours: number; charged: string; waived: string } | null = null;
       if (early) {
         await trx.deleteFrom('stay_night').where('reservation_room_id', '=', lineId).where('business_date', '>=', newDeparture).execute();
-        await this.folios.reverseNightsFromIn(trx, propertyId, id, lineId, newDeparture, userId, `Left on ${leaves}: night not stayed`);   // only after a reopened day: a night the audit already charged
+        await this.folios.reverseNightsFromIn(trx, propertyId, id, lineId, newDeparture, staffOnly(userId), `Left on ${leaves}: night not stayed`);   // only after a reopened day: a night the audit already charged
       }
       const ss = await this.shortStay(trx, propertyId, line as never, bd, leaves);         // also when only one night was booked: there is no other night to release, but the share of it is the same
       if (ss.eligible) {
         const mode = i.shortStay?.mode ?? (ss.rule ? 'RULE' : 'FULL_NIGHT');
         let target = mode === 'RULE' ? share(ss.total, ss.percent) : ss.total;
         if (mode === 'CUSTOM') {
-          await this.res.requirePermission(userId, 'reservation.override_rate', propertyId);
+          await this.res.requirePermission(staffOnly(userId), 'reservation.override_rate', propertyId);
           target = Money.parse(i.shortStay!.amount!, ss.currency).minor;
           if (target < 0n || target > ss.total) throw fail(422, 'VALIDATION_FAILED', 'The charge cannot be more than the night', { field: 'amount' });
         }
@@ -350,7 +355,7 @@ export class FrontDeskService {
       }
       await trx.updateTable('reservation_room').set({ checked_out_at: new Date(this.clock.now()), checked_out_business_date: bd }).where('id', '=', lineId).execute();
       // bring the folio up to date, then the money must agree before the guest leaves
-      await this.folios.postRoomNights(trx, propertyId, { id: lineId, reservation_id: id }, addDays(newDeparture, -1), userId);
+      await this.folios.postRoomNights(trx, propertyId, { id: lineId, reservation_id: id }, addDays(newDeparture, -1), userId ?? undefined);
       const after = await this.res.load(trx, propertyId, id);
       const lastRoom = !after.lines.some((l) => l.id !== lineId && (l.status === 'CHECKED_IN'));
       const folio = await this.folios.ensureGuestFolio(trx, propertyId, id);
@@ -362,7 +367,7 @@ export class FrontDeskService {
       if (lastRoom && balance !== 0n && refundPending === 0n) {
         if (!i.balanceReason) throw fail(409, 'BALANCE_DUE', balance > 0n ? `The guest still owes ${fmt(balance, folio.currency).amount}. Take payment before check-out.` : `The folio is overpaid by ${fmt(-balance, folio.currency).amount}. Refund it before check-out.`,
           { balance: fmt(balance, folio.currency) });
-        await this.res.requirePermission(userId, 'folio.checkout_with_balance', propertyId);
+        await this.res.requirePermission(staffOnly(userId), 'folio.checkout_with_balance', propertyId);
         await this.res.requireFreshMfa();
         settledWithBalance = true;
         await this.audit.record(trx, { action: 'frontdesk.checkout_with_balance', resourceType: 'reservation', resourceId: id, propertyId, after: { balance: balance.toString() }, reasonCode: 'CHECKOUT_WITH_BALANCE', note: i.balanceReason });
@@ -381,7 +386,7 @@ export class FrontDeskService {
       balance = BigInt((await this.folios.folioRow(trx, propertyId, folio.id)).balance_minor);
       if (assignment) {
         await trx.updateTable('room_assignment').set({ end_reason: continuing ? 'STAY_ON' : 'CHECK_OUT', ...(early ? { stay_range: this.until(newDeparture) as never } : {}) }).where('id', '=', assignment.assignmentId).execute();
-        if (!continuing) await this.hk.onRoomVacated(trx, propertyId, assignment.room_id, lineId, 'CHECK_OUT', userId);
+        if (!continuing) await this.hk.onRoomVacated(trx, propertyId, assignment.room_id, lineId, 'CHECK_OUT', userId ?? undefined);
       }
       const leftInfo = leaves === bd && lastNight === bd ? {} : { leftOn: leaves, businessDate: bd, ...(leaves < lastNight ? { nightsTakenOff: diffDays(chargedUntil(lastNight, line), newDeparture) } : {}) };   // the night audit was late: what the day of leaving was taken to be, and by whom it was changed
       await this.res.history(trx, propertyId, id, { lineId, action: 'CHECK_OUT_DETAILS', reason: i.reason, details: { room: assignment?.number ?? null, earlyDeparture: early, originalDeparture: early ? line.departure : null, overstayNights, shortStay: shortInfo, ...leftInfo } });

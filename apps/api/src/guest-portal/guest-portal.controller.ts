@@ -5,6 +5,7 @@ import { parse } from '../common/validate.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { GuestAboutService } from './about.js';
+import { GuestSelfService } from './self-service.js';
 import { ApplyBody, GuestChangesService, PreviewBody, RoomsQuery, SendBody } from './changes.js';
 import { GuestPortalService } from './guest-portal.service.js';
 import { HotelTextsService } from './hotel-texts.js';
@@ -21,7 +22,19 @@ const uuid = () => new ParseUUIDPipe();
 @Controller('v1/guest')
 export class GuestPortalController {
   constructor(@Inject(GuestPortalService) private readonly svc: GuestPortalService, @Inject(HotelTextsService) private readonly texts: HotelTextsService,
-    @Inject(GuestAboutService) private readonly about: GuestAboutService) {}
+    @Inject(GuestAboutService) private readonly about: GuestAboutService, @Inject(GuestSelfService) private readonly self: GuestSelfService) {}
+  /** The guest checks themselves in, where the branch offers it and everything is ready (22.06). */
+  @Public() @Post('booking/:token/check-in') @HttpCode(200)
+  selfCheckIn(@Param('token') token: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    return this.svc.withToken(token, (id) => this.self.checkIn(id));
+  }
+  /** The guest checks themselves out on the day they leave, once the bill is settled (06.23). */
+  @Public() @Post('booking/:token/check-out') @HttpCode(200)
+  selfCheckOut(@Param('token') token: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    return this.svc.withToken(token, (id) => this.self.checkOut(id));
+  }
   /** The guest's preferences and dates worth celebrating, where the branch asks for them (22.05). */
   @Public() @Put('booking/:token/about')
   saveAbout(@Param('token') token: string, @Body() body: unknown, @Res({ passthrough: true }) reply: FastifyReply) {

@@ -459,7 +459,7 @@ export class FolioService {
   }
 
   // ───────────── close / reopen ─────────────
-  async closeIn(trx: Trx, propertyId: string, folioId: string, userId: string) {
+  async closeIn(trx: Trx, propertyId: string, folioId: string, _userId: string | null) {
     const f = await this.folioRow(trx, propertyId, folioId, true);
     if (f.status === 'CLOSED') return f;
     if (f.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio cannot be closed');

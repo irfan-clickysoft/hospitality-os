@@ -24,6 +24,10 @@ export const GuestInfo = z.object({
   departureEmail: z.boolean().default(false),
   /** The booking page asks the guest about their preferences and dates worth celebrating (22.05). */
   askPreferences: z.boolean().default(false),
+  /** Guests may check themselves in on their booking page once the desk has checked their details, the room is ready and nothing is left to pay (22.06). */
+  selfCheckIn: z.boolean().default(false),
+  /** Guests may check themselves out on their booking page on the day they leave, once the bill is settled (06.23). */
+  selfCheckOut: z.boolean().default(false),
 }).strict();
 export type GuestInfoT = z.infer<typeof GuestInfo>;
 /** One house rule. `sign` is the picture beside it and `no` whether it forbids something; left out, the page picks both from the words. */
@@ -32,7 +36,7 @@ export const HouseRule = z.object({ sign: z.string().regex(/^[a-zA-Z]{2,20}$/).n
 export type HouseRuleT = z.infer<typeof HouseRule>;
 const Rules = z.array(HouseRule).max(60);
 const Save = GuestInfo.extend({ rules: Rules.optional() });
-const EMPTY: GuestInfoT = { wifi: [], whatsapp: null, mealTimes: null, houseRules: null, parking: null, goodToKnow: null, departure: null, departureEmail: false, askPreferences: false };
+const EMPTY: GuestInfoT = { wifi: [], whatsapp: null, mealTimes: null, houseRules: null, parking: null, goodToKnow: null, departure: null, departureEmail: false, askPreferences: false, selfCheckIn: false, selfCheckOut: false };
 
 /** The branch's guest information as stored (older rows and missing fields read as empty). */
 export function readGuestInfo(raw: unknown): GuestInfoT {
