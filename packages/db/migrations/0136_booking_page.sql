@@ -1,4 +1,4 @@
--- 0129 Each branch's own booking page, where a guest who has no booking yet finds the branch and books (docs/booking-page.md, step 1).
+-- 0136 Each branch's own booking page, where a guest who has no booking yet finds the branch and books (docs/booking-page.md, step 1).
 -- One row of settings per branch. A branch without a row has its page OFF: nothing about it is shown to the public until a manager turns it ON.
 -- The founder's defaults of 26 December 2026 are the column defaults: 15-minute holds, pay at hotel or bank transfer within 24 hours
 -- (only for arrivals at least 2 days away), same-day bookings until 18:00, up to 3 rooms and 30 nights in one booking.

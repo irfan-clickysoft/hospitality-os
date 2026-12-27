@@ -85,7 +85,7 @@ This plan says how to build them on the code as it is now, in which order, and w
 ## What must change in existing code
 
 1. **Holds made by the page are a new kind of reference.** `InventoryRef` allows only reservation, group and room block. So does the ledger's `ref_type` CHECK (`packages/db/migrations/0113_inventory_movement.sql`). Both gain `booking_hold`.
-   *Done in step 2* (migration `0130_booking_hold.sql`).
+   *Done in step 2* (migration `0137_booking_hold.sql`).
 2. **The room-count check must count web holds.** `checkInvariants()` expects `held` to equal the OPTION booking lines. Without this change, every web hold would show as a fault in the hourly check, in Setup check and in the night audit.
    *Done in step 2:* `held` is now the OPTION lines plus the rooms of open web holds.
 3. **A booking without a staff member.** `createIn()` takes a staff user. A web booking has none: its history says *Website*. Payments and online-payment requests require a staff member in the database; this only matters for online payment later.
@@ -127,7 +127,7 @@ Each step is a pull request of its own. The page stays **off** for every branch 
   - searches and sold-out searches counted per day
 - **Done when:** a test proves that a public answer never holds staff-only data (notes, reasons, other plans, other businesses), and that an OFF page looks exactly like an unknown address.
 - **Built, 26 December 2026.** What there is now:
-  - Migration `0129_booking_page.sql`: the `booking_page` settings, with the founder's defaults as column defaults; `booking_page_day`, the day counts; and the right `booking_page.manage`, for group owners, general managers and group GMs. A branch without a row has its page OFF.
+  - Migration `0136_booking_page.sql`: the `booking_page` settings, with the founder's defaults as column defaults; `booking_page_day`, the day counts; and the right `booking_page.manage`, for group owners, general managers and group GMs. A branch without a row has its page OFF.
   - For managers, under `/v1/properties/:propertyId/booking-page`: read the settings (anyone who can see the branch) and change them (`booking_page.manage`, with the version read, so two managers cannot overwrite each other). Also `preview` and `preview/offers`, to check a page in TEST, and `days`, the counts.
   - The page cannot be turned ON while the branch is not live, or while it would show no public price. It keeps at least one way to pay.
   - The two public addresses above. The branch part of the address is the branch's code in small letters, as `/book/sunset/creek`.
@@ -149,7 +149,7 @@ Each step is a pull request of its own. The page stays **off** for every branch 
   - the count falls at the hold (L TC-05)
   - the hourly room-count check stays clean with holds open
 - **Built, 26 December 2026.** What there is now:
-  - Migration `0130_booking_hold.sql`: `booking_hold` and `booking_hold_line`. The lines are a table, not the `lines jsonb` of F §F.3.5, so the room-count check and the share limit can count them night by night in the database. The token is stored as a SHA-256 hash; the visitor as a keyed hash (HMAC) of the business and their address, which cannot be turned back into the address.
+  - Migration `0137_booking_hold.sql`: `booking_hold` and `booking_hold_line`. The lines are a table, not the `lines jsonb` of F §F.3.5, so the room-count check and the share limit can count them night by night in the database. The token is stored as a SHA-256 hash; the visitor as a keyed hash (HMAC) of the business and their address, which cannot be turned back into the address.
   - `POST /v1/public/:business/:branch/holds` with `{ rooms: [{ priceToken }] }`, one token a room, all for the same dates. Only tokens this page could have given are taken: this branch, sold direct, no discount, a price the page shows. The page's rules are checked again at the moment of the hold (tonight after 18:00 is refused). All the rooms are held or none.
   - `GET …/holds/:token` shows the rooms, dates, price before tax, and the seconds left. `DELETE …/holds/:token` gives the rooms back at once.
   - Limits, in the database: a lock per visitor, so no more than 3 open holds even across servers; and after the hold, on every night, open web holds may not exceed 20% of the room type's sellable rooms, rounded up, and always at least 1. The nights are locked, so this also holds across servers.
@@ -169,7 +169,7 @@ Each step is a pull request of its own. The page stays **off** for every branch 
 - Changes 3 to 6 above. The cases in B-10 end in a call-back request, never in an error that names the reason.
 - **Done when:** one confirm request sent twice makes one booking. A residency or price change is shown to the guest. A transfer verified by two staff confirms the booking without anyone pressing *Confirm*.
 - **Built, 26 December 2026.** What there is now:
-  - Migration `0131_booking_confirm.sql`:
+  - Migration `0138_booking_confirm.sql`:
     - the guest's details on the hold, cleared when the hold ends;
     - `guest_consent` for the yes to offers, with the words agreed to;
     - `guest_bank_account`, the account each branch's guests transfer to;
@@ -295,7 +295,7 @@ Each step is a pull request of its own. The page stays **off** for every branch 
 
     Every email also carries the stay (dates with check-in and check-out times, rooms and guests, the total with tax), the link to the guest's own booking page, the hotel's address, phone, WhatsApp and map, and the cancellation and no-show rules (Booked and Confirmed).
   - **Language:** the page now sends the guest's language with the booking (`language` on confirm, kept on `booking_hold.language`). Each email is written in it. Urdu emails run right to left with Latin digits, as on the page.
-  - **How they go:** the booking emails are the outbox's first reader (`booking-page-emails`), for `ReservationCreated`, `ReservationConfirmed` and `OptionExpired`. The reader only notes a row in `booking_email` (migration 0132), in the same transaction as the event's receipt, so an event read twice notes one email.
+  - **How they go:** the booking emails are the outbox's first reader (`booking-page-emails`), for `ReservationCreated`, `ReservationConfirmed` and `OptionExpired`. The reader only notes a row in `booking_email` (migration 0139), in the same transaction as the event's receipt, so an event read twice notes one email.
     - A job, `booking-emails`, runs every 15 seconds. It notes the reminders that are due, then sends what waits.
     - Each row is marked SENDING before it goes to the mail service. A server that stops at that moment leaves it unsent rather than sending it twice.
     - The email is written from the booking as it is when it goes. One that no longer fits (a booking cancelled before its confirmation went, a reminder after the money came) is SKIPPED with the reason.
@@ -367,7 +367,7 @@ Each step is a pull request of its own. The page stays **off** for every branch 
     - otherwise the page's state, then each thing, with what is missing: a picture of every room type (and which have none); a public price to show; a price on every night of the next 365 (by room type, from the first night none covers; a stop-sell is a price); a tax rate in force; a cancellation rule on every price shown (and which have none); and, if guests may pay by transfer, the account they pay into;
     - each thing not done links to its screen for the branch being worked on (Rooms, Rates, Tax, or this screen) and, for another branch, says who can do it.
     - Guest limits are not checked: a room type cannot be saved without them. "First channel connected" and "alert contacts set" from G §S12 belong to the channel manager, not the booking page, and are left out.
-  - **New web bookings in the inbox:** each booking made on the page waits in the desk's inbox (`reservation.view`) as *New booking from the website*, or *…waiting for a bank transfer*, with the booking number and the guest, until someone marks it *Seen* (`POST /booking-page/web-bookings/:hold/seen`, kept as who and when on the hold, migration 0133). It also leaves once the booking is cancelled or the guest has arrived.
+  - **New web bookings in the inbox:** each booking made on the page waits in the desk's inbox (`reservation.view`) as *New booking from the website*, or *…waiting for a bank transfer*, with the booking number and the guest, until someone marks it *Seen* (`POST /booking-page/web-bookings/:hold/seen`, kept as who and when on the hold, migration 0140). It also leaves once the booking is cancelled or the guest has arrived.
   - **Tests:** `apps/api/test/booking-desk.test.ts` (10 tests) covers:
     - the Setup check while the page is off, in test and on, the nights of the next year no price covers, and each thing marked done once it is;
     - the test booking: every step, and nothing kept, by count of every table a booking touches and the room counts and booking number; the way to pay and the date asked for; which step stopped and why; and that only those who manage the page may run it;

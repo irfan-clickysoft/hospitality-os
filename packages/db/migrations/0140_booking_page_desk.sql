@@ -1,4 +1,4 @@
--- 0133 The booking page at the desk (docs/booking-page.md, step 6): each new web booking waits in the desk's inbox until someone there has looked
+-- 0140 The booking page at the desk (docs/booking-page.md, step 6): each new web booking waits in the desk's inbox until someone there has looked
 -- at it. The booking's own hold records who and when; nothing else about the booking changes.
 ALTER TABLE booking_hold ADD COLUMN desk_seen_at timestamptz, ADD COLUMN desk_seen_by uuid;
 
