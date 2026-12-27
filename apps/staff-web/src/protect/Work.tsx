@@ -3,7 +3,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { money, shortDate } from '../lib/format.js';
+import { dateTime, fromWallInput, money, shortDate, wallInput } from '../lib/format.js';
 import { useStepUp } from '../lib/stepup.js';
 import { navigate } from '../shell/router.js';
 import { useAuth, useLive } from '../state.js';
@@ -40,10 +40,13 @@ const OUTCOMES = ['ARRIVAL_CONFIRMED', 'PAYMENT_PROMISED', 'PAYMENT_HELP', 'NO_A
 const HOWS = ['PHONE', 'WHATSAPP', 'EMAIL', 'SMS', 'IN_PERSON'];
 
 /** "12 Nov, 14:30" in the person's language. */
+/** Moments on the branch's own clock, wherever the person looking is (a deadline, a promise, when a guest will arrive). */
 export function useWhen() {
-  const { locale } = useT();
-  return (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+  const { locale } = useT(); const zone = useZone();
+  return (iso: string | null) => (iso ? dateTime(iso, locale, zone) : '—');
 }
+/** The branch's time zone: times staff type and read here are the hotel's, which is what guests say and the night audit acts on. */
+const useZone = () => useAuth().property?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 type T = (k: Key, v?: Record<string, string | number>) => string;
 /** One line of why the booking's terms are what they are, with sources and methods named in the person's language. */
 export function whyText(t: T, when: (iso: string | null) => string, e: { code: string; params?: Record<string, string | number> }): string {
@@ -52,9 +55,6 @@ export function whyText(t: T, when: (iso: string | null) => string, e: { code: s
 }
 export function Assurance({ status, tone }: { status: string; tone: Tone }) { const { t } = useT(); return <StatusBadge tone={tone} icon={AS_ICON[tone]}>{t(`rvp.as.${status}` as Key)}</StatusBadge>; }
 export function RiskBadge({ level }: { level: string }) { const { t } = useT(); const [tone, icon] = RISK[level] ?? ['neutral', 'ring']; return <StatusBadge tone={tone} icon={icon}>{t(`rvp.risk.${level}` as Key)}</StatusBadge>; }
-/** A local date-time for an <input type="datetime-local">, and back to an instant. */
-const toLocalInput = (ms: number) => { const d = new Date(ms - new Date().getTimezoneOffset() * 60_000); return d.toISOString().slice(0, 16); };
-const fromLocalInput = (v: string) => new Date(v).toISOString();
 
 function Row({ i, onOpen }: { i: Item; onOpen: () => void }) {
   const { t, locale } = useT(); const when = useWhen();
@@ -166,12 +166,12 @@ export function BookingSheet({ id, onClose, onChanged }: { id: string; onClose: 
 
 /** Records a call or message with the guest. With `outcome` set the form is for that one outcome (the night audit's "Arriving late…"). */
 export function ContactSheet({ base, id, taskId, outcome: fixed, onDone, onClose }: { base: string; id: string; taskId?: string; outcome?: string; onDone: () => void; onClose: () => void }) {
-  const { t } = useT();
-  const [how, setHow] = useState('PHONE'); const [outcome, setOutcome] = useState(fixed ?? 'NO_ANSWER'); const [at, setAt] = useState(toLocalInput(Date.now() + 3 * 3_600_000)); const [note, setNote] = useState('');
+  const { t } = useT(); const zone = useZone();
+  const [how, setHow] = useState('PHONE'); const [outcome, setOutcome] = useState(fixed ?? 'NO_ANSWER'); const [at, setAt] = useState(() => wallInput(Date.now() + 3 * 3_600_000, zone)); const [note, setNote] = useState('');
   const { busy, problem, run } = useAction();
   const needsTime = outcome === 'PAYMENT_PROMISED' || outcome === 'LATE_ARRIVAL';
   const go = async () => {
-    const body = { how, outcome, ...(outcome === 'PAYMENT_PROMISED' ? { promisedAt: fromLocalInput(at) } : {}), ...(outcome === 'LATE_ARRIVAL' ? { arrivalAt: fromLocalInput(at) } : {}), ...(taskId ? { taskId } : {}), ...(note.trim() ? { note: note.trim() } : {}) };
+    const body = { how, outcome, ...(outcome === 'PAYMENT_PROMISED' ? { promisedAt: fromWallInput(at, zone) } : {}), ...(outcome === 'LATE_ARRIVAL' ? { arrivalAt: fromWallInput(at, zone) } : {}), ...(taskId ? { taskId } : {}), ...(note.trim() ? { note: note.trim() } : {}) };
     if (await run(() => api('POST', `${base}/bookings/${id}/contacts`, body))) onDone();
   };
   return (
@@ -188,10 +188,10 @@ export function ContactSheet({ base, id, taskId, outcome: fixed, onDone, onClose
 }
 
 function ExceptionSheet({ base, id, hasOne, onDone, onClose }: { base: string; id: string; hasOne: boolean; onDone: () => void; onClose: () => void }) {
-  const { t } = useT(); const stepUp = useStepUp();
-  const [kind, setKind] = useState<'WAIVE' | 'EXTEND' | 'REVOKE'>('EXTEND'); const [until, setUntil] = useState(toLocalInput(Date.now() + 24 * 3_600_000)); const [reasonCode, setReason] = useState('GUEST_IN_CONTACT'); const [note, setNote] = useState('');
+  const { t } = useT(); const stepUp = useStepUp(); const zone = useZone();
+  const [kind, setKind] = useState<'WAIVE' | 'EXTEND' | 'REVOKE'>('EXTEND'); const [until, setUntil] = useState(() => wallInput(Date.now() + 24 * 3_600_000, zone)); const [reasonCode, setReason] = useState('GUEST_IN_CONTACT'); const [note, setNote] = useState('');
   const { busy, problem, run } = useAction();
-  const go = async () => { if (await run(() => stepUp(() => api('POST', `${base}/bookings/${id}/exceptions`, { kind, reasonCode, note: note.trim(), ...(kind === 'EXTEND' ? { untilAt: fromLocalInput(until) } : {}) })))) onDone(); };
+  const go = async () => { if (await run(() => stepUp(() => api('POST', `${base}/bookings/${id}/exceptions`, { kind, reasonCode, note: note.trim(), ...(kind === 'EXTEND' ? { untilAt: fromWallInput(until, zone) } : {}) })))) onDone(); };
   return (
     <Sheet title={t('rvp.exception')} onClose={onClose}>
       <p className="muted small">{t('rvp.exceptionHelp')}</p>
