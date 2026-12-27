@@ -2,7 +2,8 @@
 // chooses bank transfer and books; the booking number and the account in full are shown, and their own booking page opens with the account too.
 // Then the same in Urdu (right to left) paying at the hotel; a reload while the room is held; giving the room back; a hold that runs out; an address with no page.
 // Then (step 5) the emails, and (step 6) the hotel's side: the manager's screen, the preview inside the staff app, the test booking that keeps nothing,
-// the card printed for reception, the web bookings in the inbox and Selling online in the Setup check.
+// the card printed for reception, the web bookings in the inbox and Selling online in the Setup check. Then (step 7) what a shared link shows, the page
+// of all branches with one search and the hand-off to a branch, and the button for the hotel's own website, tried from its preview.
 // The accessibility check (axe-core, WCAG 2.2 AA) runs at every step in English (light and dark) and Urdu.
 // Run against the API (`pnpm --filter @hos/api dev`) and `pnpm build && pnpm preview` after scripts/reset-dev.sh. Needs DATABASE_URL_ADMIN: it stands in for the accountant's second factor.
 import { chromium, devices } from 'playwright';
@@ -49,6 +50,14 @@ const first = (await (await fetch(`${BASE}/v1/public/sunset/creek`)).json()).boo
 const latest = () => psql('SELECT status FROM booking_hold ORDER BY created_at DESC LIMIT 1');
 // behind deploy/Caddyfile the page runs under the real Content-Security-Policy: anything it refuses is a fault
 const refused = []; const watch = (page) => page.on('console', (m) => { if (/Content Security Policy/i.test(m.text())) refused.push(m.text().slice(0, 200)); });
+
+/** The owner signed in to the staff app, at Creek's booking page screen. */
+async function managerScreen(page) {
+  await page.goto(BASE); await page.getByLabel(/Company code/).fill('sunset'); await page.getByLabel(/^Email/).fill('owner@sunset.local'); await page.getByLabel(/^Password/).fill(PASSWORD);
+  await page.locator('form button.primary').click(); await page.getByRole('navigation', { name: 'Main navigation' }).first().waitFor({ timeout: 30_000 });
+  await page.evaluate((id) => { localStorage.setItem('hos.property', id); localStorage.setItem('hos.locale', 'en'); window.location.hash = '/admin?tab=bookingpage'; }, pid); await page.reload();
+  await page.getByRole('heading', { name: 'Booking page', level: 2 }).waitFor({ timeout: 30_000 });
+}
 
 /** Goes from the search to the details: dates, search, the first room. */
 async function toDetails(page, { arrival, nights = 2, lang = 'en' }) {
@@ -240,10 +249,7 @@ if (process.env.MAIL_DEV_OUTBOX) {
 //    on a phone and a computer under the real security headers; the test booking that keeps nothing; the new web bookings in the inbox; the Setup check ──
 {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } }); const page = await ctx.newPage(); watch(page);
-  await page.goto(BASE); await page.getByLabel(/Company code/).fill('sunset'); await page.getByLabel(/^Email/).fill('owner@sunset.local'); await page.getByLabel(/^Password/).fill(PASSWORD);
-  await page.locator('form button.primary').click(); await page.getByRole('navigation', { name: 'Main navigation' }).first().waitFor({ timeout: 30_000 });
-  await page.evaluate((id) => { localStorage.setItem('hos.property', id); localStorage.setItem('hos.locale', 'en'); window.location.hash = '/admin?tab=bookingpage'; }, pid); await page.reload();
-  await page.getByRole('heading', { name: 'Booking page', level: 2 }).waitFor({ timeout: 30_000 });
+  await managerScreen(page);
   check('the manager sees the page’s address in full', (await page.getByRole('link', { name: `${BASE}/book/sunset/creek` }).count()) === 1);
   const qr = page.getByRole('img', { name: /^QR code for/ }); await qr.waitFor({ timeout: 15_000 });
   check('…and its QR code, drawn', ((await qr.locator('path').getAttribute('d')) ?? '').length > 500);
@@ -327,6 +333,83 @@ if (process.env.MAIL_DEV_OUTBOX) {
   await page.screenshot({ path: `${shots}/booking-page-14-manager-ur.png`, fullPage: true });
   await page.evaluate(() => localStorage.setItem('hos.locale', 'en'));
   await ctx.close();
+}
+
+// ── 6. step 7: what a shared link shows; the page of all branches, with one search and the hand-off to a branch; the button for the hotel's website ──
+{
+  // what WhatsApp, Facebook and search engines read: the page as the server sends it, before any of its code runs
+  const html = await (await fetch(URL)).text();
+  const meta = (p) => new RegExp(`<meta (?:property|name)="${p}" content="([^"]*)"`).exec(html)?.[1] ?? null;
+  check('a shared link shows the branch’s name, its words and a picture, written into the page by the server',
+    meta('og:title') === 'Sunset BnB Creek' && (meta('og:description') ?? '').length > 20 && /\/v1\/media\//.test(meta('og:image') ?? '') && html.includes('<title>Sunset BnB Creek · Book direct</title>'), `${meta('og:title')} / ${meta('og:image')}`);
+  check('…the picture opens for anyone', (await fetch(meta('og:image'))).ok);
+  check('…and search engines may list the page, with its facts as a hotel', !/name="robots"/.test(html) && html.includes('"@type":"Hotel"') && /<link rel="canonical" href="[^"]*\/book\/sunset\/creek" \/>/.test(html));
+  const off = await fetch(`${BASE}/book/sunset/ramna`); const stop = await fetch(`${BASE}/book/stop-offers?t=x`);
+  check('a page that is off, and the link that stops offers, stay out of search engines', off.status === 404 && off.headers.get('x-robots-tag') === 'noindex' && stop.status === 200 && stop.headers.get('x-robots-tag') === 'noindex',
+    `${off.status} ${off.headers.get('x-robots-tag')} / ${stop.status} ${stop.headers.get('x-robots-tag')}`);
+  check('…and every address under /book/ keeps the booking page’s security headers', off.headers.get('x-frame-options') === 'SAMEORIGIN' && /frame-ancestors 'self'/.test(off.headers.get('content-security-policy') ?? ''));
+
+  const ctx = await browser.newContext({ ...devices['Pixel 7'] }); const page = await ctx.newPage(); watch(page);
+  await page.goto(`${BASE}/book/sunset`); await page.waitForURL(/\/book\/sunset\/creek$/, { timeout: 60_000 });
+  check('with one branch open, the page of all branches opens that branch’s page', true);
+
+  // Ramna's page on as well: the page of all branches has two
+  const r1 = await owner.get(`/v1/properties/${ramna}/booking-page`); await owner.put(`/v1/properties/${ramna}/booking-page`, { state: 'ON', version: r1.version });
+  const all = await (await fetch(`${BASE}/book/sunset`)).text();
+  check('the page of all branches, shared, shows the business and its open branches', /<meta property="og:description" content="Book direct with [^"]*Sunset BnB Creek[^"]*Sunset BnB Ramna/.test(all));
+  await page.goto(`${BASE}/book/sunset`); await page.getByRole('heading', { name: 'Our hotels' }).waitFor({ timeout: 60_000 });
+  check('it lists each branch whose page is on, with a link to its own page', (await page.locator('.bp-hotel').count()) === 2 && (await page.getByRole('link', { name: /^More about Sunset BnB/ }).count()) === 2);
+  await audit(page, 'English · the page of all branches');
+  await page.screenshot({ path: `${shots}/booking-page-15-all-branches.png`, fullPage: true });
+  const searchesBefore = psql(`SELECT coalesce(sum(searches), 0) FROM booking_page_day WHERE property_id IN ('${pid}', '${ramna}')`);
+  await page.getByLabel('Check-in date').fill(addDays(first, 20)); await page.getByLabel('Check-out date').fill(addDays(first, 22));
+  await page.getByRole('button', { name: 'See rooms and prices' }).click();
+  await page.getByRole('heading', { name: /^Rooms for/ }).waitFor({ timeout: 60_000 });
+  const answers = page.locator('.bp-branch');
+  check('one search answers for each branch, under its name', (await answers.count()) === 2 && (await answers.getByRole('heading', { level: 3 }).allTextContents()).every((x) => /^Sunset BnB (Creek|Ramna)/.test(x)));
+  check('…counted as a search at each', Number(psql(`SELECT coalesce(sum(searches), 0) FROM booking_page_day WHERE property_id IN ('${pid}', '${ramna}')`)) === Number(searchesBefore) + 2);
+  await audit(page, 'English · one search across branches');
+  await page.screenshot({ path: `${shots}/booking-page-16-all-branches-results.png`, fullPage: true });
+  // a room at Ramna: held there, and the guest goes on at Ramna's own page
+  const atRamna = answers.filter({ has: page.getByRole('heading', { level: 3, name: /Ramna/ }) });
+  await atRamna.getByRole('button', { name: 'Book this' }).first().click();
+  await page.waitForURL(/\/book\/sunset\/ramna/, { timeout: 60_000 }); await page.getByRole('heading', { name: 'Your details' }).waitFor({ timeout: 60_000 });
+  const ramnaHold = () => psql(`SELECT status FROM booking_hold WHERE property_id = '${ramna}' ORDER BY created_at DESC LIMIT 1`);
+  check('choosing a room there holds it at that branch, and its own page goes on with the guest’s details', ramnaHold() === 'ACTIVE');
+  await page.getByRole('button', { name: 'Choose another room' }).click();
+  await page.getByRole('link', { name: 'All our hotels' }).waitFor({ timeout: 30_000 });
+  check('giving it back frees the room, and Ramna’s page offers the way back to all branches', ramnaHold() === 'RELEASED');
+  await page.getByRole('link', { name: 'All our hotels' }).click();
+  await page.getByRole('heading', { name: /^Rooms for/ }).waitFor({ timeout: 60_000 });
+  check('back there, the guest’s search is answered again', (await answers.count()) === 2 && (await page.getByLabel('Check-in date').inputValue()) === addDays(first, 20));
+  await page.emulateMedia({ colorScheme: 'dark' }); await page.getByRole('button', { name: 'Switch to Urdu' }).click();
+  await page.getByRole('heading', { name: /کے لیے کمرے/ }).waitFor({ timeout: 30_000 });
+  check('in Urdu the page reads right to left', (await page.evaluate(() => document.documentElement.dir)) === 'rtl');
+  await audit(page, 'Urdu · dark · one search across branches');
+  await page.screenshot({ path: `${shots}/booking-page-17-all-branches-ur.png`, fullPage: true });
+  await page.evaluate(() => localStorage.setItem('hos.locale', 'en'));
+  await ctx.close();
+
+  // the button for the hotel's own website, on the manager's screen, tried from its preview
+  const m = await browser.newContext({ viewport: { width: 1280, height: 900 } }); const mp = await m.newPage(); watch(mp);
+  await managerScreen(mp);
+  await mp.getByRole('heading', { name: 'Button for your website' }).waitFor({ timeout: 30_000 });
+  const code = await mp.getByLabel('Button HTML').inputValue();
+  check('the website button is plain HTML: a form to the page, nothing that runs', code.includes(`<form action="${BASE}/book/sunset/creek" method="get" target="_top"`) && !/<script|<iframe/i.test(code));
+  await mp.getByLabel('The page of all branches').check();
+  check('…for this branch, or for all branches', (await mp.getByLabel('Button HTML').inputValue()).includes(`<form action="${BASE}/book/sunset" method="get"`));
+  await mp.getByLabel('This branch’s page').check();
+  check('the manager sees the address of the page of all branches, with how many are open', (await mp.getByText(/Page of all branches whose page is on: 2 now/).count()) === 1);
+  const btn = mp.frameLocator('iframe.bp-button-preview');
+  await btn.getByLabel('Check-in').fill(addDays(first, 30)); await btn.getByLabel('Check-out').fill(addDays(first, 33)); await btn.getByLabel('Adults').selectOption('1');
+  const [guest] = await Promise.all([m.waitForEvent('page'), btn.getByRole('button', { name: 'See prices and book' }).click()]);
+  watch(guest); await guest.getByRole('heading', { name: /^Rooms for/ }).waitFor({ timeout: 60_000 });
+  check('pressed, it opens the page with the prices for those dates and guests', (await guest.getByLabel('Check-in date').inputValue()) === addDays(first, 30) && (await guest.getByLabel('Adults').inputValue()) === '1');
+  check('…and the address is the plain one again, so a reload or a shared link starts fresh', /\/book\/sunset\/creek$/.test(guest.url()), guest.url());
+  await audit(mp, 'English · the website button');
+  await mp.locator('.card').filter({ has: mp.getByRole('heading', { name: 'Button for your website' }) }).screenshot({ path: `${shots}/booking-page-18-website-button.png` });
+  await m.close();
+  const r2 = await owner.get(`/v1/properties/${ramna}/booking-page`); await owner.put(`/v1/properties/${ramna}/booking-page`, { state: 'OFF', version: r2.version });
 }
 
 for (const url of photos) await owner.del(url);

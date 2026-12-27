@@ -4,6 +4,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
+import { websiteButton } from '../lib/website-button.js';
 import { bookingLink } from '../lib/booking-link.js';
 import { dateTime, deadlineText, money, shortDate } from '../lib/format.js';
 import { Link } from '../shell/router.js';
@@ -22,6 +23,8 @@ interface Settings {
   version: number; address: string; branchLive: boolean; transferAccount: { id: string; bank: string; title: string; last4: string } | null;
   prices: Array<{ id: string; name: string; meals: string; residency: string; shown: boolean }>; checks: OnlineCheck[];
   emailOn: boolean; unsent: Unsent[];
+  /** For the button on the hotel's website: the branch's colour, the most guests a room takes, and the page of all branches with how many are open on it. */
+  color: string | null; guests: { adults: number; children: number }; all: { address: string; open: number };
 }
 /** A booking email a guest did not get (the last 30 days, newest first): `why` names a known reason; any other is the mail service's own words. */
 interface Unsent {
@@ -91,8 +94,11 @@ function Screen({ pid, data, reload }: { pid: string; data: Settings; reload: ()
         <h3>{t('bp.address')}</h3>
         <p dir="ltr"><a href={url} target="_blank" rel="noopener">{url}</a></p>
         <div className="actions"><CopyButton text={url} /><a className="button" href={`${data.address}?preview=${pid}`} target="_blank" rel="noopener">{t('bp.open')}</a></div>
+        <p className="small">{t('bp.allAddress', { n: data.all.open })}: <a dir="ltr" href={`${window.location.origin}${data.all.address}`} target="_blank" rel="noopener">{`${window.location.origin}${data.all.address}`}</a></p>
         <ReceptionCard url={url} name={property!.name} />
       </div>
+
+      <WebsiteButton data={data} name={property!.name} />
 
       <div className="card stack">
         <h3>{t('bp.ready')}</h3>
@@ -173,10 +179,40 @@ function Screen({ pid, data, reload }: { pid: string; data: Settings; reload: ()
   );
 }
 
-function CopyButton({ text }: { text: string }) {
+function CopyButton({ text, label = 'bp.copy', done: said = 'bp.copied' }: { text: string; label?: Key; done?: Key }) {
   const { t } = useT(); const [done, setDone] = useState(false);
-  const copy = async () => { try { await navigator.clipboard.writeText(text); setDone(true); window.setTimeout(() => setDone(false), 3000); } catch { /* the address is on screen to copy by hand */ } };
-  return <><button onClick={() => void copy()}>{t('bp.copy')}</button>{done && <span className="muted small" role="status">{t('bp.copied')}</span>}</>;
+  const copy = async () => { try { await navigator.clipboard.writeText(text); setDone(true); window.setTimeout(() => setDone(false), 3000); } catch { /* it is on screen to copy by hand */ } };
+  return <><button onClick={() => void copy()}>{t(label)}</button>{done && <span className="muted small" role="status">{t(said)}</span>}</>;
+}
+
+/**
+ * The button for the hotel's own website (step 7): dates and guests, then this page, or the page of all branches, opens with the prices.
+ * Plain HTML (lib/website-button.ts). The preview is the same HTML in a closed-off frame; trying it opens the page in a new tab.
+ */
+function WebsiteButton({ data, name }: { data: Settings; name: string }) {
+  const { t } = useT(); const [all, setAll] = useState(false); const [lang, setLang] = useState<'en' | 'ur'>('en');
+  const html = websiteButton({ url: `${window.location.origin}${all ? data.all.address : data.address}`, name: all ? `all branches (${data.all.address})` : name, lang, adults: data.guests.adults, children: data.guests.children, color: data.color });
+  const preview = `<!doctype html><meta charset="utf-8"><body style="margin:0;padding:12px;background:#fff;color:#1d2a30">${html.replace('target="_top"', 'target="_blank"')}`;
+  return (
+    <div className="card stack">
+      <h3>{t('bp.button')}</h3>
+      <p className="muted small">{t('bp.buttonHelp')}</p>
+      <div className="grid2">
+        <fieldset className="stack"><legend className="small">{t('bp.buttonFor')}</legend>
+          <label className="row"><input type="radio" name="bp-button-for" checked={!all} onChange={() => setAll(false)} />{t('bp.buttonThis')}</label>
+          <label className="row"><input type="radio" name="bp-button-for" checked={all} onChange={() => setAll(true)} />{t('bp.buttonAll')}</label>
+        </fieldset>
+        <fieldset className="stack"><legend className="small">{t('bp.buttonLang')}</legend>
+          <label className="row"><input type="radio" name="bp-button-lang" checked={lang === 'en'} onChange={() => setLang('en')} /><span lang="en">English</span></label>
+          <label className="row"><input type="radio" name="bp-button-lang" checked={lang === 'ur'} onChange={() => setLang('ur')} /><span lang="ur">اردو</span></label>
+        </fieldset>
+      </div>
+      <p className="muted small" id="bp-button-try">{t('bp.buttonPreview')}</p>
+      <iframe className="bp-button-preview" title={t('bp.button')} aria-describedby="bp-button-try" srcDoc={preview} sandbox="allow-forms allow-popups allow-popups-to-escape-sandbox" />
+      <label className="stack">{t('bp.buttonCode')}<textarea className="bp-button-code" readOnly rows={8} dir="ltr" value={html} onFocus={(e) => e.currentTarget.select()} /></label>
+      <div className="actions"><CopyButton text={html} label="bp.copyCode" done="bp.copiedCode" /></div>
+    </div>
+  );
 }
 
 /** The account guests pay into by transfer: shown to every manager, chosen by Finance (finance.setup). */

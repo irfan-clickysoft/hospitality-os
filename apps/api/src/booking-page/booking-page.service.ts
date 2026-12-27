@@ -17,7 +17,7 @@ import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { WHY } from './emails.js';
 import type { ChangeSettingsT, OfferSearchT } from './schemas.js';
 
-type Trx = Transaction<DB>;
+export type Trx = Transaction<DB>;
 /** One answer for every address that has no open page: an unknown business or branch, a page that is OFF, in TEST or PAUSED, a branch not yet live. */
 export const NO_PAGE = () => new NotFoundException({ code: 'NOT_FOUND', message: 'There is no booking page at this address.' });
 const CLOSED_BUSINESS = ['CANCELLED', 'ARCHIVED', 'SUSPENDED'];
@@ -122,7 +122,14 @@ export class BookingPageService {
       const slug = (await trx.selectFrom('tenant').select('slug').where('id', '=', currentTenant().tenantId).executeTakeFirstOrThrow()).slug;
       const plans = await this.publicPlans(trx, propertyId);
       const acct = await transferAccountOf(trx, propertyId);
+      // for the button on the hotel's website (step 7): the guests the branch's rooms take, and the page of all branches with how many are open on it
+      const g = await trx.selectFrom('room_type').select((eb) => [eb.fn.max('max_adults').as('adults'), eb.fn.max('max_children').as('children')])
+        .where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').executeTakeFirst();
+      let open = 0;
+      for (const x of await trx.selectFrom('property').select('id').where('status', '=', 'LIVE').execute()) if ((await this.settingsOf(trx, x.id)).state === 'ON') open++;
       return { ...plain(s), address: `/book/${slug}/${p.code.toLowerCase()}`, branchLive: p.status === 'LIVE',
+        color: (await trx.selectFrom('property').select('brand_color').where('id', '=', propertyId).executeTakeFirstOrThrow()).brand_color,
+        all: { address: `/book/${slug}`, open }, guests: { adults: Math.max(1, Number(g?.adults ?? 2)), children: Math.max(0, Number(g?.children ?? 0)) },
         transferAccount: acct ? { id: acct.id, bank: acct.bank, title: acct.title, last4: (acct.accountNumber ?? acct.iban ?? '').slice(-4) } : null,
         prices: plans.map((x) => ({ id: x.id, name: x.name, meals: x.meal_plan, residency: x.residency, shown: !s.hidden_plan_ids.includes(x.id) })),
         checks: (await this.readiness(trx, propertyId)).items, emailOn: this.mail.status().configured, unsent: await this.unsent(trx, propertyId) };
@@ -267,6 +274,46 @@ export class BookingPageService {
       return fn(trx, { tenantId: t.id, propertyId: ps[0]!.id, slug: business.toLowerCase(), settings: s });
     }));
   }
+  /**
+   * Every branch of a business whose page is open to the public, for the page of all its branches, /book/<business> (CHM-BE-007; step 7).
+   * A business with none answers exactly as an address that never existed.
+   */
+  async openBusiness<T>(business: string, ip: string | undefined, fn: (trx: Trx, at: Place[]) => Promise<T>): Promise<T> {
+    const t = await resolveTenantBySlug(this.db, business.toLowerCase());
+    if (!t || CLOSED_BUSINESS.includes(t.status)) throw NO_PAGE();
+    return runWithTenant({ tenantId: t.id, ip }, () => this.tdb.tx(async (trx) => {
+      const ps = await trx.selectFrom('property').select('id').where('status', '=', 'LIVE').orderBy('name').orderBy('code').execute();
+      const open: Place[] = [];
+      for (const p of ps) { const s = await this.settingsOf(trx, p.id); if (s.state === 'ON') open.push({ tenantId: t.id, propertyId: p.id, slug: business.toLowerCase(), settings: s }); }
+      if (!open.length) throw NO_PAGE();
+      return fn(trx, open);
+    }));
+  }
+  /** The page of all branches: the business, and each branch's own page as /book/<business>/<branch> shows it. */
+  async businessPage(trx: Trx, at: Place[]) {
+    const branches = [];
+    for (const p of at) branches.push(await this.page(trx, p));
+    return { business: branches[0]!.business, branches };
+  }
+  /**
+   * One search across the branches: each branch's answer as its own page gives it, counted at that branch. A branch that cannot take the search
+   * (a date past its year ahead, say) says why beside its name; the others still answer.
+   */
+  async businessOffers(trx: Trx, at: Place[], i: OfferSearchT) {
+    if (i.departure <= i.arrival) throw new HttpException({ code: 'VALIDATION_FAILED', message: 'The departure date must be after the arrival date.' }, 400);
+    const branches: Array<{ code: string; found: Awaited<ReturnType<BookingPageService['offers']>> | null; problem: { code: string; message: string } | null }> = [];
+    for (const p of at) {
+      const code = (await trx.selectFrom('property').select('code').where('id', '=', p.propertyId).executeTakeFirstOrThrow()).code.toLowerCase();
+      try { branches.push({ code, found: await this.offers(trx, p, i), problem: null }); }
+      catch (e) {
+        if (!(e instanceof HttpException) || e.getStatus() !== 400) throw e;
+        const r = e.getResponse() as { code?: string; message?: string };
+        branches.push({ code, found: null, problem: { code: r.code ?? 'VALIDATION_FAILED', message: r.message ?? e.message } });
+      }
+    }
+    return { arrival: i.arrival, departure: i.departure, nights: diffDays(i.departure, i.arrival), adults: i.adults, children: i.children, abroad: i.abroad, branches };
+  }
+
   /** The same, for staff looking at their own branch's page before it is ON (TEST). */
   preview<T>(propertyId: string, fn: (trx: Trx, at: Place) => Promise<T>): Promise<T> {
     return this.tdb.tx(async (trx) => {

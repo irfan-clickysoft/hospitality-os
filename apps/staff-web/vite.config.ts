@@ -3,7 +3,7 @@ import type { Connect, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 
-/** A branch's booking page lives at real addresses, /book/<business>/<branch>: the dev and preview servers answer them with book.html, as Caddy does. */
+/** The booking page lives at real addresses, /book/<business>/<branch> and /book/<business>: the dev and preview servers answer them with book.html (in production the API does, with what a shared link shows written in). */
 const BOOK_PAGE = /^\/book\/[^/.]+(\/[^/.]+)?\/?(\?.*)?$/;           // and /book/stop-offers, where the link in a booking email leads
 const bookPage: Connect.NextHandleFunction = (req, _res, next) => { if (req.url && BOOK_PAGE.test(req.url)) req.url = '/book.html'; next(); };
 const bookPages = (): Plugin => ({

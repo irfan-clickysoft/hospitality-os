@@ -14,6 +14,20 @@
 		reverse_proxy api:3000
 	}
 
+	# The booking page's addresses: a branch's page /book/<business>/<branch>, the page of all a business's branches /book/<business>, and the link
+	# in booking emails that stops offers. The API sends the page with what a shared link shows written in: WhatsApp, Facebook and search engines
+	# do not run the page's code (docs/booking-page.md, step 7). The page's code and pictures come from here as before.
+	handle /book/* {
+		header {
+			Strict-Transport-Security "max-age=31536000"
+			X-Content-Type-Options nosniff
+			Referrer-Policy no-referrer
+			X-Frame-Options SAMEORIGIN
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'self'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+		}
+		reverse_proxy api:3000
+	}
+
 	handle {
 		root * /srv
 		# form-action: a guest who pays a deposit online leaves for PayFast by posting a form. Browsers hold the redirects after it to this rule too, so all of PayFast's addresses are named, and nothing else.
@@ -23,9 +37,9 @@
 			Referrer-Policy no-referrer
 		}
 		# No page of this site may be shown inside another site. The booking page alone may be shown inside this one: its managers preview it on a phone
-		# and a computer in the staff app (docs/booking-page.md, step 6), which may therefore frame this site. `header` runs before `rewrite`, so it sees /book/….
-		@book path /book.html /book/*
-		@notbook not path /book.html /book/*
+		# and a computer in the staff app (docs/booking-page.md, step 6), which may therefore frame this site. Its addresses are above; this is the file.
+		@book path /book.html
+		@notbook not path /book.html
 		header @notbook {
 			X-Frame-Options DENY
 			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self' https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
@@ -34,12 +48,10 @@
 			X-Frame-Options SAMEORIGIN
 			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'self'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
 		}
-		@shell path / /index.html /book.html /sw.js /manifest.webmanifest /book/*
+		@shell path / /index.html /book.html /sw.js /manifest.webmanifest
 		header @shell Cache-Control "no-cache"
 		@assets path /assets/*
 		header @assets Cache-Control "public, max-age=31536000, immutable"
-		# a branch's public booking page, /book/<business>/<branch>: its own small page, not the staff app
-		rewrite /book/* /book.html
 		try_files {path} /index.html
 		file_server
 	}

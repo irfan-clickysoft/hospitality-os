@@ -122,6 +122,9 @@ fieldset.plan { min-width: 0; }   /* a fieldset grows to fit its table by defaul
 .bp-frame-fit { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 .bp-frame { position: absolute; inset-block-start: 0; left: 0; border: 0; transform-origin: 0 0; }
 /* the reception card prints alone on one page: its print copy sits straight under <body>, and everything else there is left out */
+/* the booking page's website button, as the website will show it (BookingPage.tsx) */
+.bp-button-code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .8rem; }
+.bp-button-preview { inline-size: 100%; block-size: 150px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .qr-print { display: none; }
 @media print {
   body.printing-card > :not(.qr-print) { display: none !important; }

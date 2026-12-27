@@ -7,6 +7,37 @@ export function addressOf(pathname: string): { business: string; branch: string 
   return m ? { business: m[1]!.toLowerCase(), branch: m[2]!.toLowerCase() } : null;
 }
 
+/** /book/<business>: the page of all the business's branches whose page is on (step 7). /book/stop-offers is the link that stops offers, not a business. */
+export function businessOf(pathname: string): string | null {
+  const m = /^\/book\/([A-Za-z0-9][A-Za-z0-9-]{1,62})\/?$/.exec(pathname);
+  const b = m?.[1]!.toLowerCase();
+  return b && b !== 'stop-offers' ? b : null;
+}
+
+/** What a link may carry for the first search: the hotel's website button sends the dates and guests the guest chose there. */
+const SEARCH_KEYS = ['arrival', 'departure', 'adults', 'children', 'abroad'] as const;
+const isDay = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d);
+/**
+ * The search in a link (?arrival=2027-01-10&departure=2027-01-12&adults=2&children=1), or null when it has none or its dates are not dates.
+ * A check-out not after the check-in becomes one night; a number of guests out of range, the usual two adults and no children.
+ */
+export function askedSearch(query: string): Search | null {
+  const q = new URLSearchParams(query); const arrival = q.get('arrival') ?? ''; const departure = q.get('departure') ?? '';
+  if (!isDay(arrival)) return null;
+  const count = (k: string, lo: number, hi: number, d: number) => { const v = Number(q.get(k) ?? d); return Number.isInteger(v) && v >= lo && v <= hi ? v : d; };
+  return { arrival, departure: isDay(departure) && departure > arrival ? departure : addDays(arrival, 1), adults: count('adults', 1, 20, 2), children: count('children', 0, 20, 0), abroad: q.get('abroad') === '1' };
+}
+/** The link's search taken out of the address, once used: a reload or a shared link then starts from what the guest last chose. `lang` and `preview` stay. */
+export function withoutSearch(query: string): string {
+  const q = new URLSearchParams(query); for (const k of SEARCH_KEYS) q.delete(k);
+  const s = q.toString(); return s ? `?${s}` : '';
+}
+/** A link's guests, no more than the largest room takes: the guest then sees those rooms, and may choose two of them. */
+export const withinRooms = (s: Search, rooms: Array<{ maxAdults: number; maxChildren: number }>): Search =>
+  ({ ...s, adults: Math.min(s.adults, Math.max(1, ...rooms.map((r) => r.maxAdults))), children: Math.min(s.children, Math.max(0, ...rooms.map((r) => r.maxChildren))) });
+/** A search a page can take: its check-in within the dates the page sells. */
+export const fits = (s: Search | null | undefined, b: { firstDate: string; lastDate: string }): s is Search => !!s && s.arrival >= b.firstDate && s.arrival <= b.lastDate;
+
 export const addDays = (d: string, n: number): string => { const t = new Date(`${d}T00:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 export const nightsBetween = (a: string, b: string): number => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
 
@@ -65,11 +96,13 @@ export const guestPageHref = (link: string): string => `/${link.startsWith('#') 
  * What the page keeps in this browser tab, so a reload or a slip of the thumb does not lose the hold or the booking:
  * the hold's token while it lasts, then the booking's answer. Nothing is kept once the tab is closed.
  */
-export interface Kept { hold?: string; search?: Search; booked?: Booked }
+export interface Kept { hold?: string; search?: Search; booked?: Booked; /** The page of all branches was opened in this tab: a branch's page offers the way back. */ seen?: boolean }
+/** Where the page of all branches keeps its last search, beside each branch's: no branch code has a star. */
+export const ALL = '*';
 const keyOf = (business: string, branch: string) => `hos.book.${business}.${branch}`;
 export function kept(business: string, branch: string): Kept {
   try { const v = sessionStorage.getItem(keyOf(business, branch)); return v ? (JSON.parse(v) as Kept) : {}; } catch { return {}; }
 }
 export function keep(business: string, branch: string, k: Kept): void {
-  try { if (k.hold || k.booked || k.search) sessionStorage.setItem(keyOf(business, branch), JSON.stringify(k)); else sessionStorage.removeItem(keyOf(business, branch)); } catch { /* private mode: the page still works, a reload starts again */ }
+  try { if (k.hold || k.booked || k.search || k.seen) sessionStorage.setItem(keyOf(business, branch), JSON.stringify(k)); else sessionStorage.removeItem(keyOf(business, branch)); } catch { /* private mode: the page still works, a reload starts again */ }
 }

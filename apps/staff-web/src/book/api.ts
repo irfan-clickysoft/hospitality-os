@@ -45,13 +45,30 @@ export interface Booked {
 }
 export type Pay = 'AT_HOTEL' | 'TRANSFER';
 
+/** The page of all a business's branches (step 7): each branch's page as its own address gives it, and one search's answer at each. */
+export interface BusinessPage { business: { name: string; address: string }; branches: BranchPage[] }
+export interface BusinessOffers extends Search {
+  nights: number;
+  /** In the order of `branches`. `problem`: why this branch cannot take the search (a date past its year ahead, say); the others still answer. */
+  branches: Array<{ code: string; found: Offers | null; problem: { code: string; message: string } | null }>;
+}
+const searchQuery = (s: Search) => new URLSearchParams({ arrival: s.arrival, departure: s.departure, adults: String(s.adults), children: String(s.children), abroad: s.abroad ? '1' : '0' });
+/** Under /v1/public-business/<business>: the branches and one search. Rooms are then held at the branch's own address, with pageApi. */
+export function businessApi(business: string) {
+  const base = `/v1/public-business/${encodeURIComponent(business)}`;
+  return {
+    page: () => api<BusinessPage>('GET', base),
+    offers: (s: Search) => api<BusinessOffers>('GET', `${base}/offers?${searchQuery(s)}`),
+  };
+}
+
 /** The page's calls, all under /v1/public/<business>/<branch>. None needs a sign-in. */
 export function pageApi(business: string, branch: string) {
   const base = `/v1/public/${encodeURIComponent(business)}/${encodeURIComponent(branch)}`;
   const hold = (token: string) => `${base}/holds/${encodeURIComponent(token)}`;
   return {
     page: () => api<BranchPage>('GET', base),
-    offers: (s: Search) => api<Offers>('GET', `${base}/offers?${new URLSearchParams({ arrival: s.arrival, departure: s.departure, adults: String(s.adults), children: String(s.children), abroad: s.abroad ? '1' : '0' })}`),
+    offers: (s: Search) => api<Offers>('GET', `${base}/offers?${searchQuery(s)}`),
     /** One room per token: the same price twice holds two rooms of it. */
     hold: (tokens: string[]) => api<Hold & { token: string }>('POST', `${base}/holds`, { rooms: tokens.map((priceToken) => ({ priceToken })) }),
     read: (token: string) => api<Hold>('GET', hold(token)),
@@ -71,7 +88,7 @@ export function previewApi(propertyId: string): PageApi {
   const off = (): Promise<never> => Promise.reject(new ApiError(409, 'PREVIEW', 'Nothing can be booked in a preview.'));
   return {
     page: () => api<BranchPage>('GET', base),
-    offers: (s: Search) => api<Offers>('GET', `${base}/offers?${new URLSearchParams({ arrival: s.arrival, departure: s.departure, adults: String(s.adults), children: String(s.children), abroad: s.abroad ? '1' : '0' })}`),
+    offers: (s: Search) => api<Offers>('GET', `${base}/offers?${searchQuery(s)}`),
     hold: off, read: off, release: () => Promise.resolve(), details: off, confirm: off,
   };
 }

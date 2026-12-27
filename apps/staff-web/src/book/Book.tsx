@@ -1,13 +1,13 @@
-import { Component, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { brandShades } from '../lib/brand-color.js';
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { GIcon } from '../pages/guest/icons.js';
+import { AllBranches } from './Business.js';
 import { isCallUs, pageApi, previewApi, previewOf, stopOffers, type Booked, type BranchPage, type CallUs, type Guest, type Hold, type Offer, type Offers, type Pay, type Search, type Summary } from './api.js';
 import { BookedView, CallUsView, EndedView } from './Done.js';
 import { DetailsForm, HoldBar, Review, StayCard } from './Checkout.js';
-import { addressOf, firstSearch, holdTokens, keep, kept } from './flow.js';
+import { ALL, addressOf, askedSearch, businessOf, firstSearch, fits, holdTokens, keep, kept, withinRooms, withoutSearch } from './flow.js';
 import { useWords } from './locale.js';
 import { HotelInfo, Results, SearchForm } from './Search.js';
-import { Note, smallSrcSet, troubleOf, useTrouble, type Trouble } from './ui.js';
+import { Empty, LangButton, Note, Top, brandStyle, smallSrcSet, troubleOf, useTrouble, type Trouble } from './ui.js';
 
 /** Where the guest is: choosing, giving their details while the rooms are held, checking the price and paying, and how it ended. */
 type Step =
@@ -20,11 +20,14 @@ type Step =
 /** Refusals that end the hold's use: the guest searches again, told why. */
 const SEARCH_AGAIN = new Set(['RESIDENCY_CHANGED', 'NOT_SELLABLE', 'QUOTE_INVALID', 'NOT_AVAILABLE', 'SAME_DAY_CLOSED', 'DATE_CLOSED', 'TOO_LONG', 'CALL_US']);
 
-/** A branch's public booking page: /book/<business>/<branch>. And /book/stop-offers, where the link in a booking email leads. */
+/**
+ * A branch's public booking page: /book/<business>/<branch>. The page of all a business's branches: /book/<business> (step 7). And
+ * /book/stop-offers, where the link in a booking email leads.
+ */
 export function BookingPage() {
-  const addr = useMemo(() => addressOf(window.location.pathname), []);
+  const addr = useMemo(() => addressOf(window.location.pathname), []); const all = useMemo(() => businessOf(window.location.pathname), []);
   if (window.location.pathname.replace(/\/+$/, '') === '/book/stop-offers') return <Guard><StopOffers /></Guard>;
-  return <Guard>{addr ? <Loaded business={addr.business} branch={addr.branch} preview={previewOf(window.location.search)} /> : <Empty kind="NOT_FOUND" />}</Guard>;
+  return <Guard>{addr ? <Loaded business={addr.business} branch={addr.branch} preview={previewOf(window.location.search)} /> : all ? <AllBranches business={all} /> : <Empty kind="NOT_FOUND" />}</Guard>;
 }
 
 /**
@@ -32,21 +35,19 @@ export function BookingPage() {
  * by opening them must not stop the guest's offers for them, so it takes one press here.
  */
 function StopOffers() {
-  const { t, locale, setLocale } = useWords();
+  const { t } = useWords();
   const token = useMemo(() => new URLSearchParams(window.location.search).get('t') ?? '', []);
   const [state, setState] = useState<{ k: 'ask' } | { k: 'busy' } | { k: 'done'; business: string } | { k: 'failed'; code: string }>({ k: 'ask' });
   const stop = async () => {
     setState({ k: 'busy' });
     try { const r = await stopOffers(token); setState({ k: 'done', business: r.business }); } catch (e) { setState({ k: 'failed', code: troubleOf(e).code }); }
   };
-  const c = brandShades(null);
-  const style = { '--bp': c.solid, '--on-bp': c.onSolid, '--bp-ink': c.text, '--bp-ink-dark': c.textDark } as CSSProperties;
   const failed = state.k === 'failed' ? (state.code === 'NOT_FOUND' || state.code === 'VALIDATION_FAILED' ? t('stop.bad') : state.code === 'OFFLINE' ? t('offline') : state.code === 'RATE_LIMITED' ? t('busy') : t('generic')) : null;
   return (
-    <div className="bp" style={style}>
+    <div className="bp" style={brandStyle(null)}>
       <header className="bp-top">
         <p className="bp-brand" />
-        <button type="button" className="bp-lang" onClick={() => setLocale(locale === 'ur' ? 'en' : 'ur')} lang={locale === 'ur' ? 'en' : 'ur'} aria-label={t('langName')}><GIcon name="globe" size={20} />{t('lang')}</button>
+        <LangButton />
       </header>
       <main className="bp-empty">
         <h1>{t('stop.title')}</h1>
@@ -72,12 +73,21 @@ function Loaded({ business, branch, preview = null }: { business: string; branch
   const [busy, setBusy] = useState(false); const [notice, setNotice] = useState<string | null>(null); const [draft, setDraft] = useState<Guest | null>(null); const [badField, setBadField] = useState<'phone' | null>(null);
   const searchRef = useRef<HTMLDivElement>(null);
   const store = useCallback((k: Parameters<typeof keep>[2]) => { if (!preview) keep(business, branch, k); }, [business, branch, preview]);
+  // the dates and guests the link brings (the hotel's website button); and whether the guest came from the page of all branches
+  const [asked] = useState(() => askedSearch(window.location.search)); const [fromAll] = useState(() => { if (preview) return false; const k = kept(business, ALL); return !!(k.search || k.seen); });
+
+  const find = useCallback(async (s: Search, why: string | null = null) => {
+    setBusy(true); setNotice(why); setSearch(s); store({ search: s });
+    try { setFound(await a.offers(s)); } catch (e) { setNotice(trouble(troubleOf(e))); } finally { setBusy(false); }
+  }, [a, store, trouble]);
 
   const load = useCallback(async () => {
     setFailed(null);
     try {
       const p = await a.page(); const k = preview ? {} as ReturnType<typeof kept> : kept(business, branch);
-      const s = k.search && k.search.arrival >= p.booking.firstDate ? k.search : firstSearch(p.booking.firstDate);
+      // a booking made or rooms held in this tab come first; then the link's dates, searched at once; then the guest's last search
+      const go = !k.booked && !k.hold && fits(asked, p.booking) ? withinRooms(asked, p.rooms) : null;
+      const s = go ?? (k.search && k.search.arrival >= p.booking.firstDate ? k.search : firstSearch(p.booking.firstDate));
       setSearch(s);
       if (k.booked) setStep({ k: 'booked', booked: k.booked });
       else if (k.hold) {
@@ -85,15 +95,15 @@ function Loaded({ business, branch, preview = null }: { business: string; branch
         const h = await a.read(k.hold).catch(() => null);
         if (h && h.status === 'ACTIVE' && h.secondsLeft > 0) setStep({ k: 'details', token: k.hold, hold: h }); else store({ search: s });
       }
+      if (asked) window.history.replaceState(null, '', `${window.location.pathname}${withoutSearch(window.location.search)}`);
       setPage(p);
+      if (go) setOpening(go);
     } catch (e) { setFailed(troubleOf(e).code); }
-  }, [a, business, branch, preview, store]);
+  }, [a, business, branch, preview, store, asked]);
   useEffect(() => { void load(); }, [load]);
-
-  const find = useCallback(async (s: Search, why: string | null = null) => {
-    setBusy(true); setNotice(why); setSearch(s); store({ search: s });
-    try { setFound(await a.offers(s)); } catch (e) { setNotice(trouble(troubleOf(e))); } finally { setBusy(false); }
-  }, [a, store, trouble]);
+  // the link's search, once the page is there: apart from `load`, so a new render never loads the page again
+  const [opening, setOpening] = useState<Search | null>(null);
+  useEffect(() => { if (opening) { setOpening(null); void find(opening); } }, [opening, find]);
 
   const backToSearch = useCallback(async (why: string | null, s = search) => {
     const token = step.k === 'details' || step.k === 'review' ? step.token : null;
@@ -139,12 +149,10 @@ function Loaded({ business, branch, preview = null }: { business: string; branch
   const ended = useCallback(() => { store({ search: search ?? undefined }); setStep({ k: 'ended' }); }, [store, search]);
 
   if (!page || !search) return <Empty kind={failed} onRetry={failed && failed !== 'NOT_FOUND' ? () => void load() : undefined} />;
-  const c = brandShades(page.branch.color);
-  const style = { '--bp': c.solid, '--on-bp': c.onSolid, '--bp-ink': c.text, '--bp-ink-dark': c.textDark } as CSSProperties;
   const holding = step.k === 'details' || step.k === 'review';
   return (
-    <div className="bp" style={style}>
-      <Top page={page} />
+    <div className="bp" style={brandStyle(page.branch.color)}>
+      <Top name={page.business.name} logoUrl={page.branch.logoUrl} back={fromAll && step.k === 'search' ? `/book/${business}` : null} />
       {preview && <p className="bp-preview" role="note">{t('preview.banner')}</p>}
       <main className={`bp-main bp-${step.k}`}>
         <Hero page={page} big={step.k === 'search'} />
@@ -170,17 +178,6 @@ function Loaded({ business, branch, preview = null }: { business: string; branch
       </main>
       <Foot page={page} />
     </div>
-  );
-}
-
-/** The hotel's name or logo, and the language switch. */
-function Top({ page }: { page: BranchPage }) {
-  const { t, locale, setLocale } = useWords();
-  return (
-    <header className="bp-top">
-      <p className="bp-brand">{page.branch.logoUrl ? <img src={page.branch.logoUrl} alt={page.business.name} height={40} /> : <strong>{page.business.name}</strong>}</p>
-      <button type="button" className="bp-lang" onClick={() => setLocale(locale === 'ur' ? 'en' : 'ur')} lang={locale === 'ur' ? 'en' : 'ur'} aria-label={t('langName')}><GIcon name="globe" size={20} />{t('lang')}</button>
-    </header>
   );
 }
 
@@ -210,19 +207,6 @@ function Foot({ page }: { page: BranchPage }) {
       {(b.phone ?? b.landline) && <a href={`tel:${(b.phone ?? b.landline)!.replace(/[^\d+]/g, '')}`}><bdi dir="ltr">{b.phone ?? b.landline}</bdi></a>}
       <small>{t('footer', { business: page.business.name })}</small>
     </footer>
-  );
-}
-
-/** Before the page is there: loading, no such page, no signal (with a way to try again), or too many tries. */
-function Empty({ kind, onRetry }: { kind: string | null; onRetry?: () => void }) {
-  const { t } = useWords();
-  const text = kind === null ? t('loading') : kind === 'NOT_FOUND' ? t('notFound') : kind === 'OFFLINE' ? t('offline') : kind === 'RATE_LIMITED' ? t('busy') : t('generic');
-  return (
-    <main className="bp-empty">
-      <h1 className="bp-sr">{t('title')}</h1>
-      <p role={kind ? 'alert' : 'status'}>{text}</p>
-      {onRetry && <button type="button" className="bp-primary" onClick={onRetry}>{t('tryAgain')}</button>}
-    </main>
   );
 }
 

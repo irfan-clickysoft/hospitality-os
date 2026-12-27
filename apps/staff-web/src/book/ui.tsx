@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ApiError, NetworkError } from '../api/client.js';
+import { brandShades } from '../lib/brand-color.js';
 import { money } from '../lib/format.js';
 import { GIcon, type GuestIcon } from '../pages/guest/icons.js';
 import { troubleKey } from './words.js';
@@ -31,7 +32,7 @@ export interface Trouble { code: string; body: Record<string, unknown> }
 export const troubleOf = (e: unknown): Trouble => (e instanceof ApiError ? { code: e.code, body: e.body } : e instanceof NetworkError ? { code: 'OFFLINE', body: {} } : { code: 'ERROR', body: {} });
 export function useTrouble() {
   const { t } = useWords();
-  return (x: Trouble | string): string => t(troubleKey(typeof x === 'string' ? x : x.code));
+  return useCallback((x: Trouble | string): string => t(troubleKey(typeof x === 'string' ? x : x.code)), [t]);
 }
 
 export function Note({ tone = 'info', icon, children, live }: { tone?: 'info' | 'ok' | 'warn' | 'bad'; icon?: GuestIcon; children: ReactNode; live?: 'alert' | 'status' }) {
@@ -54,3 +55,40 @@ export function Copy({ text, label }: { text: string; label: string }) {
 
 /** Pictures at the width a phone needs. Only two sizes: on a slow connection a phone should not fetch the computer's picture. */
 export const smallSrcSet = (url: string) => `${url}?w=480 480w, ${url}?w=960 960w`;
+
+/** The branch's colour as the page's own (the default when it has none). */
+export function brandStyle(color: string | null): CSSProperties {
+  const c = brandShades(color);
+  return { '--bp': c.solid, '--on-bp': c.onSolid, '--bp-ink': c.text, '--bp-ink-dark': c.textDark } as CSSProperties;
+}
+
+/** The switch between English and Urdu, at the top of every screen. */
+export function LangButton() {
+  const { t, locale, setLocale } = useWords();
+  return <button type="button" className="bp-lang" onClick={() => setLocale(locale === 'ur' ? 'en' : 'ur')} lang={locale === 'ur' ? 'en' : 'ur'} aria-label={t('langName')}><GIcon name="globe" size={20} />{t('lang')}</button>;
+}
+
+/** Before the page is there: loading, no such page, no signal (with a way to try again), or too many tries. */
+export function Empty({ kind, onRetry }: { kind: string | null; onRetry?: () => void }) {
+  const { t } = useWords();
+  const text = kind === null ? t('loading') : kind === 'NOT_FOUND' ? t('notFound') : kind === 'OFFLINE' ? t('offline') : kind === 'RATE_LIMITED' ? t('busy') : t('generic');
+  return (
+    <main className="bp-empty">
+      <h1 className="bp-sr">{t('title')}</h1>
+      <p role={kind ? 'alert' : 'status'}>{text}</p>
+      {onRetry && <button type="button" className="bp-primary" onClick={onRetry}>{t('tryAgain')}</button>}
+    </main>
+  );
+}
+
+/** The business's name or logo, the way back to all its branches for a guest who came from there, and the language switch. */
+export function Top({ name, logoUrl, back = null }: { name: string; logoUrl: string | null; back?: string | null }) {
+  const { t } = useWords();
+  return (
+    <header className="bp-top">
+      <p className="bp-brand">{logoUrl ? <img src={logoUrl} alt={name} height={40} /> : <strong>{name}</strong>}</p>
+      {back && <a className="bp-back" href={back}>{t('all.back')}</a>}
+      <LangButton />
+    </header>
+  );
+}

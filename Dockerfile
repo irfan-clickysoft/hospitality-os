@@ -36,6 +36,8 @@ COPY --from=build /repo/packages/db/migrations packages/db/migrations
 COPY --from=build /repo/packages/domain-types/dist packages/domain-types/dist
 COPY --from=build /repo/packages/rates/dist packages/rates/dist
 COPY --from=build /repo/packages/revenue-protect/dist packages/revenue-protect/dist
+# the booking page's HTML, which the API sends with what a shared link shows written in (apps/api/src/booking-page/page-html.ts)
+COPY --from=build /repo/apps/staff-web/dist/book.html apps/staff-web/dist/book.html
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh && chown -R node:node /app && mkdir -p /data/files && chown node:node /data/files
 USER node

@@ -2,8 +2,9 @@ import { readFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { Offer } from './api.js';
-import { addressOf, announcement, byRoom, clockText, emailOk, firstSearch, guestPageHref, holdTokens, phoneOk, roomChoices, searchProblem } from './flow.js';
+import type { BranchPage, BusinessPage, Offer } from './api.js';
+import { limitsOf } from './Business.js';
+import { addressOf, announcement, askedSearch, businessOf, byRoom, clockText, emailOk, firstSearch, fits, guestPageHref, holdTokens, phoneOk, roomChoices, searchProblem, withinRooms, withoutSearch } from './flow.js';
 import { firstLocale, say } from './locale.js';
 import { en, troubleKey, ur } from './words.js';
 
@@ -62,6 +63,11 @@ describe('the page’s own download', () => {
     expect(rel.filter((f) => f.endsWith('.css'))).toEqual(['book/book.css']);
     expect(rel.filter((f) => !f.startsWith('book/'))).toEqual(['api/client.ts', 'lib/brand-color.ts', 'lib/confirmation.ts', 'lib/countries.ts', 'lib/format.ts', 'lib/maps.ts', 'pages/guest/icons.tsx']);
   });
+  // the server writes what a shared link shows into this file (apps/api/src/booking-page/page-html.ts, writeInto): these are the places it writes
+  it('keeps the places the server writes into: the html tag, the title and the end of the head, once each', () => {
+    const html = readFileSync(resolve(here, '../../book.html'), 'utf8');
+    for (const mark of [/<html lang="en" dir="ltr">/g, /<title>[^<]*<\/title>/g, /<\/head>/g]) expect(html.match(mark), String(mark)).toHaveLength(1);
+  });
 });
 
 const offer = (x: Partial<Offer> & { id: string; total: string }): Offer => ({
@@ -74,6 +80,28 @@ describe('the booking page’s rules', () => {
     expect(addressOf('/book/sunset/creek')).toEqual({ business: 'sunset', branch: 'creek' });
     expect(addressOf('/book/Sunset/CREEK/')).toEqual({ business: 'sunset', branch: 'creek' });
     for (const bad of ['/book/sunset', '/book/sunset/creek/x', '/book/-x/creek', '/book/sunset/cr eek', '/booking/sunset/creek', '/']) expect(addressOf(bad), bad).toBeNull();
+  });
+  it('reads /book/<business> as the page of all its branches; the link that stops offers is not a business', () => {
+    expect(businessOf('/book/Sunset')).toBe('sunset'); expect(businessOf('/book/sunset/')).toBe('sunset');
+    for (const bad of ['/book/stop-offers', '/book/sunset/creek', '/book/-x', '/book/', '/']) expect(businessOf(bad), bad).toBeNull();
+  });
+  it('takes the dates and guests a link brings (the hotel’s website button), and drops them from the address once used', () => {
+    expect(askedSearch('?arrival=2027-01-10&departure=2027-01-12&adults=3&children=1')).toEqual({ arrival: '2027-01-10', departure: '2027-01-12', adults: 3, children: 1, abroad: false });
+    // a check-out not after the check-in is one night; numbers out of range are the usual two adults and no children
+    expect(askedSearch('?arrival=2027-01-10&departure=2027-01-10&adults=0&children=x&abroad=1')).toEqual({ arrival: '2027-01-10', departure: '2027-01-11', adults: 2, children: 0, abroad: true });
+    expect(askedSearch('?arrival=2027-01-10')).toMatchObject({ departure: '2027-01-11', adults: 2 });
+    for (const bad of ['', '?lang=ur', '?arrival=2027-02-30', '?arrival=10/01/2027', '?arrival=2027-1-10']) expect(askedSearch(bad), bad).toBeNull();
+    expect(withoutSearch('?arrival=2027-01-10&departure=2027-01-12&adults=2&children=0&abroad=1&lang=ur')).toBe('?lang=ur');
+    expect(withoutSearch('?arrival=2027-01-10&adults=2')).toBe('');
+    expect(withinRooms(askedSearch('?arrival=2027-01-10&adults=6&children=3')!, [{ maxAdults: 2, maxChildren: 1 }, { maxAdults: 3, maxChildren: 0 }])).toMatchObject({ adults: 3, children: 1 });
+    const page = { firstDate: '2026-12-27', lastDate: '2027-12-27' };
+    expect([fits(askedSearch('?arrival=2026-12-26'), page), fits(askedSearch('?arrival=2026-12-27'), page), fits(askedSearch('?arrival=2027-12-28'), page), fits(null, page)]).toEqual([false, true, false, false]);
+  });
+  it('searches all branches within the widest of their limits', () => {
+    const branch = (firstDate: string, lastDate: string, maxNights: number, maxAdults: number) => ({ booking: { firstDate, lastDate, maxNights, maxRooms: 4, holdMinutes: 15, sameDayUntil: '20:00', payAtHotel: true, bankTransfer: null }, rooms: [{ maxAdults, maxChildren: 1 }] }) as unknown as BranchPage;
+    const l = limitsOf({ business: { name: 'Sunset', address: 'sunset' }, branches: [branch('2026-12-28', '2027-12-27', 14, 2), branch('2026-12-27', '2027-12-28', 30, 4)] } as BusinessPage);
+    expect(l.booking).toMatchObject({ firstDate: '2026-12-27', lastDate: '2027-12-28', maxNights: 30, sameDayUntil: null });
+    expect(l.rooms.map((r) => r.maxAdults)).toEqual([2, 4]);
   });
   it('starts with the first date the page takes, one night, two adults; and refuses dates the wrong way round or too long a stay', () => {
     expect(firstSearch('2026-12-30')).toEqual({ arrival: '2026-12-30', departure: '2026-12-31', adults: 2, children: 0, abroad: false });

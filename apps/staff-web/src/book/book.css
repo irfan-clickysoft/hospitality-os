@@ -22,7 +22,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.5 var(-
 html[lang="ur"] body { font-family: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Noto Naskh Arabic", "Segoe UI", Tahoma, var(--font); line-height: 1.9; }
 .bp-boot, .bp-empty { min-height: 70dvh; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-h1, h2, h3 { margin: 0; line-height: 1.25; text-wrap: balance; } h2[tabindex="-1"]:focus { outline: none; }
+h1, h2, h3, h4 { margin: 0; line-height: 1.25; text-wrap: balance; } h2[tabindex="-1"]:focus { outline: none; }
 .bp h2 { scroll-margin-block-start: 76px; }                 /* clear of the hold's timer, which stays at the top */
 p { margin: 0; } img { max-inline-size: 100%; }
 .bp-sr { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -99,7 +99,7 @@ details ul { margin: 0; padding-inline-start: 20px; display: grid; gap: 6px; }
 .bp-photos { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 4px; background: var(--info-bg); scrollbar-width: thin; }
 .bp-photos img { flex: 0 0 88%; aspect-ratio: 3 / 2; block-size: auto; object-fit: cover; scroll-snap-align: start; background: var(--info-bg); }
 .bp-photos img:only-child { flex-basis: 100%; }
-.bp-room-body { padding: 16px; display: grid; gap: 12px; } .bp-room-body h3 { font-size: 1.2rem; }
+.bp-room-body { padding: 16px; display: grid; gap: 12px; } .bp-room-body :is(h3, h4) { font-size: 1.2rem; }
 .bp-chips, .bp-tags { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .bp-chips li, .bp-tags li { border-radius: 99px; padding: 3px 10px; font-size: .875rem; background: var(--info-bg); color: var(--ink); }
 .bp-tags li.warn { background: var(--warn-bg); color: var(--warn-fg); font-weight: 650; }
@@ -143,6 +143,16 @@ details ul { margin: 0; padding-inline-start: 20px; display: grid; gap: 6px; }
 .bp-go { justify-content: space-between; text-align: start; padding-block: 10px; } .bp-go span { display: grid; } .bp-go small { color: inherit; opacity: .92; font-weight: 400; }
 html[dir="rtl"] .bp-go .gi { transform: scaleX(-1); }
 
+/* the page of all branches: each hotel's answer under its name, and before a search the hotels themselves */
+.bp-back { color: var(--bp-ink-now); min-block-size: 44px; display: inline-flex; align-items: center; margin-inline-start: auto; text-underline-offset: 3px; }
+.bp-more { color: var(--bp-ink-now); min-block-size: 44px; display: inline-flex; align-items: center; justify-self: start; text-underline-offset: 3px; }
+.bp-branch { display: grid; gap: 12px; padding-block-start: 8px; border-block-start: 1px solid var(--line); }
+.bp-branch-head { display: grid; gap: 2px; } .bp-branch-head h3 { font-size: 1.3rem; }
+.bp-hotels { display: grid; gap: 12px; } .bp-hotels h2 { font-size: 1.35rem; }
+.bp-hotels ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.bp-hotel { padding: 0; overflow: hidden; gap: 0; } .bp-hotel img { inline-size: 100%; block-size: auto; aspect-ratio: 3 / 2; object-fit: cover; background: var(--info-bg); }
+.bp-hotel > div { padding: 14px 16px; display: grid; gap: 4px; } .bp-hotel h3 { font-size: 1.2rem; }
+@media (min-width: 760px) { .bp-hotels ul { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); } }
 .bp-foot { display: grid; gap: 4px; justify-items: center; text-align: center; padding-block: 28px 8px; color: var(--muted); }
 .bp-foot strong { color: var(--ink); } .bp-foot a { color: var(--bp-ink-now); min-block-size: 44px; display: inline-flex; align-items: center; }
 @media (min-width: 700px) { .bp { padding-inline: 20px; } .bp-card { padding: 22px; } .bp-hero { min-block-size: 300px; } .bp-holdbar { margin-inline: -20px; padding-inline: 20px; } }
