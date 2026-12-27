@@ -1,4 +1,4 @@
-/** Phase 2, work package D1: packages a rate includes, and extras booked with the stay. Same keys in both languages. */
+/** Phase 2, work package D1: packages a rate includes, extras booked with the stay, and counting what was used. Same keys in both languages. */
 export const d1En = {
   'pk.title': 'Packages', 'pk.help': 'What a rate includes besides the room, such as breakfast, dinner or an airport pick-up. The guest pays the rate as before; each night the part is moved from the room to its own charge, so it is counted and taxed as food or transport.',
   'pk.name': 'Name', 'pk.code': 'Code', 'pk.namePh': 'Bed and breakfast', 'pk.description': 'Description (shown to guests)', 'pk.parts': 'Includes', 'pk.plans': 'Rates', 'pk.sale': 'On sale',
@@ -27,6 +27,14 @@ export const d1En = {
   'err.EXTRA_OFF': 'That extra is switched off.', 'err.PACKAGE_OFF': 'That package is not on sale today.', 'err.ALREADY_INCLUDED': 'The rate already includes that package.',
   'err.NO_NIGHTS_LEFT': 'No nights of this stay are left.', 'err.EXTRA_CHARGE': 'This charge belongs to an extra: cancel the extra on the booking.',
   'err.DATE_PAST': 'That day has passed. Post it as a charge on the bill instead.', 'err.DATE_OUTSIDE_STAY': 'Choose a day of the stay.', 'err.STAY_NOT_OPEN': 'This room’s stay is over or cancelled.',
+  'pk.usedOn': 'Counted as used', 'pk.usedOn.SAME_DAY': 'On the day of its night', 'pk.usedOn.NEXT_DAY': 'The next morning', 'pk.usedOn.NOT_COUNTED': 'Not counted',
+  'pu.title': 'Meals and services due', 'pu.help': 'What each room is due on this day from its package or its extras. Mark what was served or done; the rest shows as not used in the report.',
+  'pu.day': 'Day', 'pu.used': 'Used', 'pu.of': '{used} of {due}', 'pu.allUsed': 'All used', 'pu.none': 'Nothing is due on this day.', 'pu.noRoom': 'No room yet', 'pu.extra': 'Extra', 'pu.by': 'Marked by {name}',
+  'pu.report': 'Package use', 'pu.reportHelp': 'What rooms were due from their packages and extras, what was used and what was not, day by day.', 'pu.from': 'From', 'pu.to': 'To', 'pu.item': 'What',
+  'pu.due': 'Due', 'pu.unused': 'Not used', 'pu.total': 'Total', 'pu.offNote': 'Counting is switched off, so nothing is marked as used. The owner can switch it on in Administration.',
+  'pu.setting': 'Count package use', 'pu.settingHelp': 'The kitchen and the desk mark breakfasts served, transfers made and the other parts of packages and extras as used. Off until you switch it on.',
+  'pu.settingOn': 'Count what is used', 'pu.saved': 'Saved.',
+  'err.USE_OFF': 'Counting package use is switched off.', 'err.DATE_FUTURE': 'Mark it on the day it is used.', 'err.NOT_DUE_THAT_DAY': 'This room is not due that on that day.',
 };
 
 export const d1Ur: Record<keyof typeof d1En, string> = {
@@ -56,4 +64,12 @@ export const d1Ur: Record<keyof typeof d1En, string> = {
   'err.EXTRA_OFF': 'یہ خدمت بند ہے۔', 'err.PACKAGE_OFF': 'یہ پیکج آج فروخت پر نہیں۔', 'err.ALREADY_INCLUDED': 'ریٹ میں یہ پیکج پہلے سے شامل ہے۔',
   'err.NO_NIGHTS_LEFT': 'اس قیام کی کوئی رات باقی نہیں۔', 'err.EXTRA_CHARGE': 'یہ چارج ایک اضافی خدمت کا ہے: بکنگ پر خدمت منسوخ کریں۔',
   'err.DATE_PAST': 'وہ دن گزر چکا۔ اسے بل پر چارج کے طور پر لگائیں۔', 'err.DATE_OUTSIDE_STAY': 'قیام کا کوئی دن چنیں۔', 'err.STAY_NOT_OPEN': 'اس کمرے کا قیام ختم یا منسوخ ہو چکا ہے۔',
+  'pk.usedOn': 'استعمال کب گنا جائے', 'pk.usedOn.SAME_DAY': 'اسی رات کے دن', 'pk.usedOn.NEXT_DAY': 'اگلی صبح', 'pk.usedOn.NOT_COUNTED': 'نہیں گنا جاتا',
+  'pu.title': 'واجب کھانے اور خدمات', 'pu.help': 'ہر کمرے کو اس دن اس کے پیکج یا اضافی خدمات سے کیا ملنا ہے۔ جو پیش کیا یا کیا گیا اس پر نشان لگائیں؛ باقی رپورٹ میں غیر استعمال شدہ دکھے گا۔',
+  'pu.day': 'دن', 'pu.used': 'استعمال', 'pu.of': '{due} میں سے {used}', 'pu.allUsed': 'سب استعمال', 'pu.none': 'اس دن کچھ واجب نہیں۔', 'pu.noRoom': 'ابھی کمرہ نہیں', 'pu.extra': 'خدمت', 'pu.by': '{name} نے نشان لگایا',
+  'pu.report': 'پیکج کا استعمال', 'pu.reportHelp': 'کمروں کو پیکج اور اضافی خدمات سے کیا ملنا تھا، کیا استعمال ہوا اور کیا نہیں، دن بہ دن۔', 'pu.from': 'سے', 'pu.to': 'تک', 'pu.item': 'کیا',
+  'pu.due': 'واجب', 'pu.unused': 'غیر استعمال شدہ', 'pu.total': 'کل', 'pu.offNote': 'گنتی بند ہے، اس لیے کچھ بھی استعمال شدہ نشان نہیں ہوتا۔ مالک اسے انتظامیہ میں چالو کر سکتا ہے۔',
+  'pu.setting': 'پیکج کا استعمال گنیں', 'pu.settingHelp': 'کچن اور ڈیسک پیش کیے گئے ناشتے، کیے گئے ٹرانسفر اور پیکج و اضافی خدمات کے دوسرے حصے استعمال شدہ نشان لگاتے ہیں۔ جب تک آپ چالو نہ کریں بند رہتا ہے۔',
+  'pu.settingOn': 'جو استعمال ہو اسے گنیں', 'pu.saved': 'محفوظ ہو گیا۔',
+  'err.USE_OFF': 'پیکج کے استعمال کی گنتی بند ہے۔', 'err.DATE_FUTURE': 'اسے استعمال کے دن نشان لگائیں۔', 'err.NOT_DUE_THAT_DAY': 'اس کمرے کو اس دن یہ واجب نہیں۔',
 };

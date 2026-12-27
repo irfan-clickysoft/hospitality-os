@@ -16,6 +16,7 @@ import { SaveRow } from '../ui/SaveRow.js';
 import { TimingFeeRule } from './TimingFeeRule.js';
 import { ShortStayRule } from './ShortStayRule.js';
 import { RollingNoShows } from '../desk/StayBatch.js';
+import { PackageUseSetting } from '../desk/PackageUse.js';
 import { OnlineDepositRule } from './OnlineDepositRule.js';
 
 interface Prop { id: string; code: string; name: string; status: string; timezone: string; currency?: string; businessDate?: string; weekendDays?: number[]; version?: number; city?: string | null; mapsUrl?: string | null; terms?: string | null; registrationStrict?: boolean; registrationRules?: string | null; nicopAloneOk?: boolean; checkInTime?: string; checkOutTime?: string }
@@ -192,6 +193,7 @@ function Details({ prop, onSaved }: { prop: Status['property']; onSaved: () => v
       <Branding prop={prop as never} onSaved={onSaved} />
       <ShortStayRule prop={prop as never} onSaved={onSaved} />
       <RollingNoShows propertyId={prop.id} />
+      <PackageUseSetting propertyId={prop.id} />
       <TimingFeeRule prop={prop as never} onSaved={onSaved} />
       <OnlineDepositRule propertyId={prop.id} />
     </section>

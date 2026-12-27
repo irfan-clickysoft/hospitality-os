@@ -10,10 +10,14 @@ import { ErrorLine } from '../ui/kit.js';
 
 /** Phase 2, work package D1 (docs/opera-gap-analysis/03-phase-2-plan.md): packages a rate includes (breakfast, dinner, a transfer), each part with its own charge code
  *  so the night audit posts it as food or transport and it is taxed as such; the guest pays the rate as before. */
-export interface Part { id?: string; name: string; txnCode: string; price: string; basis: Basis; rhythm: Rhythm }
+export interface Part { id?: string; name: string; txnCode: string; price: string; basis: Basis; rhythm: Rhythm; usedOn?: UsedOn }
 export interface Pkg { id: string; code: string; name: string; description: string | null; exclusions: string[]; sellFrom: string | null; sellTo: string | null; status: 'ACTIVE' | 'INACTIVE'; version: number; parts: Part[]; plans: Array<{ id: string; name: string }> }
 type Basis = 'PER_ROOM' | 'PER_ADULT' | 'PER_CHILD' | 'PER_PERSON';
 type Rhythm = 'EACH_NIGHT' | 'ARRIVAL_NIGHT';
+type UsedOn = 'SAME_DAY' | 'NEXT_DAY' | 'NOT_COUNTED';
+const USED_ON: UsedOn[] = ['SAME_DAY', 'NEXT_DAY', 'NOT_COUNTED'];
+/** When a part counts as used (slice 3): breakfast the morning after its night, a part with no price not at all, anything else on its night's day. */
+const usedOnOf = (p: Part): UsedOn => p.usedOn ?? (/breakfast|ناشت/i.test(p.name) ? 'NEXT_DAY' : Number(p.price) > 0 ? 'SAME_DAY' : 'NOT_COUNTED');
 const BASES: Basis[] = ['PER_ROOM', 'PER_ADULT', 'PER_CHILD', 'PER_PERSON'];
 const RHYTHMS: Rhythm[] = ['EACH_NIGHT', 'ARRIVAL_NIGHT'];
 const MONEY = /^\d{1,9}(\.\d{1,2})?$/;
@@ -58,10 +62,11 @@ function PackageForm({ base, pkg, codes, onDone, onCancel }: { base: string; pkg
   const [f, setF] = useState({ code: pkg?.code ?? '', name: pkg?.name ?? '', description: pkg?.description ?? '', exclusions: (pkg?.exclusions ?? []).join('\n'), sellFrom: pkg?.sellFrom ?? '', sellTo: pkg?.sellTo ?? '', active: pkg ? pkg.status === 'ACTIVE' : true });
   const [parts, setParts] = useState<Part[]>(pkg?.parts.map((x) => ({ ...x })) ?? [blankPart()]);
   const a = useAction();
+  const counting = useLive<{ on: boolean }>(`${base}/package-use/setting`, 600_000).data?.on === true;     // the counting choice shows once counting is switched on
   const setPart = (i: number, x: Partial<Part>) => setParts(parts.map((p, j) => (j === i ? { ...p, ...x } : p)));
   const ready = CODE.test(f.code) && f.name.trim().length >= 2 && parts.length > 0 && parts.every((p) => p.name.trim().length >= 2 && MONEY.test(p.price)) && (!f.sellFrom || !f.sellTo || f.sellFrom <= f.sellTo);
   const body = { name: f.name.trim(), description: f.description.trim() || null, exclusions: f.exclusions.split('\n').map((x) => x.trim()).filter(Boolean), sellFrom: f.sellFrom || null, sellTo: f.sellTo || null,
-    parts: parts.map((p) => ({ name: p.name.trim(), txnCode: p.txnCode, price: p.price, basis: p.basis, rhythm: p.rhythm })) };
+    parts: parts.map((p) => ({ name: p.name.trim(), txnCode: p.txnCode, price: p.price, basis: p.basis, rhythm: p.rhythm, usedOn: usedOnOf(p) })) };
   const save = async () => {
     const x = await a.run(() => (pkg ? api('PATCH', `${base}/packages/${pkg.id}`, { ...body, status: f.active ? 'ACTIVE' : 'INACTIVE', version: pkg.version }) : api('POST', `${base}/packages`, { code: f.code, ...body })));
     if (x) onDone();
@@ -85,6 +90,7 @@ function PackageForm({ base, pkg, codes, onDone, onCancel }: { base: string; pkg
             <label>{t('pk.price')}<input inputMode="decimal" value={p.price} dir="ltr" onChange={(e) => setPart(i, { price: e.target.value.trim() })} /></label>
             <label>{t('pk.per')}<select value={p.basis} onChange={(e) => setPart(i, { basis: e.target.value as Basis })}>{BASES.map((b) => <option key={b} value={b}>{t(`pk.basis.${b}` as Key)}</option>)}</select></label>
             <label>{t('pk.when')}<select value={p.rhythm} onChange={(e) => setPart(i, { rhythm: e.target.value as Rhythm })}>{RHYTHMS.map((r) => <option key={r} value={r}>{t(`pk.rhythm.${r}` as Key)}</option>)}</select></label>
+            {counting && <label>{t('pk.usedOn')}<select value={usedOnOf(p)} onChange={(e) => setPart(i, { usedOn: e.target.value as UsedOn })}>{USED_ON.map((r) => <option key={r} value={r}>{t(`pk.usedOn.${r}` as Key)}</option>)}</select></label>}
           </div>
         </div>))}
       {parts.length < 12 && <div><button className="small" onClick={() => setParts([...parts, blankPart()])}>{t('pk.addPart')}</button></div>}

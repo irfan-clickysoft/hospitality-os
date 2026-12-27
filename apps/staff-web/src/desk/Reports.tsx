@@ -6,6 +6,7 @@ import { useAction } from '../lib/action.js';
 import { useStepUp } from '../lib/stepup.js';
 import { useAuth } from '../state.js';
 import { ErrorLine } from '../ui/kit.js';
+import { PackageUseReport } from './PackageUse.js';
 
 const PROPERTY = ['daily-summary', 'revenue-by-code', 'payments', 'invoices', 'tax-liability', 'open-folios', 'in-house'] as const;
 const NO_PERIOD = new Set(['open-folios', 'in-house']);
@@ -42,6 +43,7 @@ export function Reports() {
         {can('company.view') && <li className="card inner row between"><span><strong>{t('rp.r.ar-aging')}</strong><br /><span className="muted small">{t('rp.d.ar-aging')}</span></span><a className="button" href="/v1/reports/ar-aging" download>{t('rp.download')}</a></li>}
         {can('paymentaccount.view') && <li className="card inner row between"><span><strong>{t('rp.r.payment-accounts')}</strong><br /><span className="muted small">{t('rp.d.payment-accounts')}</span></span><a className="button" aria-disabled={!ok} href={ok ? `/v1/reports/payment-accounts${q}` : undefined} download>{t('rp.download')}</a></li>}
       </ul>
+      <PackageUseReport />
     </section>
   );
 }

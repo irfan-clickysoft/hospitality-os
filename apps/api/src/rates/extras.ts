@@ -152,10 +152,10 @@ export class ExtrasService {
       if (!(LIVE as readonly string[]).includes(l.status)) throw fail(409, 'STAY_NOT_OPEN', 'This room\'s stay is over or cancelled');
       const arrival = String(l.arrival), departure = String(l.departure), bd = String(p.business_date);
       const tenant = currentTenant().tenantId;
-      const fixed = (x: { extraId: string; code: string; desc: string; price: bigint; qty: number; frequency: 'NIGHTLY' | 'ONCE'; start: string }) => {
+      const fixed = (x: { extraId: string; code: string; desc: string; price: bigint; qty: number; frequency: 'NIGHTLY' | 'ONCE'; start: string; part?: { partId: string; name: string; usedOn: string; count: number } }) => {
         const fits = x.qty >= 1 && x.qty <= 20;                                       // more than twenty of a part (a large group's breakfast) goes as one amount
         return { tenant_id: tenant, property_id: propertyId, reservation_id: reservationId, reservation_room_id: l.id, txn_code: x.code, description: x.desc, amount_minor: (fits ? x.price : x.price * BigInt(x.qty)).toString(),
-          quantity: fits ? x.qty : 1, frequency: x.frequency, start_date: x.start, end_date: null, created_by: me(), stay_extra_id: x.extraId };
+          quantity: fits ? x.qty : 1, frequency: x.frequency, start_date: x.start, end_date: null, created_by: me(), stay_extra_id: x.extraId, package_part: x.part ? JSON.stringify(x.part) : null };
       };
       let extraId: string;
       if (i.addonId) {
@@ -187,7 +187,8 @@ export class ExtrasService {
         extraId = x.id;
         const parts = await trx.selectFrom('package_part').selectAll().where('package_id', '=', pk.id).orderBy('sort_order').execute();
         const rows = parts.map((pt) => ({ pt, n: partCount(pt.basis as never, l.adults, l.children) })).filter((x) => BigInt(x.pt.price_minor) > 0n && x.n > 0)
-          .map(({ pt, n }) => fixed({ extraId, code: pt.txn_code, desc: `${pt.name} (${pk.name})`.slice(0, 120), price: BigInt(pt.price_minor), qty: n, frequency: pt.rhythm === 'ARRIVAL_NIGHT' ? 'ONCE' : 'NIGHTLY', start }));
+          .map(({ pt, n }) => fixed({ extraId, code: pt.txn_code, desc: `${pt.name} (${pk.name})`.slice(0, 120), price: BigInt(pt.price_minor), qty: n, frequency: pt.rhythm === 'ARRIVAL_NIGHT' ? 'ONCE' : 'NIGHTLY', start,
+            part: { partId: pt.id, name: pt.name, usedOn: pt.used_on, count: n } }));
         if (rows.length) await trx.insertInto('fixed_charge').values(rows).execute();
       }
       const view = (await this.rows(trx, reservationId, r.currency, extraId))[0]!;
