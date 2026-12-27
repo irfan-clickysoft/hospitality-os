@@ -25,6 +25,7 @@ const uuid = () => new ParseUUIDPipe();
 const Instructions = z.object({
   pays: z.array(z.enum(ROUTE_KEYS)).max(ROUTE_KEYS.length),
   note: z.string().trim().max(500).nullish(),
+  noReminders: z.boolean().optional(),
   version: z.number().int().min(1),
 }).strict();
 
@@ -63,23 +64,23 @@ export class CompanyBillingService {
 
   async get(companyId: string) {
     return this.tdb.tx(async (trx) => {
-      const c = await trx.selectFrom('company').select(['id', 'billing_pays', 'billing_note', 'version']).where('id', '=', companyId).executeTakeFirst();
+      const c = await trx.selectFrom('company').select(['id', 'billing_pays', 'billing_note', 'no_reminders', 'version']).where('id', '=', companyId).executeTakeFirst();
       if (!c) throw fail(404, 'NOT_FOUND', 'Company not found');
-      return { pays: c.billing_pays, note: c.billing_note, version: c.version };
+      return { pays: c.billing_pays, note: c.billing_note, noReminders: c.no_reminders, version: c.version };
     });
   }
   async set(companyId: string, body: unknown) {
     const i = parse(Instructions, body);
     return this.tdb.tx(async (trx) => {
-      const before = await trx.selectFrom('company').select(['id', 'status', 'billing_pays', 'billing_note', 'version']).where('id', '=', companyId).executeTakeFirst();
+      const before = await trx.selectFrom('company').select(['id', 'status', 'billing_pays', 'billing_note', 'no_reminders', 'version']).where('id', '=', companyId).executeTakeFirst();
       if (!before) throw fail(404, 'NOT_FOUND', 'Company not found');
       if (before.status === 'ARCHIVED') throw fail(409, 'COMPANY_ARCHIVED', 'This company is archived.');
       const pays = ROUTE_KEYS.filter((k) => i.pays.includes(k));               // in the routing's own order, each once
-      const after = await trx.updateTable('company').set({ billing_pays: pays, billing_note: i.note || null, version: sql`version + 1` as never }).where('id', '=', companyId).where('version', '=', i.version)
-        .returning(['billing_pays', 'billing_note', 'version']).executeTakeFirst();
+      const after = await trx.updateTable('company').set({ billing_pays: pays, billing_note: i.note || null, no_reminders: i.noReminders ?? before.no_reminders, version: sql`version + 1` as never }).where('id', '=', companyId).where('version', '=', i.version)
+        .returning(['billing_pays', 'billing_note', 'no_reminders', 'version']).executeTakeFirst();
       if (!after) throw fail(409, 'STALE', 'Someone changed this company. Reload and try again.');
-      await this.audit.record(trx, { action: 'company.billing_instructions', resourceType: 'company', resourceId: companyId, before: { pays: before.billing_pays, note: before.billing_note }, after: { pays, note: after.billing_note } });
-      return { pays: after.billing_pays, note: after.billing_note, version: after.version };
+      await this.audit.record(trx, { action: 'company.billing_instructions', resourceType: 'company', resourceId: companyId, before: { pays: before.billing_pays, note: before.billing_note, noReminders: before.no_reminders }, after: { pays, note: after.billing_note, noReminders: after.no_reminders } });
+      return { pays: after.billing_pays, note: after.billing_note, noReminders: after.no_reminders, version: after.version };
     });
   }
   /** The desk gives a booking made before (or whose company was added later) its company's instructions. */

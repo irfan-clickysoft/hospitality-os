@@ -29,16 +29,16 @@ export class CompaniesService {
     if (!m || this.clock.now() - m.getTime() > FRESH_MFA_MS) throw new ForbiddenException({ code: 'MFA_REQUIRED', message: 'Verify your second factor (step-up) to perform this action' });
   }
 
-  /** What each company owes: billed less money received (including tax it withheld), and how much of that is past its due date. */
+  /** What each company owes: billed (less write-offs and credit notes) less money received (including tax it withheld), and how much of that is past its due date. */
   async standing(trx: Trx, ids: string[]) {
     const out = new Map<string, { billed: bigint; credited: bigint; owed: bigint; overdue: bigint }>();
     if (!ids.length) return out;
     const t = currentTenant().tenantId;
     const rows = await sql<{ company_id: string; billed: string; credited: string; overdue: string }>`
       SELECT c.id AS company_id,
-        coalesce((SELECT sum(i.amount_minor) FROM ar_item i WHERE i.tenant_id = c.tenant_id AND i.company_id = c.id AND NOT EXISTS (SELECT 1 FROM ar_item_void v WHERE v.tenant_id = i.tenant_id AND v.item_id = i.id)),0)::text AS billed,
+        coalesce((SELECT sum(i.amount_minor - coalesce((SELECT sum(j.amount_minor) FROM ar_item_adjust j WHERE j.tenant_id = i.tenant_id AND j.item_id = i.id), 0)) FROM ar_item i WHERE i.tenant_id = c.tenant_id AND i.company_id = c.id AND NOT EXISTS (SELECT 1 FROM ar_item_void v WHERE v.tenant_id = i.tenant_id AND v.item_id = i.id)),0)::text AS billed,
         coalesce((SELECT sum(r.amount_minor + r.withheld_minor) FROM ar_receipt r WHERE r.tenant_id = c.tenant_id AND r.company_id = c.id AND r.status = 'CAPTURED'),0)::text AS credited,
-        coalesce((SELECT sum(i.amount_minor - coalesce((SELECT sum(a.applied_minor) FROM ar_allocation a WHERE a.tenant_id = i.tenant_id AND a.item_id = i.id),0))
+        coalesce((SELECT sum(i.amount_minor - coalesce((SELECT sum(j.amount_minor) FROM ar_item_adjust j WHERE j.tenant_id = i.tenant_id AND j.item_id = i.id), 0) - coalesce((SELECT sum(a.applied_minor) FROM ar_allocation a WHERE a.tenant_id = i.tenant_id AND a.item_id = i.id),0))
                   FROM ar_item i JOIN property p ON p.tenant_id = i.tenant_id AND p.id = i.property_id
                   WHERE i.tenant_id = c.tenant_id AND i.company_id = c.id AND i.due_date < p.business_date AND NOT EXISTS (SELECT 1 FROM ar_item_void v WHERE v.tenant_id = i.tenant_id AND v.item_id = i.id)),0)::text AS overdue
       FROM company c WHERE c.tenant_id = ${t} AND c.id = ANY(${ids}::uuid[])`.execute(trx);

@@ -11,7 +11,7 @@ import type { Amount } from './types.js';
 
 export interface CompanyLite { id: string; name: string; status: string; creditLimit: Amount; owed?: Amount; available?: Amount; termsDays: number }
 export interface Billing { id: string; companyId: string; companyName: string; amount: Amount; open: Amount; billedOn: string; dueOn: string; status: string; overdue: boolean; overrideReason: string | null }
-const tone = (s: string) => (s === 'PAID' ? 'clean' : s === 'CANCELLED' ? 'neutral' : s === 'PART_PAID' ? 'warn' : 'cleaning') as 'clean' | 'neutral' | 'warn' | 'cleaning';
+const tone = (s: string) => (s === 'PAID' || s === 'SETTLED' ? 'clean' : s === 'CANCELLED' ? 'neutral' : s === 'PART_PAID' ? 'warn' : 'cleaning') as 'clean' | 'neutral' | 'warn' | 'cleaning';
 
 /** What has been put on a company’s account for this stay, and the buttons to bill more or take it back. */
 export function CompanyBillings({ reservationId, companyId, balance, folioOpen, onChanged }: { reservationId: string; companyId: string | null; balance: Amount | null; folioOpen: boolean; onChanged: () => void }) {

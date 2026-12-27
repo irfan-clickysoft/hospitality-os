@@ -317,8 +317,8 @@ id,area_no,area,section,user_priority,feature,status,score,evidence,gap_action,p
 16.08,16,16. Accounts receivable,D. Finance and accounting,P2,Account statements,Completed,100,"Printable, shareable link (0040)",,Done,Core,
 16.09,16,16. Accounts receivable,D. Finance and accounting,P2,Accounts receivable aging,Completed,100,Not due / 1-30 / 31-60 / 61-90 / 90+,,Done,Core,
 16.10,16,16. Accounts receivable,D. Finance and accounting,P2,Outstanding balance tracking,Completed,100,Receivables in management overview,,Done,Core,
-16.11,16,16. Accounts receivable,D. Finance and accounting,P2,Payment reminders,Partially completed,50,Statement can be e-mailed by hand,Automatic reminders before/after due date,Phase 2,Core,S
-16.12,16,16. Accounts receivable,D. Finance and accounting,P2,Account adjustments,Partially completed,50,Billings can be voided; no write-off or credit note on account,Write-offs and account credit notes,Phase 2,Core,S
+16.11,16,16. Accounts receivable,D. Finance and accounting,P2,Payment reminders,Completed,100,"Each morning, a company with a bill a set number of days before or after its due date gets one email to its contact for bills, naming what is open; each bill is reminded once per day set; reminders can be sent by hand and each is on the company's reminder history; a company can be left out (D2 slice 3)",,Done,Core,
+16.12,16,16. Accounts receivable,D. Finance and accounting,P2,Account adjustments,Completed,100,"Write-offs (bad debt) and numbered, printable credit notes on a company bill, with a reason; above a set amount a second person approves; each posts to the ledger (bad debts, or credit notes with the tax share) and shows on the statement (D2 slice 3)",,Done,Core,
 16.13,16,16. Accounts receivable,D. Finance and accounting,P2,Credit restrictions,Completed,100,On hold / limit,,Done,Core,
 16.14,16,16. Accounts receivable,D. Finance and accounting,P2,Invoice history,Completed,100,Invoice register,,Done,Core,
 16.15,16,16. Accounts receivable,D. Finance and accounting,P2,Account reconciliation,Completed,100,"Unallocated receipts, bank reconciliation (0067)",,Done,Core,

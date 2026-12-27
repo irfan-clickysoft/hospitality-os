@@ -9,6 +9,7 @@ import { useAuth, useLive } from '../state.js';
 import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { EmailSend } from './EmailSend.js';
 import { CompanyBilling, CompanyContacts, CompanyPeople } from './CompanyContacts.js';
+import { AdjustItem, CompanyAdjustments, CompanyReminders, PendingAdjustments, ReceivablesSettings } from './ArAdjustments.js';
 import { AccountPicker } from './AccountPicker.js';
 import type { Billing, CompanyLite } from './BillToCompany.js';
 import type { Amount } from './types.js';
@@ -39,6 +40,7 @@ export function Companies() {
           {BUCKETS.map((b) => !zero(aging.data!.totals[b]) && <div key={b} className="row between"><span className="muted">{t(`ar.b.${b}` as Key)}</span><span dir="ltr">{money(aging.data!.totals[b]!)}</span></div>)}
         </div>)}
       {pending.data && pending.data.items.length > 0 && <PendingReceipts items={pending.data.items} onDone={reload} />}
+      <PendingAdjustments onChanged={reload} />
       <div className="row"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('ar.search')} aria-label={t('ar.search')} />{can('company.manage') && <button className="primary" onClick={() => setCreating(true)}>{t('ar.newCompany')}</button>}</div>
       {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('common.none')} /> : (
         <ul className="plain rows">{list.data.items.map((c) => (
@@ -46,6 +48,7 @@ export function Companies() {
             <span className="rc-main"><strong>{c.name}</strong><span className="muted small">{t('ar.limit', { amount: money(c.creditLimit) })} · {t('ar.terms', { n: c.termsDays })}</span></span>
             <span className="rc-side"><strong>{c.owed ? money(c.owed) : ''}</strong>{c.overdue && !zero(c.overdue) ? <Badge tone="dirty">{t('ar.overdueAmount', { amount: money(c.overdue) })}</Badge> : c.status !== 'ACTIVE' ? <Badge tone={statusTone(c.status)}>{t(`co.s.${c.status}` as Key)}</Badge> : null}</span>
           </button></li>))}</ul>)}
+      {can('finance.setup') && <ReceivablesSettings />}
       {creating && <CompanyForm onDone={(id) => { setCreating(false); reload(); setOpen(id); }} onClose={() => setCreating(false)} />}
       {open && <CompanySheet id={open} onChanged={reload} onClose={() => setOpen(null)} />}
     </section>
@@ -106,8 +109,10 @@ function CompanySheet({ id, onChanged, onClose }: { id: string; onChanged: () =>
   const co = useLive<Company>(`/v1/companies/${id}`, 30_000);
   const items = useLive<{ items: Array<Billing & { confirmationNo: string | null; guest: string | null; invoices: string[] }> }>(`/v1/companies/${id}/items?open=true`, 30_000);
   const [dialog, setDialog] = useState<'edit' | 'receipt' | 'status' | 'send' | null>(null);
+  const [adjusted, setAdjusted] = useState<{ n: number; msg: string | null }>({ n: 0, msg: null });
   const c = co.data;
   const done = () => { co.reload(); items.reload(); onChanged(); setDialog(null); };
+  const afterAdjust = (msg: string | null) => { co.reload(); items.reload(); onChanged(); setAdjusted((x) => ({ n: x.n + 1, msg })); };
   return (
     <Sheet title={c?.name ?? '…'} onClose={onClose}>
       {!c ? <Waiting on={co} /> : (<>
@@ -137,7 +142,11 @@ function CompanySheet({ id, onChanged, onClose }: { id: string; onChanged: () =>
             <li key={i.id} className="card inner stack">
               <div className="row between"><span>{i.confirmationNo} · {i.guest}</span><strong>{money(i.open)}</strong></div>
               <div className="row between"><span className="muted">{i.billedOn} → {t('ar.due', { date: i.dueOn })}{i.invoices.length ? ` · ${i.invoices.join(', ')}` : ''}</span>{i.overdue && <Badge tone="dirty">{t('ar.overdue')}</Badge>}</div>
+              {can('ar.receipt') && c.status !== 'ARCHIVED' && <div><AdjustItem item={i} onDone={afterAdjust} /></div>}
             </li>))}</ul>)}
+        {adjusted.msg && <p className="okbox" role="status">{adjusted.msg}</p>}
+        <CompanyAdjustments companyId={c.id} reloadKey={adjusted.n} onChanged={() => afterAdjust(null)} />
+        <CompanyReminders companyId={c.id} />
         {dialog === 'send' && <SendStatement company={c} onClose={() => setDialog(null)} />}
         {dialog === 'edit' && <CompanyForm company={c} onDone={done} onClose={() => setDialog(null)} />}
         {dialog === 'receipt' && <ReceiptSheet company={c} onDone={done} onClose={() => setDialog(null)} />}

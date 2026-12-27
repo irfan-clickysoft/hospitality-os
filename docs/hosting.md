@@ -147,6 +147,7 @@ Some work is done by the clock, not by a person: rooms on hold go back on sale w
 | `expire-holds` | 30 seconds | gives the rooms of holds that ran out back to sale. A hold with money on it is never let go: the night audit lists it for a person to confirm or cancel |
 | `online-payments` | 5 minutes | closes online payment requests whose time is up, asks PayFast about payments not heard of (live system only), asks guests for unpaid deposits and reminds them where a branch has that switched on (see `docs/payfast.md`); all of it is off with `ONLINE_PAYMENT_SCHEDULER=0` |
 | `owner-digest` | 10 minutes | the owners' daily email, when it is due; off with `DIGEST_SCHEDULER=0` |
+| `ar-reminders` | 30 minutes | payment reminders to companies, between 9:00 and 18:00 at the branch, for businesses that switched them on (Companies → Receivables settings); each bill is reminded once for each set day; off with `AR_REMINDER_SCHEDULER=0` |
 | `inventory-check` | 1 hour | compares the room counts with the bookings of every live hotel. It reports differences and never repairs them by itself |
 | `event-cleanup` | 1 hour | deletes delivered events older than 14 days. Bookings, payments and the audit log are not touched |
 | `watch` | 1 minute | writes the alarms below |

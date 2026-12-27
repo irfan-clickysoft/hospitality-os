@@ -23,12 +23,16 @@ export const DEFAULT_MAP: Record<string, { code: string; label: string }> = {
   COMMISSION_EXPENSE: { code: '5120', label: 'Commission to online travel agents and agents (expense)' }, COMMISSION_PAYABLE: { code: '2020', label: 'Commission owed to online travel agents and agents' },
   DUE_FROM: { code: '1700', label: 'Owed to this branch by another branch (a booking moved here with its deposit)' }, DUE_TO: { code: '2200', label: 'Owed by this branch to another branch (a booking moved away with its deposit)' },
   SECURITY_DEPOSIT: { code: '2110', label: 'Security deposits held for guests (to be handed back)' }, CARD_FEE: { code: '5130', label: 'Fees the bank or gateway keeps when it pays out card and wallet money' },
-  AR: { code: '1200', label: 'Billed to a company (receivable)' }, OTA: { code: '1210', label: 'Billed to an online travel agent (receivable)' }, TAX: { code: '2140', label: 'Tax charged to guests' }, WHT: { code: '1310', label: 'Tax withheld by a company paying us' },
+  AR: { code: '1200', label: 'Billed to a company (receivable)' }, BAD_DEBT: { code: '5220', label: 'Company bills written off (bad debts)' }, CREDIT_NOTE: { code: '4110', label: 'Credit notes given to companies (less revenue)' }, OTA: { code: '1210', label: 'Billed to an online travel agent (receivable)' }, TAX: { code: '2140', label: 'Tax charged to guests' }, WHT: { code: '1310', label: 'Tax withheld by a company paying us' },
   'REV:ROOM': { code: '4010', label: 'Room charges' }, 'REV:ROOM_EXTRAS': { code: '4030', label: 'Extra person, bed, meals' }, 'REV:FNB': { code: '4060', label: 'Food and beverage' }, 'REV:FNB_DIGITAL': { code: '4060', label: 'Food and beverage (paid digitally)' },
   'REV:LAUNDRY': { code: '4040', label: 'Laundry' }, 'REV:TRANSPORT_OWNED': { code: '4070', label: 'Transport (our vehicle)' }, 'REV:TRANSPORT_THIRDPARTY': { code: '4070', label: 'Transport (hired)' }, 'REV:MINIBAR': { code: '4080', label: 'Minibar' },
   'REV:MISC': { code: '4080', label: 'Miscellaneous' }, 'REV:HALL': { code: '4080', label: 'Conference room hire' }, 'REV:CANCEL_FEE': { code: '4090', label: 'Late cancellation fees' }, 'REV:NOSHOW_FEE': { code: '4090', label: 'No-show fees' }, 'REV:DEFAULT': { code: '4080', label: 'Any other charge' },
 };
-const KEY = /^(GUEST_LEDGER|ADVANCE|DUE_FROM|DUE_TO|SECURITY_DEPOSIT|COMMISSION_EXPENSE|COMMISSION_PAYABLE|CARD_FEE|CASH|PETTY|SHORTOVER|CARD|WALLET|BANK_TRANSFER|AR|OTA|TAX|WHT|REV:[A-Z_]+|PAYACC:[0-9a-f-]{36})$/;
+/** Accounts the standard chart does not have, made the first time a posting needs them (a credit note account counts against revenue). */
+const MADE_ON_USE: Record<string, { name: string; type: 'EXPENSE' | 'REVENUE'; parent: string }> = {
+  BAD_DEBT: { name: 'Bad Debts Written Off', type: 'EXPENSE', parent: '5000' }, CREDIT_NOTE: { name: 'Credit Notes and Allowances', type: 'REVENUE', parent: '4000' },
+};
+const KEY = /^(GUEST_LEDGER|ADVANCE|DUE_FROM|DUE_TO|SECURITY_DEPOSIT|COMMISSION_EXPENSE|COMMISSION_PAYABLE|CARD_FEE|CASH|PETTY|SHORTOVER|CARD|WALLET|BANK_TRANSFER|AR|BAD_DEBT|CREDIT_NOTE|OTA|TAX|WHT|REV:[A-Z_]+|PAYACC:[0-9a-f-]{36})$/;
 const Enable = z.object({ from: date }).strict();
 const MapIn = z.object({ account: z.string().regex(/^[0-9]{4,8}$/).nullable() }).strict();
 const RangeQ = z.object({ from: date, to: date });
@@ -59,6 +63,15 @@ export class PmsPostingService {
     let r = await trx.selectFrom('gl_posting_map').select('account_id').where('key', '=', key).executeTakeFirst();
     if (!r && (key === 'SECURITY_DEPOSIT' || key === 'COMMISSION_EXPENSE' || key === 'COMMISSION_PAYABLE' || key === 'DUE_FROM' || key === 'DUE_TO')) {              // added after some businesses switched posting on: fill its standard account the first time it is needed
       const a = await trx.selectFrom('gl_account').select('id').where('code', '=', DEFAULT_MAP[key]!.code).where('is_group', '=', false).where('active', '=', true).executeTakeFirst();
+      if (a) { await sql`INSERT INTO gl_posting_map (tenant_id, key, account_id) VALUES (${currentTenant().tenantId}, ${key}, ${a.id}) ON CONFLICT DO NOTHING`.execute(trx); r = { account_id: a.id }; }
+    }
+    if (!r && MADE_ON_USE[key]) {                                    // not in the standard chart: made under its group the first time it is needed, then mapped
+      const m = MADE_ON_USE[key]!;
+      let a = await trx.selectFrom('gl_account').select('id').where('code', '=', DEFAULT_MAP[key]!.code).where('is_group', '=', false).where('active', '=', true).executeTakeFirst();
+      if (!a && (await trx.selectFrom('gl_account').select('id').limit(1).executeTakeFirst())) {
+        const parent = await trx.selectFrom('gl_account').select('id').where('code', '=', m.parent).executeTakeFirst();
+        a = await trx.insertInto('gl_account').values({ tenant_id: currentTenant().tenantId, code: DEFAULT_MAP[key]!.code, name: m.name, parent_id: parent?.id ?? null, account_type: m.type, normal_balance: m.type === 'EXPENSE' ? 'DEBIT' : 'CREDIT', is_group: false, created_by: currentTenant().actorId ?? null } as never).returning('id').executeTakeFirstOrThrow();
+      }
       if (a) { await sql`INSERT INTO gl_posting_map (tenant_id, key, account_id) VALUES (${currentTenant().tenantId}, ${key}, ${a.id}) ON CONFLICT DO NOTHING`.execute(trx); r = { account_id: a.id }; }
     }
     if (!r) throw err(409, 'NOT_MAPPED', `No ledger account is set for “${DEFAULT_MAP[key]?.label ?? key}”. Set it under Finance → PMS posting.`);
@@ -173,6 +186,25 @@ export class PmsPostingService {
     });
   }
 
+  /** A company's bill reduced (Phase 2 D2): a write-off is a bad-debt expense; a credit note takes back revenue and its share of the tax. Either clears the receivable. */
+  async onArAdjustment(trx: Trx, adjustmentId: string): Promise<void> {
+    const from = await this.from(trx); if (!from) return;
+    const a = await trx.selectFrom('ar_adjustment').select(['id', 'property_id', 'kind', 'amount_minor', 'tax_minor', 'doc_no', 'applied_on', 'reason']).where('id', '=', adjustmentId).where('status', '=', 'APPLIED').executeTakeFirst();
+    if (!a || String(a.applied_on).slice(0, 10) < from) return;
+    await this.guarded(trx, 'PMS_AR_ADJUSTMENT', a.id, a.property_id, async () => {
+      const amt = BigInt(a.amount_minor), tax = BigInt(a.tax_minor);
+      const what = a.kind === 'WRITE_OFF' ? 'Written off' : `Credit note ${a.doc_no ?? ''}`.trim();
+      const lines: Array<{ accountId: string; propertyId: string | null; debit: bigint; credit: bigint; description: string | null; reference: string | null }> = [];
+      if (a.kind === 'WRITE_OFF') lines.push({ accountId: await this.account(trx, 'BAD_DEBT'), propertyId: a.property_id, debit: amt, credit: 0n, description: a.reason.slice(0, 200), reference: null });
+      else {
+        lines.push({ accountId: await this.account(trx, 'CREDIT_NOTE'), propertyId: a.property_id, debit: amt - tax, credit: 0n, description: a.reason.slice(0, 200), reference: a.doc_no });
+        if (tax > 0n) lines.push({ accountId: await this.account(trx, 'TAX'), propertyId: a.property_id, debit: tax, credit: 0n, description: 'Tax taken back', reference: a.doc_no });
+      }
+      lines.push({ accountId: await this.account(trx, 'AR'), propertyId: a.property_id, debit: 0n, credit: amt, description: what, reference: a.doc_no });
+      await this.fin.postSystem(trx, { type: 'PMS', date: String(a.applied_on).slice(0, 10), narration: what, module: 'PMS_AR_ADJUSTMENT', eventId: a.id, lines: lines.filter((l) => l.debit > 0n || l.credit > 0n) });
+    });
+  }
+
   /** Money received from an online travel agent against a claim: money in, receivable cleared. */
   async onOtaReceipt(trx: Trx, e: { propertyId: string; eventId: string; amount: bigint; date: string; paymentAccountId: string | null; reference: string | null }): Promise<void> {
     const from = await this.from(trx); if (!from || e.date < from) return;
@@ -256,6 +288,7 @@ export class PmsPostingService {
           if (x.source_module === 'PMS_FOLIO') { const p = await trx.selectFrom('folio_posting').select(['id', 'property_id', 'folio_id', 'posting_type', 'txn_code', 'description', 'amount_minor', 'business_date', 'reverses_posting_id', 'parent_posting_id', 'payment_id']).where('id', '=', x.source_event_id).executeTakeFirst() as PRow | undefined; if (p) await this.postFolio(trx, p); }
           else if (x.source_module.startsWith('BOOK_')) await this.books.retryOne(trx, x.source_module, x.source_event_id);
           else if (x.source_module.startsWith('CARD_SETTLEMENT')) await this.cards.retryOne(trx, x.source_module, x.source_event_id);
+          else if (x.source_module === 'PMS_AR_ADJUSTMENT') { await trx.updateTable('finance_exception').set({ status: 'RESOLVED', resolved_at: new Date() } as never).where('id', '=', x.id).execute(); await this.onArAdjustment(trx, x.source_event_id); continue; }
           else if (x.source_module === 'PMS_AR_RECEIPT') { await trx.updateTable('finance_exception').set({ status: 'RESOLVED', resolved_at: new Date() } as never).where('id', '=', x.id).execute(); await this.onCompanyReceipt(trx, x.source_event_id); continue; }
           await trx.updateTable('finance_exception').set({ status: 'RESOLVED', resolved_at: new Date() } as never).where('id', '=', x.id).execute();
           await sql`RELEASE SAVEPOINT pms_retry`.execute(trx); fixed++;

@@ -36,7 +36,7 @@ An area's score is the average of its features' scores, each feature counting th
 
 | Features (areas 2–30) | Completed | Requires improvement | Partially completed | Missing | Requires integration |
 |---:|---:|---:|---:|---:|---:|
-| 538 | 358 | 5 | 58 | 93 | 24 |
+| 538 | 360 | 5 | 56 | 93 | 24 |
 
 ## Score by area
 
@@ -57,7 +57,7 @@ An area's score is the average of its features' scores, each feature counting th
 | 13. Maintenance management | P1 | 12 | 12 | 0 | 0 | 0 | 0 | 100% | 100% | 100% | 100% |
 | 14. Guest services and concierge | P1 | 14 | 11 | 0 | 3 | 0 | 0 | 89% | 89% | 100% | 100% |
 | 15. Billing and cashiering | P1 | 30 | 25 | 0 | 0 | 2 | 3 | 83% | 83% | 97% | 100% |
-| 16. Accounts receivable | P2 | 16 | 14 | 0 | 2 | 0 | 0 | 94% | 94% | 100% | 100% |
+| 16. Accounts receivable | P2 | 16 | 16 | 0 | 0 | 0 | 0 | 100% | 100% | 100% | 100% |
 | 17. Deposit, cancellation and no-show management | P1 | 19 | 18 | 0 | 1 | 0 | 0 | 97% | 100% | 100% | 100% |
 | 18. Night audit and end-of-day | P1 | 18 | 15 | 0 | 3 | 0 | 0 | 92% | 92% | 97% | 100% |
 | 19. Group and block management | P2 | 24 | 17 | 0 | 2 | 0 | 5 | 75% | 75% | 88% | 100% |
@@ -81,7 +81,7 @@ An area's score is the average of its features' scores, each feature counting th
 | A. Core PMS | 137 | 86% | 87% | 94% | 100% |
 | B. Revenue and commercial | 76 | 60% | 78% | 93% | 100% |
 | C. Housekeeping and operations | 54 | 93% | 93% | 100% | 100% |
-| D. Finance and accounting | 83 | 90% | 91% | 98% | 100% |
+| D. Finance and accounting | 83 | 92% | 92% | 98% | 100% |
 | E. Sales, events and banquets | 59 | 53% | 53% | 79% | 100% |
 | F. Guest experience and loyalty | 37 | 20% | 24% | 84% | 100% |
 | G. Reporting and BI | 30 | 85% | 85% | 92% | 100% |
@@ -109,7 +109,7 @@ Two choices differ from the founder's first priority tables: loyalty is in Phase
 
 | Tier | Open | Phase 1 | Phase 2 | Phase 3 |
 |---|---:|---:|---:|---:|
-| Core | 49 | 27 | 22 | 0 |
+| Core | 47 | 27 | 20 | 0 |
 | Optional | 117 | 0 | 74 | 43 |
 | Enterprise | 32 | 0 | 9 | 23 |
 

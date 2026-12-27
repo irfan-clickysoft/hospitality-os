@@ -27,7 +27,7 @@ describe('company billing instructions', () => {
   it('a company says what it pays for and leaves the desk a note; only those who manage companies change it; each change is recorded', async () => {
     const w = await hotel();
     const c = await company();
-    expect(await ok(call('GET', `/v1/companies/${c.id}/billing`, O()))).toEqual({ pays: [], note: null, version: c.version });
+    expect(await ok(call('GET', `/v1/companies/${c.id}/billing`, O()))).toEqual({ pays: [], note: null, noReminders: false, version: c.version });
     const set = await ok(instruct(c.id, { pays: ['FNB', 'ROOM', 'ROOM'], note: 'Quote PO number on the invoice', version: c.version }));
     expect(set).toMatchObject({ pays: ['ROOM', 'FNB'], note: 'Quote PO number on the invoice' });         // in the routing's own order, each once
     await code(instruct(c.id, { pays: ['ROOM'], version: c.version }), 409, 'STALE');

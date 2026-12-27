@@ -119,6 +119,7 @@ export class ArService {
       await this.companies.row(trx, it.company_id, true);
       if (await trx.selectFrom('ar_item_void').select('item_id').where('item_id', '=', itemId).executeTakeFirst()) throw fail(409, 'ALREADY_VOID', 'This billing was already cancelled');
       if (await trx.selectFrom('ar_allocation').select('id').where('item_id', '=', itemId).executeTakeFirst()) throw fail(409, 'ITEM_HAS_PAYMENTS', 'Money has already been applied to this billing');
+      if (await trx.selectFrom('ar_adjustment').select('id').where('item_id', '=', itemId).where('status', 'in', ['PENDING', 'APPLIED']).executeTakeFirst()) throw fail(409, 'ITEM_HAS_ADJUSTMENTS', 'This billing has a write-off or credit note');
       const p = await this.folios.property(trx, propertyId);
       const f = await this.folios.folioRow(trx, propertyId, it.folio_id, true);
       if (f.status === 'CLOSED') await trx.updateTable('folio').set({ status: 'OPEN', closed_at: null }).where('id', '=', f.id).execute();
@@ -191,7 +192,7 @@ export class ArService {
       FROM ar_receipt r WHERE r.tenant_id = ${t} AND r.company_id = ${companyId} AND r.status = 'CAPTURED' ORDER BY r.verified_at, r.created_at, r.id`.execute(trx)).rows.filter((r) => BigInt(r.remaining) > 0n);
     if (!receipts.length) return;
     const items = (await sql<{ id: string; open: string }>`
-      SELECT i.id, (i.amount_minor - coalesce((SELECT sum(a.applied_minor) FROM ar_allocation a WHERE a.tenant_id = i.tenant_id AND a.item_id = i.id),0))::text AS open
+      SELECT i.id, (i.amount_minor - coalesce((SELECT sum(j.amount_minor) FROM ar_item_adjust j WHERE j.tenant_id = i.tenant_id AND j.item_id = i.id), 0) - coalesce((SELECT sum(a.applied_minor) FROM ar_allocation a WHERE a.tenant_id = i.tenant_id AND a.item_id = i.id),0))::text AS open
       FROM ar_item i WHERE i.tenant_id = ${t} AND i.company_id = ${companyId} AND NOT EXISTS (SELECT 1 FROM ar_item_void v WHERE v.tenant_id = i.tenant_id AND v.item_id = i.id) ORDER BY i.due_date, i.created_at, i.id`.execute(trx)).rows
       .map((x) => ({ id: x.id, open: BigInt(x.open) })).filter((x) => x.open > 0n);
     for (const r of receipts) {
@@ -210,8 +211,8 @@ export class ArService {
   // ───────────── reading ─────────────
   private async itemsIn(trx: Trx, q: { companyId?: string; reservationId?: string; itemId?: string; openOnly?: boolean }) {
     const t = currentTenant().tenantId;
-    const rows = await sql<{ id: string; company_id: string; company_name: string; property_id: string; reservation_id: string | null; confirmation_no: string | null; guest_name: string | null; amount: string; applied: string; currency: string; item_date: string; due_date: string; bd: string; note: string | null; override_reason: string | null; voided: boolean; void_reason: string | null; invoices: string[] | null }>`
-      SELECT i.id, i.company_id, c.name AS company_name, i.property_id, i.reservation_id, i.confirmation_no, i.guest_name, i.amount_minor::text AS amount, i.currency, i.item_date::text, i.due_date::text, p.business_date::text AS bd, i.note, i.override_reason,
+    const rows = await sql<{ id: string; company_id: string; company_name: string; property_id: string; reservation_id: string | null; confirmation_no: string | null; guest_name: string | null; amount: string; applied: string; adjusted: string; currency: string; item_date: string; due_date: string; bd: string; note: string | null; override_reason: string | null; voided: boolean; void_reason: string | null; invoices: string[] | null }>`
+      SELECT i.id, i.company_id, c.name AS company_name, i.property_id, i.reservation_id, i.confirmation_no, i.guest_name, i.amount_minor::text AS amount, coalesce((SELECT sum(j.amount_minor) FROM ar_item_adjust j WHERE j.tenant_id = i.tenant_id AND j.item_id = i.id), 0)::text AS adjusted, i.currency, i.item_date::text, i.due_date::text, p.business_date::text AS bd, i.note, i.override_reason,
         coalesce((SELECT sum(a.applied_minor) FROM ar_allocation a WHERE a.tenant_id = i.tenant_id AND a.item_id = i.id),0)::text AS applied,
         (v.item_id IS NOT NULL) AS voided, v.reason AS void_reason,
         (SELECT array_agg(n.number ORDER BY n.number) FROM invoice n WHERE n.tenant_id = i.tenant_id AND n.folio_id = i.folio_id AND n.doc_type = 'TAX_INVOICE') AS invoices
@@ -219,9 +220,9 @@ export class ArService {
       WHERE i.tenant_id = ${t} ${q.companyId ? sql`AND i.company_id = ${q.companyId}` : sql``} ${q.reservationId ? sql`AND i.reservation_id = ${q.reservationId}` : sql``} ${q.itemId ? sql`AND i.id = ${q.itemId}` : sql``}
       ORDER BY i.due_date, i.created_at LIMIT 500`.execute(trx);
     return rows.rows.map((r) => {
-      const open = r.voided ? 0n : BigInt(r.amount) - BigInt(r.applied);
-      return { id: r.id, companyId: r.company_id, companyName: r.company_name, propertyId: r.property_id, reservationId: r.reservation_id, confirmationNo: r.confirmation_no, guest: r.guest_name, amount: fmt(r.amount, r.currency), applied: fmt(r.applied, r.currency),
-        open: fmt(open, r.currency), billedOn: r.item_date, dueOn: r.due_date, overdue: open > 0n && r.due_date < r.bd, status: r.voided ? 'CANCELLED' : open === 0n ? 'PAID' : BigInt(r.applied) > 0n ? 'PART_PAID' : 'OPEN',
+      const open = r.voided ? 0n : BigInt(r.amount) - BigInt(r.applied) - BigInt(r.adjusted);
+      return { id: r.id, companyId: r.company_id, companyName: r.company_name, propertyId: r.property_id, reservationId: r.reservation_id, confirmationNo: r.confirmation_no, guest: r.guest_name, amount: fmt(r.amount, r.currency), applied: fmt(r.applied, r.currency), adjusted: fmt(r.adjusted, r.currency),
+        open: fmt(open, r.currency), billedOn: r.item_date, dueOn: r.due_date, overdue: open > 0n && r.due_date < r.bd, status: r.voided ? 'CANCELLED' : open === 0n ? (BigInt(r.adjusted) > 0n ? 'SETTLED' : 'PAID') : BigInt(r.applied) > 0n ? 'PART_PAID' : 'OPEN',
         note: r.note, overrideReason: r.override_reason, voidReason: r.void_reason, invoices: r.invoices ?? [] };
     }).filter((x) => !q.openOnly || x.status === 'OPEN' || x.status === 'PART_PAID');
   }
@@ -242,7 +243,7 @@ export class ArService {
     const t = currentTenant().tenantId;
     const rows = await sql<{ company_id: string; name: string; currency: string; b0: string; b1: string; b2: string; b3: string; b4: string; on_account: string }>`
       WITH open AS (
-        SELECT i.company_id, i.due_date, i.amount_minor - coalesce((SELECT sum(a.applied_minor) FROM ar_allocation a WHERE a.tenant_id = i.tenant_id AND a.item_id = i.id),0) AS o
+        SELECT i.company_id, i.due_date, i.amount_minor - coalesce((SELECT sum(j.amount_minor) FROM ar_item_adjust j WHERE j.tenant_id = i.tenant_id AND j.item_id = i.id), 0) - coalesce((SELECT sum(a.applied_minor) FROM ar_allocation a WHERE a.tenant_id = i.tenant_id AND a.item_id = i.id),0) AS o
         FROM ar_item i WHERE i.tenant_id = ${t} AND NOT EXISTS (SELECT 1 FROM ar_item_void v WHERE v.tenant_id = i.tenant_id AND v.item_id = i.id) ${companyId ? sql`AND i.company_id = ${companyId}` : sql``})
       SELECT c.id AS company_id, c.name, c.currency,
         coalesce(sum(o) FILTER (WHERE due_date >= ${asOf}::date),0)::text AS b0,
@@ -286,6 +287,8 @@ export class ArService {
         UNION ALL SELECT v.void_date::text, 'CANCELLED', i.confirmation_no, i.guest_name, '0', i.amount_minor::text, NULL, v.voided_at::text
           FROM ar_item_void v JOIN ar_item i ON i.tenant_id = v.tenant_id AND i.id = v.item_id WHERE v.tenant_id = ${t} AND i.company_id = ${companyId}
         UNION ALL SELECT r.received_on::text, 'RECEIPT', r.reference, r.method, '0', r.amount_minor::text, NULL, r.verified_at::text FROM ar_receipt r WHERE r.tenant_id = ${t} AND r.company_id = ${companyId} AND r.status = 'CAPTURED'
+        UNION ALL SELECT a.applied_on::text, a.kind, coalesce(a.doc_no, i.confirmation_no), a.reason, '0', a.amount_minor::text, NULL, a.decided_at::text
+          FROM ar_adjustment a JOIN ar_item i ON i.tenant_id = a.tenant_id AND i.id = a.item_id WHERE a.tenant_id = ${t} AND a.company_id = ${companyId} AND a.status = 'APPLIED'
         UNION ALL SELECT r.received_on::text, 'WITHHELD', coalesce(r.withholding_ref, r.reference), 'tax withheld', '0', r.withheld_minor::text, NULL, r.verified_at::text FROM ar_receipt r WHERE r.tenant_id = ${t} AND r.company_id = ${companyId} AND r.status = 'CAPTURED' AND r.withheld_minor > 0
         ORDER BY 1, 8`.execute(trx);
       let opening = 0n; let run = 0n; let debit = 0n; let credit = 0n;
