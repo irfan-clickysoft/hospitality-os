@@ -7,6 +7,7 @@ import { ErrorLine } from '../ui/kit.js';
 import { Waiting } from '../ui/Waiting.js';
 import { GuestExtras } from '../desk/GuestExtras.js';
 import { GuestLinks } from '../desk/GuestLinks.js';
+import { GuestOccasions } from '../desk/GuestOccasions.js';
 
 interface Guest { id: string; fullName: string; phone: string | null; email: string | null; nationality: string | null; residency: string; vip: boolean; doNotRent: boolean; notes: string | null; version: number }
 type Form = { phone: string; email: string; notes: string };
@@ -54,6 +55,7 @@ export function GuestProfile({ id, stays, onClose, onOpen }: { id: string; stays
         {g.data.doNotRent && <p className="muted small">{t('gp.dnrNote')}</p>}
         <GuestExtras id={id} editable={editable} onOpen={onOpen} onChanged={() => { if (!dirty.current) g.reload(); }} />
         <GuestLinks guestId={id} editable={editable} onOpen={onOpen} />
+        <GuestOccasions guestId={id} editable={editable} />
         <h3>{t('gp.stays')}</h3>
         {stays}
       </>)}

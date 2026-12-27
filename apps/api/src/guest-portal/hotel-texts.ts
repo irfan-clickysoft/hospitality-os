@@ -43,7 +43,7 @@ export async function guestLines(trx: Trx, propertyId: string): Promise<Line[]> 
   const info = readGuestInfo(p.guest_info); const rules = rulesForGuests(p);
   const all: Array<[Part, Array<string | null | undefined>]> = [
     ['rooms', [...types.flatMap((t) => [t.name, t.bed_config, t.description]), ...rooms.flatMap((r) => [r.bed_config, r.description]), ...floors.map((f) => f.name), ...amenities.map((a) => a.name_en), ...typeMedia.map((m) => m.caption)]],
-    ['price', [...plans, ...taxes].map((x) => x.name)], ['find', [p.address]], ['stay', [info.mealTimes, info.parking, info.goodToKnow, ...info.wifi.map((w) => w.label)]],
+    ['price', [...plans, ...taxes].map((x) => x.name)], ['find', [p.address]], ['stay', [info.mealTimes, info.parking, info.goodToKnow, info.departure, ...info.wifi.map((w) => w.label)]],
     ['hotel', [...features.flatMap((f) => [f.name_ur ? null : f.name, f.hours, f.description]), ...media.map((m) => m.caption)]],
     ['rules', rules.list.length ? rules.list.flatMap((r) => [r.title, r.text]) : [rules.text]], ['terms', [p.terms_text]], ['footer', [p.receipt_footer]], ['menu', outlets.length ? await menuTexts(trx, outlets) : []],
   ];

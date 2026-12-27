@@ -17,7 +17,7 @@ interface Amount { amount: string; currency: string }
 interface Merge { id: string; keepId: string; keepName: string; mergeId: string; mergeName: string; reason: string; by: string | null; at: string; mine: boolean; status?: string; moved?: Record<string, number> | null }
 interface Profile {
   guestId: string; mergedInto: string | null; vipLevel: Level | null;
-  preferences: Array<{ optionId: string; category: string; code: string; name: string; nameUr: string | null; roomMatch: string | null; note: string | null }>;
+  preferences: Array<{ optionId: string; category: string; code: string; name: string; nameUr: string | null; roomMatch: string | null; note: string | null; source?: 'STAFF' | 'GUEST' }>;
   consent: Array<{ channel: string; purpose: string; granted: boolean; source: string; at: string; by: string | null }>;
   summary: { stays: number; nights: number; firstStay: string | null; lastStay: string | null; spend: { total: Amount; byType: Array<{ type: string; amount: Amount }> } };
   duplicates: Array<{ id: string; fullName: string; phone: string | null; email: string | null; reasons: string[] }>;
@@ -80,6 +80,7 @@ export function GuestExtras({ id, editable, onChanged, onOpen }: { id: string; e
               </div>
             </fieldset>);
         })}
+        {d.preferences.some((x) => x.source === 'GUEST') && <p className="muted small">{t('gx.fromGuest', { list: d.preferences.filter((x) => x.source === 'GUEST').map((x) => nameIn(x, locale)).join(', ') })}</p>}
         {d.preferences.some((x) => x.note) && <ul className="plain small">{d.preferences.filter((x) => x.note).map((x) => <li key={x.optionId}>{nameIn(x, locale)}: {x.note}</li>)}</ul>}
       </section>
 

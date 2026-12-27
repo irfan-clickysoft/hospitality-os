@@ -1,3 +1,4 @@
+import { moveOccasions } from './occasions.js';
 import { moveGuestLinks } from './links.js';
 import { Body, Controller, Get, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
@@ -192,7 +193,7 @@ export class GuestProfileService {
     return this.tdb.tx(async (trx) => {
       const g = await this.guest(trx, id);
       const prefs = await trx.selectFrom('guest_preference as p').innerJoin('preference_option as o', (j) => j.onRef('o.id', '=', 'p.option_id').onRef('o.tenant_id', '=', 'p.tenant_id'))
-        .select(['o.id', 'o.category', 'o.code', 'o.name', 'o.name_ur', 'o.room_match', 'p.note']).where('p.guest_id', '=', id).orderBy('o.sort_order').execute();
+        .select(['o.id', 'o.category', 'o.code', 'o.name', 'o.name_ur', 'o.room_match', 'p.note', 'p.source']).where('p.guest_id', '=', id).orderBy('o.sort_order').execute();
       const level = g.vip_level_id ? await trx.selectFrom('vip_level').selectAll().where('id', '=', g.vip_level_id).executeTakeFirst() : undefined;
       const consent = await trx.selectFrom('guest_consent as c').leftJoin('staff_user as s', 's.id', 'c.recorded_by').select(['c.channel', 'c.purpose', 'c.granted', 'c.source', 'c.recorded_at', 's.full_name as by']).where('c.guest_id', '=', id).execute();
       const merges = await trx.selectFrom('guest_merge as m').innerJoin('guest as a', (j) => j.onRef('a.id', '=', 'm.keep_id').onRef('a.tenant_id', '=', 'm.tenant_id')).innerJoin('guest as b', (j) => j.onRef('b.id', '=', 'm.merge_id').onRef('b.tenant_id', '=', 'm.tenant_id'))
@@ -201,7 +202,7 @@ export class GuestProfileService {
       return {
         guestId: id, mergedInto: g.merged_into,
         vipLevel: level ? this.levelView(level) : null,
-        preferences: prefs.map((p) => ({ optionId: p.id, category: p.category, code: p.code, name: p.name, nameUr: p.name_ur, roomMatch: p.room_match, note: p.note })),
+        preferences: prefs.map((p) => ({ optionId: p.id, category: p.category, code: p.code, name: p.name, nameUr: p.name_ur, roomMatch: p.room_match, note: p.note, source: p.source })),
         consent: consent.map((c) => ({ channel: c.channel, purpose: c.purpose, granted: c.granted, source: c.source, at: c.recorded_at, by: c.by })),
         summary: await this.summaryIn(trx, id),
         duplicates: g.merged_into ? [] : await this.duplicatesOf(trx, g),
@@ -215,9 +216,10 @@ export class GuestProfileService {
       await this.live(trx, id);
       const ids = [...new Set(i.items.map((x) => x.optionId))];
       if (ids.length) { const found = await trx.selectFrom('preference_option').select('id').where('id', 'in', ids).execute(); if (found.length !== ids.length) throw err(422, 'PREFERENCE_UNKNOWN', 'Choose preferences from the list'); }
-      const before = (await trx.selectFrom('guest_preference').select(['option_id']).where('guest_id', '=', id).execute()).map((x) => x.option_id);
+      const had = await trx.selectFrom('guest_preference').select(['option_id', 'source', 'added_by', 'added_at']).where('guest_id', '=', id).execute(); const before = had.map((x) => x.option_id);
       await trx.deleteFrom('guest_preference').where('guest_id', '=', id).execute();
-      if (ids.length) await trx.insertInto('guest_preference').values(ids.map((o) => ({ tenant_id: currentTenant().tenantId, guest_id: id, option_id: o, note: i.items.find((x) => x.optionId === o)?.note || null, added_by: me() }))).execute();
+      // one kept keeps who added it (the guest, on their booking page, or a member of staff); one added now is the desk's
+      if (ids.length) await trx.insertInto('guest_preference').values(ids.map((o) => { const old = had.find((x) => x.option_id === o); return { tenant_id: currentTenant().tenantId, guest_id: id, option_id: o, note: i.items.find((x) => x.optionId === o)?.note || null, ...(old ? { added_by: old.added_by, source: old.source, added_at: old.added_at } : { added_by: me() }) }; }) as never).execute();
       await this.audit.record(trx, { action: 'guest.preferences', resourceType: 'guest', resourceId: id, before: { options: before }, after: { options: ids } });
       return { ok: true };
     }).then(() => this.profile(id));
@@ -298,7 +300,7 @@ export class GuestProfileService {
         moved[t] = Number(r.numUpdatedRows ?? 0);
       }
       const prefs = await trx.selectFrom('guest_preference').selectAll().where('guest_id', '=', gone.id).execute();
-      if (prefs.length) await trx.insertInto('guest_preference').values(prefs.map((p) => ({ tenant_id: p.tenant_id, guest_id: keep.id, option_id: p.option_id, note: p.note, added_by: p.added_by, added_at: p.added_at }))).onConflict((oc) => oc.doNothing()).execute();
+      if (prefs.length) await trx.insertInto('guest_preference').values(prefs.map((p) => ({ tenant_id: p.tenant_id, guest_id: keep.id, option_id: p.option_id, note: p.note, added_by: p.added_by, source: p.source, added_at: p.added_at }))).onConflict((oc) => oc.doNothing()).execute();
       await trx.deleteFrom('guest_preference').where('guest_id', '=', gone.id).execute();
       const consents = await trx.selectFrom('guest_consent').selectAll().where('guest_id', '=', gone.id).execute();
       if (consents.length) await trx.insertInto('guest_consent').values(consents.map((c) => ({ ...c, guest_id: keep.id }))).onConflict((oc) => oc.doNothing()).execute();      // the kept profile's own answers win
@@ -309,6 +311,7 @@ export class GuestProfileService {
         notes: [keep.notes, gone.notes].filter(Boolean).join('\n').slice(0, 2000) || null, vip_level_id: top, vip: keep.vip || gone.vip || !!top, do_not_rent: keep.do_not_rent || gone.do_not_rent, version: sql`version + 1`,
       } as never).where('id', '=', keep.id).execute();
       await trx.updateTable('guest').set({ merged_into: keep.id, merged_at: new Date(this.clock.now()), version: sql`version + 1` } as never).where('id', '=', gone.id).execute();
+      moved.occasions = await moveOccasions(trx, gone.id, keep.id);                               // D3: their dates follow, unless the kept profile has the same one
       moved.links = await moveGuestLinks(trx, gone.id, keep.id, me());                          // D2: the company they work for and their family follow the kept profile
       await trx.updateTable('guest_merge').set({ status: 'DONE', decided_by: me(), decided_at: new Date(this.clock.now()), decision_note: i.note || null, moved: JSON.stringify({ ...moved, preferences: prefs.length, consents: consents.length }) } as never).where('id', '=', id).execute();
       await this.audit.record(trx, { action: 'guest.merge', resourceType: 'guest', resourceId: keep.id, before: { merged: { id: gone.id, fullName: gone.full_name, phone: gone.phone, email: gone.email } }, after: { requestId: id, moved } });

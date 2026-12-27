@@ -1,0 +1,53 @@
+// Phase 2, work package D3 (docs/opera-gap-analysis/03-phase-2-plan.md): guest self-service and upselling.
+export const d3En = {
+  // the booking page: about you, and before you leave
+  'gk.n.about': 'About you',
+  'gab.title': 'About you', 'gab.lead': 'Tell us what you like and the days you celebrate. We keep it on your profile for this stay and the next.',
+  'gab.cat.PILLOW': 'Pillows', 'gab.cat.FLOOR': 'Floor', 'gab.cat.DIET': 'Food', 'gab.cat.ROOM': 'Room', 'gab.cat.OTHER': 'Anything else',
+  'gab.days': 'Days you celebrate', 'gab.daysHelp': 'A birthday or anniversary during your stay? Let us know and we will be ready.',
+  'gab.kind.BIRTHDAY': 'Birthday', 'gab.kind.ANNIVERSARY': 'Anniversary', 'gab.kind.OTHER': 'Special day',
+  'gab.remove': 'Remove', 'gab.removeOf': 'Remove {what}', 'gab.addDay': 'Add a day', 'gab.which': 'What is it?', 'gab.day': 'Day', 'gab.month': 'Month',
+  'gab.note': 'Whose, or what (optional)', 'gab.notePh': 'For example: my wife’s birthday', 'gab.addIt': 'Add', 'gab.save': 'Save', 'gab.saved': 'Saved. Thank you!',
+  'gab.leaveTitle': 'Before you leave', 'gab.leaveBy': 'Check-out is on {date} by {time}.', 'gab.leaveOwes': 'There is still something to pay on your bill.', 'gab.leaveSeeBill': 'See your bill',
+  'gab.leavePaid': 'Your bill is settled. Thank you!',
+  'err.NOT_OFFERED': 'This is no longer asked on this page.', 'err.OCCASION_TWICE': 'The same day is there twice.', 'err.OCCASION_EXISTS': 'That date is on the profile already.',
+  'err.TOO_MANY_OCCASIONS': 'A profile keeps up to 10 dates. Remove one first.',
+  // the guest's profile: special occasions
+  'occ.title': 'Special occasions', 'occ.help': 'Birthdays and anniversaries. When one falls in a stay, the desk gets a task 3 days before arrival and an alert at check-in.',
+  'occ.none': 'No dates yet.', 'occ.kind.BIRTHDAY': 'Birthday', 'occ.kind.ANNIVERSARY': 'Anniversary', 'occ.kind.OTHER': 'Special day', 'occ.fromGuest': 'from the guest’s booking page',
+  'occ.remove': 'Remove', 'occ.removeOf': 'Remove {what}', 'occ.add': 'Add a date', 'occ.which': 'What is it?', 'occ.day': 'Day', 'occ.month': 'Month', 'occ.year': 'Year (optional)',
+  'tr.addedAuto': 'Added automatically',
+  'gx.fromGuest': 'Chosen by the guest on their booking page: {list}',
+  'occ.note': 'Whose, or what (optional)', 'occ.notePh': 'For example: wife’s birthday', 'occ.save': 'Save date',
+  // the branch's guest information: leaving, and asking
+  'gi.leaving': 'Before guests leave', 'gi.departure': 'Departure instructions', 'gi.departure.hint': 'Shown on the booking page from the day before check-out: where to leave the key, how to settle the bill, a taxi to the airport.',
+  'gi.departureEmail': 'Email it to guests the evening before they leave', 'gi.departureEmail.hint': 'Sent once, after 5 pm, to guests with an email address who leave the next day, using the "Before check-out" message. Guests who said no to emails about their stay are left out.',
+  'gi.asking': 'Asking guests', 'gi.askPreferences': 'Ask guests about their preferences and special days on the booking page',
+  'gi.askPreferences.hint': 'Guests tick from your preference list (pillows, floor, food, room) and add birthdays or anniversaries. It goes straight onto their profile.',
+  'gmt.e.DEPARTURE': 'Before check-out (departure instructions)',
+};
+
+export const d3Ur: Record<keyof typeof d3En, string> = {
+  'gk.n.about': 'آپ کے بارے میں',
+  'gab.title': 'آپ کے بارے میں', 'gab.lead': 'ہمیں بتائیں آپ کو کیا پسند ہے اور آپ کون سے دن مناتے ہیں۔ ہم اسے اس قیام اور اگلی بار کے لیے آپ کی پروفائل پر رکھتے ہیں۔',
+  'gab.cat.PILLOW': 'تکیے', 'gab.cat.FLOOR': 'منزل', 'gab.cat.DIET': 'کھانا', 'gab.cat.ROOM': 'کمرہ', 'gab.cat.OTHER': 'کچھ اور',
+  'gab.days': 'آپ کے خاص دن', 'gab.daysHelp': 'کیا آپ کے قیام کے دوران سالگرہ یا شادی کی سالگرہ ہے؟ ہمیں بتائیں، ہم تیار ہوں گے۔',
+  'gab.kind.BIRTHDAY': 'سالگرہ', 'gab.kind.ANNIVERSARY': 'شادی کی سالگرہ', 'gab.kind.OTHER': 'خاص دن',
+  'gab.remove': 'ہٹائیں', 'gab.removeOf': '{what} ہٹائیں', 'gab.addDay': 'دن شامل کریں', 'gab.which': 'یہ کیا ہے؟', 'gab.day': 'تاریخ', 'gab.month': 'مہینہ',
+  'gab.note': 'کس کی، یا کیا (اختیاری)', 'gab.notePh': 'مثلاً: میری بیوی کی سالگرہ', 'gab.addIt': 'شامل کریں', 'gab.save': 'محفوظ کریں', 'gab.saved': 'محفوظ ہو گیا۔ شکریہ!',
+  'gab.leaveTitle': 'روانگی سے پہلے', 'gab.leaveBy': 'چیک آؤٹ {date} کو {time} تک ہے۔', 'gab.leaveOwes': 'آپ کے بل پر ابھی کچھ رقم باقی ہے۔', 'gab.leaveSeeBill': 'اپنا بل دیکھیں',
+  'gab.leavePaid': 'آپ کا بل ادا ہو چکا ہے۔ شکریہ!',
+  'err.NOT_OFFERED': 'یہ اب اس صفحے پر نہیں پوچھا جاتا۔', 'err.OCCASION_TWICE': 'ایک ہی دن دو بار درج ہے۔', 'err.OCCASION_EXISTS': 'یہ تاریخ پروفائل پر پہلے سے موجود ہے۔',
+  'err.TOO_MANY_OCCASIONS': 'ایک پروفائل پر زیادہ سے زیادہ 10 تاریخیں رکھی جا سکتی ہیں۔ پہلے ایک ہٹائیں۔',
+  'tr.addedAuto': 'خودکار طور پر شامل کیا گیا',
+  'gx.fromGuest': 'مہمان نے اپنے بکنگ صفحے پر چنا: {list}',
+  'occ.title': 'خاص مواقع', 'occ.help': 'سالگرہ اور شادی کی سالگرہ۔ جب کوئی تاریخ قیام میں آئے تو ڈیسک کو آمد سے 3 دن پہلے ایک کام اور چیک اِن پر الرٹ ملتا ہے۔',
+  'occ.none': 'ابھی کوئی تاریخ نہیں۔', 'occ.kind.BIRTHDAY': 'سالگرہ', 'occ.kind.ANNIVERSARY': 'شادی کی سالگرہ', 'occ.kind.OTHER': 'خاص دن', 'occ.fromGuest': 'مہمان کے بکنگ صفحے سے',
+  'occ.remove': 'ہٹائیں', 'occ.removeOf': '{what} ہٹائیں', 'occ.add': 'تاریخ شامل کریں', 'occ.which': 'یہ کیا ہے؟', 'occ.day': 'تاریخ', 'occ.month': 'مہینہ', 'occ.year': 'سال (اختیاری)',
+  'occ.note': 'کس کی، یا کیا (اختیاری)', 'occ.notePh': 'مثلاً: بیوی کی سالگرہ', 'occ.save': 'تاریخ محفوظ کریں',
+  'gi.leaving': 'مہمانوں کی روانگی سے پہلے', 'gi.departure': 'روانگی کی ہدایات', 'gi.departure.hint': 'چیک آؤٹ سے ایک دن پہلے سے بکنگ صفحے پر دکھائی جاتی ہیں: چابی کہاں چھوڑیں، بل کیسے ادا کریں، ایئرپورٹ کے لیے ٹیکسی۔',
+  'gi.departureEmail': 'روانگی سے پہلی شام مہمانوں کو ای میل کریں', 'gi.departureEmail.hint': 'اگلے دن جانے والے ای میل پتے والے مہمانوں کو شام 5 بجے کے بعد ایک بار، "چیک آؤٹ سے پہلے" والے پیغام کے ساتھ بھیجی جاتی ہے۔ جن مہمانوں نے قیام سے متعلق ای میلز سے انکار کیا ہو انہیں نہیں بھیجی جاتی۔',
+  'gi.asking': 'مہمانوں سے پوچھنا', 'gi.askPreferences': 'بکنگ صفحے پر مہمانوں سے ان کی پسند اور خاص دن پوچھیں',
+  'gi.askPreferences.hint': 'مہمان آپ کی پسند کی فہرست (تکیے، منزل، کھانا، کمرہ) میں سے چنتے ہیں اور سالگرہ یا شادی کی سالگرہ شامل کرتے ہیں۔ یہ سیدھا ان کی پروفائل پر جاتا ہے۔',
+  'gmt.e.DEPARTURE': 'چیک آؤٹ سے پہلے (روانگی کی ہدایات)',
+};

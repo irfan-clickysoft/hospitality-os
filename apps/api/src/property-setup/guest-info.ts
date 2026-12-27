@@ -18,6 +18,12 @@ export const GuestInfo = z.object({
   wifi: z.array(z.object({ label: z.string().trim().max(60).default(''), network: z.string().trim().min(1).max(64), password: z.string().trim().max(64).default('') }).strict()).max(5).default([]),
   whatsapp: z.string().trim().max(40).regex(/^\+?[0-9 ()-]*$/, 'A phone number, like +92 300 1234567').transform((v) => v || null).nullable().default(null),
   mealTimes: text(600), houseRules: text(80_000), parking: text(600), goodToKnow: text(2000),
+  /** What a guest should do before leaving (keys, bills, taxis). Shown on the booking page from the day before check-out (14.08). */
+  departure: text(2000),
+  /** Also email those words the evening before check-out, to guests with an address who have not said no to service emails. */
+  departureEmail: z.boolean().default(false),
+  /** The booking page asks the guest about their preferences and dates worth celebrating (22.05). */
+  askPreferences: z.boolean().default(false),
 }).strict();
 export type GuestInfoT = z.infer<typeof GuestInfo>;
 /** One house rule. `sign` is the picture beside it and `no` whether it forbids something; left out, the page picks both from the words. */
@@ -26,7 +32,7 @@ export const HouseRule = z.object({ sign: z.string().regex(/^[a-zA-Z]{2,20}$/).n
 export type HouseRuleT = z.infer<typeof HouseRule>;
 const Rules = z.array(HouseRule).max(60);
 const Save = GuestInfo.extend({ rules: Rules.optional() });
-const EMPTY: GuestInfoT = { wifi: [], whatsapp: null, mealTimes: null, houseRules: null, parking: null, goodToKnow: null };
+const EMPTY: GuestInfoT = { wifi: [], whatsapp: null, mealTimes: null, houseRules: null, parking: null, goodToKnow: null, departure: null, departureEmail: false, askPreferences: false };
 
 /** The branch's guest information as stored (older rows and missing fields read as empty). */
 export function readGuestInfo(raw: unknown): GuestInfoT {

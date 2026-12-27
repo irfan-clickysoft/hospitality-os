@@ -4,6 +4,7 @@ import { Public, RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { GuestAboutService } from './about.js';
 import { ApplyBody, GuestChangesService, PreviewBody, RoomsQuery, SendBody } from './changes.js';
 import { GuestPortalService } from './guest-portal.service.js';
 import { HotelTextsService } from './hotel-texts.js';
@@ -19,7 +20,14 @@ const uuid = () => new ParseUUIDPipe();
 /** The guest's own booking page. No sign-in: the long random link is the key, and every answer is limited to that one booking. */
 @Controller('v1/guest')
 export class GuestPortalController {
-  constructor(@Inject(GuestPortalService) private readonly svc: GuestPortalService, @Inject(HotelTextsService) private readonly texts: HotelTextsService) {}
+  constructor(@Inject(GuestPortalService) private readonly svc: GuestPortalService, @Inject(HotelTextsService) private readonly texts: HotelTextsService,
+    @Inject(GuestAboutService) private readonly about: GuestAboutService) {}
+  /** The guest's preferences and dates worth celebrating, where the branch asks for them (22.05). */
+  @Public() @Put('booking/:token/about')
+  saveAbout(@Param('token') token: string, @Body() body: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    return this.svc.withToken(token, (id) => this.about.save(id, body));
+  }
 
   @Public() @Get('booking/:token')
   page(@Param('token') token: string, @Res({ passthrough: true }) reply: FastifyReply) {

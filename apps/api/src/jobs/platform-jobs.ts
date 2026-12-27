@@ -7,6 +7,7 @@ import { TenantDb } from '../db/tenant-db.js';
 import { MailService } from '../mail/mail.service.js';
 import { OwnerDigestScheduler } from '../insights/owner-digest.js';
 import { ArReminderScheduler } from '../companies/reminders.js';
+import { GuestNoticesScheduler } from '../guest-portal/notices.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { OnlinePaymentScheduler } from '../online-payments/scheduler.js';
 import { RevenueProtectScheduler } from '../revenue-protect/followup.service.js';
@@ -36,6 +37,7 @@ export class PlatformJobs {
     @Inject(OperationsService) private readonly ops: OperationsService, @Inject(OwnerDigestScheduler) digest: OwnerDigestScheduler, @Inject(OnlinePaymentScheduler) online: OnlinePaymentScheduler,
     @Inject(MailService) private readonly mail: MailService, @Inject(HoldsService) private readonly holds: HoldsService, @Inject(RevenueProtectScheduler) rp: RevenueProtectScheduler,
     @Inject(ArReminderScheduler) reminders: ArReminderScheduler,
+    @Inject(GuestNoticesScheduler) notices: GuestNoticesScheduler,
   ) {
     runner.add({ name: 'event-relay', everyMs: 5 * SECOND, run: async () => ({ ...(await this.relay.drain()) }) });
     runner.add({ name: 'expire-holds', everyMs: 30 * SECOND, run: async () => ({ ...(await this.expireHolds()), sessionHolds: (await this.expireSessionHolds()).released }) });   // options, and rooms held while a booking was made (A7)
@@ -44,6 +46,7 @@ export class PlatformJobs {
     if (process.env.REVENUE_PROTECT_SCHEDULER !== '0') runner.add({ name: 'revenue-protect', everyMs: 5 * MINUTE, run: () => rp.round() });
     if (process.env.DIGEST_SCHEDULER !== '0') runner.add({ name: 'owner-digest', everyMs: 10 * MINUTE, run: () => digest.round() });
     if (process.env.AR_REMINDER_SCHEDULER !== '0') runner.add({ name: 'ar-reminders', everyMs: 30 * MINUTE, run: () => reminders.round() });   // payment reminders to companies, in the morning
+    if (process.env.GUEST_NOTICES_SCHEDULER !== '0') runner.add({ name: 'guest-notices', everyMs: 30 * MINUTE, run: () => notices.round() });   // special-occasion reminders to the desk; departure emails in the evening
     runner.add({ name: 'inventory-check', everyMs: HOUR, run: () => this.checkInventory() });
     runner.add({ name: 'event-cleanup', everyMs: HOUR, run: () => this.cleanEvents() });
   }
