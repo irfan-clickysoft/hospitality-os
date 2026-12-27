@@ -13,6 +13,7 @@ The same register drives a dashboard (private to its owner until shared): https:
 | [register.csv](register.csv) | Every feature: area, status, evidence in the Stay360 code, gap or action, phase, tier, rough size. One row per feature; `id` is area.feature |
 | [01-phase-1-plan.md](01-phase-1-plan.md) | Phase 1 in work packages: order, gates, what done means, and progress |
 | [02-property-management-datasheet-review.md](02-property-management-datasheet-review.md) | Oracle's OPERA Cloud Property Management data sheet matched to the register; the 25 features it added |
+| [03-phase-2-plan.md](03-phase-2-plan.md) | Phase 2 in work packages: what can start now, what waits for a gate or a request, what done means, and progress |
 | 00-index.md | This summary. Every figure below is worked out from `register.csv` |
 
 ## How a feature is judged
@@ -98,7 +99,7 @@ The windows are a proposal. They depend on the size of the team and on the found
 
 **Phase 1** — booking engine and channel manager (following the channel-manager blueprint); central reservations across Creek, Boulevard and Ramna on one screen; billing windows and automatic routing; guest profile merge, structured preferences, VIP levels and consent; waitlist, copy booking, market segment, alerts, group check-in and check-out, undo check-out; traces, guest messages and wake-up calls; housekeeping auto-allocation and discrepancies; online deposits live once the owner signs off PayFast testing.
 
-**Phase 2** — packages with component posting and revenue allocation; travel-agent profiles and per-agency commission; receivable reminders and write-offs; events (wedding and conference record, BEO, catering, event packages); sales CRM; loyalty programme; multi-currency and card acquiring; brand and configuration sharing for chains; partner API and webhooks; WhatsApp Business API; CNIC and passport scanning.
+**Phase 2** — packages with component posting and revenue allocation; travel-agent profiles and per-agency commission; receivable reminders and write-offs; events (wedding and conference record, BEO, catering, event packages); sales CRM; loyalty programme; multi-currency and card acquiring; brand and configuration sharing for chains; partner API and webhooks; WhatsApp Business API; CNIC and passport scanning. Plan: [03-phase-2-plan](03-phase-2-plan.md); started 27 December 2026 with packages, while the rest of Phase 1 waits for its gates.
 
 **Phase 3** — personalised offers; AI revenue manager and AI management insights; linen, laundry, purchase orders and utilities; People360 attendance and payroll; review management; rate shopping; door locks, PBX, kiosks, IPTV, minibar, external POS and ERP when a customer needs them.
 
