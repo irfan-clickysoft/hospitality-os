@@ -18,7 +18,7 @@ let ipNo = 0, n = 0;
 const visitor = () => `10.6.${Math.floor(++ipNo / 250)}.${ipNo % 250 + 1}`;
 
 type Res = { statusCode: number; body: string; json: () => any };
-const inject = (method: 'GET' | 'POST' | 'PATCH', url: string, payload?: unknown): Promise<Res> => app.inject({ method, url, remoteAddress: visitor(), payload: payload as object | undefined });
+const inject = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: unknown): Promise<Res> => app.inject({ method, url, remoteAddress: visitor(), payload: payload as object | undefined });
 const ok = async (r: Promise<Res>, status = 200) => { const x = await r; expect(x.statusCode, x.body).toBe(status); return x.json(); };
 const setPage = async (change: Record<string, unknown>) => { const s = await H.ok(H.call('GET', H.u('booking-page'))); return H.ok(H.call('PUT', H.u('booking-page'), { ...change, version: s.version })); };
 type Check = { code: string; status: string; count?: number; detail?: string; group?: string; propertyId: string | null };
@@ -163,9 +163,12 @@ describe('new web bookings, in the desk’s inbox', () => {
     await H.ok(H.call('POST', H.u(`reservations/${item!.reservationId}/cancel`), { reason: 'Guest changed plans' }, H.OM));
     expect(await inbox()).toEqual([]);
     const o = await ok(inject('GET', `${page}/offers?arrival=2026-11-10&departure=2026-11-12&adults=2`));
-    await ok(inject('POST', `${page}/holds`, { rooms: [{ priceToken: o.offers[0].priceToken }] }), 201);
+    const h = await ok(inject('POST', `${page}/holds`, { rooms: [{ priceToken: o.offers[0].priceToken }] }), 201);
     const open = await adminDb.selectFrom('booking_hold').select('id').where('property_id', '=', H.pid).where('status', '=', 'ACTIVE').executeTakeFirstOrThrow();
     await H.refused(H.call('POST', H.u(`booking-page/web-bookings/${open.id}/seen`), undefined, desk), 404, 'NOT_FOUND');
+    // given back, so no hold of this file is left to run out under another file's clock (the hold job ends every business's holds)
+    expect((await inject('DELETE', `${page}/holds/${h.token}`)).statusCode).toBe(204);
+    expect((await adminDb.selectFrom('booking_hold').select('status').where('id', '=', open.id).executeTakeFirstOrThrow()).status).toBe('RELEASED');
   });
 });
 
