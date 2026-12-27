@@ -4,7 +4,7 @@ import { p1Kit } from './p1-kit.js';
 
 // Phase 1, work package A3: group check-in and check-out in one step (06.05, 06.24), undoing a check-out (06.25), giving tomorrow's arrivals
 // rooms in one batch (06.10), the group's negotiated rate (08.09, 19.07) and rolling no-shows (17.18).
-const K = p1Kit('gst');
+const K = p1Kit('grs');
 const { call, ok, code, at, hotel, u, setBd, book, staff, guest, checkIn, key, adminDb } = K;
 beforeAll(K.setup);
 afterAll(K.teardown);
