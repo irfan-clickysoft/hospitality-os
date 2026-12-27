@@ -13,6 +13,8 @@ import { TenantDb } from '../db/tenant-db.js';
 import { IdempotencyService, hashRequest } from '../idempotency/idempotency.service.js';
 import { AvailabilityError, InventoryService } from '../inventory/inventory.service.js';
 import { QuoteSigner } from '../rates/quote-signer.js';
+import { RatesService } from '../rates/rates.service.js';
+import { fmt } from '../folio/folio.service.js';
 import { businessDate, uuid as uuidS } from '../property-setup/schemas.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { ReservationsService } from './reservations.service.js';
@@ -64,7 +66,7 @@ export class GroupsService {
   constructor(
     @Inject(TenantDb) private readonly tdb: TenantDb, @Inject(InventoryService) private readonly inv: InventoryService, @Inject(ReservationsService) private readonly res: ReservationsService,
     @Inject(QuoteSigner) private readonly signer: QuoteSigner, @Inject(IdempotencyService) private readonly idem: IdempotencyService, @Inject(AuditService) private readonly audit: AuditService, @Inject(CLOCK) private readonly clock: ClockLike,
-    @Inject(AuthorizationService) private readonly authz: AuthorizationService,
+    @Inject(AuthorizationService) private readonly authz: AuthorizationService, @Inject(RatesService) private readonly rates: RatesService,
   ) {}
 
   /** Rooms of a type that are free to hold each night (not sold, not held by anyone, not out of order). */
@@ -164,13 +166,13 @@ export class GroupsService {
   /** Rooms in each block: how many were held each night, how many bookings took, how many are still waiting. */
   private async blocks(trx: Trx, groupIds: string[]) {
     if (!groupIds.length) return [];
-    const r = await sql<{ id: string; group_id: string; room_type_id: string; code: string; name: string; arrival: string; departure: string; rooms: number; released_at: string | null; picked: number; remaining: number; held: number; nights: number }>`
-      SELECT b.id, b.group_id, b.room_type_id, rt.code, rt.name, b.arrival::text, b.departure::text, b.rooms, b.released_at::text,
+    const r = await sql<{ id: string; group_id: string; room_type_id: string; code: string; name: string; arrival: string; departure: string; rooms: number; released_at: string | null; picked: number; remaining: number; held: number; nights: number; rate: string | null; currency: string }>`
+      SELECT b.id, b.group_id, b.room_type_id, rt.code, rt.name, b.arrival::text, b.departure::text, b.rooms, b.released_at::text, b.rate_minor::text AS rate, pr.currency,
         coalesce(sum(n.picked), 0)::int AS picked, coalesce(sum(n.rooms - n.picked), 0)::int AS remaining, coalesce(sum(n.rooms), 0)::int AS held, count(n.business_date) FILTER (WHERE n.rooms > 0)::int AS nights
-      FROM group_block b JOIN room_type rt ON rt.tenant_id = b.tenant_id AND rt.id = b.room_type_id LEFT JOIN group_block_night n ON n.tenant_id = b.tenant_id AND n.block_id = b.id
-      WHERE b.group_id = ANY(${groupIds}::uuid[]) GROUP BY b.tenant_id, b.id, rt.code, rt.name ORDER BY b.arrival, rt.code`.execute(trx);
+      FROM group_block b JOIN room_type rt ON rt.tenant_id = b.tenant_id AND rt.id = b.room_type_id JOIN property pr ON pr.tenant_id = b.tenant_id AND pr.id = b.property_id LEFT JOIN group_block_night n ON n.tenant_id = b.tenant_id AND n.block_id = b.id
+      WHERE b.group_id = ANY(${groupIds}::uuid[]) GROUP BY b.tenant_id, b.id, rt.code, rt.name, pr.currency ORDER BY b.arrival, rt.code`.execute(trx);
     const ns = r.rows.length ? await trx.selectFrom('group_block_night').select(['block_id', 'business_date', 'rooms', 'picked']).where('block_id', 'in', r.rows.map((b) => b.id)).orderBy('business_date').execute() : [];
-    return r.rows.map((b) => ({ id: b.id, groupId: b.group_id, roomTypeId: b.room_type_id, roomType: `${b.code} ${b.name}`, arrival: b.arrival, departure: b.departure, rooms: b.rooms, nights: b.nights, roomNights: b.held, pickedNights: b.picked, waitingNights: b.released_at ? 0 : b.remaining, releasedAt: b.released_at,
+    return r.rows.map((b) => ({ id: b.id, groupId: b.group_id, roomTypeId: b.room_type_id, roomType: `${b.code} ${b.name}`, arrival: b.arrival, departure: b.departure, rooms: b.rooms, nights: b.nights, roomNights: b.held, pickedNights: b.picked, waitingNights: b.released_at ? 0 : b.remaining, releasedAt: b.released_at, rate: b.rate ? fmt(b.rate, b.currency) : null,
       plan: ns.filter((n) => n.block_id === b.id).map((n) => ({ date: String(n.business_date).slice(0, 10), rooms: n.rooms, booked: n.picked })) }));
   }
   private summary(blocks: Awaited<ReturnType<GroupsService['blocks']>>) {
@@ -206,6 +208,7 @@ export class GroupsService {
   async bookIn(trx: Trx, propertyId: string, userId: string, id: string, i: z.infer<typeof S.CreateReservation>) {
     const g = await this.one(trx, propertyId, id); if (g.status !== 'OPEN') throw err(409, 'GROUP_CLOSED', 'This group is cancelled');
     const now = this.clock.now();
+    let negotiated = false;
     for (const l of i.lines) {
       const c = this.signer.verify(l.quoteToken, now);
       // each night comes out of whichever of the group's blocks of this room type still has a room that night, so guests can come and go on their own days
@@ -220,8 +223,21 @@ export class GroupsService {
       }
       if (missing.length) throw new HttpException({ code: 'GROUP_BLOCK_EMPTY', message: `The group holds no room of this type left on ${missing.map(fmtDay).join(', ')}. Add rooms to the group for these nights, or book them separately.`, nights: missing }, 409);
       for (const t of took) await sql`UPDATE group_block_night SET picked = picked + 1 WHERE tenant_id = ${currentTenant().tenantId} AND block_id = ${t.block} AND business_date = ${t.date}::date`.execute(trx);
+      // the group's negotiated rate (08.09, 19.07): each night is priced at the rate of the block it comes out of; the quote is signed again at that price
+      const rates = new Map((await trx.selectFrom('group_block').select(['id', 'rate_minor']).where('id', 'in', [...new Set(took.map((t) => t.block))]).execute()).map((b) => [b.id, b.rate_minor]));
+      if (took.some((t) => rates.get(t.block))) {
+        const { quote } = await this.rates.priceOne(trx, propertyId, c.planId, { roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, adults: c.adults, children: c.children, extraBeds: c.extraBeds, channel: c.channel, residency: c.residency as 'RESIDENT' | 'NON_RESIDENT', companyId: c.companyId });
+        const cuts = quote.nights.map((n, k) => { const r = rates.get(took[k]!.block); if (!r) return 0n; const cut = n.roomMinor - BigInt(r); return cut < 0n ? 0n : cut > n.totalMinor ? n.totalMinor : cut; });
+        const off = cuts.reduce((a, b) => a + b, 0n);
+        if (off > 0n) {
+          const { tenantId: _t, exp: _e, nightBp: _b, discountAmountMinor: _d, approvalId: _a, ...rest } = c;
+          l.quoteToken = this.signer.sign({ ...rest, discountPct: 0, discountApproved: true, nightCutsMinor: cuts.map(String), subtotalMinor: (quote.subtotalMinor - off).toString() }, 900, now);
+          negotiated = true;
+        }
+      }
       await this.inv.unblock(trx, { propertyId, roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, rooms: 1, ref: { type: 'group', id } });
     }
+    if (negotiated) i = { ...i, discountReason: { code: 'NEGOTIATED', note: `Group rate: ${g.name}`.slice(0, 300) } };
     const out = await this.res.createIn(trx, propertyId, userId, i, { group: true });
     await trx.updateTable('reservation').set({ group_id: id } as never).where('id', '=', out.id as string).execute();
     await this.audit.record(trx, { action: 'group.book', resourceType: 'reservation_group', resourceId: id, propertyId, after: { reservationId: out.id, lines: i.lines.length } });

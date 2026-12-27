@@ -13,6 +13,8 @@ export interface QuoteClaims {
   nightCutsMinor?: string[];
   /** The manager's approval this discount rests on, used up when the booking is made. */
   approvalId?: string;
+  /** The promotion code this price comes from; the booking uses it up once (A7). */
+  promoId?: string;
   depositDueMinor: string; nightsHash: string; exp: number;
 }
 

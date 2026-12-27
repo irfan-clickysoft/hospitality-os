@@ -1,4 +1,4 @@
--- 0129 The standard market segments for every business that existed before 0127. 0127 meant to give them the list, but the owner that runs
+-- 0136 The standard market segments for every business that existed before 0127. 0127 meant to give them the list, but the owner that runs
 -- migrations is itself held by row-level security, so its SELECT saw no business and it added nothing: their bookings got no segment, and
 -- choosing one was refused. 0127 stays as it is (a database that ran it would refuse to start if it changed); this does what it meant to.
 -- Codes a business already has are left alone, and so is one whose name a business already uses for a segment of its own.

@@ -27,7 +27,7 @@ export const flash: PDef = {
         (SELECT count(*) FROM reservation_room l WHERE l.tenant_id = p.tenant_id AND l.property_id = p.id AND l.status = 'CHECKED_IN')::int AS inh,
         (SELECT coalesce(sum(n.total_minor), 0) FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id WHERE n.tenant_id = p.tenant_id AND n.property_id = p.id AND n.business_date = p.business_date AND l.status IN ('CONFIRMED','CHECKED_IN','CHECKED_OUT'))::text AS rev,
         (SELECT coalesce(sum(CASE WHEN y.kind = 'REFUND' THEN -y.amount_minor ELSE y.amount_minor END), 0) FROM payment y WHERE y.tenant_id = p.tenant_id AND y.property_id = p.id AND y.business_date = p.business_date AND y.status = 'CAPTURED')::text AS cash,
-        (SELECT coalesce(sum(f.balance_minor), 0) FROM folio f WHERE f.tenant_id = p.tenant_id AND f.property_id = p.id AND f.status = 'OPEN' AND f.folio_type = 'GUEST' AND f.balance_minor > 0)::text AS owing
+        (SELECT coalesce(sum(f.balance_minor), 0) FROM folio f WHERE f.tenant_id = p.tenant_id AND f.property_id = p.id AND f.status = 'OPEN' AND f.folio_type IN ('GUEST','WINDOW') AND f.balance_minor > 0)::text AS owing
       FROM property p WHERE p.tenant_id = ${c.tenantId} AND p.id = ANY(${c.ids}::uuid[]) ORDER BY p.name`.execute(c.trx);
     const rows: Row[] = r.rows.map((x): Row => ({ prop: name(c, x.id), bd: x.bd, rooms: x.rooms, arr: x.arr, dep: x.dep, inh: x.inh, occ: pctOf(x.inh, x.rooms), rev: x.rev, cash: x.cash, owing: x.owing }));
     const s = (k: string) => rows.reduce((t, x) => t + num(x[k]), 0);
@@ -66,7 +66,7 @@ export const cash: PDef = {
     const r = await sql<Record<string, any>>`SELECT p.id, p.business_date::text AS bd,
         (SELECT coalesce(sum(CASE WHEN y.kind = 'REFUND' THEN -y.amount_minor ELSE y.amount_minor END), 0) FROM payment y WHERE y.tenant_id = p.tenant_id AND y.property_id = p.id AND y.business_date BETWEEN ${c.from}::date AND ${c.to}::date AND y.status = 'CAPTURED')::text AS coll,
         (SELECT coalesce(sum(y.amount_minor), 0) FROM payment y WHERE y.tenant_id = p.tenant_id AND y.property_id = p.id AND y.status = 'PENDING_VERIFICATION')::text AS pend,
-        (SELECT coalesce(sum(f.balance_minor), 0) FROM folio f WHERE f.tenant_id = p.tenant_id AND f.property_id = p.id AND f.status = 'OPEN' AND f.folio_type = 'GUEST' AND f.balance_minor > 0)::text AS owing,
+        (SELECT coalesce(sum(f.balance_minor), 0) FROM folio f WHERE f.tenant_id = p.tenant_id AND f.property_id = p.id AND f.status = 'OPEN' AND f.folio_type IN ('GUEST','WINDOW') AND f.balance_minor > 0)::text AS owing,
         (SELECT coalesce(sum(i.amount_minor - coalesce((SELECT sum(a.applied_minor) FROM ar_allocation a WHERE a.tenant_id = i.tenant_id AND a.item_id = i.id), 0)), 0) FROM ar_item i WHERE i.tenant_id = p.tenant_id AND i.property_id = p.id AND NOT EXISTS (SELECT 1 FROM ar_item_void v WHERE v.tenant_id = i.tenant_id AND v.item_id = i.id))::text AS ar,
         (SELECT coalesce(sum(i.amount_minor - coalesce((SELECT sum(a.applied_minor) FROM ar_allocation a WHERE a.tenant_id = i.tenant_id AND a.item_id = i.id), 0)), 0) FROM ar_item i WHERE i.tenant_id = p.tenant_id AND i.property_id = p.id AND i.due_date < p.business_date AND NOT EXISTS (SELECT 1 FROM ar_item_void v WHERE v.tenant_id = i.tenant_id AND v.item_id = i.id))::text AS ar_late
       FROM property p WHERE p.tenant_id = ${c.tenantId} AND p.id = ANY(${c.ids}::uuid[]) ORDER BY p.name`.execute(c.trx);

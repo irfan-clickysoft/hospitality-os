@@ -19,6 +19,8 @@ export const ListCompanies = z.object({ q: z.string().trim().max(80).optional(),
 
 export const BillToCompany = z.object({
   companyId: uuid.optional(), amount: money.optional(), note: text(300).nullish(),
+  /** A bill window of the stay (15.02) instead of its own bill; its company is the default. */
+  folioId: uuid.optional(),
   /** Needed to bill above the credit limit or while the company is on hold: a manager's decision, with a reason. */
   override: z.object({ reason }).optional(),
 });

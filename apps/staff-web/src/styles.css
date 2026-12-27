@@ -113,3 +113,4 @@ a.button { display: inline-flex; align-items: center; min-height: var(--tap); pa
 /* rooms night by night (groups): a short number box, not a full-width field */
 input.plan-num { width: 6rem; max-width: 100%; }
 fieldset.plan { min-width: 0; }   /* a fieldset grows to fit its table by default: on a phone that pushed the whole sheet off the screen */
+.ok-text { color: var(--ok-fg); }
