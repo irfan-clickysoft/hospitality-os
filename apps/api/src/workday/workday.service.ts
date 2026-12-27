@@ -10,6 +10,7 @@ import { openRejections } from '../folio/open-rejections.js';
 import { otherSales } from '../folio/other-sales.js';
 import { requestNeeded } from '../guest-portal/request-needed.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { notReady } from '../housekeeping/status.js';
 
 export type Level = 'BLOCKER' | 'ACTION' | 'INFO';
 export interface Blocker { code: string; level: Level; amount?: { amount: string; currency: string } }
@@ -149,7 +150,7 @@ export class WorkdayService {
           if (a.do_not_rent) blockers.push({ code: 'GUEST_FLAGGED', level: 'BLOCKER' });
           if (!a.room_id) blockers.push({ code: 'NO_ROOM', level: 'ACTION' });
           else if (a.blocked) blockers.push({ code: 'ROOM_OUT_OF_SERVICE', level: 'BLOCKER' });
-          else if (a.hk === 'DIRTY' || a.hk === 'CLEANING') blockers.push({ code: 'ROOM_NOT_READY', level: 'BLOCKER' });
+          else if (notReady(a.hk)) blockers.push({ code: 'ROOM_NOT_READY', level: 'BLOCKER' });
           if (a.at_risk) blockers.push({ code: 'AT_RISK', level: 'ACTION' });
           if (a.residency === 'NON_RESIDENT') blockers.push({ code: 'PASSPORT_NEEDED', level: 'INFO' });
           if (a.special) blockers.push({ code: 'SPECIAL_REQUEST', level: 'INFO' });

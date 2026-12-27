@@ -3,12 +3,12 @@ import { businessDate, uuid } from '../property-setup/schemas.js';
 
 const note = z.string().trim().min(3).max(300);
 const at = z.string().datetime().optional();                    // when it really happened (set by the app when it was offline)
-export const TASK_TYPES = ['CHECKOUT_CLEAN', 'STAYOVER', 'ARRIVAL_PREP', 'DEEP_CLEAN', 'ON_DEMAND'] as const;
+export const TASK_TYPES = ['CHECKOUT_CLEAN', 'STAYOVER', 'ARRIVAL_PREP', 'DEEP_CLEAN', 'ON_DEMAND', 'TURNDOWN', 'PICKUP'] as const;
 export const ISSUE_CATEGORIES = ['PLUMBING', 'ELECTRICAL', 'AC', 'FURNITURE', 'APPLIANCE', 'CLEANLINESS', 'OTHER'] as const;
 
 export const BoardQuery = z.object({ date: businessDate.optional() });
 export const MyTasksQuery = z.object({ includeDone: z.enum(['true', 'false']).default('false') });
-export const CreateTask = z.object({ roomId: uuid, taskType: z.enum(['ON_DEMAND', 'DEEP_CLEAN']).default('ON_DEMAND'), priority: z.number().int().min(1).max(4).default(3), notes: z.string().trim().max(300).nullish(), assignTo: uuid.optional() });
+export const CreateTask = z.object({ roomId: uuid, taskType: z.enum(['ON_DEMAND', 'DEEP_CLEAN', 'TURNDOWN']).default('ON_DEMAND'), priority: z.number().int().min(1).max(4).default(3), notes: z.string().trim().max(300).nullish(), assignTo: uuid.optional() });
 export const AssignTasks = z.object({ taskIds: z.array(uuid).min(1).max(100), assigneeId: uuid.nullable() });
 export const StartTask = z.object({ at });
 export const FinishTask = z.object({ at, notes: z.string().trim().max(300).nullish() });
@@ -16,7 +16,11 @@ export const SkipTask = z.object({ reason: note, at });
 export const CancelTask = z.object({ reason: note });
 export const InspectTask = z.object({ pass: z.boolean(), note: z.string().trim().max(300).nullish() });
 export const SetDnd = z.object({ dnd: z.boolean() });
-export const Settings = z.object({ requireInspection: z.boolean() });
+export const Settings = z.object({
+  requireInspection: z.boolean().optional(), pickup: z.boolean().optional(), turndown: z.enum(['OFF', 'VIP', 'ALL']).optional(),
+  turndownAt: z.string().regex(/^(1[5-9]|2[0-1]):[0-5]\d$|^22:00$/, 'a time from 15:00 to 22:00').optional(),
+}).refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'nothing to change' });
+export const MarkPickup = z.object({ note: z.string().trim().max(300).nullish() });
 export const ReportIssue = z.object({
   roomId: uuid.optional(), area: z.string().trim().min(2).max(80).optional(), category: z.enum(ISSUE_CATEGORIES), description: z.string().trim().min(3).max(500), priority: z.number().int().min(1).max(4).default(3),
 }).refine((v) => v.roomId || v.area, { message: 'give a room or an area' });

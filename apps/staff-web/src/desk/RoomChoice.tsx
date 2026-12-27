@@ -7,7 +7,7 @@ import { useAction } from '../lib/action.js';
 import { addDays, shortDate } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { Field, StatusBadge } from '../ui/ds.js';
-import { ErrorLine } from '../ui/kit.js';
+import { ErrorLine, hkNotReady } from '../ui/kit.js';
 import type { ReservationDetail } from './types.js';
 
 /**
@@ -170,7 +170,7 @@ export function MovesDue() {
               {k === 'pm.today' && may && (m.inHouse ? (
                 <div className="row wrap">
                   <button className="small" disabled={a.busy} onClick={() => void move(m)}>{t('pm.do', { to: m.toRoom.number })}</button>
-                  {(m.toRoom.hkStatus === 'DIRTY' || m.toRoom.hkStatus === 'CLEANING') && can('frontdesk.override_room') && (
+                  {hkNotReady(m.toRoom.hkStatus) && can('frontdesk.override_room') && (
                     <label className="check small"><input type="checkbox" checked={dirtyOk === m.id} onChange={(e) => setDirtyOk(e.target.checked ? m.id : null)} /> {t('pm.notReadyOk')}</label>)}
                 </div>
               ) : <p className="small muted">{t('pm.notIn')}</p>)}

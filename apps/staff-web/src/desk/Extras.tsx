@@ -11,18 +11,20 @@ import { ErrorLine } from '../ui/kit.js';
 import { Waiting } from '../ui/Waiting.js';
 import type { Pkg } from './Packages.js';
 import type { ReservationDetail } from './types.js';
+import { DriversPanel, TransferControls, useDrivers, type TransferDue } from './Transport.js';
 
 /** Phase 2, work package D1, slice 2 (docs/opera-gap-analysis/03-phase-2-plan.md): extras booked with the stay (an airport pick-up, a cake, late check-out),
  *  a package added to one booking on top of its rate, and the day's list of what the desk has to arrange. */
 interface Amount { amount: string; currency: string }
 type Kind = 'ITEM' | 'TRANSFER';
-export interface Addon { id: string; code: string; name: string; description: string | null; kind: Kind; txnCode: string; price: string; status: 'ACTIVE' | 'INACTIVE'; version: number }
+export interface Addon { id: string; code: string; name: string; description: string | null; kind: Kind; txnCode: string; price: string; status: 'ACTIVE' | 'INACTIVE'; hkPost?: boolean; version: number }
 interface Transfer { direction: 'ARRIVAL' | 'DEPARTURE'; flight: string | null; place: string | null; passengers?: number | null }
 interface Extra {
   id: string; lineId: string; lineNo: number; kind: Kind | 'PACKAGE'; name: string; quantity: number; serviceDate: string; serviceTime: string | null; transfer: Transfer | null; note: string | null;
   amount: Amount; onBill: Amount; nights: number | null; bookedBy: string | null; cancelled: { at: string; by: string | null } | null;
 }
-interface Due { id: string; reservationId: string; confirmationNo: string; guest: string; phone: string | null; room: string | null; kind: Kind; name: string; quantity: number; serviceDate: string; serviceTime: string | null; transfer: Transfer | null; note: string | null }
+interface Due { id: string; reservationId: string; confirmationNo: string; guest: string; phone: string | null; room: string | null; kind: Kind; name: string; quantity: number; serviceDate: string; serviceTime: string | null; transfer: Transfer | null; note: string | null;
+  driver: TransferDue['driver']; tripDone: boolean }
 const MONEY = /^\d{1,9}(\.\d{1,2})?$/;
 const CODE = /^[A-Z0-9_-]{2,16}$/;
 const LIVE = ['CONFIRMED', 'OPTION', 'CHECKED_IN'];
@@ -45,7 +47,7 @@ export function Addons({ base }: { base: string }) {
         <ul className="rows stack" aria-label={t('ex.listTitle')}>{shown.map((a) => (
           <li key={a.id} className="linecard" aria-label={a.name}>
             <div className="row between"><span><strong>{a.name}</strong> <span className="muted small" dir="ltr">{a.code}</span></span>{a.status === 'INACTIVE' ? <StatusBadge tone="neutral" icon="clock">{t('ex.off')}</StatusBadge> : null}</div>
-            <p className="small"><span dir="ltr">{a.price}</span> · {t(`chg.${a.txnCode}` as Key)}{a.kind === 'TRANSFER' ? ` · ${t('ex.kind.TRANSFER')}` : ''}</p>
+            <p className="small"><span dir="ltr">{a.price}</span> · {t(`chg.${a.txnCode}` as Key)}{a.kind === 'TRANSFER' ? ` · ${t('ex.kind.TRANSFER')}` : ''}{a.hkPost ? ` · ${t('ex.hkPostShort')}` : ''}</p>
             {a.description ? <p className="small muted">{a.description}</p> : null}
             {edit && <div className="actions"><button className="small" onClick={() => setOpen(a)}>{t('ex.change')}</button></div>}
           </li>))}</ul>
@@ -60,9 +62,9 @@ export function Addons({ base }: { base: string }) {
 
 function AddonForm({ base, addon, codes, onDone, onCancel }: { base: string; addon: Addon | null; codes: Array<{ code: string; name: string }>; onDone: () => void; onCancel: () => void }) {
   const { t } = useT(); const a = useAction();
-  const [f, setF] = useState({ code: addon?.code ?? '', name: addon?.name ?? '', description: addon?.description ?? '', kind: addon?.kind ?? ('ITEM' as Kind), txnCode: addon?.txnCode ?? 'MISC', price: addon?.price ?? '', active: addon ? addon.status === 'ACTIVE' : true });
+  const [f, setF] = useState({ code: addon?.code ?? '', name: addon?.name ?? '', description: addon?.description ?? '', kind: addon?.kind ?? ('ITEM' as Kind), txnCode: addon?.txnCode ?? 'MISC', price: addon?.price ?? '', active: addon ? addon.status === 'ACTIVE' : true, hkPost: addon?.hkPost ?? false });
   const ready = CODE.test(f.code) && f.name.trim().length >= 2 && MONEY.test(f.price) && Number(f.price) > 0;
-  const body = { name: f.name.trim(), description: f.description.trim() || null, kind: f.kind, txnCode: f.txnCode, price: f.price };
+  const body = { name: f.name.trim(), description: f.description.trim() || null, kind: f.kind, txnCode: f.txnCode, price: f.price, hkPost: f.kind === 'ITEM' && f.hkPost };
   const save = async () => {
     const x = await a.run(() => (addon ? api('PATCH', `${base}/addons/${addon.id}`, { ...body, status: f.active ? 'ACTIVE' : 'INACTIVE', version: addon.version }) : api('POST', `${base}/addons`, { code: f.code, ...body })));
     if (x) onDone();
@@ -77,6 +79,7 @@ function AddonForm({ base, addon, codes, onDone, onCancel }: { base: string; add
       </div>
       <label>{t('ex.kind')}<select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as Kind })}><option value="ITEM">{t('ex.kind.ITEM')}</option><option value="TRANSFER">{t('ex.kind.TRANSFER')}</option></select></label>
       <label>{t('ex.description')}<input value={f.description} maxLength={300} onChange={(e) => setF({ ...f, description: e.target.value })} /></label>
+      {f.kind === 'ITEM' && <label className="check"><input type="checkbox" checked={f.hkPost} onChange={(e) => setF({ ...f, hkPost: e.target.checked })} /> {t('ex.hkPost')} <span className="muted small">{t('ex.hkPostHint')}</span></label>}
       {addon && <label className="check"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> {t('ex.active')}</label>}
       {addon && <p className="muted small">{t('ex.keepsBooked')}</p>}
       <div className="actions"><button className="primary" disabled={!ready || a.busy} onClick={save}>{t('ex.save')}</button><button onClick={onCancel}>{t('pk.cancel')}</button></div>
@@ -213,7 +216,9 @@ function AddPackage({ base, r, lines, onDone, onCancel }: { base: string; r: Res
 export function ExtrasDue() {
   const { t } = useT(); const { property, can } = useAuth();
   const d = useLive<{ from: string; to: string; items: Due[] }>(property && can('reservation.view') ? `/v1/properties/${property.id}/extras` : null, 120_000);
+  const drivers = useDrivers(!!d.data?.items.some((x) => x.kind === 'TRANSFER'));
   if (!d.data?.items.length) return null;
+  const hasTransfer = d.data.items.some((x) => x.kind === 'TRANSFER');
   const days = [d.data.from, d.data.to].filter((x, i, a) => a.indexOf(x) === i);
   return (
     <section className="card stack" aria-labelledby="h-exdue">
@@ -229,9 +234,11 @@ export function ExtrasDue() {
                 <Link to={`/reservations/${x.reservationId}`}>{x.room ? `${x.room} · ` : ''}{x.guest}</Link></div>
               {x.transfer && <p className="small">{transferLine(t, x)}</p>}
               {x.note && <p className="small muted">{x.note}</p>}
+              {x.kind === 'TRANSFER' && <TransferControls x={x} drivers={drivers.data?.items ?? []} onChanged={d.reload} />}
             </li>))}</ul>
         </div>);
       })}
+      {hasTransfer && <DriversPanel drivers={drivers.data?.items ?? []} onChanged={drivers.reload} />}
     </section>
   );
 }

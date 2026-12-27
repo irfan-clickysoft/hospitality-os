@@ -1,6 +1,7 @@
 import { sql } from 'kysely';
 import type { Def, Row } from './types.js';
 import { dec, local, pctOf } from './util.js';
+import { notReady as hkNotReady } from '../housekeeping/status.js';
 
 const CAT: Record<string, string> = { PLUMBING: 'Plumbing', ELECTRICAL: 'Electrical', AC: 'Air conditioning', FURNITURE: 'Furniture', APPLIANCE: 'Appliance', CLEANLINESS: 'Cleanliness', SAFETY: 'Safety', FUMIGATION: 'Fumigation', OTHER: 'Other' };
 const STAT: Record<string, string> = { REQUESTED: 'Requested', OPEN: 'Open', ASSIGNED: 'Assigned', IN_PROGRESS: 'In progress', WAITING: 'Waiting', DONE: 'Done', VERIFIED: 'Verified', CANCELLED: 'Cancelled', REJECTED: 'Rejected' };
@@ -93,7 +94,7 @@ export const notReady: Def = {
         LEFT JOIN LATERAL (SELECT a.room_id FROM room_assignment a WHERE a.assignment_ref = l.id AND a.status = 'ASSIGNED' ORDER BY a.created_at DESC LIMIT 1) asg ON true LEFT JOIN room rm ON rm.id = asg.room_id
       WHERE l.tenant_id = ${c.tenantId} AND l.property_id = ${c.propertyId} AND l.status = 'CONFIRMED' AND l.arrival = ${c.prop.businessDate}::date ORDER BY r.expected_arrival NULLS LAST, g.full_name`.execute(c.trx);
     const HK: Record<string, string> = { CLEAN: 'Clean', DIRTY: 'Dirty', CLEANING: 'Being cleaned', INSPECTED: 'Inspected' };
-    const rows: Row[] = r.rows.map((x): Row => { const state = !x.number ? 'No room assigned' : x.blocked ? 'Room blocked' : x.hk_status === 'DIRTY' || x.hk_status === 'CLEANING' ? 'Not ready' : 'Ready'; return { _res: x.rid, conf: x.conf, guest: x.guest, rtype: x.rtype, eta: x.eta ?? '', room: x.number ?? '', hk: x.number ? HK[x.hk_status] ?? x.hk_status : '', dnd: x.dnd ? 'Do not disturb' : '', state }; });
+    const rows: Row[] = r.rows.map((x): Row => { const state = !x.number ? 'No room assigned' : x.blocked ? 'Room blocked' : hkNotReady(x.hk_status) ? 'Not ready' : 'Ready'; return { _res: x.rid, conf: x.conf, guest: x.guest, rtype: x.rtype, eta: x.eta ?? '', room: x.number ?? '', hk: x.number ? HK[x.hk_status] ?? x.hk_status : '', dnd: x.dnd ? 'Do not disturb' : '', state }; });
     const bad = rows.filter((x) => x.state !== 'Ready');
     return { kpis: [{ key: 'n', label: 'Arrivals today', value: rows.length, type: 'int', definition: 'Confirmed bookings arriving today.' }, { key: 'bad', label: 'Not ready or unassigned', value: bad.length, type: 'int', tone: bad.length ? 'warn' : 'ok', definition: 'Arrivals whose room is not ready, is blocked or is not assigned.' }],
       columns: [{ key: 'eta', label: 'Expected', type: 'time' }, { key: 'guest', label: 'Guest' }, { key: 'conf', label: 'Booking' }, { key: 'rtype', label: 'Room type' }, { key: 'room', label: 'Room' }, { key: 'hk', label: 'Housekeeping' }, { key: 'dnd', label: 'DND', hidden: true }, { key: 'state', label: 'State', type: 'badge' }], rows };

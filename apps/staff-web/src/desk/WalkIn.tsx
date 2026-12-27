@@ -6,7 +6,7 @@ import { addDays, money, newKey, nightsBetween, shortDate } from '../lib/format.
 import { checkOccupant, hasErrors } from '../lib/occupants.js';
 import { useAuth, useLive } from '../state.js';
 import { Banner } from '../ui/ds.js';
-import { ErrorLine, Sheet } from '../ui/kit.js';
+import { ErrorLine, Sheet, hkNotReady } from '../ui/kit.js';
 import { useStepUp } from '../lib/stepup.js';
 import { ApprovalBox } from './ComplianceBits.js';
 import { PurposeField } from './RegExtras.js';
@@ -73,7 +73,7 @@ export function WalkIn({ businessDate, onClose, onOpenReservation }: { businessD
   const discountOn = !!chosen && Number(chosen.discount?.amount ?? 0) > 0;
 
   const roomRow = room ? rack.data?.rooms.find((x) => x.id === room.id) : undefined;
-  const notReady = !!room && (room.hk === 'DIRTY' || room.hk === 'CLEANING');
+  const notReady = !!room && hkNotReady(room.hk);
   const errors = occ.map((o, i) => checkOccupant(o, i, foreign, businessDate));
   const submit = async (approval?: string) => {
     if (!approval) {

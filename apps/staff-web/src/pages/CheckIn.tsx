@@ -19,7 +19,7 @@ import { RoomPicker } from '../desk/RoomPicker.js';
 import type { ReservationDetail } from '../desk/types.js';
 import { Banner, Field, RoomState, SaveState, StatusBadge, type SaveStatus } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
-import { ErrorLine } from '../ui/kit.js';
+import { ErrorLine, hkNotReady } from '../ui/kit.js';
 import { Link, navigate, useSetQuery } from '../shell/router.js';
 import type { Stay } from './useStay.js';
 import { DueAlerts, dueAlerts } from '../desk/Alerts.js';
@@ -56,7 +56,7 @@ export function CheckIn({ stay }: { stay: Stay }) {
   const roomId = picked?.id ?? ln.assignedRoom?.id ?? null;
   const hk = picked ? picked.hk : rackRoom?.hkStatus ?? 'CLEAN';
   const blocked = !picked && !!rackRoom && rackRoom.blocks.some((b) => b.from <= businessDate && businessDate < b.to);
-  const notReady = !!roomId && (hk === 'DIRTY' || hk === 'CLEANING');
+  const notReady = !!roomId && hkNotReady(hk);
   const flagged = blockers.some((b) => b.code === 'GUEST_FLAGGED') || problem?.code === 'GUEST_BLOCKED';
   const roomNumber = picked ? undefined : ln.assignedRoom?.number;
   const boardRoom = roomId ? stay.rack.data?.rooms.find((x) => x.id === roomId) : undefined; const stillIn = boardRoom?.inHouse && boardRoom.inHouse.lineId !== ln.id ? boardRoom.inHouse : null;      // the guest before, not checked out yet

@@ -8,6 +8,7 @@ import { MailService } from '../mail/mail.service.js';
 import { OwnerDigestScheduler } from '../insights/owner-digest.js';
 import { ArReminderScheduler } from '../companies/reminders.js';
 import { GuestNoticesScheduler } from '../guest-portal/notices.js';
+import { HousekeepingEveningScheduler } from '../housekeeping/evening.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { OnlinePaymentScheduler } from '../online-payments/scheduler.js';
 import { RevenueProtectScheduler } from '../revenue-protect/followup.service.js';
@@ -38,6 +39,7 @@ export class PlatformJobs {
     @Inject(MailService) private readonly mail: MailService, @Inject(HoldsService) private readonly holds: HoldsService, @Inject(RevenueProtectScheduler) rp: RevenueProtectScheduler,
     @Inject(ArReminderScheduler) reminders: ArReminderScheduler,
     @Inject(GuestNoticesScheduler) notices: GuestNoticesScheduler,
+    @Inject(HousekeepingEveningScheduler) evening: HousekeepingEveningScheduler,
   ) {
     runner.add({ name: 'event-relay', everyMs: 5 * SECOND, run: async () => ({ ...(await this.relay.drain()) }) });
     runner.add({ name: 'expire-holds', everyMs: 30 * SECOND, run: async () => ({ ...(await this.expireHolds()), sessionHolds: (await this.expireSessionHolds()).released }) });   // options, and rooms held while a booking was made (A7)
@@ -47,6 +49,7 @@ export class PlatformJobs {
     if (process.env.DIGEST_SCHEDULER !== '0') runner.add({ name: 'owner-digest', everyMs: 10 * MINUTE, run: () => digest.round() });
     if (process.env.AR_REMINDER_SCHEDULER !== '0') runner.add({ name: 'ar-reminders', everyMs: 30 * MINUTE, run: () => reminders.round() });   // payment reminders to companies, in the morning
     if (process.env.GUEST_NOTICES_SCHEDULER !== '0') runner.add({ name: 'guest-notices', everyMs: 30 * MINUTE, run: () => notices.round() });   // special-occasion reminders to the desk; departure emails in the evening
+    if (process.env.HK_EVENING_SCHEDULER !== '0') runner.add({ name: 'housekeeping-evening', everyMs: 15 * MINUTE, run: () => evening.round() });   // the turndown list, from each branch's evening time (D4)
     runner.add({ name: 'inventory-check', everyMs: HOUR, run: () => this.checkInventory() });
     runner.add({ name: 'event-cleanup', everyMs: HOUR, run: () => this.cleanEvents() });
   }

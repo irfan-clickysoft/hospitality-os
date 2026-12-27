@@ -34,10 +34,11 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'a time like 14:30');
 export const CreateAddon = z.object({
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{2,16}$/, '2 to 16 letters, digits, - or _'), name: z.string().trim().min(2).max(80),
   description: z.string().trim().max(300).nullish(), kind: z.enum(['ITEM', 'TRANSFER']).default('ITEM'), txnCode: z.enum(CODES), price: money,
-}).strict();
+  hkPost: z.boolean().default(false),                                              // housekeeping may post it from the phone (D4 slice 2)
+}).strict().refine((v) => !(v.hkPost && v.kind === 'TRANSFER'), { message: 'A transfer is booked at the desk, not posted by housekeeping', path: ['hkPost'] });
 export const UpdateAddon = z.object({
   name: z.string().trim().min(2).max(80).optional(), description: z.string().trim().max(300).nullish(), kind: z.enum(['ITEM', 'TRANSFER']).optional(),
-  txnCode: z.enum(CODES).optional(), price: money.optional(), status: z.enum(['ACTIVE', 'INACTIVE']).optional(), version: z.number().int(),
+  txnCode: z.enum(CODES).optional(), price: money.optional(), status: z.enum(['ACTIVE', 'INACTIVE']).optional(), hkPost: z.boolean().optional(), version: z.number().int(),
 }).strict();
 const Transfer = z.object({
   direction: z.enum(['ARRIVAL', 'DEPARTURE']).optional(), flight: z.string().trim().max(20).nullish(), place: z.string().trim().max(120).nullish(), passengers: z.number().int().min(1).max(20).nullish(),
@@ -48,7 +49,7 @@ export const BookExtra = z.object({
 }).strict().refine((x) => !!x.addonId !== !!x.packageId, 'Choose an extra or a package');
 export const DayExtras = z.object({ from: businessDate.optional(), to: businessDate.optional() }).strict();
 
-type AddonRow = { id: string; code: string; name: string; description: string | null; kind: string; txn_code: string; price_minor: string; status: string; version: number };
+type AddonRow = { id: string; code: string; name: string; description: string | null; kind: string; txn_code: string; price_minor: string; status: string; version: number; hk_post: boolean };
 type Details = { transfer?: { direction: 'ARRIVAL' | 'DEPARTURE'; flight: string | null; place: string | null; passengers: number | null }; note?: string | null };
 
 @Injectable()
@@ -61,7 +62,7 @@ export class ExtrasService {
     return p;
   }
   private addonView(a: AddonRow, cur: string) {
-    return { id: a.id, code: a.code, name: a.name, description: a.description, kind: a.kind, txnCode: a.txn_code, price: Money.ofMinor(BigInt(a.price_minor), cur).toDecimalString(), status: a.status, version: a.version };
+    return { id: a.id, code: a.code, name: a.name, description: a.description, kind: a.kind, txnCode: a.txn_code, price: Money.ofMinor(BigInt(a.price_minor), cur).toDecimalString(), status: a.status, hkPost: a.hk_post, version: a.version };
   }
 
   // ───────────── the list of extras ─────────────
@@ -81,7 +82,7 @@ export class ExtrasService {
       let row;
       try {
         row = await trx.insertInto('addon').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, code: i.code, name: i.name, description: i.description ?? null, kind: i.kind,
-          txn_code: i.txnCode, price_minor: price.toString(), created_by: me() }).returning('id').executeTakeFirstOrThrow();
+          txn_code: i.txnCode, price_minor: price.toString(), hk_post: i.hkPost, created_by: me() }).returning('id').executeTakeFirstOrThrow();
       } catch (e) { if ((e as { code?: string }).code === '23505') throw fail(409, 'DUPLICATE', `An extra "${i.code}" already exists`); throw e; }
       await this.audit.record(trx, { action: 'addon.create', resourceType: 'addon', resourceId: row.id, propertyId, after: i });
       const a = (await trx.selectFrom('addon').selectAll().where('id', '=', row.id).executeTakeFirstOrThrow()) as unknown as AddonRow;
@@ -100,6 +101,7 @@ export class ExtrasService {
       // extras already booked keep their price and code: they are fixed charges of their own
       await trx.updateTable('addon').set({ ...(i.name !== undefined ? { name: i.name } : {}), ...(i.description !== undefined ? { description: i.description ?? null } : {}), ...(i.kind ? { kind: i.kind } : {}),
         ...(i.txnCode ? { txn_code: i.txnCode } : {}), ...(price !== undefined ? { price_minor: price.toString() } : {}), ...(i.status ? { status: i.status } : {}),
+        ...(i.hkPost !== undefined ? { hk_post: i.hkPost && (i.kind ?? cur.kind) !== 'TRANSFER' } : (i.kind === 'TRANSFER' ? { hk_post: false } : {})),
         version: sql`version + 1` as never, updated_at: new Date() }).where('id', '=', id).execute();
       const after = (await trx.selectFrom('addon').selectAll().where('id', '=', id).executeTakeFirstOrThrow()) as unknown as AddonRow;
       await this.audit.record(trx, { action: 'addon.update', resourceType: 'addon', resourceId: id, propertyId, before: this.addonView(cur, p.currency), after: this.addonView(after, p.currency) });
@@ -223,13 +225,16 @@ export class ExtrasService {
       if (to < from || to > addDays(from, 31)) throw fail(422, 'VALIDATION_FAILED', 'Ask for up to a month, ending on or after the first day');
       const rows = await trx.selectFrom('stay_extra as x').innerJoin('reservation_room as l', 'l.id', 'x.reservation_room_id').innerJoin('reservation as r', 'r.id', 'x.reservation_id')
         .innerJoin('guest as g', (j) => j.onRef('g.id', '=', 'r.guest_id').onRef('g.tenant_id', '=', 'r.tenant_id'))
-        .select(['x.id', 'x.reservation_id', 'r.confirmation_no', 'g.full_name as guest', 'g.phone', 'l.status as line_status', 'x.kind', 'x.name', 'x.quantity', 'x.service_date', 'x.service_time', 'x.details'])
+        .leftJoin('driver as dr', 'dr.id', 'x.driver_id')
+        .select(['x.id', 'x.reservation_id', 'r.confirmation_no', 'g.full_name as guest', 'g.phone', 'l.status as line_status', 'x.kind', 'x.name', 'x.quantity', 'x.service_date', 'x.service_time', 'x.details',
+          'dr.id as driver_id', 'dr.name as driver_name', 'dr.phone as driver_phone', 'dr.vehicle as driver_vehicle', 'x.trip_done_at'])
         .select(sql<string | null>`(SELECT rm.number FROM room_assignment a JOIN room rm ON rm.tenant_id = a.tenant_id AND rm.id = a.room_id WHERE a.tenant_id = x.tenant_id AND a.assignment_ref = x.reservation_room_id AND a.ended_at IS NULL ORDER BY a.created_at DESC LIMIT 1)`.as('room'))
         .where('x.property_id', '=', propertyId).where('x.cancelled_at', 'is', null).where('x.kind', '<>', 'PACKAGE').where('l.status', 'in', LIVE)
         .where('x.service_date', '>=', from).where('x.service_date', '<=', to)
         .orderBy('x.service_date').orderBy(sql`x.service_time NULLS LAST`).orderBy('x.created_at').execute();
       return { from, to, items: rows.map((x) => { const d = (x.details ?? {}) as Details; return { id: x.id, reservationId: x.reservation_id, confirmationNo: x.confirmation_no, guest: x.guest, phone: x.phone, room: x.room,
-        stay: x.line_status, kind: x.kind, name: x.name, quantity: x.quantity, serviceDate: String(x.service_date), serviceTime: x.service_time ? String(x.service_time).slice(0, 5) : null, transfer: d.transfer ?? null, note: d.note ?? null }; }) };
+        stay: x.line_status, kind: x.kind, name: x.name, quantity: x.quantity, serviceDate: String(x.service_date), serviceTime: x.service_time ? String(x.service_time).slice(0, 5) : null, transfer: d.transfer ?? null, note: d.note ?? null,
+        driver: x.driver_id ? { id: x.driver_id, name: x.driver_name!, phone: x.driver_phone, vehicle: x.driver_vehicle } : null, tripDone: !!x.trip_done_at }; }) };
     });
   }
 }

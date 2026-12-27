@@ -11,7 +11,7 @@ export function StatusBadge({ tone, icon, children }: { tone: Tone; icon: IconNa
 }
 const RES: Record<string, [Tone, IconName]> = { OPTION: ['warn', 'half'], CONFIRMED: ['info', 'ring'], CHECKED_IN: ['ok', 'dot'], CHECKED_OUT: ['neutral', 'check'], CANCELLED: ['neutral', 'x'], NO_SHOW: ['danger', 'x'] };
 export function ResStatus({ status }: { status: string }) { const { t } = useT(); const [tone, icon] = RES[status] ?? ['neutral', 'ring']; return <StatusBadge tone={tone} icon={icon}>{t(`rs.${status}` as Key)}</StatusBadge>; }
-const HK: Record<string, [Tone, IconName]> = { DIRTY: ['danger', 'ring'], CLEANING: ['warn', 'half'], CLEAN: ['info', 'dot'], INSPECTED: ['ok', 'check'] };
+const HK: Record<string, [Tone, IconName]> = { DIRTY: ['danger', 'ring'], CLEANING: ['warn', 'half'], PICKUP: ['warn', 'ring'], CLEAN: ['info', 'dot'], INSPECTED: ['ok', 'check'] };
 export function RoomState({ hk }: { hk: string }) { const { t } = useT(); const [tone, icon] = HK[hk] ?? ['neutral', 'ring']; return <StatusBadge tone={tone} icon={icon}>{t(`hk2.${hk}` as Key)}</StatusBadge>; }
 
 /** The three attention levels used by queues, banners and the inbox. */

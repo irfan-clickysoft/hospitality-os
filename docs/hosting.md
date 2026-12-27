@@ -149,6 +149,7 @@ Some work is done by the clock, not by a person: rooms on hold go back on sale w
 | `owner-digest` | 10 minutes | the owners' daily email, when it is due; off with `DIGEST_SCHEDULER=0` |
 | `ar-reminders` | 30 minutes | payment reminders to companies, between 9:00 and 18:00 at the branch, for businesses that switched them on (Companies → Receivables settings); each bill is reminded once for each set day; off with `AR_REMINDER_SCHEDULER=0` |
 | `guest-notices` | 30 minutes | for each live branch: a task for the front desk (and an alert at check-in) three days before a stay that includes a guest's birthday, anniversary or other date on their profile; and, between 17:00 and 22:00 at the branch, one email with the departure instructions to each guest checking out the next day, where the branch switched that on (Branch → Guest information); off with `GUEST_NOTICES_SCHEDULER=0` |
+| `housekeeping-evening` | 15 minutes | for each live branch that has turndown switched on (Housekeeping → Board → Housekeeping settings): from the branch's turndown time until 23:00, makes the evening turndown tasks for the rooms in the house, once a night; rooms with do-not-disturb are skipped; off with `HK_EVENING_SCHEDULER=0` |
 | `inventory-check` | 1 hour | compares the room counts with the bookings of every live hotel. It reports differences and never repairs them by itself |
 | `event-cleanup` | 1 hour | deletes delivered events older than 14 days. Bookings, payments and the audit log are not touched |
 | `watch` | 1 minute | writes the alarms below |

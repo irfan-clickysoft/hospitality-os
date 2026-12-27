@@ -54,6 +54,7 @@ export const SECTIONS: Section[] = [
     { id: 'issues', label: 'nav.issues', show: any('housekeeping.view'), Page: L(() => import('../screens/Issues.js'), 'Issues') },
     { id: 'lost', label: 'nav.lostFound', show: any('housekeeping.view'), Page: L(() => import('../screens/LostFound.js'), 'LostFound') },
     { id: 'traces', label: 'tr.nav', show: any('housekeeping.view'), Page: L(() => import('../desk/DeskServices.js'), 'HousekeepingTraces') },
+    { id: 'charges', label: 'hc.nav', show: any('housekeeping.post_charge'), Page: L(() => import('../screens/HkExtras.js'), 'HkCharges') },
   ] },
   { id: 'guests', path: '/guests', label: 'nav.guests', icon: 'guests', show: any('guest.view') },
   { id: 'inbox', path: '/inbox', label: 'nav.inbox', icon: 'inbox', show: exceptKitchen(() => true), primary: true },

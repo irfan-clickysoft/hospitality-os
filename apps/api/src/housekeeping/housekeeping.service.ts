@@ -9,12 +9,18 @@ import { TenantDb } from '../db/tenant-db.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant, tryCurrentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
+import type { HkStatus } from './status.js';
 
 type Trx = Transaction<DB>;
-type Hk = 'CLEAN' | 'DIRTY' | 'CLEANING' | 'INSPECTED';
+type Hk = HkStatus;
 type TaskType = (typeof import('./schemas.js'))['TASK_TYPES'][number];
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
-const CREDIT: Record<TaskType, number> = { CHECKOUT_CLEAN: 1, STAYOVER: 0.5, ARRIVAL_PREP: 0.5, DEEP_CLEAN: 2, ON_DEMAND: 0.5 };
+const CREDIT: Record<TaskType, number> = { CHECKOUT_CLEAN: 1, STAYOVER: 0.5, ARRIVAL_PREP: 0.5, DEEP_CLEAN: 2, ON_DEMAND: 0.5, TURNDOWN: 0.25, PICKUP: 0.25 };
+/** A turndown is a service in an occupied room (D4 slice 2): starting, finishing or dropping it leaves the room's state as it is. */
+const SERVICE_ONLY: ReadonlySet<TaskType> = new Set(['TURNDOWN']);
+/** What a room goes back to when its task is put down unfinished: a touch-up room still needs its touch-up. */
+const backTo = (type: TaskType): Hk => (type === 'PICKUP' ? 'PICKUP' : 'DIRTY');
+const hhmm = (t: string) => String(t).slice(0, 5);
 const OFFLINE_WINDOW_MS = 48 * 3_600_000;
 
 @Injectable()
@@ -28,7 +34,7 @@ export class HousekeepingService {
   ) {}
 
   private async prop(trx: Trx, id: string) {
-    const p = await trx.selectFrom('property').select(['id', 'business_date', 'hk_require_inspection']).where('id', '=', id).executeTakeFirst();
+    const p = await trx.selectFrom('property').select(['id', 'business_date', 'hk_require_inspection', 'hk_pickup', 'hk_turndown', 'hk_turndown_at']).where('id', '=', id).executeTakeFirst();
     if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Property not found' });
     return p;
   }
@@ -73,7 +79,7 @@ export class HousekeepingService {
     await this.setRoomHk(trx, propertyId, roomId, 'DIRTY', reason);
     await trx.updateTable('room').set({ dnd: false }).where('id', '=', roomId).execute();
     // a pending stay-over service for this room is moot now
-    await trx.updateTable('housekeeping_task').set({ status: 'CANCELLED', skip_reason: 'Guest left' }).where('room_id', '=', roomId).where('task_type', '=', 'STAYOVER').where('status', '=', 'PENDING').execute();
+    await trx.updateTable('housekeeping_task').set({ status: 'CANCELLED', skip_reason: 'Guest left' }).where('room_id', '=', roomId).where('task_type', 'in', ['STAYOVER', 'TURNDOWN', 'PICKUP']).where('status', '=', 'PENDING').execute();
     const arriving = await sql<{ vip: boolean }>`SELECT g.vip FROM room_assignment a JOIN reservation_room l ON l.id = a.assignment_ref JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id
       WHERE a.room_id = ${roomId} AND a.status = 'ASSIGNED' AND l.status = 'CONFIRMED' AND l.arrival <= ${p.business_date}::date AND l.departure > ${p.business_date}::date LIMIT 1`.execute(trx);
     const priority = arriving.rows[0] ? (arriving.rows[0].vip ? 1 : 2) : 3;
@@ -156,7 +162,7 @@ export class HousekeepingService {
       const open = await trx.selectFrom('housekeeping_task').select('id').where('assigned_to', '=', userId).where('status', '=', 'IN_PROGRESS').where('id', '<>', id).executeTakeFirst();
       if (open) throw fail(409, 'ALREADY_CLEANING', 'Finish or release the room you are cleaning first');
       await trx.updateTable('housekeeping_task').set({ status: 'IN_PROGRESS', assigned_to: t.assigned_to ?? userId, started_at: this.when(i.at), version: sql`version + 1` as never }).where('id', '=', id).execute();
-      await this.setRoomHk(trx, propertyId, t.room_id, 'CLEANING', 'TASK_STARTED');
+      if (!SERVICE_ONLY.has(t.task_type)) await this.setRoomHk(trx, propertyId, t.room_id, 'CLEANING', 'TASK_STARTED');
       await this.outbox.publish(trx, { aggregateType: 'housekeeping_task', aggregateId: id, eventType: 'HousekeepingTaskStarted', propertyId, payload: { taskId: id, roomId: t.room_id, userId } });
       return this.taskView(trx, id);
     });
@@ -170,10 +176,10 @@ export class HousekeepingService {
       if (t.status !== 'IN_PROGRESS' && t.status !== 'PENDING') throw fail(409, 'TASK_NOT_OPEN', 'This task is already closed');
       if (t.assigned_to && t.assigned_to !== userId && !(await this.isSupervisor(userId, propertyId))) throw fail(403, 'NOT_YOUR_TASK', 'This task is assigned to someone else');
       const at = this.when(i.at);
-      const needsInspection = p.hk_require_inspection && t.task_type !== 'STAYOVER';
+      const needsInspection = p.hk_require_inspection && !['STAYOVER', 'TURNDOWN', 'PICKUP'].includes(t.task_type);
       await trx.updateTable('housekeeping_task').set({ status: 'DONE', assigned_to: t.assigned_to ?? userId, started_at: t.started_at ?? at, finished_at: at, inspection: needsInspection ? 'PENDING' : null,
         notes: i.notes ? [t.notes, i.notes].filter(Boolean).join(' · ') : t.notes, version: sql`version + 1` as never }).where('id', '=', id).execute();
-      await this.setRoomHk(trx, propertyId, t.room_id, 'CLEAN', 'TASK_FINISHED');
+      if (!SERVICE_ONLY.has(t.task_type)) await this.setRoomHk(trx, propertyId, t.room_id, 'CLEAN', 'TASK_FINISHED');
       await this.outbox.publish(trx, { aggregateType: 'housekeeping_task', aggregateId: id, eventType: 'HousekeepingTaskFinished', propertyId, payload: { taskId: id, roomId: t.room_id, userId, needsInspection } });
       return this.taskView(trx, id);
     });
@@ -188,7 +194,7 @@ export class HousekeepingService {
       if (t.status !== 'IN_PROGRESS') throw fail(409, 'TASK_NOT_OPEN', 'Only a task in progress can be released');
       if (t.assigned_to !== userId && !(await this.isSupervisor(userId, propertyId))) throw fail(403, 'NOT_YOUR_TASK', 'This task is assigned to someone else');
       await trx.updateTable('housekeeping_task').set({ status: 'PENDING', started_at: null, version: sql`version + 1` as never }).where('id', '=', id).execute();
-      await this.setRoomHk(trx, propertyId, t.room_id, 'DIRTY', 'TASK_RELEASED');
+      if (!SERVICE_ONLY.has(t.task_type)) await this.setRoomHk(trx, propertyId, t.room_id, backTo(t.task_type), 'TASK_RELEASED');
       return this.taskView(trx, id);
     });
   }
@@ -199,7 +205,7 @@ export class HousekeepingService {
       const t = await this.task(trx, propertyId, id);
       if (t.status === 'SKIPPED') return this.taskView(trx, id);
       if (!['PENDING', 'IN_PROGRESS'].includes(t.status)) throw fail(409, 'TASK_NOT_OPEN', 'This task is already closed');
-      if (t.task_type !== 'STAYOVER' && t.task_type !== 'ON_DEMAND') throw fail(422, 'NOT_SKIPPABLE', 'A room that has to be made ready cannot be skipped. Ask a supervisor to cancel it.');
+      if (t.task_type !== 'STAYOVER' && t.task_type !== 'ON_DEMAND' && t.task_type !== 'TURNDOWN') throw fail(422, 'NOT_SKIPPABLE', 'A room that has to be made ready cannot be skipped. Ask a supervisor to cancel it.');
       if (t.assigned_to && t.assigned_to !== userId && !(await this.isSupervisor(userId, propertyId))) throw fail(403, 'NOT_YOUR_TASK', 'This task is assigned to someone else');
       await trx.updateTable('housekeeping_task').set({ status: 'SKIPPED', skip_reason: i.reason, finished_at: this.when(i.at), version: sql`version + 1` as never }).where('id', '=', id).execute();
       if (t.task_type === 'STAYOVER') await this.setRoomHk(trx, propertyId, t.room_id, 'CLEAN', 'SERVICE_DECLINED');
@@ -215,7 +221,9 @@ export class HousekeepingService {
       if (t.status === 'CANCELLED') return this.taskView(trx, id);
       if (!['PENDING', 'IN_PROGRESS'].includes(t.status)) throw fail(409, 'TASK_NOT_OPEN', 'This task is already closed');
       await trx.updateTable('housekeeping_task').set({ status: 'CANCELLED', skip_reason: reason, version: sql`version + 1` as never }).where('id', '=', id).execute();
-      if (t.status === 'IN_PROGRESS') await this.setRoomHk(trx, propertyId, t.room_id, 'DIRTY', 'TASK_CANCELLED');
+      // a touch-up called off means the room does not need it: it is clean again; any other clean that was under way leaves the room dirty
+      if (t.task_type === 'PICKUP') await this.setRoomHk(trx, propertyId, t.room_id, 'CLEAN', 'PICKUP_CANCELLED');
+      else if (t.status === 'IN_PROGRESS' && !SERVICE_ONLY.has(t.task_type)) await this.setRoomHk(trx, propertyId, t.room_id, 'DIRTY', 'TASK_CANCELLED');
       await this.audit.record(trx, { action: 'housekeeping.cancel', resourceType: 'housekeeping_task', resourceId: id, propertyId, note: reason });
       return this.taskView(trx, id);
     });
@@ -250,7 +258,7 @@ export class HousekeepingService {
       if (!room) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room not found' });
       if (room.dnd !== dnd) {
         await trx.updateTable('room').set({ dnd, version: sql`version + 1` as never }).where('id', '=', roomId).execute();
-        if (dnd) await trx.updateTable('housekeeping_task').set({ status: 'SKIPPED', skip_reason: 'Do not disturb' }).where('room_id', '=', roomId).where('task_type', '=', 'STAYOVER').where('status', '=', 'PENDING').where('business_date', '=', p.business_date).execute();
+        if (dnd) await trx.updateTable('housekeeping_task').set({ status: 'SKIPPED', skip_reason: 'Do not disturb' }).where('room_id', '=', roomId).where('task_type', 'in', ['STAYOVER', 'TURNDOWN']).where('status', '=', 'PENDING').where('business_date', '=', p.business_date).execute();
         await this.audit.record(trx, { action: dnd ? 'housekeeping.dnd_on' : 'housekeeping.dnd_off', resourceType: 'room', resourceId: roomId, propertyId });
       }
       return { id: roomId, number: room.number, dnd };
@@ -262,6 +270,7 @@ export class HousekeepingService {
     return this.tdb.tx(async (trx) => {
       await this.prop(trx, propertyId);
       const before = await this.setRoomHk(trx, propertyId, roomId, status, 'MANUAL');
+      if (before.hk_status === 'PICKUP' && status !== 'DIRTY') await trx.updateTable('housekeeping_task').set({ status: 'CANCELLED', skip_reason: 'Set clean by a supervisor' }).where('room_id', '=', roomId).where('task_type', '=', 'PICKUP').where('status', 'in', ['PENDING', 'IN_PROGRESS']).execute();
       if (before.hk_status !== status) await this.audit.record(trx, { action: 'housekeeping.status', resourceType: 'room', resourceId: roomId, propertyId, before: { status: before.hk_status }, after: { status } });
       return { id: roomId, number: before.number, hkStatus: status };
     });
@@ -339,7 +348,7 @@ export class HousekeepingService {
           found: f ? { status: f.found, discrepancy: f.discrepancy && !f.resolved && deskNow === f.desk_status ? f.discrepancy : null } : null,
           tasks: t.map((x) => ({ id: x.id, type: x.task_type, priority: x.priority, status: x.status, assignee: x.assigned_to ? { id: x.assigned_to, name: x.assignee } : null, inspection: x.inspection, reworkCount: x.rework_count, notes: x.notes })) };
       });
-      const byStatus = { CLEAN: 0, DIRTY: 0, CLEANING: 0, INSPECTED: 0 } as Record<Hk, number>;
+      const byStatus = { CLEAN: 0, DIRTY: 0, CLEANING: 0, INSPECTED: 0, PICKUP: 0 } as Record<Hk, number>;
       for (const r of roomRows) byStatus[r.hkStatus]++;
       const work = new Map<string, { userId: string; name: string | null; tasks: number; credits: number; done: number }>();
       for (const t of tasks) {
@@ -351,7 +360,7 @@ export class HousekeepingService {
       const doneToday = tasks.filter((t) => t.status === 'DONE' && t.business_date === bd && t.started_at && t.finished_at);
       const minutes = doneToday.map((t) => (new Date(t.finished_at!).getTime() - new Date(t.started_at!).getTime()) / 60_000);
       return {
-        propertyId, businessDate: bd, requireInspection: p.hk_require_inspection, rooms: roomRows,
+        propertyId, businessDate: bd, requireInspection: p.hk_require_inspection, pickup: p.hk_pickup, turndown: p.hk_turndown, turndownAt: hhmm(p.hk_turndown_at), rooms: roomRows,
         summary: { byStatus, discrepancies: roomRows.filter((r) => r.found?.discrepancy).length, openTasks: open.length, unassigned: open.filter((t) => !t.assigned_to && t.status === 'PENDING').length, awaitingInspection: tasks.filter((t) => t.status === 'DONE' && t.inspection === 'PENDING').length,
           doneToday: doneToday.length, avgMinutesPerRoom: minutes.length ? Math.round((minutes.reduce((a, b) => a + b, 0) / minutes.length) * 10) / 10 : null },
         workload: [...work.values()].map((w) => ({ ...w, credits: Math.round(w.credits * 100) / 100 })).sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '')),
@@ -374,11 +383,69 @@ export class HousekeepingService {
 
   async setSettings(propertyId: string, i: z.infer<typeof S.Settings>) {
     return this.tdb.tx(async (trx) => {
-      await this.prop(trx, propertyId);
-      await trx.updateTable('property').set({ hk_require_inspection: i.requireInspection }).where('id', '=', propertyId).execute();
+      const before = await this.prop(trx, propertyId);
+      if (i.pickup === false && before.hk_pickup) {                         // switched off: rooms waiting for a touch-up are dirty again, and cleaned as any dirty room
+        const waiting = await trx.selectFrom('room').select('id').where('property_id', '=', propertyId).where('hk_status', '=', 'PICKUP').execute();
+        for (const r of waiting) await this.setRoomHk(trx, propertyId, r.id, 'DIRTY', 'PICKUP_SWITCHED_OFF');
+      }
+      await trx.updateTable('property').set({
+        ...(i.requireInspection !== undefined ? { hk_require_inspection: i.requireInspection } : {}), ...(i.pickup !== undefined ? { hk_pickup: i.pickup } : {}),
+        ...(i.turndown !== undefined ? { hk_turndown: i.turndown } : {}), ...(i.turndownAt !== undefined ? { hk_turndown_at: i.turndownAt } : {}),
+      }).where('id', '=', propertyId).execute();
       await this.audit.record(trx, { action: 'housekeeping.settings', resourceType: 'property', resourceId: propertyId, propertyId, after: i });
-      return { requireInspection: i.requireInspection };
+      const p = await this.prop(trx, propertyId);
+      return { requireInspection: p.hk_require_inspection, pickup: p.hk_pickup, turndown: p.hk_turndown, turndownAt: hhmm(p.hk_turndown_at) };
     });
+  }
+
+  // ───────────── a quick touch-up (PICKUP) and turndown, Phase 2 D4 slice 2 ─────────────
+  /**
+   * A clean room that only needs a quick touch-up (after a show-round, a short visit): it is marked PICKUP and gets a PICKUP task, urgent when a guest
+   * arrives in it today. Until the touch-up is done the room is not ready for a guest. Only where the branch has switched it on.
+   */
+  async markPickup(propertyId: string, roomId: string, userId: string, i: z.infer<typeof S.MarkPickup>) {
+    return this.tdb.tx(async (trx) => {
+      const p = await this.prop(trx, propertyId);
+      if (!p.hk_pickup) throw fail(409, 'PICKUP_OFF', 'Touch-ups are not switched on at this branch. A manager can switch them on in the housekeeping settings.');
+      const room = await trx.selectFrom('room').select(['id', 'number', 'hk_status', 'status']).where('id', '=', roomId).where('property_id', '=', propertyId).executeTakeFirst();
+      if (!room || room.status !== 'ACTIVE') throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room not found' });
+      if (room.hk_status !== 'CLEAN' && room.hk_status !== 'INSPECTED') throw fail(409, 'ROOM_NOT_CLEAN', `Room ${room.number} is not clean: it gets a full clean, not a touch-up`);
+      const arriving = await sql<{ vip: boolean }>`SELECT g.vip FROM room_assignment a JOIN reservation_room l ON l.id = a.assignment_ref JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id
+        WHERE a.room_id = ${roomId} AND a.status = 'ASSIGNED' AND l.status = 'CONFIRMED' AND l.arrival = ${p.business_date}::date LIMIT 1`.execute(trx);
+      const priority = arriving.rows[0] ? (arriving.rows[0].vip ? 1 : 2) : 3;
+      await this.setRoomHk(trx, propertyId, roomId, 'PICKUP', 'PICKUP_NEEDED');
+      const id = await this.insertTask(trx, propertyId, { roomId, type: 'PICKUP', date: p.business_date, priority, notes: i.note ?? null, sourceKey: `PICKUP:${roomId}:${crypto.randomUUID()}`, userId });
+      await this.audit.record(trx, { action: 'housekeeping.pickup', resourceType: 'room', resourceId: roomId, propertyId, after: { room: room.number, priority }, note: i.note ?? undefined });
+      return this.taskView(trx, id!);
+    });
+  }
+
+  /**
+   * The evening turndown: a TURNDOWN task for each room in the house (or only those of VIP guests, as the branch chooses), once a business day each.
+   * Repeatable: a guest who checks in later gets theirs on the next round. A room with do-not-disturb gets its task skipped.
+   */
+  async turndown(propertyId: string, userId: string) {
+    return this.tdb.tx(async (trx) => {
+      const p = await this.prop(trx, propertyId);
+      if (p.hk_turndown === 'OFF') throw fail(409, 'TURNDOWN_OFF', 'Turndown is not switched on at this branch. A manager can switch it on in the housekeeping settings.');
+      return this.turndownIn(trx, propertyId, userId);
+    });
+  }
+  async turndownIn(trx: Trx, propertyId: string, userId?: string) {
+    const p = await this.prop(trx, propertyId);
+    const bd = p.business_date;
+    const out = { businessDate: String(bd), made: 0, skippedDnd: 0 };
+    if (p.hk_turndown === 'OFF') return out;
+    const rooms = await sql<{ room_id: string; line_id: string; dnd: boolean; vip: boolean }>`SELECT DISTINCT ON (a.room_id) a.room_id, l.id AS line_id, r.dnd, g.vip FROM room_assignment a JOIN reservation_room l ON l.id = a.assignment_ref
+      JOIN reservation res ON res.id = l.reservation_id JOIN guest g ON g.id = res.guest_id JOIN room r ON r.id = a.room_id
+      WHERE a.tenant_id = ${currentTenant().tenantId} AND a.property_id = ${propertyId} AND a.status = 'IN_HOUSE' AND l.departure > ${bd}::date ORDER BY a.room_id, g.vip DESC`.execute(trx);
+    for (const x of rooms.rows) {
+      if (p.hk_turndown === 'VIP' && !x.vip) continue;
+      const id = await this.insertTask(trx, propertyId, { roomId: x.room_id, type: 'TURNDOWN', date: bd, priority: x.vip ? 2 : 3, sourceKey: `TURNDOWN:${x.line_id}:${bd}`, userId, ...(x.dnd ? { status: 'SKIPPED' as const, skipReason: 'Do not disturb' } : {}) });
+      if (id) { if (x.dnd) out.skippedDnd++; else out.made++; }
+    }
+    if (out.made + out.skippedDnd > 0) await this.audit.record(trx, { action: 'housekeeping.turndown', resourceType: 'property', resourceId: propertyId, propertyId, after: out });
+    return out;
   }
 
   // ───────────── issues and lost & found ─────────────

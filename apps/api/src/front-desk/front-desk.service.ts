@@ -28,6 +28,7 @@ import { evaluateCard, suggestGuestType, type CardPerson, type DocumentKey, type
 import { toCsv } from '../reports/csv.js';
 import { TimingFeesService } from './timing-fees.service.js';
 import { DEFAULT_RULES } from './registration-card.js';
+import { notReady } from '../housekeeping/status.js';
 import { idHash, last4, maskId, normaliseIdNumber, type IdType } from './id-documents.js';
 import { PreCheckinService } from '../guest-portal/pre-checkin.js';
 import { parseRule, percentFor, share } from './short-stay.js';
@@ -120,7 +121,7 @@ export class FrontDeskService {
     const occupied = (await sql<{ no: string }>`SELECT r.confirmation_no AS no FROM room_assignment a JOIN reservation_room l ON l.tenant_id = a.tenant_id AND l.id = a.assignment_ref JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id
       WHERE a.tenant_id = ${currentTenant().tenantId} AND a.room_id = ${roomId} AND a.status = 'IN_HOUSE' AND a.assignment_ref <> ${lineId} LIMIT 1`.execute(trx)).rows[0];
     if (occupied) throw fail(409, 'ROOM_OCCUPIED', `Room ${room.number} still has a guest in it (booking ${occupied.no}). Check that guest out first.`);
-    if (!continuing && (room.hk_status === 'DIRTY' || room.hk_status === 'CLEANING')) {
+    if (!continuing && notReady(room.hk_status)) {
       if (!allowNotReady) throw fail(409, 'ROOM_NOT_READY', `Room ${room.number} has not been cleaned yet`, { roomId, hkStatus: room.hk_status });
       await this.needOverride(staffOnly(userId), propertyId);
     }
@@ -511,7 +512,7 @@ export class FrontDeskService {
     let roomId = i.roomId;
     if (!roomId) {                                                                         // first clean, vacant room of the type that is free for the whole stay
       const free = await sql<{ id: string }>`SELECT r.id FROM room r
-        WHERE r.tenant_id = ${currentTenant().tenantId} AND r.property_id = ${propertyId} AND r.room_type_id = ${i.roomTypeId} AND r.status = 'ACTIVE' AND r.hk_status <> 'DIRTY'
+        WHERE r.tenant_id = ${currentTenant().tenantId} AND r.property_id = ${propertyId} AND r.room_type_id = ${i.roomTypeId} AND r.status = 'ACTIVE' AND r.hk_status NOT IN ('DIRTY', 'CLEANING', 'PICKUP')
           AND NOT EXISTS (SELECT 1 FROM room_assignment a WHERE a.room_id = r.id AND (a.status = 'IN_HOUSE' OR (a.status = 'ASSIGNED' AND a.stay_range && daterange(${arrival}::date, ${departure}::date))))
           AND NOT EXISTS (SELECT 1 FROM room_block b WHERE b.room_id = r.id AND b.cancelled_at IS NULL AND b.start_date < ${departure}::date AND b.end_date > ${arrival}::date)
         ORDER BY lpad(regexp_replace(r.number, '\\D', '', 'g'), 8, '0'), r.number LIMIT 1`.execute(trx);
@@ -1084,7 +1085,7 @@ export class FrontDeskService {
         const occupancy = inHouse ? 'OCCUPIED' : blockToday ? blockToday.block_type : 'VACANT';
         return {
           id: r.id, number: r.number, roomTypeId: r.room_type_id, floor: floors.find((f) => f.id === r.floor_id)?.name ?? null, hkStatus: r.hk_status, occupancy,
-          readyToSell: occupancy === 'VACANT' && r.hk_status !== 'DIRTY',
+          readyToSell: occupancy === 'VACANT' && !notReady(r.hk_status),
           arrivingToday: myStays.some((s) => s.a_status === 'ASSIGNED' && s.lower <= bd && s.upper > bd), dueOutToday: !!inHouse && inHouse.departure <= bd,
           inHouse: inHouse ? { reservationId: inHouse.reservation_id, lineId: inHouse.line_id, confirmationNo: inHouse.confirmation_no, guestName: inHouse.guest_name, departure: inHouse.departure } : null,
           stays: myStays.map((s) => ({ assignmentId: s.assignment_id, reservationId: s.reservation_id, lineId: s.line_id, confirmationNo: s.confirmation_no, guestName: s.guest_name, vip: s.vip,
@@ -1101,7 +1102,7 @@ export class FrontDeskService {
         summary: {
           arrivals: { pending: n.arrivalsPending ?? 0, checkedIn: n.arrivalsDone ?? 0 }, departures: { pending: n.departuresPending ?? 0, checkedOut: n.departuresDone ?? 0 },
           inHouse: n.inHouse ?? 0, overdueDepartures: n.overdueDepartures ?? 0, noShowCandidates: n.noShowCandidates ?? 0, atRisk: n.atRisk ?? 0,
-          rooms: { total: roomRows.length, occupied: occupiedNow, vacantClean: roomRows.filter((r) => r.occupancy === 'VACANT' && r.hkStatus !== 'DIRTY').length, vacantDirty: roomRows.filter((r) => r.occupancy === 'VACANT' && r.hkStatus === 'DIRTY').length,
+          rooms: { total: roomRows.length, occupied: occupiedNow, vacantClean: roomRows.filter((r) => r.occupancy === 'VACANT' && !notReady(r.hkStatus)).length, vacantDirty: roomRows.filter((r) => r.occupancy === 'VACANT' && notReady(r.hkStatus)).length,
             outOfOrder: roomRows.filter((r) => r.occupancy === 'OUT_OF_ORDER').length, outOfService: roomRows.filter((r) => r.occupancy === 'OUT_OF_SERVICE').length },
         },
       };
