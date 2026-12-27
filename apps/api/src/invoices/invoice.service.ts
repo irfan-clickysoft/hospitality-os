@@ -59,7 +59,9 @@ export class InvoiceService {
       const buildReference = async () => {
         const stay = await trx.selectFrom('reservation_room').select(['arrival', 'departure', 'room_type_id', 'status']).where('reservation_id', '=', reservationId).where('status', 'in', ['CHECKED_OUT', 'CANCELLED', 'NO_SHOW']).execute();
         const rooms = await sql<{ number: string }>`SELECT DISTINCT rm.number FROM room_assignment a JOIN room rm ON rm.id = a.room_id JOIN reservation_room l ON l.id = a.assignment_ref WHERE l.reservation_id = ${reservationId} ORDER BY rm.number`.execute(trx);
-        return { confirmationNo: res.confirmation_no, folioNo: folio.folio_no, arrival: stay.length ? stay.map((s) => s.arrival).sort()[0] : null, departure: stay.length ? stay.map((s) => s.departure).sort().reverse()[0] : null, rooms: rooms.rows.map((r) => r.number) };
+        const exempt = await trx.selectFrom('tax_exemption').select(['certificate_no', 'issued_by', 'covers', 'valid_from', 'valid_to']).where('reservation_id', '=', reservationId).where('removed_at', 'is', null).orderBy('recorded_at').execute();
+        const taxExemptions = exempt.map((e) => ({ certificateNo: e.certificate_no, issuedBy: e.issued_by, covers: e.covers, from: String(e.valid_from), to: String(e.valid_to) }));   // the certificates the tax was left off for (D1 slice 4)
+        return { confirmationNo: res.confirmation_no, folioNo: folio.folio_no, arrival: stay.length ? stay.map((s) => s.arrival).sort()[0] : null, departure: stay.length ? stay.map((s) => s.departure).sort().reverse()[0] : null, rooms: rooms.rows.map((r) => r.number), ...(taxExemptions.length ? { taxExemptions } : {}) };
       };
       return this.issueOnFolio(trx, { propertyId, p, folio, userId, i, reservationId, defaultBillTo: { name: res.full_name, phone: res.phone, nationality: res.nationality }, buildReference, auditRef: res.confirmation_no });
     });

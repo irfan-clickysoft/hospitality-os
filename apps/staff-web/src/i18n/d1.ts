@@ -34,7 +34,17 @@ export const d1En = {
   'pu.due': 'Due', 'pu.unused': 'Not used', 'pu.total': 'Total', 'pu.offNote': 'Counting is switched off, so nothing is marked as used. The owner can switch it on in Administration.',
   'pu.setting': 'Count package use', 'pu.settingHelp': 'The kitchen and the desk mark breakfasts served, transfers made and the other parts of packages and extras as used. Off until you switch it on.',
   'pu.settingOn': 'Count what is used', 'pu.saved': 'Saved.',
-  'err.USE_OFF': 'Counting package use is switched off.', 'err.DATE_FUTURE': 'Mark it on the day it is used.', 'err.NOT_DUE_THAT_DAY': 'This room is not due that on that day.',
+  'err.USE_OFF': 'Counting package use is switched off.', 'err.DATE_FUTURE': 'Mark it on the day it is used.', 'err.NOT_DUE_THAT_DAY': 'This room is not due this on that day.',
+  'tx.incl': 'Prices include tax', 'tx.inclHelp': 'Turn on when the prices of this plan already include tax. A quote then shows each night as its amount before tax and the tax that brings it back to the price, and the bill carries the same. Where tax rounded to the paisa cannot come back to the price exactly, the guest pays the paisa less.',
+  'tx.inclFollows': 'Its prices include tax, as {parent}’s do.', 'tx.inclQuote': 'Price includes tax',
+  'tx.title': 'Tax exemption', 'tx.help': 'A guest who shows a tax exemption certificate is not charged the taxes it covers on the days it is valid, from the moment it is recorded here. It is printed on the tax invoice.',
+  'tx.none': 'No certificate is recorded.', 'tx.no': 'Certificate number', 'tx.issuedBy': 'Issued by', 'tx.covers': 'Taxes it covers', 'tx.allTaxes': 'Every tax', 'tx.from': 'Valid from', 'tx.to': 'Valid to',
+  'tx.note': 'Note (optional)', 'tx.record': 'Record certificate', 'tx.recorded': 'Recorded by {name}', 'tx.removed': 'Removed by {name}', 'tx.remove': 'Remove', 'tx.removeOf': 'Remove certificate {no}',
+  'tx.reason': 'Why is it removed?', 'tx.confirmRemove': 'Remove it', 'tx.removedMsg': 'Certificate removed. The taxes it covered are charged again from now on.', 'tx.saved': 'Recorded. The taxes it covers are no longer charged on those days.',
+  'tx.already': 'Tax of {amount} was already charged on those days. Adjust the bill if it should be given back.', 'tx.stayDefault': 'Leave the dates empty for every night of the stay.',
+  'tx.noCodes': 'No tax is set up for this property, so there is nothing to exempt.',
+  'err.PRICES_FOLLOW_BASE': 'This plan’s prices come from its base plan. Say on the base plan whether they include tax.', 'err.TAX_CODE_UNKNOWN': 'This property charges no such tax.',
+  'err.BOOKING_CANCELLED': 'This booking is cancelled or a no-show.',
 };
 
 export const d1Ur: Record<keyof typeof d1En, string> = {
@@ -72,4 +82,14 @@ export const d1Ur: Record<keyof typeof d1En, string> = {
   'pu.setting': 'پیکج کا استعمال گنیں', 'pu.settingHelp': 'کچن اور ڈیسک پیش کیے گئے ناشتے، کیے گئے ٹرانسفر اور پیکج و اضافی خدمات کے دوسرے حصے استعمال شدہ نشان لگاتے ہیں۔ جب تک آپ چالو نہ کریں بند رہتا ہے۔',
   'pu.settingOn': 'جو استعمال ہو اسے گنیں', 'pu.saved': 'محفوظ ہو گیا۔',
   'err.USE_OFF': 'پیکج کے استعمال کی گنتی بند ہے۔', 'err.DATE_FUTURE': 'اسے استعمال کے دن نشان لگائیں۔', 'err.NOT_DUE_THAT_DAY': 'اس کمرے کو اس دن یہ واجب نہیں۔',
+  'tx.incl': 'قیمتوں میں ٹیکس شامل ہے', 'tx.inclHelp': 'اگر اس پلان کی قیمتوں میں ٹیکس پہلے سے شامل ہو تو اسے آن کریں۔ پھر کوٹ ہر رات کو ٹیکس سے پہلے کی رقم اور اس ٹیکس کے طور پر دکھاتا ہے جو اسے قیمت تک واپس لاتا ہے، اور بل پر بھی یہی آتا ہے۔ جہاں پیسے تک گول کیا گیا ٹیکس قیمت تک ٹھیک واپس نہ آ سکے، مہمان ایک پیسہ کم دیتا ہے۔',
+  'tx.inclFollows': 'اس کی قیمتوں میں ٹیکس شامل ہے، جیسے {parent} کی قیمتوں میں۔', 'tx.inclQuote': 'قیمت میں ٹیکس شامل ہے',
+  'tx.title': 'ٹیکس استثنا', 'tx.help': 'جو مہمان ٹیکس استثنا کا سرٹیفکیٹ دکھائے، اس سے اس کے درست دنوں میں وہ ٹیکس نہیں لیے جاتے جو اس میں شامل ہوں، یہاں درج ہونے کے وقت سے۔ یہ ٹیکس انوائس پر چھپتا ہے۔',
+  'tx.none': 'کوئی سرٹیفکیٹ درج نہیں۔', 'tx.no': 'سرٹیفکیٹ نمبر', 'tx.issuedBy': 'جاری کنندہ', 'tx.covers': 'کون سے ٹیکس', 'tx.allTaxes': 'تمام ٹیکس', 'tx.from': 'کب سے درست', 'tx.to': 'کب تک درست',
+  'tx.note': 'نوٹ (اختیاری)', 'tx.record': 'سرٹیفکیٹ درج کریں', 'tx.recorded': '{name} نے درج کیا', 'tx.removed': '{name} نے ہٹایا', 'tx.remove': 'ہٹائیں', 'tx.removeOf': 'سرٹیفکیٹ {no} ہٹائیں',
+  'tx.reason': 'کیوں ہٹایا جا رہا ہے؟', 'tx.confirmRemove': 'ہٹا دیں', 'tx.removedMsg': 'سرٹیفکیٹ ہٹا دیا گیا۔ اس میں شامل ٹیکس اب سے پھر لیے جائیں گے۔', 'tx.saved': 'درج ہو گیا۔ اس میں شامل ٹیکس اب ان دنوں میں نہیں لیے جاتے۔',
+  'tx.already': 'ان دنوں میں {amount} ٹیکس پہلے ہی لگ چکا ہے۔ اگر واپس کرنا ہو تو بل درست کریں۔', 'tx.stayDefault': 'قیام کی ہر رات کے لیے تاریخیں خالی چھوڑ دیں۔',
+  'tx.noCodes': 'اس پراپرٹی کے لیے کوئی ٹیکس ترتیب نہیں دیا گیا، اس لیے استثنا کو کچھ نہیں۔',
+  'err.PRICES_FOLLOW_BASE': 'اس پلان کی قیمتیں اس کے بنیادی پلان سے آتی ہیں۔ ٹیکس شامل ہے یا نہیں، یہ بنیادی پلان پر بتائیں۔', 'err.TAX_CODE_UNKNOWN': 'یہ پراپرٹی ایسا کوئی ٹیکس نہیں لیتی۔',
+  'err.BOOKING_CANCELLED': 'یہ بکنگ منسوخ ہے یا مہمان نہیں آیا۔',
 };

@@ -12,13 +12,23 @@ import { computeTax, type TaxLine, type TaxVersionRule } from './engine.js';
 import type * as S from './schemas.js';
 
 type Trx = Transaction<DB>;
+/** The night a room night or a fixed charge is for: the date its reference ends with. */
+const nightOf = (r: { source_type: string; source_ref: string | null }): string | undefined =>
+  (r.source_type === 'ROOM_NIGHT' || r.source_type === 'FIXED_CHARGE') && r.source_ref ? /:(\d{4}-\d{2}-\d{2})$/.exec(r.source_ref)?.[1] : undefined;
+export interface Exemption { id: string; certificateNo: string; covers: string[]; from: string; to: string }
+/** Which tax codes a booking's certificates cover on a day (a certificate covering no codes in particular covers every tax). */
+export const exemptOn = (list: readonly Exemption[], date: string): ((code: string) => boolean) | undefined => {
+  const live = list.filter((e) => e.from <= date && date <= e.to);
+  return live.length ? (code) => live.some((e) => !e.covers.length || e.covers.includes(code)) : undefined;
+};
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
 const fmt = (m: bigint | string | number, cur = 'PKR') => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
 
 @Injectable()
 export class TaxService {
   private readonly rulesCache = new WeakMap<object, Map<string, TaxVersionRule[]>>();
-  private readonly residencyCache = new WeakMap<object, Map<string, 'RESIDENT' | 'NON_RESIDENT'>>();
+  private readonly residencyCache = new WeakMap<object, Map<string, { residency: 'RESIDENT' | 'NON_RESIDENT'; reservationId: string | null }>>();
+  private readonly exemptCache = new WeakMap<object, Map<string, Exemption[]>>();
   constructor(
     @Inject(TenantDb) private readonly tdb: TenantDb,
     @Inject(AuditService) private readonly audit: AuditService,
@@ -136,17 +146,29 @@ export class TaxService {
     m.set(propertyId, rules);
     return rules;
   }
-  private async residencyOf(trx: Trx, folioId: string): Promise<'RESIDENT' | 'NON_RESIDENT'> {
+  private async folioOf(trx: Trx, folioId: string): Promise<{ residency: 'RESIDENT' | 'NON_RESIDENT'; reservationId: string | null }> {
     let m = this.residencyCache.get(trx); if (!m) { m = new Map(); this.residencyCache.set(trx, m); }
     const hit = m.get(folioId); if (hit) return hit;
-    const r = await trx.selectFrom('folio as f').leftJoin('reservation as r', 'r.id', 'f.reservation_id').select('r.residency').where('f.id', '=', folioId).executeTakeFirst();
-    const v = r?.residency ?? 'RESIDENT'; m.set(folioId, v); return v;
+    const r = await trx.selectFrom('folio as f').leftJoin('reservation as r', 'r.id', 'f.reservation_id').select(['r.residency', 'f.reservation_id']).where('f.id', '=', folioId).executeTakeFirst();
+    const v = { residency: r?.residency ?? 'RESIDENT', reservationId: r?.reservation_id ?? null }; m.set(folioId, v); return v;
   }
+  /** The tax exemption certificates recorded on a booking and not removed (D1 slice 4). */
+  async exemptionsFor(trx: Trx, reservationId: string | null | undefined): Promise<Exemption[]> {
+    if (!reservationId) return [];
+    let m = this.exemptCache.get(trx); if (!m) { m = new Map(); this.exemptCache.set(trx, m); }
+    const hit = m.get(reservationId); if (hit) return hit;
+    const rows = await trx.selectFrom('tax_exemption').select(['id', 'certificate_no', 'covers', 'valid_from', 'valid_to']).where('reservation_id', '=', reservationId).where('removed_at', 'is', null).execute();
+    const v = rows.map((r) => ({ id: r.id, certificateNo: r.certificate_no, covers: r.covers, from: String(r.valid_from), to: String(r.valid_to) }));
+    m.set(reservationId, v); return v;
+  }
+  /** Forgets what this transaction read of a booking's certificates, once one is recorded or removed in it. */
+  forgetExemptions(trx: Trx, reservationId: string) { this.exemptCache.get(trx)?.delete(reservationId); }
   /** Called for every charge or discount posted to a folio. Writes the tax lines beside it, using whatever approved rates are in force on that business date. */
-  async applyToPosting(trx: Trx, p: { id: string; folioId: string; propertyId: string; txnCode: string; amount: bigint; date: string; lineId?: string | null; currency: string; userId?: string | null }): Promise<TaxLine[]> {
+  async applyToPosting(trx: Trx, p: { id: string; folioId: string; propertyId: string; txnCode: string; amount: bigint; date: string; /** the night it is for, when posted later */ serviceDate?: string; lineId?: string | null; currency: string; userId?: string | null }): Promise<TaxLine[]> {
     const rules = await this.rulesFor(trx, p.propertyId);
     if (!rules.length) return [];
-    const lines = computeTax(rules, { txnCode: p.txnCode, date: p.date, residency: await this.residencyOf(trx, p.folioId) }, p.amount);
+    const f = await this.folioOf(trx, p.folioId);
+    const lines = computeTax(rules, { txnCode: p.txnCode, date: p.date, residency: f.residency }, p.amount, exemptOn(await this.exemptionsFor(trx, f.reservationId), p.serviceDate ?? p.date));
     for (const l of lines) {
       const taxRow = await trx.insertInto('folio_posting').values({ tenant_id: currentTenant().tenantId, property_id: p.propertyId, folio_id: p.folioId, posting_type: 'TAX', txn_code: 'TAX', description: `${l.code} ${l.rateBp / 100}%`,
         amount_minor: l.taxMinor.toString(), currency: p.currency, business_date: p.date, source_type: 'TAX', parent_posting_id: p.id, reservation_room_id: p.lineId ?? null, tax_code: l.code, tax_version_id: l.versionId,
@@ -159,23 +181,24 @@ export class TaxService {
   async catchUp(trx: Trx, propertyId: string, date: string, userId?: string): Promise<{ postings: number; taxMinor: bigint }> {
     const rules = await this.rulesFor(trx, propertyId);
     if (!rules.length) return { postings: 0, taxMinor: 0n };
-    const rows = await sql<{ id: string; folio_id: string; txn_code: string; amount_minor: string; currency: string; reservation_room_id: string | null; parent_txn: string | null }>`
-      SELECT p.id, p.folio_id, p.txn_code, p.amount_minor::text, p.currency, p.reservation_room_id, par.txn_code AS parent_txn FROM folio_posting p LEFT JOIN folio_posting par ON par.tenant_id = p.tenant_id AND par.id = p.parent_posting_id
+    const rows = await sql<{ id: string; folio_id: string; txn_code: string; amount_minor: string; currency: string; reservation_room_id: string | null; parent_txn: string | null; source_type: string; source_ref: string | null }>`
+      SELECT p.id, p.folio_id, p.txn_code, p.amount_minor::text, p.currency, p.reservation_room_id, par.txn_code AS parent_txn, p.source_type, p.source_ref FROM folio_posting p LEFT JOIN folio_posting par ON par.tenant_id = p.tenant_id AND par.id = p.parent_posting_id
       WHERE p.tenant_id = ${currentTenant().tenantId} AND p.property_id = ${propertyId} AND p.business_date = ${date}::date AND p.posting_type IN ('CHARGE','DISCOUNT')
         AND NOT EXISTS (SELECT 1 FROM folio_posting t WHERE t.tenant_id = p.tenant_id AND t.parent_posting_id = p.id AND t.posting_type = 'TAX')
         AND NOT EXISTS (SELECT 1 FROM folio_posting r WHERE r.tenant_id = p.tenant_id AND r.reverses_posting_id = p.id)`.execute(trx);
     let n = 0, total = 0n;
     for (const r of rows.rows) {
-      const lines = await this.applyToPosting(trx, { id: r.id, folioId: r.folio_id, propertyId, txnCode: r.txn_code === 'DISCOUNT' && r.parent_txn ? r.parent_txn : (r.txn_code === 'ROOM_DISCOUNT' ? 'ROOM' : r.txn_code), amount: BigInt(r.amount_minor), date, lineId: r.reservation_room_id, currency: r.currency, userId });
+      const lines = await this.applyToPosting(trx, { id: r.id, folioId: r.folio_id, propertyId, txnCode: r.txn_code === 'DISCOUNT' && r.parent_txn ? r.parent_txn : (r.txn_code === 'ROOM_DISCOUNT' ? 'ROOM' : r.txn_code), amount: BigInt(r.amount_minor), date, serviceDate: nightOf(r), lineId: r.reservation_room_id, currency: r.currency, userId });
       if (lines.length) { n++; total += lines.reduce((a, l) => a + l.taxMinor, 0n); }
     }
     return { postings: n, taxMinor: total };
   }
 
   /** What the tax would be on some amounts — a planning aid for staff and for quotes. Not advice. */
-  async previewIn(trx: Trx, propertyId: string, i: { date: string; residency: 'RESIDENT' | 'NON_RESIDENT'; lines: Array<{ txnCode: string; netMinor: bigint }> }) {
+  async previewIn(trx: Trx, propertyId: string, i: { date: string; residency: 'RESIDENT' | 'NON_RESIDENT'; lines: Array<{ txnCode: string; netMinor: bigint }>; /** a booking's exemption certificates apply */ reservationId?: string | null }) {
     const rules = await this.rulesFor(trx, propertyId);
-    const out = i.lines.map((l) => ({ txnCode: l.txnCode, netMinor: l.netMinor, taxes: computeTax(rules, { txnCode: l.txnCode, date: i.date, residency: i.residency }, l.netMinor) }));
+    const exempt = exemptOn(await this.exemptionsFor(trx, i.reservationId), i.date);
+    const out = i.lines.map((l) => ({ txnCode: l.txnCode, netMinor: l.netMinor, taxes: computeTax(rules, { txnCode: l.txnCode, date: i.date, residency: i.residency }, l.netMinor, exempt) }));
     const byCode = new Map<string, { code: string; rateBp: number; taxableMinor: bigint; taxMinor: bigint }>();
     for (const l of out) for (const t of l.taxes) { const e = byCode.get(`${t.code}:${t.rateBp}`) ?? { code: t.code, rateBp: t.rateBp, taxableMinor: 0n, taxMinor: 0n }; e.taxableMinor += t.taxableMinor; e.taxMinor += t.taxMinor; byCode.set(`${t.code}:${t.rateBp}`, e); }
     return { lines: out, byCode: [...byCode.values()], taxMinor: [...byCode.values()].reduce((a, e) => a + e.taxMinor, 0n), configured: rules.length > 0 };

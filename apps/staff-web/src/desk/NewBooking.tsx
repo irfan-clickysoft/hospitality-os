@@ -20,7 +20,7 @@ import { WaitlistForm } from './Waitlist.js';
 interface Option {
   promo?: { code: string; name: string } | null;
   roomType: { id: string; code: string; name: string }; plan: { id: string; code: string; name: string; mealPlan: string; includes?: string[]; excludes?: string[] }; roomsLeft: number; bookable: boolean; reasons: Array<{ code: string; message: string }>;
-  nights: Array<{ date: string; total: string; discountPct: number; discount: string; payable: string }>; totalExTax: Amount; taxes?: Array<{ code: string; ratePercent: number; tax: Amount }>; taxTotal?: Amount; totalIncTax?: Amount; depositDue: Amount; policy: Parameters<typeof policyLines>[1]; quoteToken: string | null; discount: unknown;
+  nights: Array<{ date: string; total: string; discountPct: number; discount: string; payable: string }>; totalExTax: Amount; taxes?: Array<{ code: string; ratePercent: number; tax: Amount }>; taxTotal?: Amount; totalIncTax?: Amount; pricesIncludeTax?: boolean; depositDue: Amount; policy: Parameters<typeof policyLines>[1]; quoteToken: string | null; discount: unknown;
 }
 /** Several rooms can go on one booking; a booking holds at most this many. */
 const MAX_ROOMS = 10;
@@ -176,7 +176,8 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
         {options.map((o) => (
           <div key={`${o.roomType.id}-${o.plan.id}`} className="card inner stack">
             <div className="row between"><strong>{o.roomType.name}</strong><span className="muted small">{o.plan.name}{o.promo ? <> · <Badge tone="neutral">{t('pc.applied', { code: o.promo.code })}</Badge></> : null}</span></div>
-            <div className="row between"><span className="big">{money(o.totalExTax)}</span><Badge tone="neutral">{t('bk.left', { n: o.roomsLeft })}</Badge></div>
+            <div className="row between"><span className="big">{money(o.pricesIncludeTax && o.totalIncTax ? o.totalIncTax : o.totalExTax)}</span><Badge tone="neutral">{t('bk.left', { n: o.roomsLeft })}</Badge></div>
+            {o.pricesIncludeTax && <p className="small muted">{t('tx.inclQuote')}</p>}
             {o.plan.includes?.length ? <p className="small">{t('pk.includes')}: {o.plan.includes.join(', ')}{o.plan.excludes?.length ? <span className="muted"> · {t('pk.excludes')}: {o.plan.excludes.join(', ')}</span> : null}</p> : null}
             <table className="nighttable small"><thead><tr><th scope="col">{t('bk.night')}</th><th scope="col">{t('bk.rate')}</th><th scope="col">{t('bk.discount')}</th><th scope="col">{t('bk.youCharge')}</th></tr></thead>
               <tbody>{o.nights.map((n) => <tr key={n.date}><th scope="row">{shortDate(n.date, locale)}</th><td dir="ltr">{money({ amount: n.total, currency: o.totalExTax.currency })}</td><td dir="ltr">{n.discountPct > 0 ? `−${n.discountPct}%` : '—'}</td><td dir="ltr"><strong>{money({ amount: n.payable, currency: o.totalExTax.currency })}</strong></td></tr>)}</tbody></table>

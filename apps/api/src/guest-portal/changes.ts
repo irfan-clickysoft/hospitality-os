@@ -177,7 +177,7 @@ export class GuestChangesService {
           if (!quote.sellable) continue;
           let total = 0n;
           for (const n of quote.nights) { const nt = { roomMinor: n.roomMinor, extrasMinor: n.totalMinor - n.roomMinor, discountMinor: 0n };
-            total += n.totalMinor + (await this.tax.previewIn(trx, r.property_id, { date: n.date, residency: r.residency, lines: nightTaxLines(nightParts(snaps.get(planId), { adults: q.adults, children: q.children, arrival }, { date: n.date, ...nt }), nt) })).taxMinor; }
+            total += n.totalMinor + (await this.tax.previewIn(trx, r.property_id, { date: n.date, residency: r.residency, reservationId: r.id, lines: nightTaxLines(nightParts(snaps.get(planId), { adults: q.adults, children: q.children, arrival }, { date: n.date, ...nt }), nt) })).taxMinor; }
           const photo = media.find((m) => m.room_type_id === t.id);
           items.push({ id: t.id, name: t.name, description: t.description, bedConfig: t.bed_config, sizeSqm: t.size_sqm, maxOccupancy: t.max_occupancy, photo: photo ? mediaUrl(tenantId, photo.file_name, '') : null, total: fmt(total, r.currency) });
           break;

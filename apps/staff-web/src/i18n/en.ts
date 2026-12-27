@@ -501,7 +501,7 @@ export const en = {
   'err.ALREADY_DONE': 'This review is already closed.',
   // rates screen
   'nav.rates': 'Rates', 'rt.weekend': 'Which days are the weekend?', 'rt.weekendHelp': 'Rooms with a weekend price use it on these nights.', 'rt.price': 'Price per night', 'rt.weekendPrice': 'Weekend price', 'rt.sameAsWeekday': 'same as weekday',
-  'rt.extraAdult': 'Extra adult', 'rt.extraChild': 'Extra child', 'rt.maxAdults': 'Most adults', 'rt.maxPeople': 'Most people', 'rt.extraBed': 'Extra bed (per night, whole plan)', 'rt.save': 'Save prices', 'rt.taxNote': 'Prices are before tax. Tax is added from the approved tax setup.',
+  'rt.extraAdult': 'Extra adult', 'rt.extraChild': 'Extra child', 'rt.maxAdults': 'Most adults', 'rt.maxPeople': 'Most people', 'rt.extraBed': 'Extra bed (per night, whole plan)', 'rt.save': 'Save prices', 'rt.taxNote': 'Prices are before tax unless a plan says they include it. Tax is worked out from the approved tax setup.',
   'rt.derived': 'This plan is worked out from “{parent}”.', 'rt.percent': 'Percent above (or below, with a minus) the other plan', 'rt.fixedDerive': 'This plan adds a fixed amount to the other plan; change that under setup.',
   // rooms screen
   'nav.rooms': 'Rooms', 'rm.add': 'Add a room', 'rm.edit': 'Edit', 'rm.save': 'Save', 'rm.noFloor': 'No floor', 'rm.retired': 'Out of use', 'rm.number': 'Room number', 'rm.type': 'Room type', 'rm.floor': 'Floor', 'rm.accessible': 'Accessible room', 'rm.smoking': 'Smoking room', 'rm.inUse': 'In use (untick to retire the room)',

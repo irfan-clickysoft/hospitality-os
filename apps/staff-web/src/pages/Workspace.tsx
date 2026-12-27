@@ -24,6 +24,7 @@ import { FilesBlock, MessagesBlock, TracesBlock, WakeUpBlock } from '../desk/Des
 import { segName, useSegments } from '../desk/Segments.js';
 import { NewBooking } from '../desk/NewBooking.js';
 import { UndoCheckOut } from '../desk/StayBatch.js';
+import { TaxExemptions } from '../desk/TaxExemptions.js';
 import { BillWindows, CreditBadge } from '../desk/BillWindows.js';
 import { StayExtras } from '../desk/Extras.js';
 import { MoveBranchSheet, mayMove, useOpenAt } from '../desk/Branches.js';
@@ -376,6 +377,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
                 </>)}
                 {tab === 'bill' && <FolioPanel f={stay.folio.data} r={r} online={online.data} onAskAgain={(request) => setDialog({ kind: 'askonline', request })} open={(kind, paymentId, postingId) => setDialog({ kind, paymentId, postingId })} onChanged={() => { stay.refresh(); online.reload(); }} />}
                 {tab === 'bill' && <BillWindows r={r} onChanged={() => stay.refresh()} />}
+                {tab === 'bill' && <TaxExemptions r={r} onChanged={() => stay.refresh()} />}
                 {tab === 'timeline' && <Timeline r={r} />}
               </div>
             </>)}

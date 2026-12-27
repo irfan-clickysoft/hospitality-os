@@ -11,7 +11,7 @@ import { PromoCodes, SellLimits } from './SalesControls.js';
 import { Packages, PlanPackages } from './Packages.js';
 import { Addons } from './Extras.js';
 
-interface Plan { promoOnly?: boolean; id: string; code: string; name: string; kind: 'BASE' | 'DERIVED'; parentPlanId: string | null; derive: { type: string; value: number | string; roundTo: string } | null; extraBed: Amount; status: string; version: number }
+interface Plan { promoOnly?: boolean; pricesIncludeTax?: boolean; id: string; code: string; name: string; kind: 'BASE' | 'DERIVED'; parentPlanId: string | null; derive: { type: string; value: number | string; roundTo: string } | null; extraBed: Amount; status: string; version: number }
 interface PlanDetail extends Plan { baseRates: Array<{ roomTypeId: string; amount: Amount; weekendAmount: Amount | null; extraAdult: Amount; extraChild: Amount }> }
 interface RoomType { id: string; code: string; name: string; maxAdults: number; maxOccupancy: number; baseOccupancy: number; status: string; version: number }
 interface Property { id: string; weekendDays: number[]; version: number }
@@ -102,6 +102,7 @@ function BaseEditor({ base, plan, types, edit, onSaved }: { base: string; plan: 
   };
   return (
     <div className="stack">
+      <IncludesTax base={base} plan={plan} edit={edit} onSaved={onSaved} />
       <ul className="plain">{types.map((x) => { const r = rows[x.id]!; return (
         <li key={x.id} className="card inner stack small">
           <strong>{x.name}</strong>
@@ -119,6 +120,21 @@ function BaseEditor({ base, plan, types, edit, onSaved }: { base: string; plan: 
   );
 }
 
+/** Whether this plan's prices already include tax (Phase 2, D1 slice 4). Saved at once; the plans derived from it follow it. */
+function IncludesTax({ base, plan, edit, onSaved }: { base: string; plan: PlanDetail; edit: boolean; onSaved: () => void }) {
+  const { t } = useT();
+  const a = useAction();
+  return (
+    <div className="stack">
+      <label className="check"><input type="checkbox" checked={!!plan.pricesIncludeTax} disabled={!edit || a.busy} onChange={async (e) => {
+        if (await a.run(() => api('PATCH', `${base}/rate-plans/${plan.id}`, { pricesIncludeTax: e.target.checked, version: plan.version }))) onSaved();
+      }} /> {t('tx.incl')}</label>
+      <span className="muted small">{t('tx.inclHelp')}</span>
+      <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
+    </div>
+  );
+}
+
 function DerivedEditor({ base, plan, parent, edit, onSaved }: { base: string; plan: PlanDetail; parent: Plan | undefined; edit: boolean; onSaved: () => void }) {
   const { t } = useT();
   const percent = plan.derive?.type === 'PERCENT' ? String(Number(plan.derive.value) / 100) : '';
@@ -129,6 +145,7 @@ function DerivedEditor({ base, plan, parent, edit, onSaved }: { base: string; pl
   return (
     <div className="card inner stack">
       <p>{t('rt.derived', { parent: parent?.name ?? '' })}</p>
+      {plan.pricesIncludeTax && <p className="small">{t('tx.inclFollows', { parent: parent?.name ?? '' })}</p>}
       {plan.derive?.type === 'PERCENT'
         ? <label>{t('rt.percent')}<input inputMode="decimal" disabled={!edit} value={pct} onChange={(e) => setPct(e.target.value)} dir="ltr" /></label>
         : <p className="muted">{t('rt.fixedDerive')}</p>}

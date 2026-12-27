@@ -21,6 +21,8 @@ const planBase = z.object({
   validFrom: businessDate.nullish(), validTo: businessDate.nullish(), sortOrder: z.number().int().default(0),
   /** Only quoted when a promotion code that opens it is given (A7). */
   promoOnly: z.boolean().optional(),
+  /** The prices entered include tax (D1 slice 4). Set on a base plan; a plan derived from it follows it. */
+  pricesIncludeTax: z.boolean().optional(),
   derive: z.discriminatedUnion('type', [
     z.object({ parentPlanId: uuid, type: z.literal('PERCENT'), value: z.number().int().min(-9000).max(100000), roundTo: money.default('1') }),   // basis points: 2500 = +25%
     z.object({ parentPlanId: uuid, type: z.literal('FIXED'), value: z.string().regex(/^-?\d{1,9}(\.\d{1,2})?$/), roundTo: money.default('1') }),

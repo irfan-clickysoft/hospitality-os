@@ -29,6 +29,8 @@ export interface PostArgs {
   folioId: string; propertyId: string; currency: string; type: 'CHARGE' | 'TAX' | 'DISCOUNT' | 'PAYMENT' | 'DEPOSIT_RECEIVED' | 'REFUND' | 'ADJUSTMENT' | 'REVERSAL';
   txnCode: string; amount: bigint; businessDate: string; sourceType: string; description?: string; quantity?: number; unitPrice?: bigint; sourceRef?: string;
   parentId?: string; reversesId?: string; paymentId?: string; sessionId?: string | null; lineId?: string; reasonCode?: string; note?: string; idempotencyKey?: string; userId?: string;
+  /** The night the charge is for, when it is posted on a later day (a night caught up at check-out). A guest's tax exemption certificate is judged on it (D1 slice 4). */
+  serviceDate?: string;
   /** The code the posting is taxed as, when it differs from its own (a manual discount is taxed as the charge it reduces). */
   taxAs?: string;
   /** Put it on this folio as given, even where the stay routes charges of its kind to another window (a charge moved by hand). */
@@ -77,13 +79,13 @@ export class FolioService {
       if (posted.has(`${n.reservation_room_id}:${n.business_date}`)) continue;
       const net = BigInt(n.room_minor) + BigInt(n.extras_minor) - BigInt(n.discount_minor);
       const l = lines.find((x) => x.id === n.reservation_room_id)!; const nt = { roomMinor: BigInt(n.room_minor), extrasMinor: BigInt(n.extras_minor), discountMinor: BigInt(n.discount_minor) };
-      const tax = await this.tax.previewIn(trx, propertyId, { date: n.business_date, residency, lines: nightTaxLines(nightParts(readSnap(l.package_parts), l, { date: n.business_date, ...nt }), nt) });
+      const tax = await this.tax.previewIn(trx, propertyId, { date: n.business_date, residency, reservationId, lines: nightTaxLines(nightParts(readSnap(l.package_parts), l, { date: n.business_date, ...nt }), nt) });
       total += net + tax.taxMinor;
     }
     // extras booked with the stay and other fixed charges (D1 slice 2): what they will still charge, with its tax, is owed already
     for (const c of await this.fixedPlan(trx, lines)) {
       if (c.posted) continue;
-      const tax = await this.tax.previewIn(trx, propertyId, { date: c.date, residency, lines: [{ txnCode: c.txnCode, netMinor: c.amountMinor }] });
+      const tax = await this.tax.previewIn(trx, propertyId, { date: c.date, residency, reservationId, lines: [{ txnCode: c.txnCode, netMinor: c.amountMinor }] });
       total += c.amountMinor + tax.taxMinor;
     }
     return total;
@@ -170,7 +172,7 @@ export class FolioService {
     } as never).returning('id').executeTakeFirstOrThrow();
     await this.pms.onFolioPosting(trx, row.id);
     if (a.type === 'CHARGE') await this.reviews.openFor(trx, { postingId: row.id, folioId: a.folioId, propertyId: a.propertyId, txnCode: a.txnCode, amount: a.amount, currency: a.currency, description: a.description });
-    if (a.type === 'CHARGE' || a.type === 'DISCOUNT') await this.tax.applyToPosting(trx, { id: row.id, folioId: a.folioId, propertyId: a.propertyId, txnCode: a.taxAs ?? taxAs(a.txnCode), amount: a.amount, date: a.businessDate, lineId: a.lineId, currency: a.currency, userId: a.userId });
+    if (a.type === 'CHARGE' || a.type === 'DISCOUNT') await this.tax.applyToPosting(trx, { id: row.id, folioId: a.folioId, propertyId: a.propertyId, txnCode: a.taxAs ?? taxAs(a.txnCode), amount: a.amount, date: a.businessDate, serviceDate: a.serviceDate, lineId: a.lineId, currency: a.currency, userId: a.userId });
     return row.id;
   }
 
@@ -215,7 +217,7 @@ export class FolioService {
       const ref = `${line.id}:${n.business_date}`;
       if (done.has(ref)) continue;
       const date = p.business_date;                                                             // always the open day: a night that was never audited never lands on a closed date, nor one the audit has not reached on a date still to come
-      const base = { folioId: folio.id, propertyId, currency: folio.currency, businessDate: date, sourceType: 'ROOM_NIGHT', sourceRef: ref, lineId: line.id, userId, note: n.business_date !== p.business_date ? `Night of ${n.business_date}` : undefined };
+      const base = { folioId: folio.id, propertyId, currency: folio.currency, businessDate: date, serviceDate: n.business_date, sourceType: 'ROOM_NIGHT', sourceRef: ref, lineId: line.id, userId, note: n.business_date !== p.business_date ? `Night of ${n.business_date}` : undefined };
       const room = BigInt(n.room_minor), extras = BigInt(n.extras_minor), disc = BigInt(n.discount_minor);
       // the packages the rate includes (D1) are carved out of the room: each part to its own charge code, routed with the room, so the night costs the same
       const parts = nightParts(snap, stay, { date: n.business_date, roomMinor: room, discountMinor: disc });
@@ -247,7 +249,7 @@ export class FolioService {
         if (await trx.selectFrom('folio_posting').select('id').where('source_type', '=', 'FIXED_CHARGE').where('source_ref', '=', ref).executeTakeFirst()) continue;
         const amount = BigInt(fc.amount_minor) * BigInt(fc.quantity);
         await this.post(trx, { folioId: folio.id, propertyId, currency: folio.currency, businessDate, type: 'CHARGE', txnCode: fc.txn_code, amount, quantity: fc.quantity, unitPrice: BigInt(fc.amount_minor),
-          description: `${fc.description} (${fc.service_date && fc.extra_kind !== 'PACKAGE' ? String(fc.service_date) : d})`, sourceType: 'FIXED_CHARGE', sourceRef: ref, lineId, userId, note: d !== businessDate ? `Night of ${d}` : undefined });
+          description: `${fc.description} (${fc.service_date && fc.extra_kind !== 'PACKAGE' ? String(fc.service_date) : d})`, sourceType: 'FIXED_CHARGE', sourceRef: ref, serviceDate: d, lineId, userId, note: d !== businessDate ? `Night of ${d}` : undefined });
       }
     }
   }

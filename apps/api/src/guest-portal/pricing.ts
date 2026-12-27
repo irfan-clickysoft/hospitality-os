@@ -82,7 +82,7 @@ export class GuestPricing {
     const taxBy = new Map<string, { code: string; rateBp: number; taxMinor: bigint }>();
     for (const n of nights) {
       const l = live.find((x) => x.id === n.reservation_room_id)!; const nt = { roomMinor: BigInt(n.room_minor), extrasMinor: BigInt(n.extras_minor), discountMinor: BigInt(n.discount_minor) };
-      const t = await this.tax.previewIn(trx, r.property_id, { date: n.business_date, residency: r.residency, lines: nightTaxLines(nightParts(readSnap(l.package_parts), l, { date: n.business_date, ...nt }), nt) });
+      const t = await this.tax.previewIn(trx, r.property_id, { date: n.business_date, residency: r.residency, reservationId: r.id, lines: nightTaxLines(nightParts(readSnap(l.package_parts), l, { date: n.business_date, ...nt }), nt) });
       for (const e of t.byCode) { const k = `${e.code}:${e.rateBp}`; const x = taxBy.get(k) ?? { code: e.code, rateBp: e.rateBp, taxMinor: 0n }; x.taxMinor += e.taxMinor; taxBy.set(k, x); }
     }
     // extras booked with the stay (D1 slice 2): each with what it comes to, and its tax with the stay's
@@ -90,7 +90,7 @@ export class GuestPricing {
       .where('reservation_room_id', 'in', live.map((l) => l.id)).where('cancelled_at', 'is', null).orderBy('service_date').orderBy('created_at').execute();
     const plan = booked.length ? (await this.folios.fixedPlan(trx, live.map((l) => ({ id: l.id, departure: String(l.departure) })))).filter((c) => booked.some((x) => x.id === c.extraId)) : [];
     for (const c of plan) {
-      const t = await this.tax.previewIn(trx, r.property_id, { date: c.date, residency: r.residency, lines: [{ txnCode: c.txnCode, netMinor: c.amountMinor }] });
+      const t = await this.tax.previewIn(trx, r.property_id, { date: c.date, residency: r.residency, reservationId: r.id, lines: [{ txnCode: c.txnCode, netMinor: c.amountMinor }] });
       for (const e of t.byCode) { const k = `${e.code}:${e.rateBp}`; const x = taxBy.get(k) ?? { code: e.code, rateBp: e.rateBp, taxMinor: 0n }; x.taxMinor += e.taxMinor; taxBy.set(k, x); }
     }
     const extras = booked.map((x) => {
