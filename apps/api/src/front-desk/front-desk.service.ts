@@ -31,6 +31,7 @@ import { DEFAULT_RULES } from './registration-card.js';
 import { idHash, last4, maskId, normaliseIdNumber, type IdType } from './id-documents.js';
 import { PreCheckinService } from '../guest-portal/pre-checkin.js';
 import { parseRule, percentFor, share } from './short-stay.js';
+import { readSnap, withoutArrivalParts } from '../rates/package-split.js';
 import type * as S from './schemas.js';
 
 type Trx = Transaction<DB>;
@@ -799,8 +800,10 @@ export class FrontDeskService {
       const reason = i.discount ? i.discount.reason : { code: 'CORPORATE' as const, note: `${b.group.code}: the group's price, kept for the nights after the group` };
       const made = await this.res.createIn(trx, propertyId, userId, { guestId: b.res.guest_id, lines: [{ quoteToken: opt.quoteToken! }], source: b.res.source as never, ...(opt.discount ? { discountReason: reason } : {}),
         notesInternal: `Stays on after group ${b.group.code} (booking ${b.res.confirmation_no}, room ${b.room.number}).` } as never);
-      const newLine = await trx.selectFrom('reservation_room').select(['id', 'room_type_id', 'arrival', 'departure']).where('reservation_id', '=', made.id as string).executeTakeFirstOrThrow();
-      await trx.updateTable('reservation_room').set({ continues_line_id: lineId }).where('id', '=', newLine.id).execute();
+      const newLine = await trx.selectFrom('reservation_room').select(['id', 'room_type_id', 'arrival', 'departure', 'package_parts']).where('reservation_id', '=', made.id as string).executeTakeFirstOrThrow();
+      // the guest arrived with the group: what the rate gives only on the arrival night (an airport pick-up) is not given, nor charged, again
+      const kept = withoutArrivalParts(readSnap(newLine.package_parts));
+      await trx.updateTable('reservation_room').set({ continues_line_id: lineId, package_parts: kept ? JSON.stringify(kept) : null } as never).where('id', '=', newLine.id).execute();
       try { await this.res.assignIn(trx, propertyId, { id: newLine.id, room_type_id: newLine.room_type_id, arrival: String(newLine.arrival).slice(0, 10), departure: String(newLine.departure).slice(0, 10) }, b.room.room_id, 'STAY_ON'); }
       catch (e) { if ((e as { response?: { code?: string } }).response?.code === 'ROOM_NOT_FREE') throw fail(409, 'ROOM_NOT_FREE_FOR_STAY_ON', `Room ${b.room.number} is booked by someone else for some of these nights. Move that booking first, or book this guest separately.`); throw e; }
       const n = nightsOf(b.line.departure, i.departure).length;
