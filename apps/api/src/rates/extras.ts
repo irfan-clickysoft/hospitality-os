@@ -133,7 +133,7 @@ export class ExtrasService {
         serviceTime: x.service_time ? String(x.service_time).slice(0, 5) : null, transfer: d.transfer ?? null, note: d.note ?? null,
         amount: fmt(mine.reduce((a, c) => a + c.amountMinor, 0n)), onBill: fmt(mine.filter((c) => c.posted).reduce((a, c) => a + c.amountMinor, 0n)),
         nights: x.kind === 'PACKAGE' ? new Set(mine.map((c) => c.date)).size : null,
-        bookedBy: names.get(x.created_by) ?? null, bookedAt: x.created_at, cancelled: x.cancelled_at ? { at: x.cancelled_at, by: x.cancelled_by ? names.get(x.cancelled_by) ?? null : null } : null };
+        bookedBy: x.created_by ? names.get(x.created_by) ?? null : null, bookedAt: x.created_at, cancelled: x.cancelled_at ? { at: x.cancelled_at, by: x.cancelled_by ? names.get(x.cancelled_by) ?? null : null } : null };
     });
   }
   async forBooking(propertyId: string, reservationId: string) {

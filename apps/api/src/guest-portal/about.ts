@@ -44,13 +44,15 @@ export class GuestAboutService {
   }
 
   /** What the branch tells a guest who leaves tomorrow or today: shown from the day before departure while they are in the house. */
-  async departureFor(trx: Trx, r: { property_id: string }, lines: Array<{ status: string; departure: string }>) {
+  async departureFor(trx: Trx, r: { property_id: string }, lines: Array<{ status: string; departure: string; lateUntil?: string | null }>) {
     const live = lines.filter((l) => ['CHECKED_IN', 'CONFIRMED', 'OPTION'].includes(l.status));
     if (!live.some((l) => l.status === 'CHECKED_IN')) return null;
     const p = await trx.selectFrom('property').select(['business_date', 'check_out_time', 'guest_info']).where('id', '=', r.property_id).executeTakeFirstOrThrow();
     const leaves = live.map((l) => String(l.departure)).sort().slice(-1)[0]!;
     if (leaves > addDays(String(p.business_date), 1)) return null;
-    return { date: leaves, time: String(p.check_out_time).slice(0, 5), text: readGuestInfo(p.guest_info).departure };
+    const usual = String(p.check_out_time).slice(0, 5);
+    const late = live.filter((l) => l.departure === leaves && l.lateUntil).map((l) => String(l.lateUntil).slice(0, 5)).sort().slice(-1)[0];   // a late check-out they bought (D3 slice 3)
+    return { date: leaves, time: late && late > usual ? late : usual, text: readGuestInfo(p.guest_info).departure };
   }
 
   /** The guest's own answers: the preferences they tick replace those on the profile (they know best); their own dates are kept, added or taken off. */

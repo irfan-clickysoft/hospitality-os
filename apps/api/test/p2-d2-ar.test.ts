@@ -91,8 +91,10 @@ describe('write-offs and credit notes', () => {
     expect(await item(c.id, it1.id)).toMatchObject({ open: { amount: '0.00' }, status: 'SETTLED' });
     expect(await owes(c.id)).toBe('0.00');
     await code(call('POST', u(w, `ar-items/${it1.id}/void`), OM(), { reason: 'Billed in error' }), 409, 'ITEM_HAS_ADJUSTMENTS');
-    const audit = await adminDb.selectFrom('audit_log').select(['action', 'after']).where('resource_id', '=', it1.id).where('action', 'like', 'ar.adjust%').orderBy('occurred_at').execute();
-    expect(audit.map((x) => x.action)).toEqual(['ar.adjust_request', 'ar.adjust_apply', 'ar.adjust_request', 'ar.adjust_apply', 'ar.adjust_request', 'ar.adjust_apply']);
+    const audit = await adminDb.selectFrom('audit_log').select(['action', 'after', 'occurred_at']).where('resource_id', '=', it1.id).where('action', 'like', 'ar.adjust%').orderBy('occurred_at').execute();
+    // each of the three was asked for and applied at once, in one transaction (the two share its time, so their order within it is not defined)
+    const byTx = new Map<string, string[]>(); for (const x of audit) byTx.set(new Date(x.occurred_at as never).toISOString(), [...(byTx.get(new Date(x.occurred_at as never).toISOString()) ?? []), x.action]);
+    expect([...byTx.values()].map((xs) => xs.sort())).toEqual([['ar.adjust_apply', 'ar.adjust_request'], ['ar.adjust_apply', 'ar.adjust_request'], ['ar.adjust_apply', 'ar.adjust_request']]);
   });
 
   it('above the set amount a second person approves it; a credit note has a number per branch and takes back its share of the tax', async () => {

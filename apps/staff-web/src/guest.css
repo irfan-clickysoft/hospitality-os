@@ -188,3 +188,8 @@ html[data-contrast="high"] .bk :is(.bk-sec, .bk-room, .bk-ticket, .bk-sidecard) 
   .bk .bk-fold { max-block-size: none; overflow: visible; -webkit-mask-image: none; mask-image: none; } .bk :is(#bk-pay, #bk-rules, #bk-terms).bk-sec { break-inside: auto; }                     /* on paper the terms are whole */ .bk :is(h3, h4) { break-after: avoid; }
   .bk .bk-ticket { margin: 0; } .bk :is(.bk-sec, .bk-room, .bk-ticket) { box-shadow: none; border: 1px solid #bbb; border-radius: 10px; break-inside: avoid; } .bk .bk-rooms { border: 0; break-inside: auto; } .bk .bk-sec-head { break-after: avoid; } .bk .bk-gallery { display: none; } .bk .bk-quick { display: none; } .bk-money { background: none; border: 1px solid #bbb; } .bk-bar { display: none; } .bk-cols { display: block; } .bk-main { gap: 12px; }
 }
+/* Phase 2 D3 slice 3: offers for the stay */
+.bk-upsell { display: grid; gap: 0; list-style: none; margin: 0; padding: 0; } .bk-upsell-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; padding-block: 14px; border-block-start: 1px solid var(--line); }
+.bk-upsell-item:first-child { border-block-start: 0; padding-block-start: 4px; } .bk-upsell-text { display: grid; gap: 3px; } .bk-upsell-price { display: grid; justify-items: end; gap: 6px; text-align: end; }
+.bk-upsell-item.taken .bk-upsell-text strong::after { content: none; } .bk-upsell-price .bk-tag { gap: 5px; }
+@media (max-width: 420px) { .bk-upsell-item { grid-template-columns: 1fr; } .bk-upsell-price { justify-items: start; text-align: start; } }

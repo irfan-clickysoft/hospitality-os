@@ -14,6 +14,7 @@ import { OccupantDocs } from '../desk/OccupantDocs.js';
 import { IdOnFileOffer, IdOnFileUsed, useIdOnFile } from '../desk/IdOnFile.js';
 import { PreCheckinOffer, PreIdUsed, type PreView } from '../desk/PreCheckinDesk.js';
 import { TimingFeeBox } from '../desk/TimingFee.js';
+import { RoomOffers } from '../desk/Offers.js';
 import { RoomPicker } from '../desk/RoomPicker.js';
 import type { ReservationDetail } from '../desk/types.js';
 import { Banner, Field, RoomState, SaveState, StatusBadge, type SaveStatus } from '../ui/ds.js';
@@ -102,6 +103,7 @@ export function CheckIn({ stay }: { stay: Stay }) {
       {flagged && <Banner level="BLOCKER" title={t('bl.GUEST_FLAGGED')}>{t('bl.d.GUEST_FLAGGED')}</Banner>}
       {!can('frontdesk.check_in') && <Banner level="INFO" title={t('perm.needFrontDesk')}>{t('perm.askColleague')}</Banner>}
       <DueAlerts r={res} moment="CHECK_IN" onChanged={stay.refresh} />
+      <RoomOffers r={res} lineId={ln.id} atCheckIn onTaken={() => { setPicked(null); setChangeRoom(false); stay.refresh(); setPickerKey((k) => k + 1); }} />
 
       <section className="step" aria-labelledby="s-room"><h3 id="s-room"><span className="stepno">1</span> {t('ci.step.room')}</h3>
         {stillIn && <Banner level="BLOCKER" title={t('ci.stillIn', { room: boardRoom!.number, guest: stillIn.guestName, no: stillIn.confirmationNo })} action={<button onClick={() => navigate(bookingLink(stillIn.reservationId, stillIn.lineId))}>{t('ex.openOther')}</button>}>{t('ci.stillInHelp')}</Banner>}
