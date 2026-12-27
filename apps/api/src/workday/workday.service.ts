@@ -65,7 +65,8 @@ export class WorkdayService {
       const credit = await one(sql`SELECT coalesce(sum(amount_minor), 0)::text AS v, count(*)::int AS n FROM ar_item WHERE tenant_id = ${t} AND property_id = ${propertyId} AND item_date = ${bd}::date`);
       const by = (m: string) => BigInt(pay.rows.find((x) => x.method === m)?.v ?? '0');
       const collected = pay.rows.reduce((a, x) => a + BigInt(x.v), 0n);
-      const roomsV = BigInt(rooms.v ?? '0'), otherV = BigInt(other.other ?? '0'), feesV = BigInt(other.fees ?? '0');
+      // the room nights are at their booked prices, which already hold what the rate includes (breakfast, a transfer): those parts are not counted again
+      const roomsV = BigInt(rooms.v ?? '0'), otherV = BigInt(other.other ?? '0') - BigInt(other.in_room ?? '0'), feesV = BigInt(other.fees ?? '0');
       return { date: bd, businessDate: p.business_date, currency: cur, nights: Number(rooms.nights ?? 0),
         sales: { rooms: fmt(roomsV, cur), other: fmt(otherV, cur), fees: fmt(feesV, cur), total: fmt(roomsV + otherV + feesV, cur) },
         collected: { cash: fmt(by('CASH'), cur), card: fmt(by('CARD_SLIP'), cur), bankTransfer: fmt(by('BANK_TRANSFER'), cur), wallet: fmt(by('WALLET'), cur), total: fmt(collected, cur), refunds: fmt(BigInt(refunds.v ?? '0'), cur), net: fmt(collected - BigInt(refunds.v ?? '0'), cur) },

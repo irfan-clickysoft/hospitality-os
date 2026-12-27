@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nightParts, nightTaxLines, partCount, readSnap, type PackageSnap } from './package-split.js';
+import { nightParts, nightTaxLines, partCount, readSnap, withoutArrivalParts, type PackageSnap } from './package-split.js';
 
 const part = (o: Partial<PackageSnap['parts'][number]>): PackageSnap['parts'][number] =>
   ({ packageId: 'p1', packageName: 'Bed and breakfast', partId: Math.random().toString(36), name: 'Breakfast', txnCode: 'FNB', priceMinor: '150000', basis: 'PER_ADULT', rhythm: 'EACH_NIGHT', ...o });
@@ -32,6 +32,20 @@ describe('package split (D1)', () => {
     const parts = nightParts(snap(part({})), stay, night('2026-11-05', 1_200_000, 100_000));
     expect(nightTaxLines(parts, { roomMinor: 1_200_000n, extrasMinor: 300_000n, discountMinor: 100_000n })).toEqual([
       { txnCode: 'ROOM', netMinor: 900_000n }, { txnCode: 'FNB', netMinor: 300_000n }, { txnCode: 'ROOM_EXTRAS', netMinor: 300_000n }, { txnCode: 'ROOM', netMinor: -100_000n }]);
+  });
+
+  it('leaves the arrival-night parts out of a stay that continues another, and a package that had nothing else', () => {
+    const transfer = part({ name: 'Transfer', txnCode: 'TRANSPORT_OWNED', priceMinor: '300000', basis: 'PER_ROOM', rhythm: 'ARRIVAL_NIGHT' });
+    const s = snap(part({}), transfer);
+    const kept = withoutArrivalParts(s)!;
+    expect(kept.parts.map((x) => x.name)).toEqual(['Breakfast']);
+    expect(nightParts(kept, stay, night('2026-11-05', 1_200_000))).toEqual([{ txnCode: 'FNB', amount: 300_000n, names: ['Breakfast'] }]);   // even on the line's own first night
+    const both: PackageSnap = { packages: [...s.packages, { id: 'p2', code: 'PICK', name: 'Pick-up', exclusions: [] }, { id: 'p3', code: 'WIFI', name: 'Wi-Fi', exclusions: [] }],
+      parts: [part({}), { ...transfer, packageId: 'p2' }] };
+    expect(withoutArrivalParts(both)!.packages.map((x) => x.code)).toEqual(['BB', 'WIFI']);                 // a package with no parts at all stays listed
+    expect(withoutArrivalParts(snap(transfer))).toBeNull();
+    expect(withoutArrivalParts(snap(part({})))).toEqual(snap(part({ partId: expect.any(String) as never })));
+    expect(withoutArrivalParts(null)).toBeNull();
   });
 
   it('reads a stored copy from JSON text or an object, and ignores anything else', () => {

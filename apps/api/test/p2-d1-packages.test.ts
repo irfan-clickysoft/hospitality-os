@@ -14,7 +14,7 @@ type W = Awaited<ReturnType<typeof hotel>>;
 const audit = (w: W) => ok(call('POST', u(w, 'night-audit/runs'), O(), {}));
 const BB = { code: 'BB', name: 'Bed and breakfast', exclusions: ['Lunch and dinner'],
   parts: [{ name: 'Breakfast', txnCode: 'FNB', price: '1500', basis: 'PER_ADULT' }, { name: 'Welcome drink', txnCode: 'MISC', price: '0', rhythm: 'ARRIVAL_NIGHT' }] };
-const postings = async (w: W, id: string) => (await ok(call('GET', u(w, `reservations/${id}/folio`), O()))).postings as Array<{ type: string; txnCode: string; description: string; amount: { amount: string } }>;
+const postings = async (w: W, id: string) => (await ok(call('GET', u(w, `reservations/${id}/folio`), O()))).postings as Array<{ id: string; type: string; txnCode: string; description: string; amount: { amount: string } }>;
 const charges = async (w: W, id: string) => (await postings(w, id)).filter((p) => p.type === 'CHARGE').map((p) => [p.txnCode, p.amount.amount, p.description]);
 
 let taxed = 0;
@@ -114,5 +114,63 @@ describe('a rate that includes a package', () => {
     expect((await K.detail(w, (await book(w, { arrival: '2026-11-05', departure: '2026-11-06' })).id)).lines[0].packages).toHaveLength(1);
     await ok(call('PATCH', u(w, `packages/${pk.id}`), O(), { status: 'INACTIVE', version: 2 }));
     expect((await K.detail(w, (await book(w, { arrival: '2026-11-05', departure: '2026-11-06' })).id)).lines[0].packages).toBeUndefined();
+  });
+});
+
+describe('the parts a rate includes are counted and charged once', () => {
+  it('counts breakfast once in the day\'s sales: in the room nights at their booked price, not again as food, even when moved to another bill', async () => {
+    const w = await hotel(); await setBd(w, '2026-11-05'); at('2026-11-05', '12:00');
+    const pk = await ok(call('POST', u(w, 'packages'), O(), BB), 201);
+    await ok(call('PUT', u(w, `rate-plans/${w.bar}/packages`), O(), { packageIds: [pk.id] }));
+    const r = await book(w, { arrival: '2026-11-05', departure: '2026-11-07' });
+    await checkIn(w, r, w.room['101']!);
+    const main = (await ok(call('GET', u(w, `reservations/${r.id}/folio`), O()))).folio;
+    await ok(call('POST', u(w, `folios/${main.id}/charges`), O(), { txnCode: 'FNB', amount: '500', description: 'Tea' }), 201);
+    const sales = async (d: string) => (await ok(call('GET', u(w, `sales-summary?date=${d}`), O()))).sales;
+    const flash = async () => { const f = await ok(call('GET', u(w, 'insights/flash'), O())); return (m: string) => f.rows.find((x: any) => x.metric === m)?.today; };
+    const day1 = { rooms: { amount: '12000.00' }, other: { amount: '500.00' }, total: { amount: '12500.00' } };
+    expect(await sales('2026-11-05')).toMatchObject(day1);                                   // before the audit: breakfast is in the room's price
+    at('2026-11-06', '01:00'); await audit(w);
+    expect(await charges(w, r.id)).toContainEqual(['FNB', '3000.00', 'Breakfast 2026-11-05']);
+    expect(await sales('2026-11-05')).toMatchObject(day1);                                   // after it: the 3,000 posted as food is not counted a second time
+    // the next day the night's breakfast is moved to a second bill: neither its reversal nor its new line is food sold that day
+    const w2 = await ok(call('POST', u(w, `reservations/${r.id}/windows`), O(), { payer: { kind: 'OTHER', name: 'Ali Raza (brother)' } }), 201);
+    const bf = (await postings(w, r.id)).find((p) => p.type === 'CHARGE' && p.txnCode === 'FNB' && p.description.startsWith('Breakfast'))!;
+    await ok(call('POST', u(w, `reservations/${r.id}/postings/${bf.id}/move`), K.k.OM, { toFolioId: w2.id, reason: 'His brother pays for breakfast' }));
+    expect(await sales('2026-11-06')).toMatchObject({ rooms: { amount: '12000.00' }, other: { amount: '0.00' }, total: { amount: '12000.00' } });
+    let row = await flash();
+    expect([row('Total sales so far today'), row('of which rooms'), row('of which food and other')]).toEqual(['12000.00', '12000.00', '0.00']);
+    // a charge that is not part of the room still counts as food
+    await ok(call('POST', u(w, `folios/${main.id}/charges`), O(), { txnCode: 'FNB', amount: '700', description: 'Dinner' }), 201);
+    expect(await sales('2026-11-06')).toMatchObject({ other: { amount: '700.00' }, total: { amount: '12700.00' } });
+    row = await flash();
+    expect([row('Total sales so far today'), row('of which food and other')]).toEqual(['12700.00', '700.00']);
+  });
+
+  it('gives a guest who stays on after their group no second arrival-night part', async () => {
+    const w = await hotel(); await setBd(w, '2026-11-05'); at('2026-11-05', '12:00');
+    const pk = await ok(call('POST', u(w, 'packages'), O(), { code: 'BBT', name: 'Breakfast and pick-up', parts: [
+      { name: 'Breakfast', txnCode: 'FNB', price: '1500', basis: 'PER_ADULT' }, { name: 'Airport pick-up', txnCode: 'TRANSPORT_OWNED', price: '3000', rhythm: 'ARRIVAL_NIGHT' }] }), 201);
+    const pick = await ok(call('POST', u(w, 'packages'), O(), { code: 'PICK', name: 'Pick-up only', parts: [{ name: 'Airport pick-up', txnCode: 'TRANSPORT_OWNED', price: '3000', rhythm: 'ARRIVAL_NIGHT' }] }), 201);
+    await ok(call('PUT', u(w, `rate-plans/${w.bar}/packages`), O(), { packageIds: [pk.id, pick.id] }));
+    const grp = await ok(call('POST', u(w, 'groups'), O(), { name: 'Malik party', contactName: 'Asad Malik', cutoffDate: '2026-11-05', blocks: [{ roomTypeId: w.rt, arrival: '2026-11-05', departure: '2026-11-06', rooms: 1 }] }), 201);
+    const q = await ok(call('POST', u(w, 'quotes'), O(), { arrival: '2026-11-05', departure: '2026-11-06', adults: 2, channel: 'PHONE' }));
+    const b = await ok(call('POST', u(w, `groups/${grp.id}/reservations`), O(), { guestId: await K.guest(), source: 'PHONE', lines: [{ quoteToken: q.options[0].quoteToken }] }, K.key()), 201);
+    expect((await K.detail(w, b.id)).lines[0].packages.map((p: any) => p.name)).toEqual(['Breakfast and pick-up', 'Pick-up only']);
+    await checkIn(w, b, w.room['101']!);
+    const own = (await ok(call('POST', u(w, `reservations/${b.id}/rooms/${b.lines[0].id}/stay-on`), O(), { departure: '2026-11-08' }), 201)).reservation;
+    // the stay-on keeps breakfast; the pick-up was on the group booking's arrival night, and a package that was only the pick-up is not listed at all
+    expect((await K.detail(w, own.id)).lines[0].packages).toEqual([{ name: 'Breakfast and pick-up', exclusions: [], parts: [{ name: 'Breakfast', price: '1500.00', basis: 'PER_ADULT', rhythm: 'EACH_NIGHT' }] }]);
+    const kept = await adminDb.selectFrom('reservation_room').select('package_parts').where('id', '=', own.lines[0].id).executeTakeFirstOrThrow();
+    expect((kept.package_parts as any).parts.map((x: any) => x.name)).toEqual(['Breakfast']);
+  });
+
+  it('refuses a part priced above what the ledger can hold, in words', async () => {
+    const w = await hotel();
+    const big = { ...BB, code: 'BIG', parts: [{ name: 'Private jet', txnCode: 'TRANSPORT_THIRDPARTY', price: '2000000', rhythm: 'ARRIVAL_NIGHT' }] };
+    const no = await code(call('POST', u(w, 'packages'), O(), big), 422, 'VALIDATION_FAILED');
+    expect(no.detail).toContain('Private jet');
+    const made = await ok(call('POST', u(w, 'packages'), O(), { ...big, parts: [{ ...big.parts[0], price: '1000000' }] }), 201);   // the most a part can cost
+    await code(call('PATCH', u(w, `packages/${made.id}`), O(), { parts: big.parts, version: 1 }), 422, 'VALIDATION_FAILED');
   });
 });

@@ -50,6 +50,19 @@ export function nightTaxLines(parts: readonly NightPart[], night: { roomMinor: b
     { txnCode: 'ROOM_EXTRAS', netMinor: night.extrasMinor }, { txnCode: 'ROOM', netMinor: -night.discountMinor }];
 }
 
+/**
+ * What a line that continues another stay keeps (a guest staying on after their group): the guest has already arrived, so the parts given only on the
+ * arrival night (an airport pick-up) are left out; the night's price is unchanged and that share stays with the room.
+ */
+export function withoutArrivalParts(snap: PackageSnap | null): PackageSnap | null {
+  if (!snap) return null;
+  const parts = snap.parts.filter((p) => p.rhythm !== 'ARRIVAL_NIGHT');
+  if (parts.length === snap.parts.length) return snap;
+  // a package that gave nothing but arrival-night parts gives this line nothing, so it is not listed as included either
+  const packages = snap.packages.filter((k) => parts.some((p) => p.packageId === k.id) || !snap.parts.some((p) => p.packageId === k.id));
+  return packages.length ? { packages, parts } : null;
+}
+
 /** Reads a stored snapshot, tolerating null and the shapes JSON gives back. */
 export function readSnap(v: unknown): PackageSnap | null {
   if (!v) return null;
