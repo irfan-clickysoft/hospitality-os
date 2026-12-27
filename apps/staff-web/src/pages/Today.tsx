@@ -24,9 +24,9 @@ const Gate = lazy(() => import('../desk/Gate.js').then((m) => ({ default: m.Gate
 const Maintenance = lazy(() => import('../desk/Maintenance.js').then((m) => ({ default: m.Maintenance })));
 
 export interface Blocker { code: string; level: Level; amount?: Amount }
-interface Arrival { expectedArrival: string | null; reservationId: string; lineId: string; confirmationNo: string; status: string; guest: { name: string; vip: boolean }; roomType: { code: string; name: string }; adults: number; children: number; room: { id: string; number: string; hkStatus: string } | null; specialRequests: string | null; blockers: Blocker[]; nights: number }
+interface Arrival { expectedArrival: string | null; reservationId: string; lineId: string; confirmationNo: string; status: string; guest: { name: string; vip: boolean }; roomType: { code: string; name: string }; adults: number; children: number; room: { id: string; number: string; hkStatus: string } | null; specialRequests: string | null; blockers: Blocker[]; nights: number; arrival?: string }
 interface Departure { reservationId: string; lineId: string; confirmationNo: string; status: string; guest: { name: string; vip: boolean }; roomType: { code: string }; room: string | null; departure: string; balance: Amount; blockers: Blocker[] }
-interface TodayData { businessDate: string; closing?: { localDate: string; daysBehind: number; due: boolean; stopped: boolean; running: boolean }; summary: { arrivalsPending: number; arrivalsDone: number; departuresPending: number; departuresDone: number; inHouse: number; noShowCandidates: number; arrivalsWithProblems: number; departuresWithProblems: number }; arrivals: Arrival[]; departures: Departure[] }
+interface TodayData { businessDate: string; arrivalDate?: string; closing?: { localDate: string; daysBehind: number; due: boolean; stopped: boolean; running: boolean }; summary: { arrivalsPending: number; arrivalsDone: number; departuresPending: number; departuresDone: number; inHouse: number; noShowCandidates: number; arrivalsWithProblems: number; departuresWithProblems: number }; arrivals: Arrival[]; departures: Departure[] }
 
 const RANK: Record<Level, number> = { BLOCKER: 0, ACTION: 1, INFO: 2 };
 const worst = (b: Blocker[]) => b.reduce((m, x) => Math.min(m, RANK[x.level]), 3);
@@ -72,7 +72,7 @@ function Grouped<T>({ rows, group, render }: { rows: T[]; group: (r: T) => 'atte
     </div>))}</>;
 }
 
-const MANAGER_KINDS = new Set(['REFUND_TO_APPROVE', 'REFUND_TO_SEND', 'FOOD_TO_APPROVE', 'PETTY_TO_APPROVE', 'PETTY_TO_ISSUE', 'PAYMENT_TO_VERIFY', 'ONLINE_PAYMENT_REVIEW', 'RATE_TO_APPROVE', 'COMPLIANCE_TASKS', 'CHARGE_REVIEWS', 'WORK_ORDER_URGENT', 'NO_SHOW_CANDIDATES', 'GUEST_FLAGGED']);
+const MANAGER_KINDS = new Set(['REFUND_TO_APPROVE', 'BILL_FIX_TO_APPROVE', 'REFUND_TO_SEND', 'FOOD_TO_APPROVE', 'PETTY_TO_APPROVE', 'PETTY_TO_ISSUE', 'PAYMENT_TO_VERIFY', 'ONLINE_PAYMENT_REVIEW', 'RATE_TO_APPROVE', 'COMPLIANCE_TASKS', 'CHARGE_REVIEWS', 'WORK_ORDER_URGENT', 'NO_SHOW_CANDIDATES', 'GUEST_FLAGGED']);
 /** What the branch has sold so far today and how it was paid, for the managers; it refreshes while the page is open. */
 function SalesToday() {
   const { t } = useT(); const { property } = useAuth();
@@ -109,11 +109,13 @@ function StatCard({ on, onClick, icon, tone, n, label, done, total, flag }: { on
 }
 
 /** Closing the business day: a stopped night audit, a night that was never closed (work is still recorded on the old date), or tonight's audit now due. */
-function ClosingBanner({ bd, c }: { bd: string; c: NonNullable<TodayData['closing']> }) {
-  const { t } = useT(); const { can } = useAuth();
+function ClosingBanner({ businessDate, arrivalDate, c }: { businessDate: string; arrivalDate: string; c: NonNullable<TodayData['closing']> }) {
+  const { t, locale } = useT(); const { can } = useAuth(); const bd = shortDate(businessDate, locale), today = shortDate(arrivalDate, locale);
   const open = can('nightaudit.run') ? <Link className="button" to="/reports?tab=nightaudit">{t('nac.open')}</Link> : undefined;
   if (c.stopped) return <Banner level="BLOCKER" title={t('nac.stopped.title', { date: bd })} action={open}>{t('nac.stopped')}{!open && ` ${t('nac.askManager')}`}</Banner>;
-  if (c.daysBehind > 0 && !c.running) return <Banner level="BLOCKER" title={t('nac.missed.title', { date: bd })} action={open}>{t('nac.missed', { date: bd, today: c.localDate })}{!open && ` ${t('nac.askManager')}`}</Banner>;
+  // who arrives now is booked from today; in the small hours from the night that is ending; and at a branch many days behind from its own date
+  const missed = arrivalDate > businessDate ? 'nac.missed' : c.daysBehind === 1 ? 'nac.missed.night' : 'nac.missed.far';
+  if (c.daysBehind > 0 && !c.running) return <Banner level="BLOCKER" title={t('nac.missed.title', { date: bd })} action={open}>{t(missed, { date: bd, today, n: c.daysBehind })}{!open && ` ${t('nac.askManager')}`}</Banner>;
   if (c.due && open) return <Banner level="ACTION" title={t('nac.due.title', { date: bd })} action={open}>{t('nac.due')}</Banner>;
   return null;
 }
@@ -144,10 +146,11 @@ function DeskToday() {
   };
   const nextOut = (x: Departure): string => (x.blockers.some((b) => b.code === 'BALANCE_DUE') ? t('q.settle') : can('frontdesk.check_out') ? t('q.checkOut') : t('q.open'));
   const stale = today.offline;
+  const late = !!d?.arrivalDate && d.arrivalDate > d.businessDate;      // last night's audit has not been run: the guests of both days are listed, each with the date
   const arrivalRow = (a: Arrival) => (
     
             <QueueRow key={a.lineId} to={bookingLink(a.reservationId, a.lineId)} name={a.guest.name} vip={a.guest.vip} done={a.status === 'CHECKED_IN'} status={a.status} blockers={a.blockers} next={nextFor(a)} room={a.room?.number}
-      sub={`${a.expectedArrival ? `${t('eta.at', { time: a.expectedArrival })} · ` : ''}${a.confirmationNo} · ${a.roomType.name} · ${a.room ? `${t('d.room')} ${a.room.number}` : t('d.noRoom')} · ${t('d.nights', { n: a.nights })}`} />
+      sub={`${a.expectedArrival ? `${t('eta.at', { time: a.expectedArrival })} · ` : ''}${a.confirmationNo} · ${a.roomType.name} · ${a.room ? `${t('d.room')} ${a.room.number}` : t('d.noRoom')} · ${t('d.nights', { n: a.nights })}${late && a.arrival ? ` · ${t('today.arrives', { date: shortDate(a.arrival, locale) })}` : ''}`} />
   );
 
   return (
@@ -164,7 +167,7 @@ function DeskToday() {
           </div>)}
       </header>
       {stale && <Banner level="ACTION" title={t('state.staleTitle')}>{t('state.staleText')}</Banner>}
-      {d?.closing && <ClosingBanner bd={d.businessDate} c={d.closing} />}
+      {d?.closing && <ClosingBanner businessDate={d.businessDate} arrivalDate={d.arrivalDate ?? d.businessDate} c={d.closing} />}
       <WakeUpDue />
       <CreditWatch />
       <WaitlistDue />

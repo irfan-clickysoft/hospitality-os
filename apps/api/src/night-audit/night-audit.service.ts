@@ -322,7 +322,7 @@ export class NightAuditService {
         (SELECT count(*)::int FROM late_arrival_hold WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${bd}::date AND outcome = 'HELD') AS held,
         (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_in_business_date = ${bd}::date) AS arrivals,
         (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_out_business_date = ${bd}::date) AS departures,
-        (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'CHECKED_IN') AS in_house,
+        (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'CHECKED_IN' AND arrival <= ${bd}::date) AS in_house,
         (SELECT count(*)::int FROM reservation_history h WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.action = 'NO_SHOW' AND h.occurred_at > ${since} AND ${notUndone}) AS no_shows,
         (SELECT count(*)::int FROM reservation_history h WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.action = 'CANCEL' AND h.occurred_at > ${since} AND ${notUndone}) AS cancellations`.execute(trx)).rows[0]!;
     const rev = await sql<{ txn_code: string; room_type_id: string | null; source: string | null; n: number; amount: string }>`
@@ -371,6 +371,7 @@ export class NightAuditService {
   /**
    * What reopening the most recent closed day would do, and what stands in the way. A day can be reopened only while nothing has been recorded on the
    * day after it (no bill entries, payments, check-ins or check-outs, cashier drawers, deposits or orders), so nothing dated on that day has to move.
+   * A guest who arrived on that day before the late audit was run does not count: their stay started ahead of the open day, and may again.
    */
   async reopenCheck(propertyId: string) { return this.tdb.tx((trx) => this.reopenPlan(trx, propertyId, false)); }
 
@@ -386,8 +387,8 @@ export class NightAuditService {
     const c = (await sql<Record<string, number>>`SELECT
         (SELECT count(*)::int FROM folio_posting WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${next}::date) AS postings,
         (SELECT count(*)::int FROM payment WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${next}::date) AS payments,
-        (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_in_business_date = ${next}::date) AS check_ins,
-        (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_out_business_date = ${next}::date) AS check_outs,
+        (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_in_business_date = ${next}::date AND checked_in_at > ${run.completed_at}) AS check_ins,
+        (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_out_business_date = ${next}::date AND checked_out_at > ${run.completed_at}) AS check_outs,
         (SELECT count(*)::int FROM cashier_session WHERE tenant_id = ${t} AND property_id = ${propertyId} AND (opened_business_date = ${next}::date OR status = 'OPEN')) AS cashier,
         (SELECT count(*)::int FROM cash_handover WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${next}::date) AS handovers,
         (SELECT count(*)::int FROM security_deposit_event WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${next}::date) AS deposits,

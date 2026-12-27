@@ -90,6 +90,8 @@ export const StayDiscount = z.object({
 export const WalkIn = z.object({
   guestId: uuid.optional(), guest: CreateGuest.optional(),
   roomTypeId: uuid, nights: z.number().int().min(1).max(60).default(1),
+  /** Left out: today. Given only while the night audit is late, for a guest who came in last night and is entered in the morning. */
+  arrival: businessDate.optional(),
   adults: z.number().int().min(1).max(20).default(2), children: z.number().int().min(0).max(20).default(0), extraBeds: z.number().int().min(0).max(5).default(0),
   ratePlanId: uuid.optional(), companyId: uuid.nullish(), roomId: uuid.optional(),
   occupants: Occupants, purposeOfVisit: z.string().trim().max(80).nullish(),

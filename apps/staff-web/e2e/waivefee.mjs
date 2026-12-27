@@ -89,7 +89,7 @@ try {
   const p = await open('manager@sunset.local', { width: 390, height: 844 });
   await go(p, `/reservations/${never.id}?tab=bill`);
   await p.getByRole('button', { name: 'Waive the charge' }).waitFor();
-  check('on the bill, waiving takes the place of reversing for that charge', await p.locator('li', { hasText: /No-show fee/ }).getByRole('button', { name: 'Reverse' }).count() === 0);
+  check('on the bill, waiving takes the place of correcting for that charge', await p.locator('li', { hasText: /No-show fee/ }).getByRole('button', { name: 'Correct', exact: true }).count() === 0);
   await setLang(p, 'ur');
   await p.getByRole('button', { name: 'چارج معاف کریں' }).click();
   await p.getByRole('dialog').getByRole('textbox').fill('Called ahead');

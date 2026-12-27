@@ -9,7 +9,8 @@ import { useLive } from '../state.js';
 import { AccountPicker } from '../desk/AccountPicker.js';
 import { CancelEffect } from '../desk/CancelEffect.js';
 import { statusText } from '../desk/RefundRequests.js';
-import type { RefundRequest } from '../desk/types.js';
+import { CorrectionList } from '../desk/BillCorrections.js';
+import type { BillCorrection, RefundRequest } from '../desk/types.js';
 import { Badge, Chip, ErrorLine } from '../ui/kit.js';
 import { Waiting } from '../ui/Waiting.js';
 
@@ -22,6 +23,8 @@ export function Refunds() {
   const [view, setView] = useState<'open' | 'closed'>('open');
   const live = useLive<{ items: RefundRequest[] }>(`/v1/refund-requests?status=${view}`, 30_000);
   const items = live.data?.items;
+  // wrong lines the desks asked to have corrected: the same people answer them
+  const fixes = useLive<{ items: BillCorrection[] }>(`/v1/bill-corrections?status=${view}`, 30_000);
   const groups = view === 'open' && items ? [
     { id: 'approve', title: t('rq.g.approve'), items: items.filter((q) => q.status === 'REQUESTED') },
     { id: 'send', title: t('rq.g.send'), items: items.filter((q) => q.status === 'APPROVED' && q.method !== 'CASH') },
@@ -35,8 +38,13 @@ export function Refunds() {
         <Chip active={view === 'open'} onClick={() => setView('open')}>{t('rq.open')}</Chip>
         <Chip active={view === 'closed'} onClick={() => setView('closed')}>{t('rq.history')}</Chip>
       </div>
+      {fixes.data && fixes.data.items.length > 0 && <section className="stack" aria-labelledby="h-fixes">
+        <h3 id="h-fixes">{t(view === 'open' ? 'bc.toApprove' : 'bc.history')} ({fixes.data.items.length})</h3>
+        <CorrectionList everywhere items={fixes.data.items} onChanged={fixes.reload} />
+        {items && items.length > 0 && view === 'closed' && <h3>{t('rq.historyTitle')}</h3>}
+      </section>}
       {!items ? <Waiting on={live} />
-        : items.length === 0 ? <p className="okbox">{view === 'open' ? t('rq.none') : t('rq.noHistory')}</p>
+        : items.length === 0 ? (fixes.data?.items.length ? null : <p className="okbox">{view === 'open' ? t('rq.none') : t('rq.noHistory')}</p>)
         : view === 'open' ? groups.map((g) => (
           <section key={g.id} className="stack" aria-labelledby={`rq-${g.id}`}>
             <h3 id={`rq-${g.id}`}>{g.title} ({g.items.length})</h3>

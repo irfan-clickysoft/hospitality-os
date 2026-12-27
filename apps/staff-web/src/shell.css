@@ -221,6 +221,10 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .kt-col { display: grid; gap: 10px; align-content: start; min-width: 0; } .kt-col h3 { margin: 0; } .kt-col ul { display: grid; gap: 10px; margin: 0; }
 @media (max-width: 900px) { .kt-board { grid-template-columns: minmax(0, 1fr); } .kt-col.none { display: none; } }
 
+/* A wrong line on a bill: what it says and what it should say. */
+.bc-how { border: 0; padding: 0; margin: 0; } .bc-how legend { font-weight: 600; padding: 0; margin-block-end: 4px; }
+.bc-change { text-align: end; } .bc-change s { color: var(--muted); } [dir="rtl"] .bc-to { display: inline-block; transform: scaleX(-1); }
+
 /* The guest page's texts and their Urdu, side by side; on a phone one under the other. */
 .ur-row { display: grid; gap: 6px 20px; padding-block: 12px; border-block-start: 1px solid var(--line); } .ur-row:first-of-type { border-block-start: 0; }
 .ur-row > p { margin: 0; padding-block-start: 10px; overflow-wrap: anywhere; text-align: start; } .ur-row > div { display: grid; gap: 4px; min-inline-size: 0; } .ur-row textarea { inline-size: 100%; resize: vertical; line-height: 1.9; }

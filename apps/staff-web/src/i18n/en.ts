@@ -331,7 +331,7 @@ export const en = {
   'err.ROOM_OCCUPIED': 'There is still a guest in this room.',
   'err.ROOM_BLOCKED': 'This room is out of order for the stay.',
   'err.ROOM_REQUIRED': 'Choose a room first.',
-  'err.TOO_EARLY': 'This booking has not reached its arrival date.',
+  'err.TOO_EARLY': 'This booking starts on a later date. Until 6 AM it is still the night before: if the guest takes that night too, change the arrival date first.',
   'err.STAY_ENDED': 'The stay dates have passed. Extend the stay first.',
   'err.ID_INVALID': 'The ID number is not valid.',
   'err.PASSPORT_REQUIRED': 'Foreign guests must be registered with a passport.',

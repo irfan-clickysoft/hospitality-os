@@ -14,6 +14,7 @@ import { CLOCK, type ClockLike } from '../common/clock.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { ComplianceService } from '../compliance/compliance.service.js';
 import { FolioService } from '../folio/folio.service.js';
+import { arrivalDay } from '../folio/leaving-date.js';
 import { GuestsService } from '../guests/guests.service.js';
 import { residencyOf } from '../guests/schemas.js';
 import { IdempotencyService, hashRequest } from '../idempotency/idempotency.service.js';
@@ -337,13 +338,14 @@ export class ReservationsService {
   async list(propertyId: string, q: z.infer<typeof S.ListQuery>) {
     return this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId);
-      const date = q.date ?? p.business_date;
+      // without a date: the open business date and, while last night's audit is late, today as well
+      const date = q.date ?? p.business_date, until = q.date ?? arrivalDay({ businessDate: p.business_date, timezone: p.timezone, now: this.clock.now() });
       let qb = trx.selectFrom('reservation_room as rr').innerJoin('reservation as r', 'r.id', 'rr.reservation_id').innerJoin('guest as g', 'g.id', 'r.guest_id')
         .select(['rr.id as line_id', 'r.id', 'r.confirmation_no', 'r.status as res_status', 'rr.status', 'r.source', 'r.at_risk', 'r.guarantee_type', 'r.deposit_required_minor', 'r.deposit_paid_minor', 'r.currency',
           'rr.arrival', 'rr.departure', 'rr.adults', 'rr.children', 'rr.room_type_id', 'rr.total_minor', 'g.full_name', 'g.phone', 'g.vip', 'r.external_ref'])
         .where('rr.property_id', '=', propertyId);
-      if (q.view === 'arrivals') qb = qb.where('rr.arrival', '=', date).where('rr.status', 'in', ['OPTION', 'CONFIRMED', 'CHECKED_IN']);
-      else if (q.view === 'departures') qb = qb.where('rr.departure', '=', date).where('rr.status', 'in', ['CHECKED_IN', 'CHECKED_OUT']);
+      if (q.view === 'arrivals') qb = qb.where('rr.arrival', '>=', date).where('rr.arrival', '<=', until).where('rr.status', 'in', ['OPTION', 'CONFIRMED', 'CHECKED_IN']);
+      else if (q.view === 'departures') qb = qb.where('rr.departure', '>=', date).where('rr.departure', '<=', until).where('rr.status', 'in', ['CHECKED_IN', 'CHECKED_OUT']);
       else if (q.view === 'in-house') qb = qb.where('rr.status', '=', 'CHECKED_IN');
       if (q.status) qb = qb.where('rr.status', '=', q.status);
       if (q.arrivalFrom) qb = qb.where('rr.arrival', '>=', q.arrivalFrom);
