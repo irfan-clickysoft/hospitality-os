@@ -103,7 +103,7 @@ next to staff sessions. A separate address for `/book` would remove that; worth 
 booking code adds for staff. Server errors are logged with the route, not the address, so hold and guest tokens stay out of logs.
 
 **T10. Personal data kept longer than needed** (L4). The guest's details on a hold are cleared when it ends. The keyed hash of a visitor's
-address is now cleared one day after their hold ends (migration 0141), long enough for the day's limits. A guest's yes to offers is kept with
+address is now cleared one day after their hold ends (migration 0142), long enough for the day's limits. A guest's yes to offers is kept with
 the words they read, in their language. *Left:* the audit row of a web booking keeps the visitor's address and browser, as every audit row
 does; kept as long as the audit trail.
 

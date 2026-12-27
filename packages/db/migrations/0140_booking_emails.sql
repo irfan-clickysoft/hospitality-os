@@ -1,4 +1,4 @@
--- 0139 The booking page's emails (docs/booking-page.md, step 5): the confirmation every web booking gets, and for a bank transfer the account,
+-- 0140 The booking page's emails (docs/booking-page.md, step 5): the confirmation every web booking gets, and for a bank transfer the account,
 -- one reminder before the deadline, a word when the money arrived, and a notice if the booking lapsed. In the language the guest booked in.
 
 -- The language the guest used on the page when they booked: their emails are written in it.

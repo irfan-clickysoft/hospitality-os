@@ -1,4 +1,4 @@
--- 0138 The booking page's last steps (docs/booking-page.md, step 3): the guest's details on the hold, the booking it becomes, the guest's yes to
+-- 0139 The booking page's last steps (docs/booking-page.md, step 3): the guest's details on the hold, the booking it becomes, the guest's yes to
 -- offers kept with the rest of their consent, and the one bank account each branch shows its guests in full for transfers.
 
 -- What the guest typed while the rooms were held. Kept only while the hold is open: once it ends (booked, run out, given back or handed to the
