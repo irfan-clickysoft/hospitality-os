@@ -1,4 +1,4 @@
--- 0131 Phase 1, work package A5 (docs/opera-gap-analysis/01-phase-1-plan.md): splitting and watching a stay's bill.
+-- 0132 Phase 1, work package A5 (docs/opera-gap-analysis/01-phase-1-plan.md): splitting and watching a stay's bill.
 --   folio (WINDOW)      bill windows 2 to 8 of a stay, each with its own payer (the guest, another person, or a company); window 1 stays the stay's guest bill (15.02)
 --   folio_route         routing: the charges of one kind (room, food, laundry ...) land on a chosen window as they are posted (15.03, 15.27)
 --   fixed_charge        a charge posted every night of the stay, or once, by the night audit: parking, a cot, a daily newspaper (09.15)

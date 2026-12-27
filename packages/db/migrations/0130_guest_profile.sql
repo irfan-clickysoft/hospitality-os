@@ -1,4 +1,4 @@
--- 0129 Phase 1, work package A4 (docs/opera-gap-analysis/01-phase-1-plan.md): the guest profile.
+-- 0130 Phase 1, work package A4 (docs/opera-gap-analysis/01-phase-1-plan.md): the guest profile.
 --   preference_option   the business's list of preferences (pillow, floor, diet, room); a room preference can carry a rule that room choice uses (07.11, 07.12, 14.09)
 --   guest_preference    a guest's chosen preferences
 --   vip_level           VIP levels, each with an amenity for the room and an alert at arrival (07.13, 14.11)

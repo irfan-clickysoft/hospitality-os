@@ -354,13 +354,13 @@ A feature counts as completed in the register only when all of these hold:
 | WP | Status | Pull request | Notes |
 |---|---|---|---|
 | A1 | Built, in review | – | Market segments (04.18, 25.11) and booking alerts (04.21) merged in PR 247; copy a booking (04.15) |
-| A2 | Built, in review | – | Guest messages, wake-up calls, traces and scheduled reminders, files on a booking (06.21, 06.22, 14.02, 14.03, 14.05, 14.13, 04.30); migration 0128 |
-| A3 | Built, in review | – | Group check-in and check-out, undo check-out, batch room assignment, group rates, rolling no-shows (06.05, 06.24, 06.25, 06.10, 08.09, 19.07, 17.18); migration 0130 |
-| A4 | Built, in review | – | Guest preferences, VIP levels, consent, spend history, duplicates and merge (07.10–07.13, 07.18–07.20, 14.09, 14.11); migration 0129 |
-| A5 | Built, in review | – | Bill windows, routing, moving charges, paid-outs, fixed charges, credit limit (15.02, 15.03, 15.08, 15.21, 15.27, 09.15, 15.28); migration 0131 |
-| A6 | Built, in review | – | Central reservations across branches and moving a booking between branches (27.01, 27.05, 27.06); migration 0132 |
-| A7 | Built, in review | – | Waiting list, sell limits, promotion codes, rooms held while booking (04.13, 05.10, 08.07, 05.18); migration 0133 |
-| A8 | Built, in review | – | Housekeeping share-out by credits, floor and skill; room discrepancies (12.05, 12.14); migration 0134 |
+| A2 | Built, in review | – | Guest messages, wake-up calls, traces and scheduled reminders, files on a booking (06.21, 06.22, 14.02, 14.03, 14.05, 14.13, 04.30); migration 0129 |
+| A3 | Built, in review | – | Group check-in and check-out, undo check-out, batch room assignment, group rates, rolling no-shows (06.05, 06.24, 06.25, 06.10, 08.09, 19.07, 17.18); migration 0131 |
+| A4 | Built, in review | – | Guest preferences, VIP levels, consent, spend history, duplicates and merge (07.10–07.13, 07.18–07.20, 14.09, 14.11); migration 0130 |
+| A5 | Built, in review | – | Bill windows, routing, moving charges, paid-outs, fixed charges, credit limit (15.02, 15.03, 15.08, 15.21, 15.27, 09.15, 15.28); migration 0132 |
+| A6 | Built, in review | – | Central reservations across branches and moving a booking between branches (27.01, 27.05, 27.06); migration 0133 |
+| A7 | Built, in review | – | Waiting list, sell limits, promotion codes, rooms held while booking (04.13, 05.10, 08.07, 05.18); migration 0134 |
+| A8 | Built, in review | – | Housekeeping share-out by credits, floor and skill; room discrepancies (12.05, 12.14); migration 0135 |
 | M (01.01) | Closed with A1–A8 | – | Stay360 PMS roll-up |
 | B1–B4 | Waiting for gate | – | Founder's channel decisions (N-01, N-07, N-15) and a signed provider contract |
 | C1 | Waiting for gate | – | Owner signs off PayFast testing |

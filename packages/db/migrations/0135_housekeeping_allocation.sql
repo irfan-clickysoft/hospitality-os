@@ -1,4 +1,4 @@
--- 0134 Phase 1 A8: housekeeping tasks shared out automatically by credits, floor and skill; rooms where housekeeping and the front desk disagree.
+-- 0135 Phase 1 A8: housekeeping tasks shared out automatically by credits, floor and skill; rooms where housekeeping and the front desk disagree.
 
 -- An attendant's working profile at one property: the task types they do, the floors they are usually on, how many credits make a full shift,
 -- and the business date they were last marked on duty (so the supervisor's list for the day stays ticked).
