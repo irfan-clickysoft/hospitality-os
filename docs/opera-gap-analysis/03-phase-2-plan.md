@@ -428,7 +428,7 @@ The same as Phase 1's ([definition of done](01-phase-1-plan.md#definition-of-don
 
 | WP | Status | Pull request | Notes |
 |---|---|---|---|
-| D1 | In progress | – | Started 27 December 2026. Slice 1 built: packages with parts and exclusions, rates that include them, the night audit posting each part to its own code with its own tax, inclusions shown to the desk and the guest. Eight register items completed (08.10, 09.01–09.03, 09.06, 09.09, 09.10, 18.08); 04.26, 09.05 and 09.14 partly, 09.14 waiting for the accountant's tax codes. Next: add-ons and transfers booked with the stay, then consumption, then tax-inclusive prices. |
+| D1 | In progress | Slice 1: PR 254 | Started 27 December 2026. Slice 1 (PR 254) built packages with parts and exclusions, rates that include them, the night audit posting each part to its own code with its own tax, and inclusions shown to the desk and the guest: 08.10, 09.01–09.03, 09.06, 09.09, 09.10 and 18.08 completed. Slice 2 built extras booked with the stay: the hotel's list of extras, an extra booked on a room for a day and time (a transfer with its flight and meeting place), a package added to one booking on top of its rate, each reaching the bill on its day, counted in what the booking owes, shown on the guest's page and listed on Today for the desk: 04.26, 09.05 and 09.16 completed. 09.14 waits for the accountant's tax codes. Next: consumption (09.13), then tax-inclusive prices and exemptions (15.25). |
 | D2–D10 | Not started | – | In the order above |
 | E1–E3 | Waiting for gate | – | See Gates |
 | F1–F3 | On request | – | See Gates |

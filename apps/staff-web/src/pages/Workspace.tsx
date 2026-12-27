@@ -25,6 +25,7 @@ import { segName, useSegments } from '../desk/Segments.js';
 import { NewBooking } from '../desk/NewBooking.js';
 import { UndoCheckOut } from '../desk/StayBatch.js';
 import { BillWindows, CreditBadge } from '../desk/BillWindows.js';
+import { StayExtras } from '../desk/Extras.js';
 import { MoveBranchSheet, mayMove, useOpenAt } from '../desk/Branches.js';
 import type { Line, ReservationDetail } from '../desk/types.js';
 import { Banner, ConfirmCard, InlineConfirm, ResStatus, RoomState, SaveState, Skeleton, StatusBadge, Tabs, type SaveStatus } from '../ui/ds.js';
@@ -355,6 +356,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
                   {r.guarantee.atRisk && !stay.blockers.some((b) => b.code === 'AT_RISK') && <Banner level="ACTION" title={t('rs.atRisk')} action={deposit}>{t('rs.depositNeeded')}: {money(r.guarantee.depositRequired)}</Banner>}
                   {r.penalty.amount.amount !== '0.00' && <Banner level="INFO" title={`${t(r.penalty.reason === 'NO_SHOW' ? 'rs.feeNoShow' : 'rs.feeCancel')}: ${money(r.penalty.amount)}${r.penalty.waived ? ` (${t('rs.waived')})` : ''}`}
                     action={mayWaive(r, can) ? <button onClick={() => setDialog({ kind: 'waive' })}>{t('wf.go')}</button> : undefined} />}
+                  <StayExtras r={r} onChanged={stay.refresh} />
                   <AlertsBlock r={r} onChanged={stay.refresh} />
                   <MessagesBlock r={r} />
                   <WakeUpBlock r={r} businessDate={stay.businessDate} />

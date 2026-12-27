@@ -1,4 +1,4 @@
-/** Phase 2, work package D1: packages a rate includes. Same keys in both languages. */
+/** Phase 2, work package D1: packages a rate includes, and extras booked with the stay. Same keys in both languages. */
 export const d1En = {
   'pk.title': 'Packages', 'pk.help': 'What a rate includes besides the room, such as breakfast, dinner or an airport pick-up. The guest pays the rate as before; each night the part is moved from the room to its own charge, so it is counted and taxed as food or transport.',
   'pk.name': 'Name', 'pk.code': 'Code', 'pk.namePh': 'Bed and breakfast', 'pk.description': 'Description (shown to guests)', 'pk.parts': 'Includes', 'pk.plans': 'Rates', 'pk.sale': 'On sale',
@@ -12,6 +12,21 @@ export const d1En = {
   'pk.planTitle': 'This rate includes: {plan}', 'pk.planHelp': 'The rate’s price does not change. New bookings on this rate get the packages ticked here; bookings already made keep theirs.',
   'pk.noneYet': 'Add a package below first.', 'pk.showOff': 'Show switched off ({n})', 'pk.hideOff': 'Hide switched off', 'pk.includes': 'Includes', 'pk.excludes': 'Not included',
   'err.STALE': 'Someone else changed this a moment ago. Open it again and make your change.',
+  // slice 2: extras booked with the stay
+  'ex.listTitle': 'Extras guests can add', 'ex.listHelp': 'Things a guest can book with the stay, such as an airport pick-up, a cake or late check-out. Each reaches the bill on its day, charged as you choose here.',
+  'ex.none': 'No extras yet.', 'ex.add': 'Add an extra', 'ex.change': 'Change', 'ex.changeOf': 'Change {name}', 'ex.code': 'Code', 'ex.name': 'Name', 'ex.namePh': 'Airport pick-up',
+  'ex.description': 'Description', 'ex.kind': 'Kind', 'ex.kind.ITEM': 'Item or service', 'ex.kind.TRANSFER': 'Transfer (asks for the flight and pick-up place)', 'ex.chargeAs': 'Charged as', 'ex.price': 'Price',
+  'ex.active': 'Can be booked', 'ex.keepsBooked': 'Extras already booked keep their price.', 'ex.save': 'Save extra', 'ex.off': 'Switched off', 'ex.showOff': 'Show switched off ({n})', 'ex.hideOff': 'Hide switched off',
+  'ex.title': 'Extras', 'ex.help': 'Extras booked with the stay reach the bill on their day. A package added here is charged on top of the rate every night.', 'ex.nothing': 'No extras booked.',
+  'ex.book': 'Book an extra', 'ex.bookPkg': 'Add a package', 'ex.what': 'Extra', 'ex.pkg': 'Package', 'ex.room': 'Room', 'ex.roomN': 'Room {n}', 'ex.day': 'Day', 'ex.time': 'Time', 'ex.qty': 'How many',
+  'ex.flight': 'Flight', 'ex.place': 'Where to meet', 'ex.placePh': 'Arrivals hall, gate 2', 'ex.passengers': 'People', 'ex.direction': 'Which way', 'ex.dir.ARRIVAL': 'Pick-up on arrival', 'ex.dir.DEPARTURE': 'Drop-off on leaving',
+  'ex.note': 'Note', 'ex.notePh': 'Message on the cake', 'ex.confirm': 'Book', 'ex.cancel': 'Cancel extra', 'ex.cancelled': 'Cancelled', 'ex.onBill': '{amount} on the bill', 'ex.nights': '{n} nights',
+  'ex.pkgHelp': 'Charged on top of the rate from tonight, or the first night, to the end of the stay.', 'ex.lastDay': 'On the day the guest leaves it goes on the bill with the last night.',
+  'ex.booked': 'Extra booked.', 'ex.wasCancelled': 'Extra cancelled. What it already put on the bill stays there; correct it on the bill if it was not delivered.', 'ex.noneToBook': 'Add extras under Rates first.',
+  'ex.dueTitle': 'Pick-ups and extras', 'ex.today': 'Today', 'ex.tomorrow': 'Tomorrow', 'ex.extra': 'Extra',
+  'err.EXTRA_OFF': 'That extra is switched off.', 'err.PACKAGE_OFF': 'That package is not on sale today.', 'err.ALREADY_INCLUDED': 'The rate already includes that package.',
+  'err.NO_NIGHTS_LEFT': 'No nights of this stay are left.', 'err.EXTRA_CHARGE': 'This charge belongs to an extra: cancel the extra on the booking.',
+  'err.DATE_PAST': 'That day has passed. Post it as a charge on the bill instead.', 'err.DATE_OUTSIDE_STAY': 'Choose a day of the stay.', 'err.STAY_NOT_OPEN': 'This room’s stay is over or cancelled.',
 };
 
 export const d1Ur: Record<keyof typeof d1En, string> = {
@@ -27,4 +42,18 @@ export const d1Ur: Record<keyof typeof d1En, string> = {
   'pk.planTitle': 'اس ریٹ میں شامل: {plan}', 'pk.planHelp': 'ریٹ کی قیمت نہیں بدلتی۔ اس ریٹ پر نئی بکنگ کو یہاں چنے ہوئے پیکج ملتے ہیں؛ پہلے سے بنی بکنگ کے اپنے رہتے ہیں۔',
   'pk.noneYet': 'پہلے نیچے پیکج شامل کریں۔', 'pk.showOff': 'بند پیکج دکھائیں ({n})', 'pk.hideOff': 'بند پیکج چھپائیں', 'pk.includes': 'شامل', 'pk.excludes': 'شامل نہیں',
   'err.STALE': 'ابھی کسی اور نے اسے بدلا ہے۔ دوبارہ کھولیں اور اپنی تبدیلی کریں۔',
+  'ex.listTitle': 'مہمان کے لیے اضافی خدمات', 'ex.listHelp': 'وہ چیزیں جو مہمان قیام کے ساتھ بک کر سکتا ہے، جیسے ایئرپورٹ سے لانا، کیک یا دیر سے چیک آؤٹ۔ ہر ایک اپنے دن بل پر آتی ہے، اسی مد میں جو آپ یہاں چنیں۔',
+  'ex.none': 'ابھی کوئی اضافی خدمت نہیں۔', 'ex.add': 'اضافی خدمت شامل کریں', 'ex.change': 'تبدیل کریں', 'ex.changeOf': '{name} تبدیل کریں', 'ex.code': 'کوڈ', 'ex.name': 'نام', 'ex.namePh': 'ایئرپورٹ سے لانا',
+  'ex.description': 'تفصیل', 'ex.kind': 'قسم', 'ex.kind.ITEM': 'چیز یا خدمت', 'ex.kind.TRANSFER': 'ٹرانسفر (فلائٹ اور ملنے کی جگہ پوچھتا ہے)', 'ex.chargeAs': 'کس مد میں', 'ex.price': 'قیمت',
+  'ex.active': 'بک ہو سکتی ہے', 'ex.keepsBooked': 'پہلے سے بک شدہ خدمات کی قیمت وہی رہتی ہے۔', 'ex.save': 'محفوظ کریں', 'ex.off': 'بند', 'ex.showOff': 'بند دکھائیں ({n})', 'ex.hideOff': 'بند چھپائیں',
+  'ex.title': 'اضافی خدمات', 'ex.help': 'قیام کے ساتھ بک کی گئی خدمات اپنے دن بل پر آتی ہیں۔ یہاں شامل کیا گیا پیکج ہر رات ریٹ کے اوپر لگتا ہے۔', 'ex.nothing': 'کوئی اضافی خدمت بک نہیں۔',
+  'ex.book': 'اضافی خدمت بک کریں', 'ex.bookPkg': 'پیکج شامل کریں', 'ex.what': 'خدمت', 'ex.pkg': 'پیکج', 'ex.room': 'کمرہ', 'ex.roomN': 'کمرہ {n}', 'ex.day': 'دن', 'ex.time': 'وقت', 'ex.qty': 'تعداد',
+  'ex.flight': 'فلائٹ', 'ex.place': 'کہاں ملنا ہے', 'ex.placePh': 'آمد ہال، گیٹ 2', 'ex.passengers': 'افراد', 'ex.direction': 'کس طرف', 'ex.dir.ARRIVAL': 'آمد پر لانا', 'ex.dir.DEPARTURE': 'روانگی پر چھوڑنا',
+  'ex.note': 'نوٹ', 'ex.notePh': 'کیک پر پیغام', 'ex.confirm': 'بک کریں', 'ex.cancel': 'منسوخ کریں', 'ex.cancelled': 'منسوخ', 'ex.onBill': 'بل پر {amount}', 'ex.nights': '{n} راتیں',
+  'ex.pkgHelp': 'آج رات سے، یا پہلی رات سے، قیام کے آخر تک ریٹ کے اوپر لگتا ہے۔', 'ex.lastDay': 'روانگی کے دن کی خدمت آخری رات کے ساتھ بل پر آتی ہے۔',
+  'ex.booked': 'اضافی خدمت بک ہو گئی۔', 'ex.wasCancelled': 'اضافی خدمت منسوخ ہو گئی۔ جو بل پر آ چکا وہ رہتا ہے؛ اگر خدمت نہیں دی گئی تو بل پر درست کریں۔', 'ex.noneToBook': 'پہلے ریٹس میں اضافی خدمات شامل کریں۔',
+  'ex.dueTitle': 'پک اپ اور اضافی خدمات', 'ex.today': 'آج', 'ex.tomorrow': 'کل', 'ex.extra': 'خدمت',
+  'err.EXTRA_OFF': 'یہ خدمت بند ہے۔', 'err.PACKAGE_OFF': 'یہ پیکج آج فروخت پر نہیں۔', 'err.ALREADY_INCLUDED': 'ریٹ میں یہ پیکج پہلے سے شامل ہے۔',
+  'err.NO_NIGHTS_LEFT': 'اس قیام کی کوئی رات باقی نہیں۔', 'err.EXTRA_CHARGE': 'یہ چارج ایک اضافی خدمت کا ہے: بکنگ پر خدمت منسوخ کریں۔',
+  'err.DATE_PAST': 'وہ دن گزر چکا۔ اسے بل پر چارج کے طور پر لگائیں۔', 'err.DATE_OUTSIDE_STAY': 'قیام کا کوئی دن چنیں۔', 'err.STAY_NOT_OPEN': 'اس کمرے کا قیام ختم یا منسوخ ہو چکا ہے۔',
 };

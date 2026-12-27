@@ -9,6 +9,7 @@ import type { Amount } from './types.js';
 import { Waiting } from '../ui/Waiting.js';
 import { PromoCodes, SellLimits } from './SalesControls.js';
 import { Packages, PlanPackages } from './Packages.js';
+import { Addons } from './Extras.js';
 
 interface Plan { promoOnly?: boolean; id: string; code: string; name: string; kind: 'BASE' | 'DERIVED'; parentPlanId: string | null; derive: { type: string; value: number | string; roundTo: string } | null; extraBed: Amount; status: string; version: number }
 interface PlanDetail extends Plan { baseRates: Array<{ roomTypeId: string; amount: Amount; weekendAmount: Amount | null; extraAdult: Amount; extraChild: Amount }> }
@@ -38,6 +39,7 @@ export function Rates() {
         {plan && <PlanPackages key={`pp-${plan.id}-${pkgs}`} base={base} plan={plan} onChanged={() => setPlanPkgs((n) => n + 1)} />}
         {plan && <SellLimits key={`sl-${plan.id}`} base={base} plan={plan} onSaved={plans.reload} />}
         <Packages base={base} tick={planPkgs} onChanged={() => setPkgs((n) => n + 1)} />
+        <Addons base={base} />
         <PromoCodes base={base} plans={list} />
         <p className="muted small">{t('rt.taxNote')}</p>
       </>}

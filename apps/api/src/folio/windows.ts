@@ -81,7 +81,7 @@ export class BillWindowsService {
       const coIds = [...new Set(bills.filter((b) => b.folio_type === 'WINDOW').map((b) => b.company_id).filter((x): x is string => !!x))];
       const companies = new Map((coIds.length ? await trx.selectFrom('company').select(['id', 'name']).where('id', 'in', coIds).execute() : []).map((c) => [c.id, c.name]));
       const routes = await trx.selectFrom('folio_route').select(['route_key', 'folio_id']).where('reservation_id', '=', id).execute();
-      const fixed = await trx.selectFrom('fixed_charge as f').innerJoin('reservation_room as l', 'l.id', 'f.reservation_room_id').select(['f.id', 'f.reservation_room_id', 'l.line_no', 'f.txn_code', 'f.description', 'f.amount_minor', 'f.quantity', 'f.frequency', 'f.start_date', 'f.end_date', 'f.stopped_at'])
+      const fixed = await trx.selectFrom('fixed_charge as f').innerJoin('reservation_room as l', 'l.id', 'f.reservation_room_id').select(['f.id', 'f.reservation_room_id', 'l.line_no', 'f.txn_code', 'f.description', 'f.amount_minor', 'f.quantity', 'f.frequency', 'f.start_date', 'f.end_date', 'f.stopped_at', 'f.stay_extra_id'])
         .where('f.reservation_id', '=', id).orderBy('f.created_at').execute();
       const paidOuts = await trx.selectFrom('paid_out').select(['id', 'folio_id', 'posting_id', 'amount_minor', 'payee', 'reason', 'receipt_ref', 'created_at']).where('folio_id', 'in', ids).orderBy('created_at').execute();
       const total = bills.reduce((a, b) => a + BigInt(b.balance_minor), 0n);
@@ -98,7 +98,7 @@ export class BillWindowsService {
           }),
         })),
         routes: routes.map((x) => ({ key: x.route_key, folioId: x.folio_id })),
-        fixedCharges: fixed.map((f) => ({ id: f.id, lineId: f.reservation_room_id, lineNo: f.line_no, txnCode: f.txn_code, description: f.description, amount: fmt(f.amount_minor, cur), quantity: f.quantity, frequency: f.frequency, startDate: f.start_date, endDate: f.end_date, stopped: !!f.stopped_at })),
+        fixedCharges: fixed.map((f) => ({ id: f.id, lineId: f.reservation_room_id, lineNo: f.line_no, txnCode: f.txn_code, description: f.description, amount: fmt(f.amount_minor, cur), quantity: f.quantity, frequency: f.frequency, startDate: f.start_date, endDate: f.end_date, stopped: !!f.stopped_at, extraId: f.stay_extra_id })),
         paidOuts: paidOuts.map((x) => ({ id: x.id, folioId: x.folio_id, postingId: x.posting_id, amount: fmt(x.amount_minor, cur), payee: x.payee, reason: x.reason, receiptRef: x.receipt_ref, at: x.created_at })),
         total: fmt(total, cur),
         credit: { limit: limit === null ? null : fmt(limit, cur), over: limit !== null && total > limit, by: limit !== null && total > limit ? fmt(total - limit, cur) : null },
@@ -254,8 +254,9 @@ export class BillWindowsService {
   async stopFixed(propertyId: string, id: string, fcId: string) {
     return this.tdb.tx(async (trx) => {
       await this.stay(trx, propertyId, id);
-      const fc = await trx.selectFrom('fixed_charge').select(['id', 'stopped_at']).where('id', '=', fcId).where('reservation_id', '=', id).executeTakeFirst();
+      const fc = await trx.selectFrom('fixed_charge').select(['id', 'stopped_at', 'stay_extra_id']).where('id', '=', fcId).where('reservation_id', '=', id).executeTakeFirst();
       if (!fc) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Charge not found' });
+      if (fc.stay_extra_id && !fc.stopped_at) throw fail(409, 'EXTRA_CHARGE', 'This charge is an extra booked with the stay: cancel the extra under Extras');
       if (fc.stopped_at) return { id: fc.id, stopped: true };
       await trx.updateTable('fixed_charge').set({ stopped_at: new Date(), stopped_by: me() }).where('id', '=', fc.id).execute();
       await this.audit.record(trx, { action: 'folio.fixed_charge_stopped', resourceType: 'reservation', resourceId: id, propertyId, after: { fixedChargeId: fc.id } });
