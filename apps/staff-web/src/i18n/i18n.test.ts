@@ -18,6 +18,26 @@ describe('translations', () => {
       expect(placeholders(v), k).toEqual(placeholders(e));
     }
   });
+  it('no key is defined in more than one of the files a language is made of: the later file would quietly replace the other screen’s text', () => {
+    const mods = import.meta.glob<Record<string, Record<string, string>>>('./*.ts', { eager: true });
+    for (const [file, lang] of [['en', 'En'], ['ur', 'Ur']] as const) {
+      const src = readFileSync(new URL(`./${file}.ts`, import.meta.url), 'utf8');
+      const parts = [...src.matchAll(new RegExp(`\\.\\.\\.(\\w+${lang}),`, 'g'))].map((m) => m[1]!);
+      expect(parts.length, file).toBeGreaterThan(0);
+      const own = src.slice(src.indexOf('{', src.indexOf(`export const ${file}`)), src.indexOf(`...${parts[0]},`));
+      const where = new Map<string, string[]>();
+      const add = (k: string, from: string) => where.set(k, [...(where.get(k) ?? []), from]);
+      for (const k of new Set([...own.matchAll(/'([\w.-]+)'\s*:/g)].map((m) => m[1]!))) add(k, `${file}.ts`);
+      for (const part of parts) {
+        const found = Object.entries(mods).find(([, m]) => part in m);
+        expect(found, part).toBeDefined();
+        for (const k of Object.keys(found![1][part]!)) add(k, `${found![0].slice(2)} (${part})`);
+      }
+      expect([...where].filter(([, fs]) => fs.length > 1).map(([k, fs]) => `${k}: ${fs.join(', ')}`), file).toEqual([]);
+    }
+    expect(translate('en', 'cp.title', {})).toBe('Search and commands');
+    expect(translate('en', 'pc.title', {})).toBe('Petty Cash');
+  });
   it('substitutes values and keeps unknown placeholders visible', () => {
     expect(translate('en', 'banner.pending', { n: 3 })).toBe('3 waiting to send');
     expect(translate('ur', 'banner.pending', { n: 3 })).toContain('3');
