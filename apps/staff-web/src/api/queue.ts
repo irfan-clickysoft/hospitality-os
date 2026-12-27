@@ -5,7 +5,7 @@
 export interface QueuedAction {
   id: string; method: 'POST' | 'PUT'; path: string; body?: Record<string, unknown>;
   /** What this action means for the screen (used to show the expected result while it waits). */
-  effect: { kind: 'start' | 'finish' | 'release' | 'skip' | 'dnd' | 'issue' | 'lostfound'; taskId?: string; roomId?: string; dnd?: boolean };
+  effect: { kind: 'start' | 'finish' | 'release' | 'skip' | 'dnd' | 'issue' | 'lostfound' | 'found'; taskId?: string; roomId?: string; dnd?: boolean };
   createdAt: string;
 }
 export interface QueueStore { load(): QueuedAction[]; save(items: QueuedAction[]): void }
