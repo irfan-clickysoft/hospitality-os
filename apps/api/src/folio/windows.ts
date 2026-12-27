@@ -210,6 +210,10 @@ export class BillWindowsService {
       const rows = await trx.selectFrom('folio_posting').selectAll().where('id', 'in', together).orderBy('seq').execute();
       const charges = rows.filter((x) => x.posting_type === 'CHARGE');
       const booked = rows.filter((x) => x.posting_type === 'DISCOUNT' && (!x.parent_posting_id || !together.includes(x.parent_posting_id)));
+      // the desk asked for one of these to be corrected: moving it would take the request off the list with the wrong amount still on a bill
+      const under = charges.length ? (await trx.selectFrom('folio_posting').select('id').where('parent_posting_id', 'in', charges.map((c) => c.id)).where('posting_type', '=', 'DISCOUNT').execute()).map((x) => x.id) : [];
+      const asked = await trx.selectFrom('bill_correction').select('id').where('posting_id', 'in', [...together, ...under]).where('status', '=', 'REQUESTED').executeTakeFirst();
+      if (asked) throw fail(409, 'CORRECTION_WAITING', 'A correction of this charge is waiting for a decision. Approve or refuse it first, then move the charge.');
       const where = i.toFolioId ? `window ${to.window_no ?? 1}` : 'another stay';
       const p = await this.folios.property(trx, propertyId);
       const sameStay = !!i.toFolioId;

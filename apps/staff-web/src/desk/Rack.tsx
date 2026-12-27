@@ -43,7 +43,7 @@ export function Rack() {
         <button className="small" onClick={() => setFrom(null)}>{t('rack.today')}</button>
         <button className="small" onClick={() => setFrom(addDays(d.from, 7))} aria-label={t('rack.next')}>›</button>
         <AutoAssign base={base} bd={d.businessDate} onDone={() => live.reload()} />
-        {can('reservation.create') && <button className="primary small" onClick={() => setBook({ arrival: d.businessDate })}>{t('bk.new')}</button>}
+        {can('reservation.create') && <button className="primary small" onClick={() => setBook({ arrival: d.arrivalDate })}>{t('bk.new')}</button>}
       </div></div>
       <div className="chips"><Chip active={typeFilter === 'ALL'} onClick={() => setTypeFilter('ALL')}>{t('board.filter.all')}</Chip>{d.roomTypes.map((rt) => <Chip key={rt.id} active={typeFilter === rt.id} onClick={() => setTypeFilter(rt.id)}>{rt.name}</Chip>)}</div>
 
@@ -79,7 +79,7 @@ export function Rack() {
         </div>
       </div>
       <p className="legend small muted">{(['CONFIRMED', 'CHECKED_IN', 'DEPARTED'] as const).map((k) => <span key={k} className={`bar-key st-${k.toLowerCase()}`}>{t(`rack.l.${k}` as Key)}</span>)}<span className="bar-key block">{t('occ.OUT_OF_ORDER')}</span></p>
-      {book && <NewBooking initial={book} businessDate={d.businessDate} onClose={() => { setBook(null); live.reload(); }} onOpenReservation={(id) => { setBook(null); open(id); }} />}
+      {book && <NewBooking initial={book} businessDate={d.businessDate} today={d.arrivalDate} onClose={() => { setBook(null); live.reload(); }} onOpenReservation={(id) => { setBook(null); open(id); }} />}
       {assign && <AssignFromRack u={assign} onClose={() => { setAssign(null); live.reload(); }} />}
     </section>
   );

@@ -25,7 +25,7 @@ const login = async (email) => {
 
 const desk = await login('hira@sunset.local');
 await desk.evaluate(() => { window.location.hash = '/today'; });
-check('the front desk sees that the day was not closed', await desk.getByRole('alert').filter({ hasText: `The day ${missed} has not been closed` }).waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
+check('the front desk sees that the day was not closed', await desk.getByRole('alert').filter({ hasText: `The day ${new Date(`${missed}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })} has not been closed` }).waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
 check('and is told to ask the manager (the front desk does not run the audit)', (await desk.getByText('Ask the manager on duty to run the night audit.').count()) > 0);
 
 const page = await login('owner@sunset.local');

@@ -30,6 +30,7 @@ describe('the date a guest leaves on', () => {
     expect(leavingDate({ ...walkIn, businessDate: '2026-11-05', now: ms('2026-11-10', '20:00') })).toBe('2026-11-05');
     expect(leavingDate({ ...walkIn, businessDate: '2026-11-05', now: ms('2026-11-11', '09:00') })).toBe('2026-11-06');          // one night slept, one charged
     expect(leavingDate({ ...walkIn, businessDate: '2026-11-11', now: ms('2026-11-11', '09:00') })).toBe('2026-11-11');
+    expect(leavingDate({ ...walkIn, byCalendar: true, businessDate: '2026-11-05', now: ms('2026-11-11', '09:00') })).toBe('2026-11-11');      // since stays are dated by the calendar, its first night is right
     const inHouse = { ...stay, bookedAt: iso('2026-11-10', '12:00'), checkedInAt: iso('2026-11-10', '12:05'), checkedInBusinessDate: '2026-11-10' };   // already in the house when the hotel started on the system
     expect(leavingDate({ ...inHouse, businessDate: '2026-11-11', now: ms('2026-11-12', '09:00') })).toBe('2026-11-12');
   });

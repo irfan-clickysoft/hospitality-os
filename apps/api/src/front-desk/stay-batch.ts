@@ -136,7 +136,7 @@ export class StayBatchService {
       if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
       nextStatus(line.status, 'REOPEN');
       const ln = await trx.selectFrom('reservation_room').select(['checked_out_business_date', 'original_departure']).where('id', '=', lineId).executeTakeFirstOrThrow();
-      if (String(ln.checked_out_business_date ?? '').slice(0, 10) !== p.business_date) throw fail(422, 'TOO_LATE', 'A check-out can only be undone on the business day it happened');
+      if (String(ln.checked_out_business_date ?? '').slice(0, 10) < p.business_date) throw fail(422, 'TOO_LATE', 'A check-out can only be undone on the business day it happened');
       if (ln.original_departure) throw fail(422, 'LEFT_EARLY', 'This guest left before the booked departure and the nights not stayed went back on sale. Book the guest again instead.');
       const last = await trx.selectFrom('room_assignment as a').innerJoin('room as r', 'r.id', 'a.room_id').select(['a.id', 'a.room_id', 'a.end_reason', 'r.number']).where('a.assignment_ref', '=', lineId)
         .where('a.end_reason', 'in', ['CHECK_OUT', 'STAY_ON']).orderBy('a.ended_at', 'desc').executeTakeFirst();

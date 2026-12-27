@@ -89,7 +89,7 @@ export function StayOnSheet({ r, line, onDone, onClose }: { r: ReservationDetail
  * Housekeeping is not asked to clean the room and the guest keeps the key; the people registered on the group booking are carried over.
  * Kitchen orders that nobody marked as handed over go with the guest, unless the desk puts them on the group booking's bill here.
  */
-export function ChangeoverSheet({ r, line, businessDate, onDone, onChanged, onClose }: { r: ReservationDetail; line: Line; businessDate: string; onDone: () => void; onChanged: () => void; onClose: () => void }) {
+export function ChangeoverSheet({ r, line, today, onDone, onChanged, onClose }: { r: ReservationDetail; line: Line; /** the day it is at the branch, also while last night's audit is late */ today: string; onDone: () => void; onChanged: () => void; onClose: () => void }) {
   const { t, locale } = useT(); const { property, can } = useAuth();
   const next = line.stayOn!;
   const [done, setDone] = useState<{ id: string; confirmationNo: string; room: string } | null>(null);
@@ -105,7 +105,7 @@ export function ChangeoverSheet({ r, line, businessDate, onDone, onChanged, onCl
     // the room is read from the guest's own booking: the group booking, now checked out, no longer holds one
     if (out) { setDone({ id: out.reservation.id, confirmationNo: out.reservation.confirmationNo, room: out.reservation.lines[0]?.assignedRoom?.number ?? line.assignedRoom?.number ?? '' }); onDone(); }
   };
-  const early = businessDate < line.departure; const onHold = next.status === 'OPTION';
+  const early = today < line.departure; const onHold = next.status === 'OPTION';
   return (
     <Sheet title={t('cv.title')} onClose={onClose}>
       {done ? (<div className="stack">

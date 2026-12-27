@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { en } from './en.js';
 import { ur } from './ur.js';
@@ -7,6 +7,16 @@ import { errorText, isRtl, translate } from './index.js';
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
 describe('translations', () => {
+  it('no text is defined twice: the later one would silently replace the text of another screen', () => {
+    // every file here adds its own texts to one list. "Promotion codes" and "Petty Cash" once shared a key, and the Petty Cash screen was headed "Promotion codes"
+    const dir = new URL('./', import.meta.url); const where = new Map<string, string>(); const twice: string[] = [];
+    for (const f of readdirSync(dir).filter((x) => x.endsWith('.ts') && !x.endsWith('.test.ts') && x !== 'ur.ts')) {
+      const text = readFileSync(new URL(f, dir), 'utf8'); const urdu = text.search(/^export const \w*Ur\b/m);      // the same keys follow in Urdu
+      for (const m of (urdu < 0 ? text : text.slice(0, urdu)).matchAll(/(?:^\s*|[,{]\s*)'([\w.-]+)':\s/gm)) { const k = m[1]!; if (where.has(k)) twice.push(`${k} (${where.get(k)} and ${f})`); else where.set(k, f); }
+    }
+    expect(where.size).toBe(Object.keys(en).length);
+    expect(twice).toEqual([]);
+  });
   it('Urdu defines exactly the English keys', () => {
     expect(Object.keys(ur).sort()).toEqual(Object.keys(en).sort());
   });

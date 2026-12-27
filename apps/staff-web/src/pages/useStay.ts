@@ -4,7 +4,7 @@ import type { FolioView, Line, RackData, RackRoom, ReservationDetail } from '../
 import type { Blocker } from './Today.js';
 
 interface TodayRow { reservationId: string; lineId: string; blockers: Blocker[] }
-interface TodayData { businessDate: string; arrivals: TodayRow[]; departures: TodayRow[] }
+interface TodayData { businessDate: string; arrivalDate?: string; arrivals: TodayRow[]; departures: TodayRow[] }
 
 /** What was true when the person started this piece of work. If the live record stops matching it, someone else changed it. */
 interface Baseline { version: number; paid: number; lines: Record<string, { status: string; roomId: string | null; version: number }> }
@@ -25,6 +25,8 @@ export function useStay(reservationId: string, lineParam: string | null, flow?: 
   const today = useLive<TodayData>(can('reservation.view') ? `${base}/today` : null, 15_000, `today-${property!.id}`);
   const r = res.data;
   const businessDate = today.data?.businessDate ?? rack.data?.businessDate ?? property!.businessDate;
+  // the day a guest who arrives now is checked in on: today, also while last night's night audit has not been run and the business date is still yesterday's
+  const arrivalDate = today.data?.arrivalDate ?? rack.data?.arrivalDate ?? businessDate;
 
   const line: Line | null = useMemo(() => {
     if (!r) return null;
@@ -61,6 +63,6 @@ export function useStay(reservationId: string, lineParam: string | null, flow?: 
   /** For our own successful actions: reload and make the server's answer the new baseline, so we never report our own change as someone else's. */
   const settle = useCallback((next?: ReservationDetail) => { baseline.current = next && Array.isArray(next.lines) ? snap(next) : null; resetNext.current = true; setTick((n) => n + 1); refresh(); }, [refresh]);
 
-  return { res, r, line, folio, rack, room, blockers, businessDate, changes, acknowledge, refresh, settle, offline: res.offline };
+  return { res, r, line, folio, rack, room, blockers, businessDate, arrivalDate, changes, acknowledge, refresh, settle, offline: res.offline };
 }
 export type Stay = ReturnType<typeof useStay>;

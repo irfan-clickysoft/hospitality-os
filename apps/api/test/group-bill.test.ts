@@ -64,6 +64,9 @@ describe('group master bill', () => {
     await ok(call('POST', u(w, `groups/${grp.id}/bill/transfers/${t2.id}/undo`), O, { reason: 'Guest will pay it himself' }), 201); expect(await bal(fb)).toBe(2000);
     const v1 = await ok(call('GET', u(w, `groups/${grp.id}/bill`), O)); expect(v1.folio.balance).toBe('3000.00'); expect(v1.transfers.find((t: any) => t.id === t2.id).reversed).toBe(true);
     await code(call('POST', u(w, `groups/${grp.id}/bill/transfers/${t2.id}/undo`), O, { reason: 'Again' }), 409, 'TRANSFER_REVERSED');
+    // half of a move is never taken off by itself: the other half is on the other bill
+    const back = (await ok(call('GET', u(w, `reservations/${b}/folio`), O))).postings.find((p: any) => p.txnCode === 'GROUP_TRANSFER_BACK').id;
+    await code(call('POST', u(w, `folios/${fb}/postings/${back}/reverse`), as(T.tenantId, T.ownerUserId, { mfa: true }), { reason: 'Looks wrong' }), 422, 'USE_GROUP_BILL'); expect(await bal(fb)).toBe(2000);
     await ok(call('POST', u(w, `groups/${grp.id}/bill/transfers`), O, { reservationId: b }), 201); expect(await bal(fb)).toBe(0);
     expect((await ok(call('GET', u(w, `groups/${grp.id}/bill`), O))).folio.balance).toBe('5000.00'); expect(await guestLedger()).toBe(before);
     // the group pays the whole bill once, in cash

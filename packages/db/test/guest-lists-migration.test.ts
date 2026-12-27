@@ -6,7 +6,7 @@ import { ownerPool, seedTenant } from './helpers.js';
 
 /** Businesses that existed before 0130 got no preference list and no VIP levels from it, and their VIP guests no level: migrations run as an owner that row-level security holds. */
 describe('guest lists for businesses that existed before 0130', () => {
-  it('0130 adds nothing as the migration owner; 0139 gives each business the standard lists and VIP guests the VIP level, keeps what it has, and can run twice', async () => {
+  it('0130 adds nothing as the migration owner; 0140 gives each business the standard lists and VIP guests the VIP level, keeps what it has, and can run twice', async () => {
     const A = await seedTenant('guest-lists-a'), B = await seedTenant('guest-lists-b');               // made straight in the database: no lists, as before 0130
     const c = await ownerPool.connect();
     const tenant = (id: string) => c.query(`SELECT set_config('app.tenant_id', $1, true)`, [id]);
@@ -34,7 +34,7 @@ describe('guest lists for businesses that existed before 0130', () => {
       }
       expect(await prefs(A.tenantId)).toEqual([]); expect(await levels(A.tenantId)).toEqual([]); expect(await levelOf(A.tenantId, aVip)).toBeNull();
 
-      const sql = readFileSync(join(MIGRATIONS_DIR, '0139_guest_lists_existing_businesses.sql'), 'utf8');
+      const sql = readFileSync(join(MIGRATIONS_DIR, '0140_guest_lists_existing_businesses.sql'), 'utf8');
       await c.query(sql);
       for (const t of ['tenant', 'preference_option', 'vip_level', 'guest']) {
         const forced = await c.query(`SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = $1::regclass`, [t]);
