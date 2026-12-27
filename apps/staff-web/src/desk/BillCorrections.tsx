@@ -16,7 +16,7 @@ const MONEY_IN = ['PAYMENT', 'DEPOSIT_RECEIVED', 'REFUND', 'REVERSAL', 'TAX'];
  * by a manager on the booking (only someone who corrects bills may also take it off here), tax goes with its charge, and an amount moved to or from the group's bill is moved back there.
  */
 export const correctable = (f: FolioView | null | undefined, direct: boolean): Posting[] => (f?.folio?.status !== 'OPEN' ? []
-  : f.postings.filter((p) => !p.reversed && !MONEY_IN.includes(p.type) && (!p.parentId || p.type === 'DISCOUNT') && (direct || p.sourceType !== 'PENALTY') && p.sourceType !== 'GROUP_TRANSFER'));
+  : f.postings.filter((p) => !p.reversed && !MONEY_IN.includes(p.type) && (!p.parentId || p.type === 'DISCOUNT') && (direct || p.sourceType !== 'PENALTY') && p.sourceType !== 'GROUP_TRANSFER' && p.sourceType !== 'BRANCH_MOVE'));
 export const isOpenCorrection = (c: BillCorrection) => c.status === 'REQUESTED';
 
 /**

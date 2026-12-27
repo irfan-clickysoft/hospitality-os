@@ -194,6 +194,9 @@ export class BillWindowsService {
       const kids = await trx.selectFrom('folio_posting').selectAll().where('parent_posting_id', '=', orig.id).where('posting_type', '=', 'DISCOUNT').execute();
       const undone = new Set((await trx.selectFrom('folio_posting').select('reverses_posting_id').where('reverses_posting_id', 'in', [orig.id, ...kids.map((k) => k.id)]).execute()).map((x) => x.reverses_posting_id));
       if (undone.has(orig.id)) throw fail(409, 'ALREADY_REVERSED', 'That charge was reversed');
+      // the desk asked for this charge to be corrected: moving it would take the request off the list with the wrong amount still on a bill
+      const asked = await trx.selectFrom('bill_correction').select('id').where('posting_id', 'in', [orig.id, ...kids.map((k) => k.id)]).where('status', '=', 'REQUESTED').executeTakeFirst();
+      if (asked) throw fail(409, 'CORRECTION_WAITING', 'A correction of this charge is waiting for a decision. Approve or refuse it first, then move the charge.');
       const disc = kids.filter((k) => !undone.has(k.id)).reduce((a, k) => a + BigInt(k.amount_minor), 0n);
       const where = i.toFolioId ? `window ${to.window_no ?? 1}` : 'another stay';
       await this.folios.reversePostingIn(trx, propertyId, orig.id, me(), `Moved to ${where}: ${i.reason}`, 'MOVED');

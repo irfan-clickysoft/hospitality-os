@@ -370,6 +370,7 @@ export class FolioService {
     if (['PAYMENT', 'DEPOSIT_RECEIVED', 'REFUND', 'REVERSAL'].includes(orig.posting_type)) throw fail(422, 'USE_PAYMENT_FLOW', 'Payments are cancelled by voiding or refunding the payment, not by reversing the posting');
     // the other half is on the other bill: taking off one half would make money appear or vanish
     if (orig.source_type === 'GROUP_TRANSFER') throw fail(422, 'USE_GROUP_BILL', 'This line moved an amount between a guest’s bill and the group’s. Take it back on the group bill, so that both change.');
+    if (orig.source_type === 'BRANCH_MOVE') throw fail(422, 'USE_BRANCH_MOVE', 'This is the deposit that moved between branches with the booking. The other half is on the other branch’s bill, so it cannot be taken off here.');
     if (await trx.selectFrom('folio_posting').select('id').where('reverses_posting_id', '=', postingId).executeTakeFirst()) throw fail(409, 'ALREADY_REVERSED', 'This posting was already reversed');
     if (rightAmount === undefined || rightAmount === null) return { f, orig, right: null };
     if (orig.posting_type !== 'CHARGE' || orig.source_type !== 'MANUAL') throw fail(422, 'RIGHT_AMOUNT_NOT_ALLOWED', 'Only a charge that staff typed in can be given another amount. Take this line off instead.');
@@ -383,7 +384,7 @@ export class FolioService {
     const { f, orig, right } = await this.wrongLineIn(trx, i.propertyId, i.folioId, i.postingId, i.rightAmount);
     const ids = await this.reverseTreeIn(trx, p.business_date, f, orig, i.userId, i.reason, 'REVERSAL');
     const newId = right === null ? null : await this.post(trx, { folioId: f.id, propertyId: i.propertyId, currency: f.currency, type: 'CHARGE', txnCode: orig.txn_code, amount: right, unitPrice: right, businessDate: p.business_date,
-      sourceType: 'MANUAL', description: orig.description ?? undefined, reasonCode: 'CORRECTION', note: i.reason, userId: i.userId, lineId: orig.reservation_room_id ?? undefined });
+      sourceType: 'MANUAL', description: orig.description ?? undefined, reasonCode: 'CORRECTION', note: i.reason, userId: i.userId, lineId: orig.reservation_room_id ?? undefined, noRoute: true });   // on the bill the wrong line was on, even if charges of its kind now go to another window
     await this.audit.record(trx, { action: 'folio.reverse', resourceType: 'folio', resourceId: f.id, propertyId: i.propertyId, before: { postingId: orig.id, txnCode: orig.txn_code, amount: orig.amount_minor }, after: { reversals: ids, ...(newId ? { postingId: newId, amount: right!.toString() } : {}) }, reasonCode: 'REVERSAL', note: i.reason });
     await this.outbox.publish(trx, { aggregateType: 'folio', aggregateId: f.id, eventType: 'FolioPostingReversed', propertyId: i.propertyId, businessDate: p.business_date, payload: { folioId: f.id, postingId: orig.id, reversals: ids, reason: i.reason } });
     if (newId) await this.outbox.publish(trx, { aggregateType: 'folio', aggregateId: f.id, eventType: 'FolioPosted', propertyId: i.propertyId, businessDate: p.business_date, payload: { folioId: f.id, postingId: newId, txnCode: orig.txn_code, amountMinor: right!.toString(), currency: f.currency } });

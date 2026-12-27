@@ -39,9 +39,16 @@ describe('bill windows and routing', () => {
     v = await windows(w, r.id);
     expect(v.windows[2].charges.map((c: any) => c.txnCode)).toEqual(['LAUNDRY']);
     expect(v.windows[2].balance.amount).toBe('800.00');
-    // moved back by hand, with a reason: reversed on window 3, posted again on window 1
+    // a wrong amount is put right on the window it was on, and a charge someone asked to have corrected is not moved away meanwhile
     const desk = await staff(w, 'front_desk_agent');
-    const laundry = v.windows[2].charges[0].id;
+    const typed = v.windows[2].charges[0].id;
+    const asked = await ok(call('POST', u(w, `folios/${w3.id}/postings/${typed}/corrections`), desk, { rightAmount: '900', reason: 'Two shirts, not one' }), 201);
+    await code(call('POST', u(w, `reservations/${r.id}/postings/${typed}/move`), K.k.OM, { toFolioId: main.id, reason: 'Guest will pay the laundry himself' }), 409, 'CORRECTION_WAITING');
+    await ok(call('POST', `/v1/bill-corrections/${asked.id}/approve`, K.k.OM, {}));
+    v = await windows(w, r.id);
+    expect(v.windows[2].balance.amount).toBe('900.00'); expect(v.windows[0].charges.filter((c: any) => c.txnCode === 'LAUNDRY')).toHaveLength(0);
+    // moved back by hand, with a reason: reversed on window 3, posted again on window 1
+    const laundry = v.windows[2].charges.find((c: any) => c.id !== typed && c.amount.amount === '900.00').id;
     await code(call('POST', u(w, `reservations/${r.id}/postings/${laundry}/move`), K.k.OM, { toFolioId: main.id }), 400, 'VALIDATION_FAILED');
     await ok(call('POST', u(w, `reservations/${r.id}/postings/${laundry}/move`), K.k.OM, { toFolioId: main.id, reason: 'Guest will pay the laundry himself' }));
     v = await windows(w, r.id);
