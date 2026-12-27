@@ -115,7 +115,7 @@ function ContextRail({ stay }: { stay: Stay }) {
         <p className="small muted">{r.confirmationNo} · {line.ratePlan.name}</p>
         {r.group && <p className="small"><StatusBadge tone="info" icon="info">{t('ln.group', { code: r.group.code })}</StatusBadge> {r.group.name}</p>}
         {r.lines.length > 1 && <p className="small muted">{t('ws.lineOf', { n: line.lineNo, total: r.lines.length })}</p>}
-        {can('reservation.create') && !r.group && <p><button className="small" onClick={() => setCopying(true)}><Icon name="calendar" size={14} /> {t('cp.copy')}</button></p>}
+        {can('reservation.create') && !r.group && <p><button className="small" onClick={() => setCopying(true)}><Icon name="calendar" size={14} /> {t('copy.copy')}</button></p>}
         {mayMove(r, can, properties.length) && <p><button className="small" onClick={() => setMoving(true)}><Icon name="chevron" size={14} /> {t('mb.open')}</button></p>}
         {moving && <MoveBranchSheet r={r} onClose={() => setMoving(false)} />}
         <CreditBadge reservationId={r.id} />

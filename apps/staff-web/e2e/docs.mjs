@@ -51,7 +51,7 @@ await open();
 await sheet().getByLabel('Foreign guest').check();
 await sheet().getByLabel('Full name').first().fill(`Tim Docs ${stamp}`);
 const f0 = sheet().locator('details.docs').first();
-check('a foreign guest is a Foreign adult', (await f0.locator('summary').innerText()).includes('Foreign adult'));
+check('a foreign guest is a Foreign adult', await f0.locator('summary').filter({ hasText: 'Foreign adult' }).waitFor({ timeout: 5000 }).then(() => true, () => false));      // the kind follows the tick a moment later
 await f0.locator('summary').click();
 check('the foreign-guest record is asked for', (await f0.getByLabel('Port of entry').count()) === 1 && (await f0.getByLabel('Local address').count()) === 1 && (await f0.getByLabel('Permitted stay until').count()) === 1);
 const before = await f0.locator('summary').innerText();

@@ -134,9 +134,9 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
   };
   const name = guest?.fullName ?? nf.fullName;
   return (
-    <Sheet title={copyOf ? t('cp.title', { no: copyOf.confirmationNo }) : t('bk.new')} onClose={() => { releaseHolds(); onClose(); }} sticky>
+    <Sheet title={copyOf ? t('copy.title', { no: copyOf.confirmationNo }) : t('bk.new')} onClose={() => { releaseHolds(); onClose(); }} sticky>
       {step === 'search' && (<>
-        {copyOf && <p className="muted small">{t('cp.intro')}</p>}
+        {copyOf && <p className="muted small">{t('copy.intro')}</p>}
         <div className="grid2"><label>{t('bk.arrival')}<input type="date" value={arrival} min={businessDate} onChange={(e) => setArrival(e.target.value)} dir="ltr" /></label><label>{t('bk.departure')}<input type="date" value={departure} min={addDays(arrival, 1)} onChange={(e) => { if (e.target.value) setNights(Math.min(60, Math.max(1, nightsBetween(arrival, e.target.value)))); }} dir="ltr" /></label></div>
         <div className="grid2"><label>{t('bk.nights')}<input type="number" min={1} max={60} value={nights} onChange={(e) => setNights(Math.max(1, Number(e.target.value) || 1))} dir="ltr" /></label></div>
         <p className="muted small">{shortDate(arrival, locale)} → {shortDate(departure, locale)}</p>
@@ -152,7 +152,7 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
           {segments.data.items.map((s) => <option key={s.code} value={s.code}>{segName(s, locale)}</option>)}</select>
           <span className="muted small">{t('seg.autoHelp')}</span></label>}
         <label className="check"><input type="checkbox" checked={foreign} onChange={(e) => setForeign(e.target.checked)} /> {t('bk.foreign')}</label>
-        {!groupId && <label>{t('pc.enter')} ({t('common.optional')})<input value={promo} maxLength={24} dir="ltr" onChange={(e) => setPromo(e.target.value.toUpperCase())} /></label>}
+        {!groupId && <label>{t('promo.enter')} ({t('common.optional')})<input value={promo} maxLength={24} dir="ltr" onChange={(e) => setPromo(e.target.value.toUpperCase())} /></label>}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         <div className="actions"><button className="primary" disabled={busy} onClick={search}>{t('bk.search')}</button></div>
       </>)}
@@ -176,7 +176,7 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
         {roomsWanted > 1 && options.length > 0 && <p className={roomCount === roomsWanted ? 'okbox' : 'warnbox'} role="status">{t('bk.groupPick', { want: roomsWanted, have: roomCount })}</p>}
         {options.map((o) => (
           <div key={`${o.roomType.id}-${o.plan.id}`} className="card inner stack">
-            <div className="row between"><strong>{o.roomType.name}</strong><span className="muted small">{o.plan.name}{o.promo ? <> · <Badge tone="neutral">{t('pc.applied', { code: o.promo.code })}</Badge></> : null}</span></div>
+            <div className="row between"><strong>{o.roomType.name}</strong><span className="muted small">{o.plan.name}{o.promo ? <> · <Badge tone="neutral">{t('promo.applied', { code: o.promo.code })}</Badge></> : null}</span></div>
             <div className="row between"><span className="big">{money(o.totalExTax)}</span><Badge tone="neutral">{t('bk.left', { n: o.roomsLeft })}</Badge></div>
             <table className="nighttable small"><thead><tr><th scope="col">{t('bk.night')}</th><th scope="col">{t('bk.rate')}</th><th scope="col">{t('bk.discount')}</th><th scope="col">{t('bk.youCharge')}</th></tr></thead>
               <tbody>{o.nights.map((n) => <tr key={n.date}><th scope="row">{shortDate(n.date, locale)}</th><td dir="ltr">{money({ amount: n.total, currency: o.totalExTax.currency })}</td><td dir="ltr">{n.discountPct > 0 ? `−${n.discountPct}%` : '—'}</td><td dir="ltr"><strong>{money({ amount: n.payable, currency: o.totalExTax.currency })}</strong></td></tr>)}</tbody></table>
@@ -200,8 +200,8 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
       {step === 'guest' && roomCount > 0 && (<>
         <p className="muted small">{roomsLabel} · {money(totalMoney)}</p>
         {heldNote}
-        {copyOf && (copyOf.guest.residency === 'NON_RESIDENT') === foreign && <div className="actions"><button className="primary" onClick={() => { setGuest(copyOf.guest); setStep('confirm'); clear(); }}>{t('cp.sameGuest', { name: copyOf.guest.fullName })}</button></div>}
-        {copyOf && <h3>{t('cp.otherGuest')}</h3>}
+        {copyOf && (copyOf.guest.residency === 'NON_RESIDENT') === foreign && <div className="actions"><button className="primary" onClick={() => { setGuest(copyOf.guest); setStep('confirm'); clear(); }}>{t('copy.sameGuest', { name: copyOf.guest.fullName })}</button></div>}
+        {copyOf && <h3>{t('copy.otherGuest')}</h3>}
         <label>{t('bk.findGuest')}<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('bk.findGuestHint')} autoFocus={!copyOf} /></label>
         {hits.length > 0 && <ul className="plain">{hits.map((h) => <li key={h.id}><button className="wide pick" disabled={(h.residency === 'NON_RESIDENT') !== foreign} title={(h.residency === 'NON_RESIDENT') !== foreign ? t('bk.residencyMismatch') : undefined} onClick={() => { setGuest(h); setStep('confirm'); clear(); }}><strong>{h.fullName}{h.vip ? ' ★' : ''}</strong> <span className="muted small">{h.phone ?? ''} {h.nationality ?? ''}</span>{h.matchedById && <> <Badge tone="neutral">{t('wi.byId')}</Badge></>}{!!h.stays && <span className="muted small"> · {t('wi.stays', { n: h.stays })}</span>}</button></li>)}</ul>}
         <h3>{t('bk.newGuest')}</h3>
