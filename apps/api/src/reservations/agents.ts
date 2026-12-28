@@ -1,0 +1,116 @@
+import { Body, Controller, Get, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { sql, type Transaction } from 'kysely';
+import { z } from 'zod';
+import type { DB } from '@hos/db';
+import { Money } from '@hos/domain-types';
+import { AuditService } from '../audit/audit.service.js';
+import { RequirePermission } from '../authz/decorators.js';
+import { parse } from '../common/validate.js';
+import { TenantDb } from '../db/tenant-db.js';
+import { currentTenant } from '../tenancy/tenant-context.js';
+
+type Trx = Transaction<DB>;
+const err = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
+
+/** What an agent earns: a percentage of the room (or room and extras), a fixed amount for the booking, or a fixed amount for each room each night. */
+export const AGENT_KINDS = ['PERCENT', 'PER_BOOKING', 'PER_NIGHT'] as const;
+const amount = z.string().trim().regex(/^\d{1,10}(\.\d{1,2})?$/, 'Use an amount like 1500').refine((v) => Number(v) > 0, 'More than zero');
+const optional = (n: number) => z.string().trim().max(n).transform((v) => v || null).nullish();
+const Terms = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('PERCENT'), pct: z.number().min(0.01).max(100).refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, 'At most two decimals'), base: z.enum(['ROOM', 'ROOM_EXTRAS']).default('ROOM') }).strict(),
+  z.object({ kind: z.literal('PER_BOOKING'), amount }).strict(),
+  z.object({ kind: z.literal('PER_NIGHT'), amount }).strict(),
+]);
+const name = z.string().trim().min(2).max(120);
+export const CreateAgent = z.object({ name, phone: optional(30), note: optional(300), terms: Terms }).strict();
+export const UpdateAgent = z.object({ name: name.optional(), phone: optional(30), note: optional(300), terms: Terms.optional(), active: z.boolean().optional() }).strict()
+  .refine((v) => Object.values(v).some((x) => x !== undefined), 'Change at least one thing');
+
+type AgentRow = { id: string; name: string; phone: string | null; note: string | null; kind: string; pct: string | null; amount_minor: string | null; currency: string; base: string; active: boolean };
+export const agentView = (r: AgentRow) => ({
+  id: r.id, name: r.name, phone: r.phone, note: r.note, active: r.active, currency: r.currency,
+  terms: { kind: r.kind, pct: r.pct === null ? null : Number(r.pct), amount: r.amount_minor === null ? null : Money.ofMinor(BigInt(r.amount_minor), r.currency as never).toDecimalString(), base: r.base },
+});
+const unique = (e: unknown) => (e as { code?: string })?.code === '23505';
+
+/** People who bring guests for a commission, and the one who brought a booking. The commission itself is worked out at check-out (finance/commissions.ts). */
+@Injectable()
+export class AgentsService {
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService) {}
+
+  /** For the desk to choose from: no terms, those are between the business and the agent. */
+  pickList() {
+    return this.tdb.tx(async (trx) => ({ items: await trx.selectFrom('booking_agent').select(['id', 'name', 'phone']).where('active', '=', true).orderBy('name').execute() }));
+  }
+
+  private termColumns(t: z.infer<typeof Terms>, currency: string) {
+    return t.kind === 'PERCENT' ? { kind: t.kind, pct: String(t.pct), amount_minor: null, base: t.base } : { kind: t.kind, pct: null, amount_minor: Money.parse(t.amount, currency as never).minor.toString(), base: 'ROOM' };
+  }
+
+  create(userId: string, i: z.infer<typeof CreateAgent>) {
+    return this.tdb.tx(async (trx) => {
+      const currency = (await trx.selectFrom('property').select('currency').orderBy('created_at').limit(1).executeTakeFirst())?.currency ?? 'PKR';
+      try {
+        const r = await trx.insertInto('booking_agent').values({ tenant_id: currentTenant().tenantId, name: i.name, phone: i.phone ?? null, note: i.note ?? null, currency, created_by: userId, ...this.termColumns(i.terms, currency) } as never).returningAll().executeTakeFirstOrThrow();
+        await this.audit.record(trx, { action: 'agent.create', resourceType: 'booking_agent', resourceId: r.id, after: agentView(r) });
+        return agentView(r);
+      } catch (e) { if (unique(e)) throw err(409, 'AGENT_EXISTS', 'There is already an agent with this name'); throw e; }
+    });
+  }
+
+  /** New terms are for bookings the agent is put on from now; a booking that already has the agent keeps what was agreed. */
+  update(id: string, i: z.infer<typeof UpdateAgent>) {
+    return this.tdb.tx(async (trx) => {
+      const before = await trx.selectFrom('booking_agent').selectAll().where('id', '=', id).forUpdate().executeTakeFirst();
+      if (!before) throw err(404, 'NOT_FOUND', 'No such agent');
+      const m: Record<string, unknown> = { updated_at: new Date(), ...(i.terms ? this.termColumns(i.terms, before.currency) : {}) };
+      if (i.name !== undefined) m.name = i.name; if (i.phone !== undefined) m.phone = i.phone; if (i.note !== undefined) m.note = i.note; if (i.active !== undefined) m.active = i.active;
+      try {
+        const r = await trx.updateTable('booking_agent').set(m as never).where('id', '=', id).returningAll().executeTakeFirstOrThrow();
+        await this.audit.record(trx, { action: 'agent.update', resourceType: 'booking_agent', resourceId: id, before: agentView(before), after: agentView(r) });
+        return agentView(r);
+      } catch (e) { if (unique(e)) throw err(409, 'AGENT_EXISTS', 'There is already an agent with this name'); throw e; }
+    });
+  }
+
+  /** The agent on a booking, by name only. */
+  async onBooking(trx: Trx, reservationId: string): Promise<{ id: string; name: string } | null> {
+    return await trx.selectFrom('reservation_agent as ra').innerJoin('booking_agent as a', (j) => j.onRef('a.tenant_id', '=', 'ra.tenant_id').onRef('a.id', '=', 'ra.agent_id'))
+      .select(['a.id', 'a.name']).where('ra.reservation_id', '=', reservationId).executeTakeFirst() ?? null;
+  }
+
+  /** An online travel agency already takes its own commission, so its bookings cannot have an agent too. */
+  checkSource(source: string) {
+    if (source.startsWith('OTA_')) throw err(422, 'AGENT_NOT_FOR_OTA', 'A booking from an online travel agency cannot also have a commission agent');
+  }
+
+  /** Puts an agent on a booking with the terms they have now, changes the agent, or (null) takes them off. Not once commission has been worked out for the stay. */
+  async setOn(trx: Trx, b: { propertyId: string; reservationId: string; source: string; currency: string }, agentId: string | null, userId: string | null) {
+    const now = await this.onBooking(trx, b.reservationId);
+    if ((now?.id ?? null) === agentId) return;
+    const used = await trx.selectFrom('commission_accrual').select('id').where('reservation_id', '=', b.reservationId).limit(1).executeTakeFirst();
+    if (used) throw err(409, 'AGENT_LOCKED', 'Commission has already been worked out for this stay, so its agent can no longer be changed');
+    await trx.deleteFrom('reservation_agent').where('reservation_id', '=', b.reservationId).execute();
+    if (!agentId) return;
+    this.checkSource(b.source);
+    const a = await trx.selectFrom('booking_agent').selectAll().where('id', '=', agentId).executeTakeFirst();
+    if (!a || !a.active) throw err(422, 'AGENT_UNKNOWN', 'Choose an agent from the list');
+    if (a.kind !== 'PERCENT' && a.currency !== b.currency) throw err(422, 'AGENT_CURRENCY', `This agent's amount is in ${a.currency} and the booking is in ${b.currency}`);
+    await trx.insertInto('reservation_agent').values({ tenant_id: currentTenant().tenantId, reservation_id: b.reservationId, property_id: b.propertyId, agent_id: a.id, kind: a.kind, pct: a.pct, amount_minor: a.amount_minor, base: a.base, set_by: userId } as never).execute();
+  }
+
+  /** A booking that moves to another branch takes its agent along, on the terms already agreed (a fixed amount only where the money is the same). */
+  async carry(trx: Trx, fromReservationId: string, to: { propertyId: string; reservationId: string }, sameCurrency: boolean) {
+    await sql`INSERT INTO reservation_agent (tenant_id, reservation_id, property_id, agent_id, kind, pct, amount_minor, base, set_by, set_at)
+      SELECT tenant_id, ${to.reservationId}, ${to.propertyId}, agent_id, kind, pct, amount_minor, base, set_by, set_at FROM reservation_agent WHERE tenant_id = ${currentTenant().tenantId} AND reservation_id = ${fromReservationId} AND (kind = 'PERCENT' OR ${sameCurrency})`.execute(trx);
+  }
+}
+
+@Controller('v1/booking-agents')
+export class AgentsController {
+  constructor(@Inject(AgentsService) private readonly svc: AgentsService) {}
+  @Get() @RequirePermission('reservation.view', { anyScope: true }) list() { return this.svc.pickList(); }
+  /** The list belongs to the whole business: only someone who manages its rates across the business changes it. */
+  @Post() @RequirePermission('rate.manage') create(@Body() b: unknown) { return this.svc.create(currentTenant().actorId!, parse(CreateAgent, b)); }
+  @Patch(':id') @RequirePermission('rate.manage') update(@Param('id', new ParseUUIDPipe()) id: string, @Body() b: unknown) { return this.svc.update(id, parse(UpdateAgent, b)); }
+}

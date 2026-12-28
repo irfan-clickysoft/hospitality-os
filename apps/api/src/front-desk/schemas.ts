@@ -95,6 +95,8 @@ export const WalkIn = z.object({
   adults: z.number().int().min(1).max(20).default(2), children: z.number().int().min(0).max(20).default(0), extraBeds: z.number().int().min(0).max(5).default(0),
   ratePlanId: uuid.optional(), companyId: uuid.nullish(), roomId: uuid.optional(),
   occupants: Occupants, purposeOfVisit: z.string().trim().max(80).nullish(),
+  /** The commission agent who brought the guest. */
+  agentId: uuid.nullish(),
   /** A signed quote for this room with a negotiated discount or agreed price (from the quotes search). Without it the walk-in rate is charged. */
   quoteToken: z.string().max(2000).optional(), discountReason: DiscountReason.optional(),
   allowNotReady: z.boolean().default(false), complianceApproval: z.object({ reason: z.string().trim().min(3).max(300) }).optional(),
