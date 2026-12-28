@@ -45,6 +45,7 @@ export const SECTIONS: Section[] = [
     { id: 'services', label: 'gs.nav', show: any('reservation.view'), Page: L(() => import('../desk/DeskServices.js'), 'GuestServices') },
     { id: 'requests', label: 'nav.requests', show: any('reservation.view'), Page: L(() => import('../desk/GuestRequests.js'), 'GuestRequests') },
     { id: 'spaces', label: 'nav.spaces', show: any('space.view'), Page: L(() => import('../desk/Spaces.js'), 'Spaces') },
+    { id: 'events', label: 'ev.nav', show: any('space.view'), Page: L(() => import('../desk/Events.js'), 'Events') },
   ] },
   { id: 'calendar', path: '/calendar', label: 'nav.calendar', icon: 'calendar', show: any('reservation.view'), tabs: [{ id: 'rack', label: 'nav.rack', show: any('reservation.view'), Page: L(() => import('../desk/Rack.js'), 'Rack') }] },
   { id: 'rooms', path: '/rooms', label: 'nav.rooms2', icon: 'rooms', show: any('reservation.view') },

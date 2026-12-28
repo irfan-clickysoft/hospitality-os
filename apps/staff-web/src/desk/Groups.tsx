@@ -52,12 +52,13 @@ type PlanRow = { roomTypeId: string; nights: Record<string, string> };
 const nightsBody = (dates: string[], v: Record<string, string>) => dates.map((d) => ({ date: d, rooms: Math.min(100, Number(v[d]) || 0) }));
 const hasRooms = (dates: string[], v: Record<string, string>) => dates.some((d) => (Number(v[d]) || 0) > 0);
 
-/** A new group: who it is, then the rooms it needs night by night, room type by room type (guests come and go on different days). */
-function NewGroupSheet({ base, bd, onClose, onDone }: { base: string; bd: string; onClose: () => void; onDone: (id: string) => void }) {
+/** A new group: who it is, then the rooms it needs night by night, room type by room type (guests come and go on different days). An event starts
+ *  one for its guests with its own name, contact and dates filled in. */
+export function NewGroupSheet({ base, bd, onClose, onDone, prefill }: { base: string; bd: string; onClose: () => void; onDone: (id: string) => void; prefill?: { name?: string; contactName?: string; contactPhone?: string; from?: string; to?: string } }) {
   const { t, locale } = useT(); const types = useLive<{ items: RoomType[] }>(`${base}/room-types`, 300_000); const a = useNightsAction(); const statuses = useGroupStatuses();
-  const [f, setF] = useState({ name: '', contactName: '', contactPhone: '', cutoffDate: '' }); const [statusId, setStatusId] = useState('');
+  const [f, setF] = useState({ name: prefill?.name ?? '', contactName: prefill?.contactName ?? '', contactPhone: prefill?.contactPhone ?? '', cutoffDate: '' }); const [statusId, setStatusId] = useState('');
   const startable = (statuses.data?.items ?? []).filter((x) => !x.lost); const start = startable.find((x) => x.id === statusId) ?? startable.find((x) => x.isDefault);
-  const [from, setFrom] = useState(''); const [to, setTo] = useState(''); const [rows, setRows] = useState<PlanRow[]>([]);
+  const [from, setFrom] = useState(prefill?.from ?? ''); const [to, setTo] = useState(prefill?.to ?? ''); const [rows, setRows] = useState<PlanRow[]>([]);
   const freeOf = useFree(base, from, to); const dates = planDates(from, to);
   const active = (types.data?.items ?? []).filter((x) => x.status === 'ACTIVE');
   const nameOf = (id: string) => { const x = active.find((y) => y.id === id); return x ? `${x.code} ${x.name}` : ''; };

@@ -61,6 +61,7 @@ export class ArService {
       const r = await this.idem.run(trx, key, hash, async () => {
         const h = await trx.selectFrom('space_booking').select(['number', 'host_name', 'folio_id', 'company_id', 'bill_to', 'status']).where('id', '=', bookingId).where('property_id', '=', propertyId).executeTakeFirst();
         if (!h) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' });
+        if (h.bill_to === 'EVENT') throw fail(422, 'EVENT_FUNCTION', 'This hire is one of an event’s functions: its charge is on the event’s bill.');
         if (h.bill_to !== 'SEPARATE' || !h.folio_id) throw fail(422, 'NOT_A_SEPARATE_BILL', 'This hire is on a guest’s stay. Bill the stay to the company instead.');
         if (h.status !== 'COMPLETED') throw fail(409, 'HIRE_NOT_DONE', 'Mark the hire done first, so there is something on its bill.');
         return { statusCode: 201, body: await this.billFolioIn(trx, { propertyId, folioId: h.folio_id, reservationId: null, defaultCompanyId: h.company_id, confirmationNo: h.number, guestName: h.host_name, userId, i }) };

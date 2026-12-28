@@ -15,6 +15,10 @@ const fail = (status: number, code: string, message: string, extra: object = {})
 const HALF_DAY_MAX_MIN = 240, FULL_DAY_MAX_MIN = 720, MIN_MIN = 30;
 type SpaceRow = { id: string; name: string; name_ur: string | null; capacity: number | null; buffer_minutes: number; hourly_minor: string | null; half_day_minor: string | null; full_day_minor: string | null; active: boolean; version: number };
 type BookingRow = Awaited<ReturnType<SpacesService['row']>>;
+type Setup = { style: string; capacity: number };
+/** A hire to book: from the hire screen (on a stay or on a bill of its own), or one of an event's functions (on the event's bill). */
+export type BookInput = Omit<z.infer<typeof S.CreateBooking>, 'billTo'> & { billTo: 'STAY' | 'SEPARATE' | 'EVENT' };
+export type EventRef = { id: string; folioId: string; companyId: string | null; firstDate: string; lastDate: string };
 
 /** The conference room (and any other space sold by the hour or the day): prices, a calendar that cannot be double-booked, and the charge — onto a staying guest's bill, or onto a bill of its own. */
 @Injectable()
@@ -28,9 +32,64 @@ export class SpacesService {
   ) {}
 
   // ───────────── spaces ─────────────
-  private view(s: SpaceRow, cur: string) {
+  private view(s: SpaceRow, cur: string, setups: Setup[] = []) {
     const p = (v: string | null) => (v === null ? null : fmt(v, cur));
-    return { id: s.id, name: s.name, nameUr: s.name_ur, capacity: s.capacity, bufferMinutes: s.buffer_minutes, hourly: p(s.hourly_minor), halfDay: p(s.half_day_minor), fullDay: p(s.full_day_minor), active: s.active, version: s.version };
+    return { id: s.id, name: s.name, nameUr: s.name_ur, capacity: s.capacity, bufferMinutes: s.buffer_minutes, hourly: p(s.hourly_minor), halfDay: p(s.half_day_minor), fullDay: p(s.full_day_minor), active: s.active, version: s.version,
+      setups: setups.map((x) => ({ style: x.style, capacity: x.capacity })) };
+  }
+  private async setupsOf(trx: Trx, ids: string[]) {
+    const by = new Map<string, Setup[]>();
+    if (ids.length) for (const r of await trx.selectFrom('space_setup').select(['space_id', 'style', 'capacity']).where('space_id', 'in', ids).orderBy('capacity', 'desc').execute()) by.set(r.space_id, [...(by.get(r.space_id) ?? []), r]);
+    return by;
+  }
+  /** The hall takes the people coming in the setup asked for (or, with no setup, in its largest). */
+  private async checkFit(trx: Trx, space: { id: string; name: string; capacity: number | null }, style: string | null | undefined, attendees: number | null | undefined) {
+    if (style) {
+      const s = await trx.selectFrom('space_setup').select('capacity').where('space_id', '=', space.id).where('style', '=', style as never).executeTakeFirst();
+      if (!s) throw fail(422, 'SETUP_NOT_OFFERED', `"${space.name}" is not set up that way`);
+      if (attendees && attendees > s.capacity) throw fail(422, 'OVER_CAPACITY', `"${space.name}" takes ${s.capacity} set up that way`, { capacity: s.capacity });
+    } else if (attendees && space.capacity && attendees > space.capacity) throw fail(422, 'OVER_CAPACITY', `"${space.name}" takes ${space.capacity}`, { capacity: space.capacity });
+  }
+  /** The ways a hall can be set up and how many it then takes; replaces what was there. Its capacity becomes the largest of them. */
+  async setSetups(propertyId: string, id: string, i: z.infer<typeof S.SetSetups>) {
+    return this.tdb.tx(async (trx) => {
+      const p = await this.folios.property(trx, propertyId);
+      const cur = await trx.selectFrom('space').selectAll().where('id', '=', id).where('property_id', '=', propertyId).forUpdate().executeTakeFirst();
+      if (!cur) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Space not found' });
+      const before = (await this.setupsOf(trx, [id])).get(id) ?? [];
+      await trx.deleteFrom('space_setup').where('space_id', '=', id).execute();
+      if (i.setups.length) await trx.insertInto('space_setup').values(i.setups.map((x) => ({ tenant_id: currentTenant().tenantId, property_id: propertyId, space_id: id, style: x.style, capacity: x.capacity }))).execute();
+      const capacity = i.setups.length ? Math.max(...i.setups.map((x) => x.capacity)) : cur.capacity;
+      const u = await trx.updateTable('space').set({ capacity, version: sql`version + 1` } as never).where('id', '=', id).returningAll().executeTakeFirstOrThrow();
+      await this.audit.record(trx, { action: 'space.setups', resourceType: 'space', resourceId: id, propertyId, before: { setups: before }, after: { setups: i.setups } });
+      return this.view(u as never, p.currency, (await this.setupsOf(trx, [id])).get(id));
+    });
+  }
+  /** Halls for a function: each active hall with how many it takes in the setup asked for, whether that is enough, and whether it is free then. */
+  async fits(propertyId: string, q: z.infer<typeof S.FitsQuery>) {
+    return this.tdb.tx(async (trx) => {
+      const p = await trx.selectFrom('property').select(['currency', 'timezone']).where('id', '=', propertyId).executeTakeFirstOrThrow();
+      const startMs = zonedToUtcMs(q.date, q.startTime, p.timezone), endMs = zonedToUtcMs(q.date, q.endTime, p.timezone);
+      if (endMs <= startMs) throw fail(422, 'TIME_RANGE_INVALID', 'The hire must end after it starts (same day)');
+      const spaces = await trx.selectFrom('space').selectAll().where('property_id', '=', propertyId).where('active', '=', true).orderBy('name').execute();
+      const setups = await this.setupsOf(trx, spaces.map((s) => s.id));
+      const items: Array<ReturnType<SpacesService['view']> & { takes: number | null; offered: boolean; bigEnough: boolean; free: boolean; clash: { number: string; eventName: string } | null }> = [];
+      for (const s of spaces) {
+        const own = setups.get(s.id) ?? [];
+        const takes = q.setupStyle ? (own.find((x) => x.style === q.setupStyle)?.capacity ?? null) : (own[0]?.capacity ?? s.capacity);
+        let busy = trx.selectFrom('space_booking').select(['number', 'event_name']).where('space_id', '=', s.id).where('status', '<>', 'CANCELLED')
+          .where(sql<boolean>`tstzrange(starts_at, blocked_until) && tstzrange(${new Date(startMs)}::timestamptz, ${new Date(endMs + s.buffer_minutes * 60_000)}::timestamptz)`);
+        if (q.exceptBookingId) busy = busy.where('id', '<>', q.exceptBookingId);
+        const clash = await busy.executeTakeFirst();
+        const offered = !q.setupStyle || own.some((x) => x.style === q.setupStyle);
+        const big = !q.attendees || takes === null || takes >= q.attendees;
+        items.push({ ...this.view(s as never, p.currency, own), takes, offered, bigEnough: offered && big, free: !clash, clash: clash ? { number: clash.number, eventName: clash.event_name } : null });
+      }
+      // what fits and is free first, the smallest such hall first (the big hall stays free for the big party)
+      const rank = (x: (typeof items)[number]) => (x.free && x.bigEnough ? 0 : x.bigEnough ? 1 : 2);
+      items.sort((a, b) => rank(a) - rank(b) || (a.takes ?? 1e9) - (b.takes ?? 1e9) || a.name.localeCompare(b.name));
+      return { items };
+    });
   }
   private minor = (v: string | null | undefined, cur: string) => (v === null || v === undefined ? null : Money.parse(v, cur).minor.toString());
   async list(propertyId: string, all: boolean) {
@@ -38,7 +97,8 @@ export class SpacesService {
       const p = await this.folios.property(trx, propertyId);
       let q = trx.selectFrom('space').selectAll().where('property_id', '=', propertyId).orderBy('name');
       if (!all) q = q.where('active', '=', true);
-      return { items: (await q.execute()).map((s) => this.view(s as never, p.currency)) };
+      const rows = await q.execute(); const setups = await this.setupsOf(trx, rows.map((s) => s.id));
+      return { items: rows.map((s) => this.view(s as never, p.currency, setups.get(s.id))) };
     });
   }
   async create(propertyId: string, userId: string, i: z.infer<typeof S.CreateSpace>) {
@@ -81,7 +141,7 @@ export class SpacesService {
     const d = new Date(at); const f = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, hourCycle: 'h23', ...o }).format(d);
     return { date: f({ year: 'numeric', month: '2-digit', day: '2-digit' }), time: f({ hour: '2-digit', minute: '2-digit' }) };
   }
-  private async bookingView(trx: Trx, b: BookingRow, tz: string) {
+  async bookingView(trx: Trx, b: BookingRow, tz: string) {
     const s = this.local(b.starts_at, tz), e = this.local(b.ends_at, tz);
     const [space, res, folio] = await Promise.all([
       trx.selectFrom('space').select(['name', 'name_ur']).where('id', '=', b.space_id).executeTakeFirst(),
@@ -90,7 +150,8 @@ export class SpacesService {
     ]);
     const invoices = b.folio_id ? await trx.selectFrom('invoice').select(['id', 'number', 'doc_type', 'credits_invoice_id']).where('folio_id', '=', b.folio_id).orderBy('issued_at').orderBy('number').execute() : [];
     const company = b.company_id ? await trx.selectFrom('company').select('name').where('id', '=', b.company_id).executeTakeFirst() : undefined;
-    return { id: b.id, number: b.number, spaceId: b.space_id, space: space?.name ?? '', spaceUr: space?.name_ur ?? null, eventName: b.event_name, hostName: b.host_name, hostPhone: b.host_phone, attendees: b.attendees, note: b.note,
+    const ev = b.event_id ? await trx.selectFrom('event').select(['number', 'name']).where('id', '=', b.event_id).executeTakeFirst() : undefined;
+    return { id: b.id, number: b.number, setupStyle: b.setup_style, event: ev ? { id: b.event_id, number: ev.number, name: ev.name } : null, spaceId: b.space_id, space: space?.name ?? '', spaceUr: space?.name_ur ?? null, eventName: b.event_name, hostName: b.host_name, hostPhone: b.host_phone, attendees: b.attendees, note: b.note,
       date: s.date, startTime: s.time, endTime: e.time, startsAt: b.starts_at, endsAt: b.ends_at, pricing: b.pricing, hours: b.hours, amount: fmt(b.amount_minor, b.currency), status: b.status, billTo: b.bill_to,
       stay: res ? { reservationId: b.reservation_id, confirmationNo: res.confirmation_no, guest: res.guest } : null,
       bill: folio ? { folioId: b.folio_id, folioNo: folio.folio_no, balance: fmt(folio.balance_minor, b.currency), status: folio.status } : null, company: company ? { id: b.company_id, name: company.name } : null,
@@ -122,15 +183,22 @@ export class SpacesService {
   }
 
   async book(propertyId: string, userId: string, i: z.infer<typeof S.CreateBooking>) {
-    return this.tdb.tx(async (trx) => {
+    return this.tdb.tx(async (trx) => this.bookIn(trx, propertyId, userId, i));
+  }
+  /** Books a hire inside the caller's transaction; with an event, as one of its functions, its charge going on the event's bill. */
+  async bookIn(trx: Trx, propertyId: string, userId: string, i: BookInput, ev?: EventRef) {
+    {
       const p = await trx.selectFrom('property').select(['id', 'code', 'currency', 'business_date', 'timezone']).where('id', '=', propertyId).executeTakeFirstOrThrow();
       const space = await trx.selectFrom('space').selectAll().where('id', '=', i.spaceId).where('property_id', '=', propertyId).executeTakeFirst();
       if (!space) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Space not found' });
       if (!space.active) throw fail(422, 'SPACE_INACTIVE', `"${space.name}" is not being hired out`);
+      if (ev && (i.date < ev.firstDate || i.date > ev.lastDate)) throw fail(422, 'OUTSIDE_EVENT_DATES', `The event runs from ${ev.firstDate} to ${ev.lastDate}`);
       const q = this.priced(space, p, i);
+      await this.checkFit(trx, space, i.setupStyle, i.attendees);
       const { startMs, endMs, hours, amount } = q;
       let folioId: string | null = null;
-      if (i.billTo === 'STAY') {
+      if (ev) folioId = ev.folioId;
+      else if (i.billTo === 'STAY') {
         const live = await sql`SELECT 1 FROM reservation_room WHERE tenant_id = ${currentTenant().tenantId} AND property_id = ${propertyId} AND reservation_id = ${i.reservationId!} AND status IN ('CHECKED_IN','CONFIRMED','OPTION') LIMIT 1`.execute(trx);
         if (live.rows.length === 0) throw fail(422, 'STAY_NOT_ACTIVE', 'That stay is not in the house or coming. Use a separate bill instead.');
       } else {
@@ -145,15 +213,16 @@ export class SpacesService {
       try {
         b = await trx.insertInto('space_booking').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, space_id: space.id, number: `${p.code}-CF${seq.padStart(5, '0')}`, event_name: i.eventName, host_name: i.hostName, host_phone: i.hostPhone ?? null,
           attendees: i.attendees ?? null, starts_at: new Date(startMs), ends_at: new Date(endMs), blocked_until: new Date(endMs + space.buffer_minutes * 60_000), pricing: i.pricing, hours, amount_minor: amount.toString(), currency: p.currency,
-          bill_to: i.billTo, reservation_id: i.reservationId ?? null, company_id: i.billTo === 'SEPARATE' ? (i.companyId ?? null) : null, folio_id: folioId, note: i.note ?? null, created_by: userId } as never).returningAll().executeTakeFirstOrThrow();
+          bill_to: ev ? 'EVENT' : i.billTo, reservation_id: ev ? null : (i.reservationId ?? null), company_id: ev ? ev.companyId : i.billTo === 'SEPARATE' ? (i.companyId ?? null) : null, folio_id: folioId, note: i.note ?? null, created_by: userId,
+          event_id: ev?.id ?? null, setup_style: i.setupStyle ?? null } as never).returningAll().executeTakeFirstOrThrow();
       } catch (e) {
         if ((e as { code?: string }).code === '23P01') throw fail(409, 'SPACE_TAKEN', `"${space.name}" is already booked at that time${space.buffer_minutes ? ` (${space.buffer_minutes} minutes are kept free between hires)` : ''}`);
         throw e;
       }
-      await this.audit.record(trx, { action: 'space.book', resourceType: 'space_booking', resourceId: b.id, propertyId, after: { number: b.number, space: space.name, date: i.date, from: i.startTime, to: i.endTime, amount: amount.toString(), billTo: i.billTo } });
-      await this.outbox.publish(trx, { aggregateType: 'space_booking', aggregateId: b.id, eventType: 'SpaceBooked', propertyId, businessDate: p.business_date, payload: { bookingId: b.id, number: b.number, spaceId: space.id } });
+      await this.audit.record(trx, { action: 'space.book', resourceType: 'space_booking', resourceId: b.id, propertyId, after: { number: b.number, space: space.name, date: i.date, from: i.startTime, to: i.endTime, amount: amount.toString(), billTo: b.bill_to, setupStyle: b.setup_style, eventId: b.event_id } });
+      await this.outbox.publish(trx, { aggregateType: 'space_booking', aggregateId: b.id, eventType: 'SpaceBooked', propertyId, businessDate: p.business_date, payload: { bookingId: b.id, number: b.number, spaceId: space.id, eventId: b.event_id } });
       return this.bookingView(trx, b, p.timezone);
-    });
+    }
   }
 
   /** Changes a hire that has not happened yet (time, price type, details). The price is worked out again; the slot is checked again. */
@@ -167,6 +236,13 @@ export class SpacesService {
       const cur = { date: this.local(b.starts_at, p.timezone).date, startTime: this.local(b.starts_at, p.timezone).time, endTime: this.local(b.ends_at, p.timezone).time };
       const next = { date: i.date ?? cur.date, startTime: i.startTime ?? cur.startTime, endTime: i.endTime ?? cur.endTime, pricing: i.pricing ?? b.pricing };
       const set: Record<string, unknown> = {};
+      if (b.event_id && next.date !== cur.date) {
+        const ev = await trx.selectFrom('event').select(['first_date', 'last_date']).where('id', '=', b.event_id).executeTakeFirstOrThrow();
+        const f = String(ev.first_date).slice(0, 10), l = String(ev.last_date).slice(0, 10);
+        if (next.date < f || next.date > l) throw fail(422, 'OUTSIDE_EVENT_DATES', `The event runs from ${f} to ${l}`);
+      }
+      const style = i.setupStyle !== undefined ? i.setupStyle : b.setup_style, people = i.attendees !== undefined ? i.attendees : b.attendees;
+      if (i.setupStyle !== undefined || i.attendees !== undefined) { await this.checkFit(trx, space, style, people); set.setup_style = style ?? null; }
       if (next.date !== cur.date || next.startTime !== cur.startTime || next.endTime !== cur.endTime || next.pricing !== b.pricing) {
         const q = this.priced(space, p, next);
         Object.assign(set, { starts_at: new Date(q.startMs), ends_at: new Date(q.endMs), blocked_until: new Date(q.endMs + space.buffer_minutes * 60_000), pricing: next.pricing, hours: q.hours, amount_minor: q.amount.toString() });
@@ -211,7 +287,7 @@ export class SpacesService {
       const b = await this.row(trx, propertyId, id, true);
       if (b.status === 'COMPLETED') throw fail(409, 'ALREADY_COMPLETED', 'This hire is already on the bill. Reverse the charge on the bill instead.');
       if (b.status === 'CANCELLED') throw fail(409, 'WRONG_STATE', 'This hire is already cancelled');
-      if (b.folio_id) {
+      if (b.folio_id && b.bill_to !== 'EVENT') {                                  // an event's function leaves the event's bill to the event
         const f = await this.folios.folioRow(trx, propertyId, b.folio_id, true);
         const posted = await trx.selectFrom('folio_posting').select('id').where('folio_id', '=', f.id).limit(1).executeTakeFirst();
         if (posted) throw fail(409, 'BILL_HAS_PAYMENTS', 'Money has been taken on this hire’s bill. Refund it first, then cancel.');

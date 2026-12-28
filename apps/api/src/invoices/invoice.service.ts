@@ -140,6 +140,7 @@ export class InvoiceService {
         SELECT b.number, b.event_name, b.host_name, b.host_phone, b.bill_to, b.status, b.folio_id, b.company_id, s.name AS space, b.starts_at, b.ends_at, p.timezone AS tz FROM space_booking b JOIN space s ON s.tenant_id = b.tenant_id AND s.id = b.space_id JOIN property p ON p.tenant_id = b.tenant_id AND p.id = b.property_id
         WHERE b.tenant_id = ${currentTenant().tenantId} AND b.id = ${bookingId} AND b.property_id = ${propertyId}`.execute(trx).then((r) => r.rows[0]);
       if (!h) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' });
+      if (h.bill_to === 'EVENT') throw fail(422, 'EVENT_FUNCTION', 'This hire is one of an event’s functions: its charge is on the event’s bill. Invoice the event.');
       if (h.bill_to !== 'SEPARATE' || !h.folio_id) throw fail(422, 'NOT_A_SEPARATE_BILL', 'This hire is on a guest’s stay. Invoice the stay instead.');
       if (h.status !== 'COMPLETED') throw fail(409, 'HIRE_NOT_DONE', 'Mark the hire done first; the invoice is made from what is on its bill.');
       const folio = await trx.selectFrom('folio').selectAll().where('id', '=', h.folio_id).forUpdate().executeTakeFirstOrThrow();
@@ -148,6 +149,21 @@ export class InvoiceService {
       const company = cid && !i.billTo ? { ...i, companyId: cid } : i;
       return this.issueOnFolio(trx, { propertyId, p, folio, userId, i: company, reservationId: null, defaultBillTo: { name: h.host_name, phone: h.host_phone },
         buildReference: async () => ({ hireNumber: h.number, space: h.space, event: h.event_name, hireDate: local(h.starts_at).date, from: local(h.starts_at).time, to: local(h.ends_at).time, folioNo: folio.folio_no }), auditRef: h.number });
+    });
+  }
+
+  /** Tax invoice for an event: what is on the event's bill (its halls, and later its catering) and not yet invoiced. The guests' rooms moved onto
+   *  the event's bill from a group are left out: they go on the group's own invoice. Made out to the event's company if it has one, else its contact. */
+  async issueForEvent(propertyId: string, eventId: string, userId: string, i: z.infer<typeof S.IssueInvoice>) {
+    return this.tdb.tx(async (trx) => {
+      const p = await trx.selectFrom('property').select(['id', 'code', 'name', 'currency', 'business_date', 'legal_entity_id']).where('id', '=', propertyId).executeTakeFirst();
+      if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Property not found' });
+      const e = await trx.selectFrom('event').selectAll().where('id', '=', eventId).where('property_id', '=', propertyId).executeTakeFirst();
+      if (!e) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Event not found' });
+      const folio = await trx.selectFrom('folio').selectAll().where('id', '=', e.folio_id).forUpdate().executeTakeFirstOrThrow();
+      const company = e.company_id && !i.billTo && !i.companyId ? { ...i, companyId: e.company_id } : i;
+      return this.issueOnFolio(trx, { propertyId, p, folio, userId, i: company, reservationId: null, defaultBillTo: { name: e.contact_name, phone: e.contact_phone },
+        buildReference: async () => ({ eventNumber: e.number, eventName: e.name, eventFrom: String(e.first_date).slice(0, 10), eventTo: String(e.last_date).slice(0, 10), folioNo: folio.folio_no }), auditRef: e.number });
     });
   }
 
