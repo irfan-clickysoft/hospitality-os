@@ -1,0 +1,2 @@
+/** The nationalities a guest can pick on the pre-check-in form and the booking page, Pakistan first. Their names come from the browser (Intl.DisplayNames), in the guest's language. */
+export const COUNTRIES = 'PK AE AF AL AM AO AR AT AU AZ BA BD BE BG BH BN BR BY CA CH CL CN CO CY CZ DE DK DZ EE EG ES ET FI FR GB GE GH GR HK HR HU ID IE IL IN IQ IR IS IT JO JP KE KG KR KW KZ LB LK LT LU LV LY MA MM MT MU MV MX MY NG NL NO NP NZ OM PE PH PL PS PT QA RO RS RU SA SD SE SG SI SK SO SY TH TJ TM TN TR TW TZ UA UG US UZ VN YE ZA ZW'.split(' ');

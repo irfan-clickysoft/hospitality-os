@@ -213,6 +213,7 @@ This is rehearsed on staging before the first live channel and twice a year afte
 ## J.12 Security work before the first live channel
 
 - [ ] Threat model for routing, webhooks and the public booking API
+  - the public booking API (the booking page): [booking-page-security.md](../booking-page-security.md), December 2026; routing and webhooks still to do
 - [ ] Penetration test covering tenant isolation and the booking API; no high findings open
 - [ ] Isolation suite green; secret scanning on; dependency scan clean of critical issues
 - [ ] Provider contract with data-processing terms signed

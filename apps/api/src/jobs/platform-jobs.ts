@@ -1,7 +1,10 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { sql, type Kysely } from 'kysely';
 import type { DB } from '@hos/db';
+import { addDays } from '@hos/domain-types';
 import { CLOCK, type ClockLike } from '../common/clock.js';
+import { BookingEmails } from '../booking-page/email-sender.js';
+import { BookingHoldService } from '../booking-page/holds.js';
 import { DB_ADMIN } from '../db/db.module.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { MailService } from '../mail/mail.service.js';
@@ -34,9 +37,12 @@ export class PlatformJobs {
     @Inject(OutboxRelay) private readonly relay: OutboxRelay, @Inject(ReservationsService) private readonly res: ReservationsService, @Inject(InventoryService) private readonly inv: InventoryService,
     @Inject(OperationsService) private readonly ops: OperationsService, @Inject(OwnerDigestScheduler) digest: OwnerDigestScheduler, @Inject(OnlinePaymentScheduler) online: OnlinePaymentScheduler,
     @Inject(MailService) private readonly mail: MailService, @Inject(HoldsService) private readonly holds: HoldsService, @Inject(RevenueProtectScheduler) rp: RevenueProtectScheduler,
+    @Inject(BookingHoldService) private readonly webHolds: BookingHoldService, @Inject(BookingEmails) bookingEmails: BookingEmails,
   ) {
     runner.add({ name: 'event-relay', everyMs: 5 * SECOND, run: async () => ({ ...(await this.relay.drain()) }) });
     runner.add({ name: 'expire-holds', everyMs: 30 * SECOND, run: () => this.expireAllHolds() });   // options, and rooms held while a booking was made (A7)
+    runner.add({ name: 'expire-web-holds', everyMs: 30 * SECOND, run: () => this.expireWebHolds() });       // the booking page's holds (docs/booking-page.md, step 2)
+    runner.add({ name: 'booking-emails', everyMs: 15 * SECOND, run: () => bookingEmails.round() });          // the booking page's emails (docs/booking-page.md, step 5)
     runner.add({ name: 'watch', everyMs: MINUTE, firstMs: MINUTE, run: () => this.watch() });                  // the others first: after a long stop they would all look dead
     if (process.env.ONLINE_PAYMENT_SCHEDULER !== '0') runner.add({ name: 'online-payments', everyMs: 5 * MINUTE, run: () => online.round() });
     if (process.env.REVENUE_PROTECT_SCHEDULER !== '0') runner.add({ name: 'revenue-protect', everyMs: 5 * MINUTE, run: () => rp.round() });
@@ -70,6 +76,19 @@ export class PlatformJobs {
     let expired = 0, waiting = 0;
     await this.each('expire-holds', due.map((t) => t.tenant_id), async () => { const r = await this.res.expireOptions(); expired += r.expired; waiting += r.waiting; });
     return { expired, waiting };
+  }
+
+  /** The booking page's holds whose time has run out give their rooms back, within a minute (docs/booking-page.md, step 2). */
+  async expireWebHolds() {
+    const now = this.clock.now();
+    // also the businesses with a visitor's hashed address to forget (a day after their hold ended), though none of their holds is due
+    const due = (await sql<{ tenant_id: string }>`SELECT DISTINCT tenant_id FROM booking_hold WHERE (status = 'ACTIVE' AND expires_at <= ${new Date(now)})
+      OR (visitor IS NOT NULL AND status <> 'ACTIVE' AND ended_at < ${new Date(now - 86_400_000)})`.execute(this.admin!)).rows;
+    // who was counted on a booking page two days ago and before is no longer needed: each day's count is kept, not who made it
+    await sql`DELETE FROM booking_page_seen WHERE day < ${addDays(new Date(now).toISOString().slice(0, 10), -2)}`.execute(this.admin!);
+    let expired = 0;
+    await this.each('expire-web-holds', due.map((t) => t.tenant_id), async () => { expired += (await this.webHolds.expire()).expired; });
+    return { expired };
   }
 
   /** Rooms held for a few minutes while someone made a booking that was never made go back on sale (A7). */

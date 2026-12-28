@@ -16,7 +16,12 @@ export async function session(email, { tenant = 'sunset', password = PASSWORD } 
     return json;
   };
   const r = await call('POST', '/v1/auth/login', { tenant, email, password }); csrf = r.csrfToken;
-  return { email, call, get: (p) => call('GET', p), post: (p, b = {}, h) => call('POST', p, b, h), put: (p, b) => call('PUT', p, b), patch: (p, b) => call('PATCH', p, b) };
+  // a file sent as multipart form data (a photo, a document), on the same session
+  const upload = async (p, form) => {
+    const res = await fetch(`${BASE}${p}`, { method: 'POST', headers: { accept: 'application/json', origin: BASE, 'x-csrf-token': csrf, cookie }, body: form });
+    const json = await res.json().catch(() => ({})); if (!res.ok) throw Object.assign(new Error(`POST ${p} → ${res.status} ${json.code ?? ''}`), { status: res.status, code: json.code }); return json;
+  };
+  return { email, call, upload, get: (p) => call('GET', p), post: (p, b = {}, h) => call('POST', p, b, h), put: (p, b) => call('PUT', p, b), patch: (p, b) => call('PATCH', p, b), del: (p) => call('DELETE', p) };
 }
 
 /** SQL as the local admin role, for preparing a scenario (it bypasses row-level security). The local demo only: DATABASE_URL_ADMIN, else the repository's .env. */

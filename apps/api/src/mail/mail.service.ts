@@ -33,7 +33,7 @@ class DevOutboxTransport implements MailTransport {
   async send(m: { from: string; fromName: string; replyTo: string | null; to: string; subject: string; text: string; html?: string }) {
     const { appendFile } = await import('node:fs/promises');
     const id = `dev-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    await appendFile(this.path, `${JSON.stringify({ id, at: new Date().toISOString(), to: m.to, subject: m.subject, text: m.text })}\n`);
+    await appendFile(this.path, `${JSON.stringify({ id, at: new Date().toISOString(), to: m.to, subject: m.subject, text: m.text, ...(m.html ? { html: m.html } : {}) })}\n`);
     return { id };
   }
 }

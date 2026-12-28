@@ -3,6 +3,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { zonedToUtcMs } from '@hos/domain-types';
 import { adminDb, as, createTestApp, provision, testClock } from './harness.js';
+import { TenantDb } from '../src/db/tenant-db.js';
+import { runWithTenant } from '../src/tenancy/tenant-context.js';
+import { guestTokenIn } from '../src/guest-portal/guest-portal.service.js';
 
 let app: NestFastifyApplication;
 let T: Awaited<ReturnType<typeof provision>>, O: Record<string, string>, pid: string, plan: string;
@@ -69,5 +72,19 @@ describe('the guest’s booking link stops working a while after the stay', () =
     expect(renewed.token).not.toBe(t5);
     expect((await page(t5)).statusCode).toBe(404); expect((await page(renewed.token)).statusCode).toBe(200);
     expect(await adminDb.selectFrom('audit_log').select('action').where('tenant_id', '=', T.tenantId).where('action', '=', 'reservation.guest_link_renew').execute()).toHaveLength(1);
+  });
+
+  it('the booking page’s emails and answers carry a link that works: one that has stopped is replaced, one that works is kept', async () => {
+    const tokenIn = (id: string, propertyId = pid) =>
+      runWithTenant({ tenantId: T.tenantId }, () => app.get(TenantDb).tx((trx) => guestTokenIn(trx, propertyId, id, new Date(testClock.now()))));
+    await day('2026-11-01');
+    const stay = await book('2026-11-04', '2026-11-06'); const t1 = await link(stay);
+    expect(await tokenIn(stay)).toBe(t1);                                                         // working: the same link
+    await day('2026-12-07');                                                                      // 31 days after the stay ended, nothing owed
+    expect((await page(t1)).statusCode).toBe(410);
+    const t2 = (await tokenIn(stay))!;
+    expect(t2).not.toBe(t1); expect((await page(t2)).statusCode).toBe(200); expect((await page(t1)).statusCode).toBe(404);
+    expect(await tokenIn(stay)).toBe(t2);
+    expect(await tokenIn(stay, randomUUID())).toBeNull();                                         // not a booking of this branch
   });
 });

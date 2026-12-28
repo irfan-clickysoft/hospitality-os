@@ -61,3 +61,43 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v4
         with: { name: browser-tests, path: e2e-output/, retention-days: 7 }
+
+  booking-page:
+    # The booking page end to end in a browser, behind the live system's web server and its config, then a short load test of search and hold
+    # (docs/booking-page.md, step 8). Screenshots and the servers' logs are kept when it fails.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGSUPERUSER_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/bootstrap-db.sh
+      - name: Settings for this run (a key made for it, used nowhere else)
+        run: |
+          cp .env.example .env
+          sed -i "s#^APP_ENCRYPTION_KEY=.*#APP_ENCRYPTION_KEY=$(openssl rand -base64 32)#" .env
+      - run: pnpm build
+      - run: pnpm --filter @hos/staff-web exec playwright install --with-deps chromium
+      - name: The web server the live system runs (from the caddy:2-alpine image of Dockerfile's web stage)
+        run: |
+          docker create --name caddy caddy:2-alpine > /dev/null
+          docker cp caddy:/usr/bin/caddy "$RUNNER_TEMP/caddy"
+          docker rm caddy > /dev/null
+      - run: bash scripts/e2e-booking.sh
+        env:
+          CADDY: ${{ runner.temp }}/caddy
+          SHOTS: ${{ runner.temp }}/shots
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: booking-page-screens, path: "${{ runner.temp }}/shots" }

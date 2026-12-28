@@ -4,6 +4,7 @@ import { Controller, Get } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { trustProxy } from '../src/proxy.js';
 import type { Kysely } from 'kysely';
 import { createDb, type DB } from '@hos/db';
 import { AppModule } from '../src/app.module.js';
@@ -35,7 +36,7 @@ export async function createTestApp(opts: { realAuth?: boolean; trustProxy?: boo
   let builder = Test.createTestingModule({ imports: [AppModule, DiscoveryModule], controllers: [UnprotectedController] });
   if (!opts.realAuth) builder = builder.overrideProvider(PRINCIPAL_RESOLVER).useClass(HeaderPrincipalResolver);
   const mod = await builder.overrideProvider(CLOCK).useValue(testClock).compile();
-  const app = mod.createNestApplication<NestFastifyApplication>(new FastifyAdapter(opts.trustProxy === undefined ? {} : { trustProxy: opts.trustProxy }));
+  const app = mod.createNestApplication<NestFastifyApplication>(new FastifyAdapter({ trustProxy: opts.trustProxy ?? trustProxy() }));   // whose X-Forwarded-For to believe: as on the live system, unless a test says
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
   return app;

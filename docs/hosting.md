@@ -94,6 +94,14 @@ The address in the browser must be exactly `https://pms-s.sunsetbb.com` (that is
 
 **Not tested:** this shared layout has been validated (the compose file resolves, publishes only on 127.0.0.1, sets the right origin) but not run on a server; the images were only partly built here (Docker Hub rate limits).
 
+## Each visitor's own address
+
+The booking page limits what one visitor can do (searches, holds, tries), so the system must see each visitor's own address, not the address of a proxy in front of it. If it sees the proxy's, all visitors look like one, and on a busy day the limits hold back everyone at once.
+
+- **The check**, after the first start and after any change to the proxy in front: on a phone, switch Wi-Fi off and open `https://<your address>/v1/health/address`. It shows the address the system records for you. Then open a "what is my IP" page on the same phone: the two must match. If you see an address starting `172.`, `10.` or `192.168.`, or your proxy's own, the system sees the proxy.
+- **How it works:** the web part (`deploy/Caddyfile`) believes the `X-Forwarded-For` header only from the proxies in `TRUSTED_PROXIES` (in `deploy/.env`), reads it from the right so a visitor cannot write their own, and gives the API just the one address. The API believes that header only from private networks, where the web part is (`TRUST_PROXY`, set only for an unusual layout).
+- **`TRUSTED_PROXIES`:** by default nobody, which fits Caddy straight on the internet (`deploy/docker-compose.yml`): visitors reach it themselves. The shared-server layout above sets the private networks, for the proxy on the same server (it reaches the container from a Docker network). Behind a load balancer or CDN on its own public addresses, set its addresses or ranges, separated by spaces, and check again. Set it only where nobody but that proxy can reach Caddy from those addresses: whoever can, can write any address in the header and have it believed (for example a connection that Docker forwards itself, which reaches Caddy from Docker's own private address). The proxy in front must set `X-Forwarded-For` (the nginx and Caddy blocks above do).
+
 ## Turning on email (Amazon SES)
 
 Guest messages and company statements can be sent by email from the staff app. It stays off until the server has these settings in `deploy/.env`:

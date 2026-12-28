@@ -81,6 +81,7 @@ services:
     ports: ["80:80", "443:443"]
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}                        # who may tell the visitor's own address: nobody, as visitors reach this Caddy themselves (deploy/Caddyfile)
     volumes: ["caddy_data:/data", "caddy_config:/config"]
 
 volumes:

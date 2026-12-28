@@ -99,7 +99,7 @@ export class ComplianceService {
   }
 
   /** Refuses what is blocked; for what needs approval, accepts one from a holder of the approval permission (with a reason and a fresh second factor), or one given earlier for this booking. Returns the matches with `approved` set. */
-  async enforce(trx: Trx, c: Ctx, userId: string, reservationId: string | null, approval: { reason: string } | undefined): Promise<{ matches: Match[]; approvedBy: string | null; approvalReason: string | null }> {
+  async enforce(trx: Trx, c: Ctx, userId: string | null, reservationId: string | null, approval: { reason: string } | undefined): Promise<{ matches: Match[]; approvedBy: string | null; approvalReason: string | null }> {
     const matches = await this.matches(trx, c);
     const blocked = matches.filter((m) => m.action === 'BLOCK_BOOKING');
     if (blocked.length) throw fail(422, 'COMPLIANCE_BLOCKED', blocked.map((b) => b.message).join(' '), { hits: blocked.map(this.pub) });
@@ -112,7 +112,7 @@ export class ComplianceService {
     let approvedBy: string | null = null, approvalReason: string | null = null;
     if (open.length) {
       if (!approval) throw fail(403, 'COMPLIANCE_APPROVAL_REQUIRED', open.map((o) => o.message).join(' '), { overridable: true, hits: open.map(this.pub) });
-      if ((await this.authz.check(userId, { permission: 'compliance.approve', scope: { propertyId: c.propertyId } })).effect !== 'ALLOW') throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'This action needs the "compliance.approve" permission' });
+      if (!userId || (await this.authz.check(userId, { permission: 'compliance.approve', scope: { propertyId: c.propertyId } })).effect !== 'ALLOW') throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'This action needs the "compliance.approve" permission' });
       const m = currentTenant().mfaVerifiedAt;
       if (!m || this.clock.now() - m.getTime() > FRESH_MFA_MS) throw new ForbiddenException({ code: 'MFA_REQUIRED', message: 'Verify your second factor (step-up) to perform this action' });
       approvedBy = userId; approvalReason = approval.reason;
@@ -123,7 +123,7 @@ export class ComplianceService {
   private pub = (m: Match) => ({ ruleId: m.ruleId, name: m.name, action: m.action, message: m.message, messageUr: m.messageUr });
 
   /** Writes down what matched (once per booking, rule and stage), creates the tasks, and returns what to show the user. */
-  async record(trx: Trx, c: Ctx, userId: string, reservationId: string, e: { matches: Match[]; approvedBy: string | null; approvalReason: string | null }) {
+  async record(trx: Trx, c: Ctx, userId: string | null, reservationId: string, e: { matches: Match[]; approvedBy: string | null; approvalReason: string | null }) {
     for (const m of e.matches) {
       const ins = await trx.insertInto('compliance_hit').values({ tenant_id: currentTenant().tenantId, property_id: c.propertyId, reservation_id: reservationId, rule_id: m.ruleId, rule_name: m.name, stage: c.stage, action: m.action, message: m.message, nationality: c.nationality,
         approved_by: m.action === 'REQUIRE_APPROVAL' && e.approvedBy ? e.approvedBy : null, approval_reason: m.action === 'REQUIRE_APPROVAL' && e.approvedBy ? e.approvalReason : null, created_by: userId } as never)

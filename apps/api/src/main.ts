@@ -5,7 +5,7 @@ import { AppModule } from './app.module.js';
 import { loadConfig } from './config.js';
 
 const config = loadConfig();
-const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter({ trustProxy: config.trustProxy }));
+const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter({ trustProxy: config.trustProxy }));   // whose X-Forwarded-For to believe (TRUST_PROXY, checked at start)
 if (config.role === 'worker') {
   // a worker serves nobody: only the addresses that say whether it is well
   const open = new Set(['/healthz', '/readyz', '/metrics']);

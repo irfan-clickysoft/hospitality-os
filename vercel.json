@@ -5,6 +5,8 @@
   "buildCommand": "pnpm --filter @hos/staff-web build",
   "outputDirectory": "apps/staff-web/dist",
   "rewrites": [
-    { "source": "/((?!v1/|assets/).*)", "destination": "/index.html" }
+    { "source": "/book/:business/:branch", "destination": "/book.html" },
+    { "source": "/book/:business", "destination": "/book.html" },
+    { "source": "/((?!v1/|assets/|book/).*)", "destination": "/index.html" }
   ]
 }

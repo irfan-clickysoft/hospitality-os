@@ -30,6 +30,54 @@ const toUuid = (h: string) => `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 
 const MAX_REQUESTS = 20, MAX_PER_HOUR = 6;
 const OPEN = ['CONFIRMED', 'OPTION', 'CHECKED_IN'];
 
+/**
+ * The accounts a guest of this branch may pay into. Each by its bank, title and last four digits, except the one Finance chose for guests'
+ * transfers (docs/booking-page.md, change 6): that one comes first, with its account number and IBAN in full, as the guest must type them.
+ */
+export async function payIntoFor(trx: Trx, propertyId: string, currency: string) {
+  const chosen = (await trx.selectFrom('guest_bank_account').select('payment_account_id').where('property_id', '=', propertyId).executeTakeFirst())?.payment_account_id ?? null;
+  const rows = await trx.selectFrom('payment_account').select(['id', 'name', 'bank_name', 'account_title', 'account_number', 'iban', sql<string | null>`coalesce(last4, right(account_number, 4), right(iban, 4))`.as('last4')])
+    .where('kind', '=', 'BANK').where('status', '=', 'ACTIVE').where('currency', '=', currency).where(usableAt(propertyId)).orderBy('name').execute();
+  return rows.map((a) => ({ id: a.id, bankName: a.bank_name ?? a.name, title: a.account_title, last4: a.last4, ...(a.id === chosen ? { forTransfers: true, accountNumber: a.account_number, iban: a.iban } : {}) }))
+    .sort((a, b) => Number(b.id === chosen) - Number(a.id === chosen));
+}
+
+/** A link works while the stay is on and for LINK_DAYS after it ends (for a cancelled booking, after the business day its rooms were
+ *  cancelled; for a no-show, after the night they did not come), while the guest's bill is still open with something owed either way,
+ *  and for LINK_DAYS after it was made. */
+async function linkIn(trx: Trx, where: ReturnType<typeof sql<boolean>>, now: Date, lock = false) {
+  return (await sql<{ id: string; token: string | null; live: boolean }>`
+    SELECT r.id::text AS id, r.guest_token AS token, (
+        coalesce(r.guest_token_issued_at > ${now}::timestamptz - make_interval(days => ${LINK_DAYS}), false)
+        OR p.business_date <= coalesce(CASE WHEN r.status IN ('CANCELLED', 'NO_SHOW') THEN (SELECT max(coalesce(l.cancelled_business_date, CASE WHEN l.status = 'NO_SHOW' THEN l.arrival END))
+               FROM reservation_room l WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id) END,
+             (SELECT max(l.departure) FROM reservation_room l WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id), p.business_date) + ${LINK_DAYS}::int
+        OR EXISTS (SELECT 1 FROM folio f WHERE f.tenant_id = r.tenant_id AND f.reservation_id = r.id AND f.folio_type IN ('GUEST','WINDOW') AND f.status = 'OPEN' AND f.balance_minor <> 0)
+      ) AS live
+    FROM reservation r JOIN property p ON p.tenant_id = r.tenant_id AND p.id = r.property_id
+    WHERE ${where}${lock ? sql` FOR UPDATE OF r` : sql``}`.execute(trx)).rows[0];
+}
+
+const bookingAt = (propertyId: string, reservationId: string) => sql<boolean>`r.id = ${reservationId}::uuid AND r.property_id = ${propertyId}::uuid`;
+
+async function newTokenIn(trx: Trx, reservationId: string, now: Date) {
+  const token = `${currentTenant().tenantId.replace(/-/g, '')}-${randomBytes(16).toString('hex')}`;
+  await trx.updateTable('reservation').set({ guest_token: token, guest_token_issued_at: now } as never).where('id', '=', reservationId).execute();
+  return token;
+}
+
+/** The booking's guest-page token, inside the caller's transaction, for staff and the booking page's emails and answers: made the first time it is
+ *  asked for, and made afresh once the old one has stopped working, so a message sent long after the stay still carries a link that opens.
+ *  Null if the booking is not at this property. */
+export async function guestTokenIn(trx: Trx, propertyId: string, reservationId: string, now: Date): Promise<string | null> {
+  const seen = await linkIn(trx, bookingAt(propertyId, reservationId), now);
+  if (!seen) return null;
+  if (seen.token && seen.live) return seen.token;
+  const r = (await linkIn(trx, bookingAt(propertyId, reservationId), now, true))!;   // a new one: the booking held, so two at once make one
+  if (r.token && r.live) return r.token;
+  return newTokenIn(trx, reservationId, now);
+}
+
 @Injectable()
 export class GuestPortalService {
   constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(OutboxService) private readonly outbox: OutboxService,
@@ -40,45 +88,22 @@ export class GuestPortalService {
    *  once the old one has stopped working, so a message sent long after the stay still carries a link that opens. */
   async tokenFor(propertyId: string, reservationId: string) {
     return this.tdb.tx(async (trx) => {
-      const r = await this.link(trx, sql<boolean>`r.id = ${reservationId}::uuid AND r.property_id = ${propertyId}::uuid`, true);
-      if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' });
-      if (r.token && r.live) return { token: r.token };
-      return { token: await this.newToken(trx, reservationId) };
+      const token = await guestTokenIn(trx, propertyId, reservationId, new Date(this.clock.now()));
+      if (!token) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' });
+      return { token };
     });
   }
 
   /** Staff cut the link off (sent to the wrong person, or forwarded) and make a new one: the old link stops working at once. */
   async renewToken(propertyId: string, reservationId: string) {
     return this.tdb.tx(async (trx) => {
-      const r = await this.link(trx, sql<boolean>`r.id = ${reservationId}::uuid AND r.property_id = ${propertyId}::uuid`, true);
+      const now = new Date(this.clock.now());
+      const r = await linkIn(trx, bookingAt(propertyId, reservationId), now, true);
       if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' });
-      const token = await this.newToken(trx, reservationId);
+      const token = await newTokenIn(trx, reservationId, now);
       await this.audit.record(trx, { action: 'reservation.guest_link_renew', resourceType: 'reservation', resourceId: reservationId, propertyId, before: { had: !!r.token, working: !!r.token && r.live } });
       return { token };
     });
-  }
-
-  private async newToken(trx: Trx, reservationId: string) {
-    const token = `${currentTenant().tenantId.replace(/-/g, '')}-${randomBytes(16).toString('hex')}`;
-    await trx.updateTable('reservation').set({ guest_token: token, guest_token_issued_at: new Date(this.clock.now()) } as never).where('id', '=', reservationId).execute();
-    return token;
-  }
-
-  /** A link works while the stay is on and for LINK_DAYS after it ends (for a cancelled booking, after the business day its rooms were
-   *  cancelled; for a no-show, after the night they did not come), while the guest's bill is still open with something owed either way,
-   *  and for LINK_DAYS after it was made. */
-  private async link(trx: Trx, where: ReturnType<typeof sql<boolean>>, lock = false) {
-    const now = new Date(this.clock.now());
-    return (await sql<{ id: string; token: string | null; live: boolean }>`
-      SELECT r.id::text AS id, r.guest_token AS token, (
-          coalesce(r.guest_token_issued_at > ${now}::timestamptz - make_interval(days => ${LINK_DAYS}), false)
-          OR p.business_date <= coalesce(CASE WHEN r.status IN ('CANCELLED', 'NO_SHOW') THEN (SELECT max(coalesce(l.cancelled_business_date, CASE WHEN l.status = 'NO_SHOW' THEN l.arrival END))
-                 FROM reservation_room l WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id) END,
-               (SELECT max(l.departure) FROM reservation_room l WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id), p.business_date) + ${LINK_DAYS}::int
-          OR EXISTS (SELECT 1 FROM folio f WHERE f.tenant_id = r.tenant_id AND f.reservation_id = r.id AND f.folio_type IN ('GUEST','WINDOW') AND f.status = 'OPEN' AND f.balance_minor <> 0)
-        ) AS live
-      FROM reservation r JOIN property p ON p.tenant_id = r.tenant_id AND p.id = r.property_id
-      WHERE ${where}${lock ? sql` FOR UPDATE OF r` : sql``}`.execute(trx)).rows[0];
   }
 
   /** Runs `fn` as the hotel the link belongs to. The tenant comes from the token itself and is then enforced by row-level security like any other request. */
@@ -87,7 +112,7 @@ export class GuestPortalService {
     const tenantId = toUuid(token.slice(0, 32));
     if (!UUID.test(tenantId)) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid' });
     return runWithTenant({ tenantId }, async () => {
-      const found = await this.tdb.tx((trx) => this.link(trx, sql<boolean>`r.guest_token = ${token}`));
+      const found = await this.tdb.tx((trx) => linkIn(trx, sql<boolean>`r.guest_token = ${token}`, new Date(this.clock.now())));
       if (!found) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid' });
       if (!found.live) throw new HttpException({ code: 'LINK_EXPIRED', message: 'This link has expired. Ask the hotel to send you a new one.' }, 410);
       return fn(found.id);
@@ -156,10 +181,9 @@ export class GuestPortalService {
         }),
         slips: (await trx.selectFrom('payment_slip').select(['id', 'status', 'claimed_amount_minor', 'reference', 'reject_reason', 'submitted_at']).where('reservation_id', '=', reservationId).where('source', '=', 'GUEST').orderBy('submitted_at').execute())
           .map((x) => ({ id: x.id, status: x.status, claimed: x.claimed_amount_minor === null ? null : fmt(x.claimed_amount_minor, r.currency), reference: x.reference, rejectReason: x.reject_reason, submittedAt: x.submitted_at })),
-        // the hotel accounts a guest can pay into, so the slip says which one: bank, title and the last four digits only, never the full number
-        payInto: (await trx.selectFrom('payment_account').select(['id', 'name', 'bank_name', 'account_title', sql<string | null>`coalesce(last4, right(account_number, 4), right(iban, 4))`.as('last4')])
-          .where('kind', '=', 'BANK').where('status', '=', 'ACTIVE').where('currency', '=', r.currency).where(usableAt(r.property_id)).orderBy('name').execute())
-          .map((a) => ({ id: a.id, bankName: a.bank_name ?? a.name, title: a.account_title, last4: a.last4 })),
+        // the hotel accounts a guest can pay into, so the slip says which one: bank, title and the last four digits only, never the full number;
+        // except the one account Finance chose for this branch's guests to pay into by transfer, which is shown in full, first
+        payInto: await payIntoFor(trx, r.property_id, r.currency),
         requests: reqs.map((q) => ({ id: q.id, kind: q.kind, neededOn: q.needed_on, neededTime: q.needed_time, flightNo: q.flight_no, passengers: q.passengers, note: q.note, status: q.status, staffNote: q.staff_note, createdAt: q.created_at, change: q.change ?? null })),
       };
     });

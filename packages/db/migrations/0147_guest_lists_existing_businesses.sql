@@ -1,4 +1,4 @@
--- 0140 The standard preference list and VIP levels for every business that existed before 0130, and the VIP level for guests already marked VIP.
+-- 0147 The standard preference list and VIP levels for every business that existed before 0130, and the VIP level for guests already marked VIP.
 -- 0130 meant to do both, but the owner that runs migrations is itself held by row-level security, so its SELECT saw no business and its UPDATE
 -- no guest: those businesses got empty lists (setting a level was refused) and their VIP guests no level, so no amenity and no arrival alert.
 -- 0130 stays as it is (a database that ran it would refuse to start if it changed); this does what it meant to, with the same lists new

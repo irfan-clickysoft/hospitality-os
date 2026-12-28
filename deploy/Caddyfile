@@ -1,14 +1,27 @@
 # One origin for the staff app and the API. Set SITE_ADDRESS to your domain (Caddy gets and renews the HTTPS certificate by itself)
 # or to :80 behind another proxy that already terminates HTTPS. The session cookie is __Host- and Secure: plain http will not work.
 
-# The API must see each person's own address: sign-in limits, sessions and the audit trail use it.
-# By default nobody is trusted to say where a request came from: people reach this Caddy themselves, so the address it sees is theirs.
-# Behind another proxy (deploy/docker-compose.shared.yml sets TRUSTED_PROXIES=private_ranges), the address that proxy passes on is kept;
-# otherwise every request would seem to come from that proxy, and one person's failed sign-ins would lock everybody out.
-# Set it only where nobody but that proxy can reach this Caddy from those addresses: whoever can, can name any address.
+# Each visitor's own address: sign-in limits, sessions, the audit trail and the booking page's limits count visitors by it.
+# By default nobody is trusted to say where a request came from: visitors reach this Caddy themselves, so the address it sees is theirs.
+# Behind another proxy (a shared server, a load balancer, a CDN), the visitor's address is the one that proxy puts in X-Forwarded-For, believed
+# only from TRUSTED_PROXIES: that proxy's addresses and ranges, separated by spaces, or private_ranges (deploy/docker-compose.shared.yml sets it,
+# for the proxy on the same machine). Set it only where nobody but that proxy can reach this Caddy from those addresses: whoever can, can name
+# any address. Strict: the address is read from the right, so one a visitor wrote in the header cannot be taken for theirs. The API is given just
+# that one address (header_up below), and believes it only from here (TRUST_PROXY, apps/api/src/config.ts). Check it with /v1/health/address
+# (docs/hosting.md).
+{
+	servers {
+		trusted_proxies static {$TRUSTED_PROXIES}
+		trusted_proxies_strict
+	}
+}
+
 (api) {
 	reverse_proxy api:3000 {
-		trusted_proxies {$TRUSTED_PROXIES}
+		header_up X-Forwarded-For {client_ip}
+		# the API's own answers too: no browser may guess a type for them, and HTTPS only
+		header_down X-Content-Type-Options nosniff
+		header_down Strict-Transport-Security "max-age=31536000"
 	}
 }
 
@@ -26,6 +39,20 @@
 		import api
 	}
 
+	# The booking page's addresses: a branch's page /book/<business>/<branch>, the page of all a business's branches /book/<business>, and the link
+	# in booking emails that stops offers. The API sends the page with what a shared link shows written in: WhatsApp, Facebook and search engines
+	# do not run the page's code (docs/booking-page.md, step 7). The page's code and pictures come from here as before.
+	handle /book/* {
+		header {
+			Strict-Transport-Security "max-age=31536000"
+			X-Content-Type-Options nosniff
+			Referrer-Policy no-referrer
+			X-Frame-Options SAMEORIGIN
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'self'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+		}
+		import api
+	}
+
 	handle {
 		root * /srv
 		# form-action: a guest who pays a deposit online leaves for PayFast by posting a form. Browsers hold the redirects after it to this rule too, so all of PayFast's addresses are named, and nothing else.
@@ -33,10 +60,20 @@
 			Strict-Transport-Security "max-age=31536000"
 			X-Content-Type-Options nosniff
 			Referrer-Policy no-referrer
-			X-Frame-Options DENY
-			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
 		}
-		@shell path / /index.html /sw.js /manifest.webmanifest
+		# No page of this site may be shown inside another site. The booking page alone may be shown inside this one: its managers preview it on a phone
+		# and a computer in the staff app (docs/booking-page.md, step 6), which may therefore frame this site. Its addresses are above; this is the file.
+		@book path /book.html
+		@notbook not path /book.html
+		header @notbook {
+			X-Frame-Options DENY
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self' https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+		}
+		header @book {
+			X-Frame-Options SAMEORIGIN
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'self'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+		}
+		@shell path / /index.html /book.html /sw.js /manifest.webmanifest
 		header @shell Cache-Control "no-cache"
 		@assets path /assets/*
 		header @assets Cache-Control "public, max-age=31536000, immutable"
