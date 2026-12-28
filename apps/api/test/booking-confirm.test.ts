@@ -36,7 +36,7 @@ const hold = async (o: Parameters<typeof offer>[0] = {}) => {
 const me = (o: Record<string, unknown> = {}) => ({ fullName: 'Ayesha Khan', phone: `0300 ${String(2000000 + ++n).slice(-7)}`, email: `ayesha${n}@example.com`, nationality: 'PK', ...o });
 const details = (h: { token: string }, body: Record<string, unknown>, at = page) => inject('PATCH', `${at}/holds/${h.token}/guest`, body);
 const confirm = (h: { token: string }, body: Record<string, unknown>, at = page) => inject('POST', `${at}/holds/${h.token}/confirm`, body);
-const reservation = (no: string) => adminDb.selectFrom('reservation').selectAll().where('confirmation_no', '=', no).executeTakeFirstOrThrow();
+const reservation = (no: string) => adminDb.selectFrom('reservation').selectAll().where('tenant_id', '=', T.tenantId).where('confirmation_no', '=', no).executeTakeFirstOrThrow();
 const setPage = async (h: Hotel, change: Record<string, unknown>) => { const s = await h.ok(h.call('GET', h.u('booking-page'))); return h.ok(h.call('PUT', h.u('booking-page'), { ...change, version: s.version })); };
 const night = async (type: string, d: string) => { const x = await H.day(type, d); return { held: x.held, reserved: x.reserved }; };
 const clean = async (h = H) => expect((await h.check()).issues).toEqual([]);

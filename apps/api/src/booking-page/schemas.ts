@@ -18,6 +18,7 @@ const fields = z.object({
   sameDayUntil: time.nullable(),
   maxRooms: z.number().int().min(1).max(10),
   maxNights: z.number().int().min(1).max(60),
+  unpaidSharePct: z.number().int().min(1).max(100),     // bookings with nothing paid, and open holds: at most this share of a room type's rooms a night (T2)
   welcome: words(600), welcomeUr: words(600),
   directBenefit: words(160), directBenefitUr: words(160),
 });

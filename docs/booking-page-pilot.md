@@ -11,7 +11,7 @@ the Urdu review.
 
 | Who | What |
 |---|---|
-| The owner | Says yes to each stage, and decides the open questions at the end of [the threat model](booking-page-security.md#decisions-for-the-owner). |
+| The owner | Says yes to each stage. Decided the threat model's three questions on 28 December 2026 ([the decisions](booking-page-security.md#the-owners-decisions-28-december-2026)), and adds the DNS records for the page's own address. |
 | Creek's manager | Sets the page, makes the test bookings, looks at the figures each morning, pauses the page if something is wrong. |
 | The front desk at Creek | Web bookings in the Inbox, guests' transfer slips, call-back requests. |
 | Accounts | Approves each bank transfer against the statement (Finance, Transfers). |
@@ -21,7 +21,7 @@ The staff guide is in the app, under **Help**, in English and Urdu: *Bookings fr
 *Call-back requests* and *Your branch's booking page*, and the question *A guest says the website told them to call us*. Each person sees the ones
 for their work, and the help link at the top of the booking page and Call-backs screens opens the guide for that screen.
 
-## Before anything: four things to finish
+## Before anything: five things to finish
 
 1. **The Urdu.** `pnpm exec tsx scripts/export-booking-page-urdu.ts` writes [`urdu-review-booking-page.csv`](urdu-review-booking-page.csv):
    every text a guest reads (the page, the offers box, each email in full) and every text staff read for it (the manager's screen, the guide).
@@ -31,7 +31,13 @@ for their work, and the help link at the top of the booking page and Call-backs 
    (`booking-page` in `.github/workflows/ci.yml`). Merging puts it on the test system; production follows [the release steps](releases.md).
 3. **Email.** Without it guests get no booking email. Switch it on as in [hosting](hosting.md#turning-on-email-amazon-ses), or decide to run the
    pilot without it: each email that did not go is then listed on the manager's screen, and the desk tells the guest another way.
-4. **The owner's three decisions** in the threat model. None of them stops the pilot; each changes what the pilot can show.
+4. **The owner's three decisions**: made on 28 December 2026. No code before booking for now; a share of each room type for web bookings
+   with nothing paid (50% to start, set on the booking page screen); and the page's own address, built and waiting for step 5.
+5. **The page's own address.** The owner adds one DNS record for the live system (`book.sunsetbb.com`) and one for staging (for example
+   `book-s.sunsetbb.com`), and the name goes into each one's settings as `BOOK_ADDRESS` ([hosting](hosting.md#the-booking-pages-own-address)).
+   Do it before Stage 1, so the address, the QR card and the website button are printed and shared only once.
+   If Creek wants its own name instead (such as `book.creekhotel.pk`), decide it now for the same reason: `HOTEL_ADDRESSES=on` on staging and
+   the live system, and the owner sets the name on the booking page screen ([hosting](hosting.md#each-hotels-own-address)).
 
 Not part of the pilot: paying online by card. Guests at Creek pay at the hotel or by bank transfer. PayFast stays on the test system until its
 own testing is finished.
@@ -41,15 +47,21 @@ own testing is finished.
 On the test system ([note for the team](team-testing.md)), with its made-up data:
 
 1. **The address check** from a phone on mobile data, Wi-Fi off: `/v1/health/address` shows the phone's own address
-   ([hosting](hosting.md#each-visitors-own-address)). If it shows the server's, stop: every guest would count as one visitor.
-2. Creek's manager opens **Administration, Booking page**. The **Selling online** list is all done.
-3. **In test.** The preview shows the page as guests will. Make two test bookings at the bottom of the screen, one paid at the hotel and one by
+   ([hosting](hosting.md#each-visitors-own-address)), on the staff app's name and on the page's own. If it shows the server's, stop: every
+   guest would count as one visitor.
+2. Creek's manager opens **Administration, Booking page**. The **Selling online** list is all done, and the page's address shows the page's
+   own name. An old link at the staff app's name (`…/book/<business>/<branch>`) moves to it.
+3. **The share for bookings not yet paid**, under *Booking rules*: 50% to start. With Creek's rooms, check how many bookings to pay at the
+   hotel the page can take on a busy night, and set the share with the manager.
+4. **In test.** The preview shows the page as guests will. Make two test bookings at the bottom of the screen, one paid at the hotel and one by
    bank transfer. Each goes through every step and is then undone.
-4. **On**, then book from a phone the way a guest would, once paying at the hotel and once by transfer, in English and in Urdu. Check: the booking
+5. **On**, then book from a phone the way a guest would, once paying at the hotel and once by transfer, in English and in Urdu. Check: the booking
    in the Inbox, the email, the transfer account in full, the slip sent from the guest's own page, the transfer recorded and approved by a
    second person, the booking confirming itself, and the figures on the manager's screen.
-5. Leave one transfer unpaid until its time ends: it lapses, the rooms come back, the guest is emailed, and the figures count it.
-6. The desk staff who will work the pilot do steps 4 and 5 themselves, with the guide under Help open.
+6. Leave one transfer unpaid until its time ends: it lapses, the rooms come back, the guest is emailed, and the figures count it.
+7. Book the same room type, to pay at the hotel, until the page shows it as full: the desk can still book it, and paying an advance on one
+   of the bookings gives the page a place again.
+8. The desk staff who will work the pilot do steps 5 and 6 themselves, with the guide under Help open.
 
 ## Stage 2: Creek in test, on the live system (one or two days)
 
@@ -95,6 +107,10 @@ The first two weeks set the baseline: the owner decides afterwards what figures 
 - **Half the holds or more running out:** guests leave at the details or the review. Watch someone book on their phone.
 - **Transfers lapsing:** check the account shown, and that guests get the reminder email. Paying at the hotel can be offered beside the transfer.
 - **Call-backs waiting:** the desk has not called. A guest waiting for a call can book elsewhere.
+- **The page full while rooms are free:** bookings not yet paid have taken their share of that room type. Ask for the advance on the oldest,
+  cancel those that do not answer, or raise the share on the booking page screen.
+- **Bookings that look made up** (names and numbers that do not answer): cancel them, and tell the owner. A code by SMS or email before
+  booking was left out on 28 December 2026 until the pilot shows this.
 
 ### Pause at once if
 

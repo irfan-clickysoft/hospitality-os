@@ -130,6 +130,13 @@ describe('limits', () => {
   });
 
   it('one guest may hold every room the search offered them, past the web share; beside other guests\' holds the share still holds', async () => {
+    // At the branch's share for bookings not yet paid (50%, the owner's decision 2; booking-unpaid.test.ts) the search offers one deluxe room
+    // of the two, and a hold of both is refused; this test is about the share for holds, so it runs with that share at 100%.
+    const r = await get(`${page}/offers?arrival=2026-11-29&departure=2026-11-30&adults=2`, visitor());
+    expect((r.json().offers as Array<{ roomType: { name: string }; roomsLeft: number }>).find((x) => x.roomType.name === 'DLX')?.roomsLeft).toBe(1);
+    const first = await offer('DLX', '2026-11-29', '2026-11-30');
+    await refused(hold([first, first]), 409, 'FULL_ONLINE');
+    await setPage(H, { unpaidSharePct: 100 });
     const dlx = await offer('DLX', '2026-11-29', '2026-11-30');
     const both = await held(hold([dlx, dlx]));                                                                        // both deluxe rooms, one guest
     expect((await night('DLX', '2026-11-29')).available).toBe(0);
@@ -142,6 +149,7 @@ describe('limits', () => {
     await refused(hold([std, std, std]), 409, 'ROOMS_BUSY');                                                         // 3 more beside 1 already held: past the share
     expect((await night('STD', '2026-11-29')).held).toBe(1);
     await release(one.token);
+    await setPage(H, { unpaidSharePct: 50 });
     await clean();
   });
 

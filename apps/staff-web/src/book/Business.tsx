@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { businessApi, pageApi, type BranchPage, type BusinessOffers, type BusinessPage, type Offer, type Search } from './api.js';
-import { ALL, askedSearch, byRoom, firstSearch, fits, holdTokens, keep, kept, withinRooms, withoutSearch } from './flow.js';
+import { ALL, askedSearch, branchHref as hrefOf, byRoom, firstSearch, fits, holdTokens, hotelOf, keep, kept, withinRooms, withoutSearch } from './flow.js';
 import { useWords } from './locale.js';
 import { CallButtons, ResultsHead, RoomCard, SearchForm } from './Search.js';
 import { Empty, Note, Top, brandStyle, smallSrcSet, troubleOf, useTrouble } from './ui.js';
 
 /** A branch by its name, with its city when the name does not say it. */
 const whereOf = (b: BranchPage['branch']) => (b.city && !b.name.toLowerCase().includes(b.city.toLowerCase()) ? `${b.name}, ${b.city}` : b.name);
-const branchHref = (business: string, code: string) => `/book/${business}/${code}`;
+const branchHref = (business: string, code: string) => hrefOf(business, code, hotelOf());
 
 /** The widest limits of the branches, for the one search form: a branch then says beside its name when the search is beyond its own. */
 export function limitsOf(p: BusinessPage): Pick<BranchPage, 'booking' | 'rooms'> {
@@ -72,7 +72,7 @@ export function AllBranches({ business }: { business: string }) {
       window.location.assign(`${branchHref(business, code)}?lang=${locale}`);   // busy until the branch's page opens, so the room is not chosen twice
     } catch (e) {
       const x = troubleOf(e); setBusy(false);
-      if (['QUOTE_INVALID', 'NOT_AVAILABLE', 'ROOMS_BUSY'].includes(x.code)) void find(search, trouble(x)); else setNotice(trouble(x));
+      if (['QUOTE_INVALID', 'NOT_AVAILABLE', 'ROOMS_BUSY', 'FULL_ONLINE'].includes(x.code)) void find(search, trouble(x)); else setNotice(trouble(x));
     }
   };
 

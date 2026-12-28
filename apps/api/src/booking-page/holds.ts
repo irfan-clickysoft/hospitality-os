@@ -10,6 +10,7 @@ import { AvailabilityError, HorizonError, InventoryService } from '../inventory/
 import { QuoteSigner, type QuoteClaims } from '../rates/quote-signer.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { BookingPageService, closedFor, type Place } from './booking-page.service.js';
+import { unpaidRoomsLeft } from './unpaid.js';
 import { visitorAddress } from './visitor.js';
 
 type Trx = Transaction<DB>;
@@ -31,6 +32,8 @@ const DAY_MS = 86_400_000;
 const fail = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
 const GONE = () => new NotFoundException({ code: 'NOT_FOUND', message: 'This hold was not found. Search again.' });
 const TAKEN = () => fail(409, 'NOT_AVAILABLE', 'Someone has just taken these rooms. Search again for what is free.');
+/** The page's share of rooms for bookings with nothing paid is taken on these nights: only the hotel can still book them. */
+const FULL_HERE = () => fail(409, 'FULL_ONLINE', 'These rooms cannot be booked online for these dates any more. Call us: we may still have a room.');
 const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
 
 export const HoldBody = z.object({ rooms: z.array(z.object({ priceToken: z.string().min(20).max(4000) }).strict()).min(1).max(10) }).strict();
@@ -99,6 +102,10 @@ export class BookingHoldService {
       for (const c of claims) await this.inv.hold(trx, { propertyId, roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, rooms: 1, ref: { type: 'booking_hold', id: hold.id } });
     } catch (e) { if (e instanceof AvailabilityError || e instanceof HorizonError) throw TAKEN(); throw e; }
     await this.withinShare(trx, propertyId, hold.id, types, first.arrival, first.departure);
+    // with this hold counted: bookings with nothing paid, and open holds, keep within the manager's share of each room type (T2). Unlike the
+    // share above, a guest's own several rooms count here too: the owner's share is of bookings not yet paid, whoever makes them.
+    const unpaid = await unpaidRoomsLeft(trx, propertyId, types, first.arrival, first.departure, s.unpaid_share_pct);
+    if (types.some((t) => (unpaid.get(t) ?? 0) < 0)) throw FULL_HERE();
     return { token, ...(await this.view(trx, { id: hold.id, property_id: propertyId, status: 'ACTIVE', expires_at: expiresAt, currency: p.currency, reservation_id: null, callback_id: null, ended_at: null, ...NO_GUEST })) };
   }
 

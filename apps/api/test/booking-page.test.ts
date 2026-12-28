@@ -113,7 +113,7 @@ describe('the price search', () => {
     const desk = (await H.ok(H.call('POST', H.u('quotes'), { arrival: '2026-11-05', departure: '2026-11-07', adults: 2 }))).options.find((x: any) => x.roomType.code === 'STD' && x.plan.code === 'BAR');
     const std = o.offers.find((x: { roomType: { name: string } }) => x.roomType.name === 'STD');
     expect(std.total).toBe(desk.totalIncTax.amount); expect(std.beforeTax).toBe(desk.totalExTax.amount);
-    expect(std).toMatchObject({ perNight: [{ date: '2026-11-05', amount: '10000.00' }, { date: '2026-11-06', amount: '10000.00' }], deposit: '10000.00', roomsLeft: 3, pay: { atHotel: true, bankTransfer: true } });
+    expect(std).toMatchObject({ perNight: [{ date: '2026-11-05', amount: '10000.00' }, { date: '2026-11-06', amount: '10000.00' }], deposit: '10000.00', roomsLeft: 2, fewLeft: false, pay: { atHotel: true, bankTransfer: true } });   // 3 rooms: 2 of them, half rounded up, for bookings not yet paid (T2); not "few left" for that
     expect(std.priceToken).toEqual(expect.any(String));
     expect(std.policy.deposit).toEqual(expect.any(String));
     for (const k of ['reasons', 'sellable', 'code', 'companyId']) expect(JSON.stringify(o.offers)).not.toContain(`"${k}"`);

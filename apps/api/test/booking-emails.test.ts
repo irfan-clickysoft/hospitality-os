@@ -34,7 +34,7 @@ const book = async (o: { pay?: 'AT_HOTEL' | 'TRANSFER'; language?: 'en' | 'ur'; 
   const guest = me({ offers: o.offers ?? false, ...o.guest });
   await ok(inject('PATCH', `${page}/holds/${h.token}/guest`, guest));
   const x = await ok(inject('POST', `${page}/holds/${h.token}/confirm`, { pay: o.pay ?? 'AT_HOTEL', total: offer.total, ...(o.language ? { language: o.language } : {}) }));
-  const res = await adminDb.selectFrom('reservation').select(['id', 'guest_id']).where('confirmation_no', '=', x.confirmationNo).executeTakeFirstOrThrow();
+  const res = await adminDb.selectFrom('reservation').select(['id', 'guest_id']).where('tenant_id', '=', T.tenantId).where('confirmation_no', '=', x.confirmationNo).executeTakeFirstOrThrow();
   return { no: x.confirmationNo as string, id: res.id, guestId: res.guest_id, email: guest.email as string, total: offer.total };
 };
 const relay = () => app.get(OutboxRelay).drain();
@@ -51,7 +51,8 @@ beforeAll(async () => {
   accountId = (await H.ok(H.call('POST', '/v1/payment-accounts', { kind: 'BANK', name: 'Meezan — Sunset', bankName: 'Meezan Bank', accountTitle: 'Sunset BnB', accountNumber: '0101-0102345678', iban: 'PK71MEZN0001010102345678', ownerType: 'COMPANY' }, H.OM), 201)).id;
   await H.ok(H.call('PUT', H.u('booking-page/transfer-account'), { paymentAccountId: accountId }, H.OM));
   const s = await H.ok(H.call('GET', H.u('booking-page')));
-  await H.ok(H.call('PUT', H.u('booking-page'), { state: 'ON', version: s.version }));
+  // every booking here is for the same two nights, most not yet paid: all of them may be, as a manager can set (booking-unpaid.test.ts tests the share)
+  await H.ok(H.call('PUT', H.u('booking-page'), { state: 'ON', unpaidSharePct: 100, version: s.version }));
   process.env.MAIL_FROM = 'bookings@hotel.test'; process.env.PUBLIC_BASE_URL = SITE;
   app.get(MailService).transport = { send: async (m) => { sent.push(m); return { id: `be-${Date.now()}-${sent.length}` }; } };     // provider ids are unique across the test database
 });

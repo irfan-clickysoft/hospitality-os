@@ -1,5 +1,19 @@
 # One origin for the staff app and the API. Set SITE_ADDRESS to your domain (Caddy gets and renews the HTTPS certificate by itself)
 # or to :80 behind another proxy that already terminates HTTPS. The session cookie is __Host- and Secure: plain http will not work.
+#
+# The guests' booking page may have a name of its own, apart from the staff app and its sign-ins (the owner's decision of 28 December 2026;
+# docs/hosting.md, "The booking page's own address"): BOOK_HOST is that name, as the browser sends it (book.sunsetbb.com), and BOOK_SITE the
+# address Caddy serves it on when Caddy faces the internet itself (the same name; empty behind another proxy, where :80 already takes every
+# name). On that name there is only the page, its code and pictures, and the public routes it calls. BOOK_ORIGIN is its origin
+# (https://book.sunsetbb.com): the button for the hotel's website, tried on the manager's screen, sends its form there. With all three unset,
+# nothing changes: the page stays at /book/ here. deploy/docker-compose*.yml set all three from BOOK_ADDRESS.
+#
+# Each hotel's own address, such as book.creekhotel.pk (the owner's choice of 28 December 2026; docs/hosting.md, "Each hotel's own address"):
+# HOTEL_SITE adds `https://` when Caddy faces the internet and own addresses are on (HOTEL_ADDRESSES=on in deploy/docker-compose.yml), and
+# HOTEL_TLS is `-on-demand`: a name is served, and its certificate got, only once the API says it is a hotel's address in use (on_demand_tls
+# below). On such a name there is only that hotel's page: / (all its branches), /<branch>, /stop-offers, the page's code and pictures, and the
+# public routes it calls. Off, the site below has only a name no visitor can reach (HOTEL_OFF_ADDRESS: the browser test puts it on its own
+# port, as an ordinary user cannot listen on port 80). HOTEL_SITE and HOTEL_TLS may be empty: compose passes them empty when off.
 
 # Each visitor's own address: sign-in limits, sessions, the audit trail and the booking page's limits count visitors by it.
 # By default nobody is trusted to say where a request came from: visitors reach this Caddy themselves, so the address it sees is theirs.
@@ -14,6 +28,19 @@
 		trusted_proxies static {$TRUSTED_PROXIES}
 		trusted_proxies_strict
 	}
+	# Before getting a certificate for a name a visitor asked for: only a hotel's own address in use (apps/api/src/booking-page/hotel-address.ts).
+	on_demand_tls {
+		ask http://api:3000/v1/public-domains/allowed
+	}
+}
+
+(hotel-tls) {
+}
+
+(hotel-tls-on-demand) {
+	tls {
+		on_demand
+	}
 }
 
 (api) {
@@ -25,59 +52,120 @@
 	}
 }
 
-{$SITE_ADDRESS:localhost} {
+(bookpage) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options SAMEORIGIN
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'self'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+	}
+	import api
+}
+
+# What a name that is only the booking page serves besides its pages: the public routes the page calls, /book/ (the API sends a hotel's own name
+# on to its short addresses), and the page's code and pictures.
+(bookonly) {
+	@public path /v1/public/* /v1/public-business/* /v1/public-offers/* /v1/media/* /v1/health/address /healthz
+	handle @public {
+		import api
+	}
+	handle /book/* {
+		import bookpage
+	}
+	@files path /assets/* /icon.svg
+	handle @files {
+		root * /srv
+		header {
+			Strict-Transport-Security "max-age=31536000"
+			X-Content-Type-Options nosniff
+		}
+		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+}
+
+{$SITE_ADDRESS:localhost} {$BOOK_SITE} {
 	encode zstd gzip
 
-	handle /v1/* {
-		import api
-	}
-	handle /healthz {
-		import api
-	}
-	# discovery for apps that connect by login to the MCP server (the voice agent)
-	handle /.well-known/oauth-* {
-		import api
-	}
-
-	# The booking page's addresses: a branch's page /book/<business>/<branch>, the page of all a business's branches /book/<business>, and the link
-	# in booking emails that stops offers. The API sends the page with what a shared link shows written in: WhatsApp, Facebook and search engines
-	# do not run the page's code (docs/booking-page.md, step 7). The page's code and pictures come from here as before.
-	handle /book/* {
-		header {
-			Strict-Transport-Security "max-age=31536000"
-			X-Content-Type-Options nosniff
-			Referrer-Policy no-referrer
-			X-Frame-Options SAMEORIGIN
-			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'self'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+	# The booking page's own name, BOOK_HOST. An address the page does not use is not found here: no staff app, no staff routes.
+	@bookhost expression `{http.request.host} == "{$BOOK_HOST}"`
+	handle @bookhost {
+		import bookonly
+		handle {
+			header Strict-Transport-Security "max-age=31536000"
+			respond "Not found" 404
 		}
-		import api
 	}
 
+	# The staff app and the API. With BOOK_HOST set, the API sends a link to /book/ here on to that name (apps/api/src/booking-page/page-html.ts).
 	handle {
-		root * /srv
-		# form-action: a guest who pays a deposit online leaves for PayFast by posting a form. Browsers hold the redirects after it to this rule too, so all of PayFast's addresses are named, and nothing else.
-		header {
-			Strict-Transport-Security "max-age=31536000"
-			X-Content-Type-Options nosniff
-			Referrer-Policy no-referrer
+		# asked by this web server alone, from inside, before it gets a hotel's certificate (on_demand_tls above)
+		handle /v1/public-domains/* {
+			header Strict-Transport-Security "max-age=31536000"
+			respond "Not found" 404
 		}
-		# No page of this site may be shown inside another site. The booking page alone may be shown inside this one: its managers preview it on a phone
-		# and a computer in the staff app (docs/booking-page.md, step 6), which may therefore frame this site. Its addresses are above; this is the file.
-		@book path /book.html
-		@notbook not path /book.html
-		header @notbook {
-			X-Frame-Options DENY
-			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self' https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+		handle /v1/* {
+			import api
 		}
-		header @book {
-			X-Frame-Options SAMEORIGIN
-			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'self'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+		handle /healthz {
+			import api
 		}
-		@shell path / /index.html /book.html /sw.js /manifest.webmanifest
-		header @shell Cache-Control "no-cache"
-		@assets path /assets/*
-		header @assets Cache-Control "public, max-age=31536000, immutable"
-		try_files {path} /index.html
-		file_server
+		# discovery for apps that connect by login to the MCP server (the voice agent)
+		handle /.well-known/oauth-* {
+			import api
+		}
+
+		# The booking page's addresses: a branch's page /book/<business>/<branch>, the page of all a business's branches /book/<business>, and the link
+		# in booking emails that stops offers. The API sends the page with what a shared link shows written in: WhatsApp, Facebook and search engines
+		# do not run the page's code (docs/booking-page.md, step 7). The page's code and pictures come from here as before.
+		handle /book/* {
+			import bookpage
+		}
+
+		handle {
+			root * /srv
+			# form-action: a guest who pays a deposit online leaves for PayFast by posting a form. Browsers hold the redirects after it to this rule too, so all of PayFast's addresses are named, and nothing else
+			# but the booking page's own address, where the button for the hotel's website sends its search.
+			header {
+				Strict-Transport-Security "max-age=31536000"
+				X-Content-Type-Options nosniff
+				Referrer-Policy no-referrer
+			}
+			# No page of this site may be shown inside another site. The booking page alone may be shown inside this one: its managers preview it on a phone
+			# and a computer in the staff app (docs/booking-page.md, step 6), which may therefore frame this site. Its addresses are above; this is the file.
+			@book path /book.html
+			@notbook not path /book.html
+			header @notbook {
+				X-Frame-Options DENY
+				Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self' https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' {$BOOK_ORIGIN} https://*.apps.net.pk"
+			}
+			header @book {
+				X-Frame-Options SAMEORIGIN
+				Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'self'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+			}
+			@shell path / /index.html /book.html /sw.js /manifest.webmanifest
+			header @shell Cache-Control "no-cache"
+			@assets path /assets/*
+			header @assets Cache-Control "public, max-age=31536000, immutable"
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}
+
+# A hotel's own address: its page alone. Which hotel a name is, the API answers; a name that is no hotel's address in use is not found there.
+{$HOTEL_OFF_ADDRESS:http://hotel-addresses.invalid} {$HOTEL_SITE} {
+	import hotel-tls{$HOTEL_TLS}
+	encode zstd gzip
+	import bookonly
+	# the page of all the hotel's branches /, a branch's page /<branch>, and the link in booking emails that stops offers /stop-offers
+	@pages path_regexp ^/([A-Za-z0-9_-]{1,20}/?)?$
+	handle @pages {
+		import bookpage
+	}
+	handle {
+		header Strict-Transport-Security "max-age=31536000"
+		respond "Not found" 404
 	}
 }
