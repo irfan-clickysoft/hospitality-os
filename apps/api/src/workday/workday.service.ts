@@ -1,3 +1,4 @@
+import { dayIn, followUpsDue } from '../sales/sales.js';
 import { HttpException, Inject, Injectable } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
 import type { DB } from '@hos/db';
@@ -186,7 +187,7 @@ export class WorkdayService {
 
   /** What is waiting on someone, drawn from the records themselves and limited to what this user may act on. Most urgent first. */
   async inbox(propertyId: string, userId: string) {
-    const [seeRes, seeFolio, verify, take, compliance, maint, rateApprove, takeBookings, hkLead, blocks, runAudit, manage, kitchen, seeCases, manageCases, seeRestricted, setPrices, incomeAudit] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'payment.take', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block', 'nightaudit.run', 'management.view', 'fnb.order', 'case.view', 'case.manage', 'case.restricted', 'menu.manage', 'income_audit.review'].map((x) => this.can(userId, x, propertyId)));
+    const [seeRes, seeFolio, verify, take, compliance, maint, rateApprove, takeBookings, hkLead, blocks, runAudit, manage, kitchen, seeCases, manageCases, seeRestricted, setPrices, incomeAudit, sell] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'payment.take', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block', 'nightaudit.run', 'management.view', 'fnb.order', 'case.view', 'case.manage', 'case.restricted', 'menu.manage', 'income_audit.review', 'sales.manage'].map((x) => this.can(userId, x, propertyId)));
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const items: InboxItem[] = [];
@@ -203,6 +204,11 @@ export class WorkdayService {
       if (incomeAudit) {                                                                           // D4 slice 5: yesterday's close is waiting for its income audit
         const day = await incomeAuditWaiting(trx, propertyId, this.clock.now());
         if (day) items.push({ id: `INCOME_AUDIT_DUE:${day}`, kind: 'INCOME_AUDIT_DUE', level: 'ACTION', at: null, title: day });
+      }
+      if (sell) {                                                                                  // D10: the salesperson's own follow-ups, due by the branch's calendar
+        const tz = (await trx.selectFrom('property').select('timezone').where('id', '=', propertyId).executeTakeFirst())?.timezone ?? 'Asia/Karachi';
+        const n = await followUpsDue(trx, userId, dayIn(this.clock.now(), tz));
+        if (n) items.push({ id: `SALES_FOLLOW_UPS:${userId}`, kind: 'SALES_FOLLOW_UPS', level: 'ACTION', at: null, count: n });
       }
       if (seeRes) {
         const today = await this.today(propertyId);

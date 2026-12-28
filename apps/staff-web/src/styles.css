@@ -115,3 +115,8 @@ a.button { display: inline-flex; align-items: center; min-height: var(--tap); pa
 input.plan-num { width: 6rem; max-width: 100%; }
 fieldset.plan { min-width: 0; }   /* a fieldset grows to fit its table by default: on a phone that pushed the whole sheet off the screen */
 .ok-text { color: var(--ok-fg); }
+
+/* D10: the sales pipeline board, one column per stage */
+.crm-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; align-items: start; }
+.crm-board .row-card { flex-direction: column; align-items: stretch; gap: 6px; }   /* a narrow column: the worth goes under the name */
+.crm-board .rc-side { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; }

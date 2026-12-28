@@ -11,6 +11,7 @@ import { EmailSend } from './EmailSend.js';
 import { CompanyBilling, CompanyContacts, CompanyPeople } from './CompanyContacts.js';
 import { AdjustItem, CompanyAdjustments, CompanyReminders, PendingAdjustments, ReceivablesSettings } from './ArAdjustments.js';
 import { AccountPicker } from './AccountPicker.js';
+import { AccountSales } from './Sales.js';
 import type { Billing, CompanyLite } from './BillToCompany.js';
 import type { Amount } from './types.js';
 import { Waiting } from '../ui/Waiting.js';
@@ -154,6 +155,7 @@ function CompanySheet({ id, onChanged, onClose }: { id: string; onChanged: () =>
         {adjusted.msg && <p className="okbox" role="status">{adjusted.msg}</p>}
         <CompanyAdjustments companyId={c.id} reloadKey={adjusted.n} onChanged={() => afterAdjust(null)} />
         <CompanyReminders companyId={c.id} />
+        {can('sales.view') && <AccountSales companyId={c.id} />}
         {dialog === 'send' && <SendStatement company={c} onClose={() => setDialog(null)} />}
         {dialog === 'edit' && <CompanyForm company={c} onDone={done} onClose={() => setDialog(null)} />}
         {dialog === 'receipt' && <ReceiptSheet company={c} onDone={done} onClose={() => setDialog(null)} />}

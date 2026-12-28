@@ -11,7 +11,7 @@ const any = (...p: string[]) => (can: Can) => p.some(can);
 
 // any of these means the person has other work than the kitchen's, and keeps the ordinary menu
 const NOT_ONLY_KITCHEN = ['management.view', 'reservation.view', 'frontdesk.check_in', 'housekeeping.view', 'housekeeping.update', 'maintenance.view', 'maintenance.work', 'cashier.operate', 'payment.verify', 'report.view', 'report.center', 'finance.view', 'books.view',
-  'company.view', 'visitor.log', 'arrivals.view_masked', 'compliance.view', 'case.view', 'damage.view', 'space.view', 'rate.manage', 'property.manage', 'user.manage', 'tax.configure', 'tax.approve'];
+  'company.view', 'sales.view', 'visitor.log', 'arrivals.view_masked', 'compliance.view', 'case.view', 'damage.view', 'space.view', 'rate.manage', 'property.manage', 'user.manage', 'tax.configure', 'tax.approve'];
 /** A cook, a chef or a kitchen helper with no other job here: their menu is the orders, the menu and the recipes, and nothing else. */
 export const kitchenOnly = (can: Can): boolean => can('fnb.order') && !NOT_ONLY_KITCHEN.some(can);
 const exceptKitchen = (show: (can: Can) => boolean) => (can: Can) => !kitchenOnly(can) && show(can);
@@ -57,6 +57,12 @@ export const SECTIONS: Section[] = [
     { id: 'charges', label: 'hc.nav', show: any('housekeeping.post_charge'), Page: L(() => import('../screens/HkExtras.js'), 'HkCharges') },
   ] },
   { id: 'guests', path: '/guests', label: 'nav.guests', icon: 'guests', show: any('guest.view') },
+  // Phase 2 D10: the sales team's pipeline, leads and follow-ups
+  { id: 'sales', path: '/sales', label: 'crm.nav', icon: 'arrowUp', show: any('sales.view'), tabs: [
+    { id: 'pipeline', label: 'crm.pipeline', show: any('sales.view'), Page: L(() => import('../desk/Sales.js'), 'SalesPipeline') },
+    { id: 'leads', label: 'crm.leads', show: any('sales.view'), Page: L(() => import('../desk/Sales.js'), 'SalesLeads') },
+    { id: 'followups', label: 'crm.followUps', show: any('sales.view'), Page: L(() => import('../desk/Sales.js'), 'SalesFollowUps') },
+  ] },
   { id: 'inbox', path: '/inbox', label: 'nav.inbox', icon: 'inbox', show: exceptKitchen(() => true), primary: true },
   { id: 'tasks', path: '/tasks', label: 'nav.tasks', icon: 'tasks', show: exceptKitchen(any('maintenance.view', 'maintenance.request', 'compliance.view', 'fnb.order', 'visitor.log', 'arrivals.view_masked', 'frontdesk.check_in', 'damage.view', 'damage.report', 'case.view', 'case.report')), tabs: [
     { id: 'gate', label: 'nav.gate', show: any('visitor.log', 'arrivals.view_masked'), Page: L(() => import('../desk/Gate.js'), 'Gate') },
