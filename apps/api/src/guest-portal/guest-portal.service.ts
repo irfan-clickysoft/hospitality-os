@@ -1,6 +1,7 @@
 import { GuestAboutService } from './about.js';
 import { GuestSelfService } from './self-service.js';
 import { OffersService } from '../offers/offers.js';
+import { LoyaltyService } from '../loyalty/loyalty.js';
 import { randomBytes } from 'node:crypto';
 import { ConflictException, HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { sql } from 'kysely';
@@ -35,7 +36,7 @@ export class GuestPortalService {
   constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(OutboxService) private readonly outbox: OutboxService,
     @Inject(MediaService) private readonly media: MediaService, @Inject(GuestPricing) private readonly pricing: GuestPricing, @Inject(GuestChangesService) private readonly changes: GuestChangesService, @Inject(PreCheckinService) private readonly pre: PreCheckinService,
     @Inject(GuestRoomService) private readonly roomService: GuestRoomService, @Inject(GuestProblemService) private readonly problems: GuestProblemService, @Inject(OnlinePaymentsService) private readonly online: OnlinePaymentsService,
-    @Inject(GuestAboutService) private readonly about: GuestAboutService, @Inject(GuestSelfService) private readonly self: GuestSelfService, @Inject(OffersService) private readonly offers: OffersService) {}
+    @Inject(GuestAboutService) private readonly about: GuestAboutService, @Inject(GuestSelfService) private readonly self: GuestSelfService, @Inject(OffersService) private readonly offers: OffersService, @Inject(LoyaltyService) private readonly loyalty: LoyaltyService) {}
 
   /** The private link's secret for staff to put in the message. Made on first use for bookings that pre-date the page. */
   async tokenFor(propertyId: string, reservationId: string) {
@@ -103,7 +104,8 @@ export class GuestPortalService {
         account: business ? { code: String(business.slug), business: business.name } : null,
         // what the guest tells the hotel about themselves, where the branch asks; and how to leave, from the day before check-out
         selfService: await this.self.forPage(trx, r, lines),
-        offers: await this.offers.forGuest(trx, r, lines),                                    // offers that fit the booking (D3 slice 3)                                  // checking in and out on this page, where the branch offers it
+        offers: await this.offers.forGuest(trx, r, lines),
+        loyalty: await this.loyalty.forGuest(trx, r),                                             // their membership, or joining where the business offers it (D9)                                    // offers that fit the booking (D3 slice 3)                                  // checking in and out on this page, where the branch offers it
         about: await this.about.forPage(trx, r), departure: await this.about.departureFor(trx, r, lines.map((l) => ({ status: l.status, departure: String(l.departure), lateUntil: l.late_until }))),
         stay, preCheckin: await this.pre.forGuest(trx, reservationId), roomService: await this.roomService.forPage(trx, reservationId), problems: await this.problems.forPage(trx, reservationId),
         property: { name: p.name, locale: p.default_locale, city: p.city, mapsUrl: p.maps_url, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5), terms: p.terms_text,

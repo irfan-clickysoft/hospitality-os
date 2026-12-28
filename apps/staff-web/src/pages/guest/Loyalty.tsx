@@ -1,0 +1,44 @@
+import { useState } from 'react';
+import { api } from '../../api/client.js';
+import { intlTag, useT } from '../../i18n/index.js';
+import { GIcon } from './icons.js';
+import { errText, Section } from './kit.js';
+import type { Loyalty } from './types.js';
+
+/**
+ * Phase 2 D9 slice 1 (docs/opera-gap-analysis/03-phase-2-plan.md#d9): the business's loyalty programme on the booking page. A member sees their
+ * number, tier, points and what their tier gives them; a guest who is not one may join here, where the business offers it, once they accept its terms.
+ */
+export function LoyaltySection({ token, loyalty, onDone }: { token: string; loyalty: Loyalty; onDone: () => void }) {
+  const { t, locale } = useT();
+  const [agree, setAgree] = useState(false); const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
+  const ur = locale === 'ur';
+  const name = ur && loyalty.nameUr ? loyalty.nameUr : loyalty.name;
+  const terms = ur && loyalty.termsUr ? loyalty.termsUr : loyalty.terms;
+  const m = loyalty.member;
+  const join = async () => {
+    setBusy(true); setErr(null);
+    try { await api('POST', `/v1/guest/booking/${token}/loyalty/join`, { acceptTerms: true }); onDone(); }
+    catch (e) { setErr(errText(t, e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Section id="bk-loyalty" icon="star" title={name} lead={m ? t('gk.loy.memberLead') : t('gk.loy.joinLead')}>
+      {m ? (
+        <div className="bk-card" data-loyalty-member={m.memberNo}>
+          <p><span className="muted">{t('gk.loy.number')}</span> <strong dir="ltr">{m.memberNo}</strong></p>
+          <p><span className="muted">{t('gk.loy.tier')}</span> <strong>{ur && m.tier.nameUr ? m.tier.nameUr : m.tier.name}</strong></p>
+          <p><span className="muted">{t('gk.loy.points')}</span> <strong>{new Intl.NumberFormat(intlTag(locale)).format(m.points)}</strong></p>
+          {m.tier.benefits.length > 0 && <ul aria-label={t('gk.loy.benefits')}>{m.tier.benefits.map((b, i) => <li key={i}>{ur && b.ur ? b.ur : b.en}</li>)}</ul>}
+        </div>
+      ) : loyalty.canJoin ? (
+        <div className="stack" data-loyalty-join>
+          {terms && <details><summary>{t('gk.loy.terms')}</summary><p className="small">{terms}</p></details>}
+          <label className="row"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />{t('gk.loy.agree')}</label>
+          <div><button type="button" className="primary" disabled={!agree || busy} onClick={() => void join()}><GIcon name="star" size={20} />{t('gk.loy.join')}</button></div>
+          {err && <p className="err" role="alert">{err}</p>}
+        </div>
+      ) : null}
+    </Section>
+  );
+}

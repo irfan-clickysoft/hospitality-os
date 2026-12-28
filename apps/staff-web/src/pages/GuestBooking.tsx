@@ -17,6 +17,7 @@ import { HotelSection } from './guest/Hotel.js';
 import { srcSet } from './guest/Media.js';
 import { M, MoneySummary, PaymentSection, useMoney } from './guest/Payments.js';
 import { OffersSection } from './guest/Offers.js';
+import { LoyaltySection } from './guest/Loyalty.js';
 import { SelfServiceSection } from './guest/SelfService.js';
 import { contacts, FindUs, hasRules, placeOf, RulesSection, TermsSection } from './guest/Place.js';
 import { arrivedSince, awaitingGateway, useReturned } from './guest/PayOnline.js';
@@ -80,6 +81,7 @@ function Booking({ page, token, had, setPage, load }: { page: Page; token: strin
     pre: live && pre && !pre.checkedIn && (pre.canSend || pre.sent) ? { id: 'bk-pre', tab: stage === 'before' ? null : 'gk.n.pre', node: <PreCheckinBlock token={token} pre={pre} guestName={b.guestName} onChange={(x) => patch({ preCheckin: x })} onReadRules={() => scrollToId(hasRules(page) ? 'bk-rules' : 'bk-terms')} /> } : null,
     self: live && page.selfService ? { id: 'bk-self', tab: null, node: <SelfServiceSection token={token} s={page.selfService} onDone={load} /> } : null,
     offers: live && page.offers ? { id: 'bk-upsell', tab: null, node: <OffersSection token={token} offers={page.offers} onDone={load} /> } : null,
+    loyalty: page.loyalty && (page.loyalty.member || page.loyalty.canJoin) ? { id: 'bk-loyalty', tab: null, node: <LoyaltySection token={token} loyalty={page.loyalty} onDone={load} /> } : null,
     leave: live && page.departure ? { id: 'bk-leave', tab: null, node: <DepartureSection d={page.departure} page={page} owes={owes} /> } : null,
     about: live && page.about ? { id: 'bk-about', tab: 'gk.n.about', node: <AboutSection token={token} about={page.about} onChange={(x) => patch({ about: x })} /> } : null,
     stay: live && hasStayInfo(page.stay) ? { id: 'bk-stay', tab: 'gk.n.stay', node: <StaySection s={page.stay} /> } : null,
@@ -96,8 +98,8 @@ function Booking({ page, token, had, setPage, load }: { page: Page; token: strin
     fb: page.feedback.canGive || page.feedback.given ? { id: 'bk-fb', tab: 'gk.n.fb', node: <FeedbackSection token={token} given={page.feedback.given} onDone={load} /> } : null,
   };
   const ORDER: Record<Stage, string[]> = {
-    before: ['self', 'pre', 'pay', 'offers', 'about', 'rooms', 'find', 'stay', 'hotel', 'change', 'ask', 'food', 'help', 'rules', 'terms'], here: ['self', 'leave', 'stay', 'food', 'offers', 'help', 'ask', 'about', 'change', 'pay', 'rooms', 'hotel', 'pre', 'find', 'rules', 'terms'],
-    after: ['fb', 'pay', 'food', 'help', 'ask', 'change', 'rooms', 'find', 'stay', 'hotel', 'rules', 'terms'], cancelled: ['pay', 'rooms', 'change', 'find', 'rules', 'terms'],
+    before: ['self', 'pre', 'pay', 'offers', 'loyalty', 'about', 'rooms', 'find', 'stay', 'hotel', 'change', 'ask', 'food', 'help', 'rules', 'terms'], here: ['self', 'leave', 'stay', 'food', 'offers', 'loyalty', 'help', 'ask', 'about', 'change', 'pay', 'rooms', 'hotel', 'pre', 'find', 'rules', 'terms'],
+    after: ['fb', 'loyalty', 'pay', 'food', 'help', 'ask', 'change', 'rooms', 'find', 'stay', 'hotel', 'rules', 'terms'], cancelled: ['pay', 'rooms', 'change', 'find', 'rules', 'terms'],
   };
   const shown = ORDER[stage].map((k) => parts[k]).filter((x): x is NonNullable<typeof x> => !!x);
   const status: [GuestIcon, string, string] = stage === 'cancelled' ? ['calendarX', t('gp.cancelled'), 'bad'] : b.status === 'OPTION' ? ['hourglass', t('gp.option'), 'warn'] : stage === 'here' ? ['key', t('gk.checkedIn'), 'ok'] : stage === 'after' ? ['tick', t('gk.stayOver'), 'ok'] : ['tick', t('gp.confirmed'), 'ok'];

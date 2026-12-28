@@ -23,7 +23,7 @@ They fall into three tracks:
 
 Seven items in area 1 only restate modules; each closes with the work package that fills it.
 
-**So far:** 63 of the 129 are done: D1 to D5, D6's pricing rules, D7's shared rates and set-up copied between branches and printed reports, and D8's no-show risk score. D7's languages are built too, and 03.16, language configuration, stays as needing improvement until the rest of the staff screens are in Arabic. The rest of D6 is built, and four of its items stay partly done until the owner names the currencies, where each day's rate comes from and who sets it: 03.14, currency set-up; 08.27, quotes in the guest's currency; 15.16, payments in a foreign currency; and 15.17, exchange at the cashier. Two more remain partly done: 09.14, package revenue allocation, waits for the accountant's tax codes; and 01.08, the guest app, waits for door locks for its mobile key. Two Phase 3 items came early with D3's offer catalogue: 24.05, in-stay offers, and 24.09, offer performance tracking.
+**So far:** 71 of the 129 are done: D1 to D5, D6's pricing rules, D7's shared rates and set-up copied between branches and printed reports, D8's no-show risk score, and D9's programme, members, tiers and points history. D7's languages are built too, and 03.16, language configuration, stays as needing improvement until the rest of the staff screens are in Arabic. The rest of D6 is built, and four of its items stay partly done until the owner names the currencies, where each day's rate comes from and who sets it: 03.14, currency set-up; 08.27, quotes in the guest's currency; 15.16, payments in a foreign currency; and 15.17, exchange at the cashier. Two more remain partly done: 09.14, package revenue allocation, waits for the accountant's tax codes; and 01.08, the guest app, waits for door locks for its mobile key. Two Phase 3 items came early with D3's offer catalogue: 24.05, in-stay offers, and 24.09, offer performance tracking.
 
 ## How Phase 2 is measured
 
@@ -48,10 +48,11 @@ The score is the one in the register: each feature counts 100 when completed, 75
 | D7 slice 1 built | 79% | 89% | 62% | 48% |
 | D7 slice 2 built | 79% | 89% | 62% | 48% |
 | D7 built, 03.16 still to improve (forecast 79%, 89%, 62%) | 79% | 89% | 62% | 48% |
-| **Now: D8 slice 1 built** | **79%** | **89%** | **62%** | **50%** |
-| After D6 | 79% | 89% | 62% | 48% |
-| After D7 | 79% | 89% | 62% | 48% |
-| After D8 | 79% | 89% | 62% | 56% |
+| D8 slice 1 built | 79% | 89% | 62% | 50% |
+| **Now: D9 slice 1 built** | **80%** | **89%** | **65%** | **50%** |
+| After D6 | 81% | 90% | 65% | 50% |
+| After D7 | 81% | 90% | 65% | 50% |
+| After D8 | 81% | 90% | 65% | 56% |
 | After D9 | 83% | 90% | 70% | 56% |
 | After all of Track D (D1–D10) | 84% | 90% | 74% | 56% |
 | After Track D and the rest of Phase 1 | 88% | 95% | 77% | 58% |
@@ -361,6 +362,12 @@ The report builder and BI connector named in 01.07 are in F3.
 - Rate plans can be sold to members only.
 - A nightly job re-qualifies tiers. Reports show members, activity and the points still owed.
 
+**Slices.** Started 28 December 2026. One programme for the business, in three slices; while it is switched off, nothing of it shows anywhere:
+
+1. **The programme, members, tiers and the points history** (23.01, 23.02, 23.03, 23.09, 23.11, 23.14, 07.14, 27.13), built. Someone over every branch sets the programme up in Administration (its name in English and Urdu, the letters member numbers start with, the terms, and whether guests may join on their booking page) and switches it on. It starts with three tiers to rename (Member, Silver, Gold), each with up to eight benefits in English and Urdu. The desk enrols a guest from their profile at its own branch; a guest may join on their booking page once they accept the terms. A member's number is the programme's letters, six digits and a check digit that catches a mistyped number; guest search finds it, and the booking shows the member's tier and number at every branch. Points move only by lines added to the history, never below zero: by hand, with a reason and a second factor, until earning comes in slice 2. A manager moves a member to another tier or closes the membership, with a reason. Merging two profiles keeps one membership: the points move across and the better tier stays.
+2. **Earning rules and the nightly tier qualification** (23.04, 23.05, 23.10, 23.12, 23.13): points per stay or per amount spent, by rules the owner sets, and tiers re-qualified each night.
+3. **Redemption, rewards, member rates and reports** (23.06, 23.07, 23.08, 08.08, 23.15, 01.05): points used as payment or for rewards from a catalogue, rate plans sold to members only, and reports of members, activity and the points still owed.
+
 ### D10
 
 **Sales CRM and group sales.** Track D. Optional.
@@ -487,6 +494,7 @@ Everything after D1 slice 1 is on the branch `claude/busy-turing-cm4trh`, pushed
 | D6 | Built; four items wait for the owner's currencies | On the branch | Started 28 December 2026 ([slices](#d6)). Slice 1 built pricing rules: the public rates move with how full the branch is on each night, by a ladder of thresholds, and stays from a number of nights get a lower price, each rule a percentage or an amount, for every public rate or chosen ones, between dates, live once a different manager approves it. The rate check, quotations and bookings price with them, and each night on the rate check shows the rule and the share of rooms sold: 08.11 and 08.12 completed. Slice 2 built currencies: the currencies a branch takes and a rate for each day, set by a person with the right, with a reason when it changes; the rate check, quotations, the booking and the guest's page show the total in the guest's currency at that rate, and the booking keeps the rate the guest was told, the bill staying in rupees. Slice 3 built foreign cash: a payment in a currency the branch takes at today's rate, with change in rupees, the bill staying in rupees and the payment keeping what was handed over and the rate; money changed at the cashier with a numbered slip; and the close counting each currency blind with its own difference. 03.14, 08.27, 15.16 and 15.17 wait for the owner's currencies. |
 | D7 | Built; 03.16 needs the rest of the staff screens in Arabic | On the branch | Started 28 December 2026 ([slices](#d7)). Slice 1 built shared rates and set-up: a rate copied to chosen branches by its code, with its terms, prices by room type code and packages, new ones arriving switched off; and a branch's room types, extras, packages and house policies copied from another, each after a preview of what would change: 27.07 and 27.09 completed. Slice 2 built a default language per branch and Arabic: the guest pages fully, the staff app's menus, Today, front desk, housekeeping and error messages, and a spreadsheet for a translator to do the rest; 03.16 stays as needing improvement until the other staff screens are in Arabic. Slice 3 built printed reports: every report, its scheduled copies and the day review print on A4 under the branch's letterhead with page numbers, and save as a PDF from the print window: 26.07 completed. Four of the five D7 items are done. |
 | D8 | Slice 1 built; 31.07 and 31.08 wait for the owner | On the branch | Started 28 December 2026 ([slices](#d8)). Slice 1 built the no-show risk score from the guest's record at the branch and the branch's own no-show rates per source and lead time, with the rates shown in Revenue Protect's settings, payment policies aimed at risk levels, the risk at booking kept on each booking with its reasons, and sooner follow-up for high-risk bookings: 31.04 complete. ID reading waits for the owner's choice, and the police and FIA reports for their formats. |
-| D9–D10 | Not started | – | In the order above; D9 next |
+| D9 | Slice 1 built | On the branch | Started 28 December 2026 ([slices](#d9)). Slice 1 built the programme, set up and switched on in Administration by someone over every branch, with three tiers to start from and benefits per tier; enrolment at the desk from the guest profile and by the guest on their booking page; member numbers with a check digit, found by guest search; the member's tier and number on the booking at every branch; and the points history, kept as lines only ever added, with changes by hand needing a reason and a second factor. A merge keeps one membership. 23.01, 23.02, 23.03, 23.09, 23.11, 23.14, 07.14 and 27.13 are complete. Slices 2 and 3 next |
+| D10 | Not started | – | After D9 |
 | E1–E3 | Waiting for gate | – | See Gates |
 | F1–F3 | On request | – | See Gates |

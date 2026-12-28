@@ -1,5 +1,6 @@
 import { moveOccasions } from './occasions.js';
 import { moveGuestLinks } from './links.js';
+import { moveMembership } from '../loyalty/loyalty.js';
 import { Body, Controller, Get, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
@@ -320,6 +321,7 @@ export class GuestProfileService {
       await trx.updateTable('guest').set({ merged_into: keep.id, merged_at: new Date(this.clock.now()), version: sql`version + 1` } as never).where('id', '=', gone.id).execute();
       moved.occasions = await moveOccasions(trx, gone.id, keep.id);                               // D3: their dates follow, unless the kept profile has the same one
       moved.links = await moveGuestLinks(trx, gone.id, keep.id, me());                          // D2: the company they work for and their family follow the kept profile
+      moved.loyalty = await moveMembership(trx, gone.id, keep.id, me());                         // D9: the membership and its points follow the kept profile
       await trx.updateTable('guest_merge').set({ status: 'DONE', decided_by: me(), decided_at: new Date(this.clock.now()), decision_note: i.note || null, moved: JSON.stringify({ ...moved, preferences: prefs.length, consents: consents.length }) } as never).where('id', '=', id).execute();
       await this.audit.record(trx, { action: 'guest.merge', resourceType: 'guest', resourceId: keep.id, before: { merged: { id: gone.id, fullName: gone.full_name, phone: gone.phone, email: gone.email } }, after: { requestId: id, moved } });
       return this.mergeView(trx, id);

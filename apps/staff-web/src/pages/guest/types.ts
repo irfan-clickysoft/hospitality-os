@@ -67,5 +67,11 @@ export interface Page {
   booking: { confirmationNo: string; status: string; guestName: string; arrival: string | null; departure: string | null; canRequest: boolean; specialRequests: string | null };
   feedback: { canGive: boolean; given: boolean }; pricing: Pricing | null; payments: Payments | null; onlinePayment: OnlinePay | null; closed: Closed | null; rooms: Room[]; requests: Req[];
   payInto: Array<{ id: string; bankName: string; title: string | null; last4: string | null }>; slips: Slip[];
-  about?: About | null; departure?: Departure | null; selfService?: SelfService | null; offers?: Offers | null;
+  about?: About | null; departure?: Departure | null; selfService?: SelfService | null; offers?: Offers | null; loyalty?: Loyalty | null;
+}
+
+/** Phase 2, D9: the business's loyalty programme: the guest's membership, or joining where the business offers it here. */
+export interface Loyalty {
+  name: string; nameUr: string | null; terms: string | null; termsUr: string | null; canJoin: boolean;
+  member: { memberNo: string; points: number; tier: { name: string; nameUr: string | null; benefits: Array<{ en: string; ur: string | null }> } } | null;
 }

@@ -36,6 +36,7 @@ import { StaySharing } from '../desk/Sharing.js';
 import { MoveBranchSheet, mayMove, useOpenAt } from '../desk/Branches.js';
 import type { Line, ReservationDetail } from '../desk/types.js';
 import { Banner, ConfirmCard, InlineConfirm, ResStatus, RoomState, SaveState, Skeleton, StatusBadge, Tabs, type SaveStatus } from '../ui/ds.js';
+import { MemberBadge } from '../desk/Loyalty.js';
 import { Icon } from '../ui/icons.js';
 import { ErrorLine } from '../ui/kit.js';
 import { useInbox, useRegisterCommands } from '../shell/context.js';
@@ -106,7 +107,7 @@ function ContextRail({ stay }: { stay: Stay }) {
   return (
     <section className="rail-ctx" aria-label={t('ws.context')}>
       <section className="ctx-card" aria-labelledby="ctx-guest"><h2 id="ctx-guest">{t('ws.guest')}</h2>
-        <p><strong>{r.guest.fullName}</strong>{r.guest.vip && <> <StatusBadge tone="info" icon="info">{t('q.vip')}</StatusBadge></>}</p>
+        <p><strong>{r.guest.fullName}</strong>{r.guest.vip && <> <StatusBadge tone="info" icon="info">{t('q.vip')}</StatusBadge></>} <MemberBadge guestId={r.guest.id} /></p>
         <p className="small muted">{r.guest.nationality ?? ''}{r.guest.nationality ? ' · ' : ''}{can('reservation.modify')
           ? <select aria-label={t('ws.source')} value={r.source} onChange={async (e) => { setSrcMsg(null); try { await api('PATCH', `/v1/properties/${property!.id}/reservations/${r.id}`, { source: e.target.value, version: r.version }); stay.refresh(); } catch (err) { setSrcMsg(err instanceof ApiError ? t(`err.${err.code}` as Key) : t('err.network')); } }}>
             {['WALK_IN', 'PHONE', 'WHATSAPP', 'WEBSITE', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'CORPORATE', 'TRAVEL_AGENT', 'CRS', 'OTHER'].map((x) => <option key={x} value={x}>{t(`src.${x}` as Key)}</option>)}</select>

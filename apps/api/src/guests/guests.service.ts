@@ -53,6 +53,7 @@ export class GuestsService {
         sql<boolean>`full_name % ${text}`,
         ...(tokens.length ? [eb.and(tokens.map((t) => sql<boolean>`full_name ILIKE ${'%' + t + '%'}`))] : []),
         ...(norm ? [eb('phone_norm', 'like', `%${norm.slice(-9)}`)] : []), eb('email', '=', text),
+        ...(/^[A-Za-z]{1,4}[0-9]{7}$/.test(text) ? [eb('id', 'in', eb.selectFrom('loyalty_member').select('guest_id').where('member_no', '=', text.toUpperCase()))] : []),   // a loyalty member number (D9)
         ...(hashes.length ? [eb('id', 'in', eb.selectFrom('stay_guest as sg').innerJoin('reservation_room as rr', 'rr.id', 'sg.reservation_room_id').innerJoin('reservation as r', 'r.id', 'rr.reservation_id').select('r.guest_id').where('sg.id_hash', 'in', hashes))] : []),
       ])).orderBy(sql`similarity(full_name, ${text})`, 'desc').limit(Math.min(limit, 50)).execute();
       if (!rows.length) return [];

@@ -378,6 +378,8 @@ html[data-contrast="high"] .navitem.on { border: 2px solid var(--brand); }
 .rvp-kv dt { color: var(--muted, #5d6b72); } .rvp-kv dd { margin: 0; }
 .rvp-table { width: 100%; border-collapse: collapse; } .rvp-table td { padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .rvp-table input, .rvp-table select { min-width: 0; max-width: 100%; }
+.table-scroll { overflow-x: auto; max-width: 100%; }
+[data-loyalty-admin] fieldset { min-width: 0; }   /* a fieldset grows to fit its table by default: on a phone the members list pushed the page sideways */
 /* the branch's no-show rates (D8): the same columns in both tables, figures under their headings */
 .rvp-rates { table-layout: fixed; } .rvp-rates th { text-align: start; padding: 6px 4px; font-weight: 600; } .rvp-rates th:first-child { width: 34%; } .rvp-rates td:not(:first-child), .rvp-rates th:not(:first-child) { font-variant-numeric: tabular-nums; }
 @media (max-width: 599px) { .rvp-kv { grid-template-columns: 1fr; } .rvp-kv dd { margin-bottom: 6px; } }
