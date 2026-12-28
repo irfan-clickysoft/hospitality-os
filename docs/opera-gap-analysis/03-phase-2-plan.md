@@ -204,6 +204,8 @@ The mobile key named in 01.08 needs door locks and stays in Phase 3.
 
 **Travel agents and commission.** Track D. Optional.
 
+**First part built, 28 December 2026:** a list of commission agents for the whole business (Finance → Commission agents), each paid a percentage, a fixed amount per booking or a fixed amount per room per night. The desk chooses the agent on a new booking, a walk-in or the booking's page. The booking keeps the terms agreed at that moment. Commission is worked out at check-out, and what is owed, paid and stated is shown per agent. An agent cannot be put on an online travel agency's booking. **Still to do:** IATA numbers, agents on rate plans and quotations, commission per rate plan, non-commissionable rates, commission on cancellation and no-show fees, and a production report per agent.
+
 | Register | Feature | Today | Tier | Size | Gap to close |
 |---|---|---|---|---|---|
 | 07.03 | Travel agent profiles | Missing | Optional | M | Travel-agent profile (IATA, commission, contacts) |
