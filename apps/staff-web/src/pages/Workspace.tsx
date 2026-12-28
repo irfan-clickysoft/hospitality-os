@@ -1,4 +1,5 @@
 import { RegSign } from '../desk/RegExtras.js';
+import { GuestKnown } from '../desk/GuestExtras.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, NetworkError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
@@ -21,6 +22,7 @@ import { EditBookingSheet } from '../desk/EditBooking.js';
 import { OtaReference } from '../desk/OtaReference.js';
 import { AlertsBlock } from '../desk/Alerts.js';
 import { FilesBlock, MessagesBlock, TracesBlock, WakeUpBlock } from '../desk/DeskServices.js';
+import { AgentLine } from '../desk/AgentPicker.js';
 import { segName, useSegments } from '../desk/Segments.js';
 import { NewBooking } from '../desk/NewBooking.js';
 import { UndoCheckOut } from '../desk/StayBatch.js';
@@ -106,8 +108,10 @@ function ContextRail({ stay }: { stay: Stay }) {
           : t(`src.${r.source}` as Key)}</p>
         {srcMsg && <p className="small" role="alert">{srcMsg}</p>}
         <SegmentLine r={r} onChanged={stay.refresh} />
+        <AgentLine r={r} onChanged={stay.refresh} />
         {phone ? <p className="small"><a href={`tel:${phone}`} dir="ltr">{phone}</a>{wa && <> · <a href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer">{t('wa.open')}</a></>}</p> : <p className="small"><StatusBadge tone="warn" icon="alert">{t('ws.noPhone')}</StatusBadge></p>}
       </section>
+      <GuestKnown guestId={r.guest.id} />
       <section className="ctx-card" aria-labelledby="ctx-stay"><h2 id="ctx-stay">{t('ws.stay')}</h2>
         <p><ResStatus status={line.status} /></p>
         <p className="small">{shortDate(line.arrival, locale)} → {shortDate(line.departure, locale)} · {t('d.nights', { n: line.nights })}</p>

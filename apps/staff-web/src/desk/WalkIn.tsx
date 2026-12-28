@@ -9,6 +9,7 @@ import { Banner } from '../ui/ds.js';
 import { ErrorLine, Sheet } from '../ui/kit.js';
 import { useStepUp } from '../lib/stepup.js';
 import { ApprovalBox } from './ComplianceBits.js';
+import { AgentField } from './AgentPicker.js';
 import { PurposeField } from './RegExtras.js';
 import { ApprovalAsk, DiscountReasonField, noWhy, whyBody, type Approval, type DiscountWhy } from './DiscountApproval.js';
 import { NegotiateBox, negotiationParams, noNegotiation, type Negotiation } from './Negotiate.js';
@@ -33,7 +34,7 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation }
   const key = useMemo(newKey, []);
   const [typeId, setTypeId] = useState(''); const [nights, setNights] = useState(1); const [adults, setAdults] = useState(2); const [children, setChildren] = useState(0); const [extraBeds, setExtraBeds] = useState(0); const [foreign, setForeign] = useState(false);
   const [planId, setPlanId] = useState(''); const [neg, setNeg] = useState<Negotiation>(noNegotiation); const [why, setWhy] = useState<DiscountWhy>(noWhy); const [approval, setApproval] = useState<Approval | null>(null);
-  const [purpose, setPurpose] = useState('');
+  const [purpose, setPurpose] = useState(''); const [agentId, setAgentId] = useState('');
   const [room, setRoom] = useState<{ id: string; hk: string } | null>(null); const [override, setOverride] = useState(false);   // no choice: the first clean, free room of the type
   const [name, setName] = useState(''); const [phone, setPhone] = useState(''); const [occ, setOcc] = useState<Occupant[]>([blankOccupant('', false)]);
   const [options, setOptions] = useState<PlanOption[]>([]); const [done, setDone] = useState<{ id: string; confirmationNo: string } | null>(null);
@@ -84,7 +85,7 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation }
       if (name.trim().length < 2 || hasErrors(errors)) { window.setTimeout(() => (document.querySelector('.sheet [aria-invalid="true"]') as HTMLElement | null)?.focus(), 30); return; }
     }
     const body = { ...(known ? { guestId: known.id } : { guest: { fullName: name.trim(), ...(phone.trim() ? { phone: phone.trim() } : {}), nationality: foreign ? (occ[0]?.nationality || 'XX') : 'PK' } }),
-      roomTypeId: typeId, nights, ...(arrival < arrivalDate ? { arrival } : {}), adults, children, extraBeds, ...(planId ? { ratePlanId: planId } : {}), ...(room ? { roomId: room.id, allowNotReady: notReady && override } : {}), occupants: occ.map((o, i) => occupantBody(o, i === 0)), ...(purpose.trim() ? { purposeOfVisit: purpose.trim() } : {}), ...(approval ? { complianceApproval: { reason: approval } } : {}) };
+      roomTypeId: typeId, nights, ...(arrival < arrivalDate ? { arrival } : {}), adults, children, extraBeds, ...(planId ? { ratePlanId: planId } : {}), ...(room ? { roomId: room.id, allowNotReady: notReady && override } : {}), occupants: occ.map((o, i) => occupantBody(o, i === 0)), ...(agentId ? { agentId } : {}), ...(purpose.trim() ? { purposeOfVisit: purpose.trim() } : {}), ...(approval ? { complianceApproval: { reason: approval } } : {}) };
     // a negotiated price: price it again now (the signed quote lasts only a few minutes) and book at exactly that
     const call = async () => {
       let quoteToken: string | undefined;
@@ -141,6 +142,7 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation }
         <p className="muted small">{t('wi.idNote')}</p>
         <OccupantsForm guestId={known?.id ?? null} occupants={occ} onChange={setOcc} foreign={foreign} businessDate={arrival} attempted={attempted} matrix={matrix} />
         <PurposeField value={purpose} onChange={setPurpose} />
+        <AgentField value={agentId} onChange={setAgentId} />
         {attempted && hasErrors(errors) && <Banner level="ACTION" title={t('ci.e.fix')} />}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         <ApprovalBox problem={problem} busy={busy} onApprove={(r) => void submit(r)} />

@@ -4375,7 +4375,7 @@ export const uxEn = {
   'err.PAID_ONLINE': "The guest paid this online, so the money is with the payment company. It cannot be cancelled, only refunded.",
   'err.OWN_REQUEST': "Someone other than the person who asked must decide this.",
   // cancelling a payment, and a bill that is closed
-  'err.OWN_DRAWER': "This cash was counted in your own drawer, so someone else must cancel it: another manager or finance.",
+  'err.OWN_DRAWER': "This cash was in your own drawer, or in one you counted, so someone else must cancel it: another manager or finance.",
   'vp.by': "Cancelled by {by}: {reason}",
   'vp.go': "Cancel this payment",
   'vp.help': "For a payment entered by mistake or twice. It comes off the bill, and stays in the list marked Voided, with your name and reason.",
@@ -9214,7 +9214,7 @@ export const uxUr: Record<keyof typeof uxEn, string> = {
   'err.PAID_ONLINE': "مہمان نے یہ رقم آن لائن ادا کی ہے، اس لیے رقم ادائیگی کی کمپنی کے پاس ہے۔ یہ منسوخ نہیں ہو سکتی، صرف واپس ہو سکتی ہے۔",
   'err.OWN_REQUEST': "اس کا فیصلہ درخواست کرنے والے کے علاوہ کوئی اور کرے۔",
   // cancelling a payment, and a bill that is closed
-  'err.OWN_DRAWER': "یہ نقد آپ کے اپنے دراز میں گنی گئی تھی، اس لیے اسے کوئی اور منسوخ کرے: دوسرا مینیجر یا فنانس۔",
+  'err.OWN_DRAWER': "یہ نقد آپ کے اپنے دراز میں تھی، یا ایسے دراز میں جسے آپ نے گنا، اس لیے اسے کوئی اور منسوخ کرے: دوسرا مینیجر یا فنانس۔",
   'vp.by': "{by} نے منسوخ کی: {reason}",
   'vp.go': "یہ ادائیگی منسوخ کریں",
   'vp.help': "غلطی سے یا دو بار درج ہونے والی ادائیگی کے لیے۔ یہ بل سے ہٹ جاتی ہے، اور آپ کے نام اور وجہ کے ساتھ فہرست میں کالعدم نظر آتی رہتی ہے۔",
