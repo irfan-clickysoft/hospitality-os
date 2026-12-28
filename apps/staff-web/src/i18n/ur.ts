@@ -14,6 +14,7 @@ import { d2Ur } from './d2.js';
 import { d3Ur } from './d3.js';
 import { d4Ur } from './d4.js';
 import { d5Ur } from './d5.js';
+import { d6Ur } from './d6.js';
 
 /** اردو — same keys as English; the compiler rejects a missing or extra key. */
 export const ur: Record<Key, string> = {
@@ -596,4 +597,5 @@ export const ur: Record<Key, string> = {
   ...d3Ur,
   ...d4Ur,
   ...d5Ur,
+  ...d6Ur,
 };

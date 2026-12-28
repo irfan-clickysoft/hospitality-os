@@ -476,7 +476,7 @@ export class FrontDeskService {
       let rates: Map<string, bigint> | null = null;
       if (room.typeId !== line.room_type_id) {
         try {
-          const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: room.typeId, arrival: line.arrival, departure: line.departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds, channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: res.agent_id });
+          const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: room.typeId, arrival: line.arrival, departure: line.departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds, channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: res.agent_id, exceptLineId: line.id });
           rates = new Map(quote.nights.map((n) => [n.date, n.totalMinor] as const));
         } catch { rates = null; }
       }
@@ -553,7 +553,7 @@ export class FrontDeskService {
     let newRate: Map<string, bigint> | null = null;       // the new room type's own price for each night, when the guest is charged that
     if (i.kind === 'NEW_RATE' || i.kind === 'NEW_RATE_OFF') {
       try {
-        const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: line.room_type_id, arrival: line.arrival, departure: line.departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds, channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: res.agent_id });
+        const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: line.room_type_id, arrival: line.arrival, departure: line.departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds, channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: res.agent_id, exceptLineId: line.id });
         newRate = new Map(quote.nights.map((n) => [n.date, n.totalMinor] as const));
       } catch { throw fail(422, 'NO_RATE_FOR_ROOM_TYPE', 'This room type has no price on the guest\'s rate plan. Give an amount on or off the price instead.'); }
       if (rows.some((n) => !newRate!.has(n.business_date))) throw fail(422, 'NO_RATE_FOR_ROOM_TYPE', 'This room type has no price for some of these nights. Give an amount on or off the price instead.');
@@ -630,7 +630,7 @@ export class FrontDeskService {
     nightsOf(line.arrival, departure);
     const from = line.departure;
     const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: line.room_type_id, arrival: line.arrival, departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds,
-      channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: res.agent_id });
+      channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: res.agent_id, exceptLineId: line.id });
     // The guest is already here, so the rules about booking ahead, arrival days and minimum stay (met already) do not apply to the extra nights; closed nights, the longest stay and the rate's own limits still do.
     const real = quote.reasons.filter((r) => !['BOOK_TOO_LATE', 'BOOK_TOO_EARLY', 'CLOSED_TO_ARRIVAL', 'MIN_LOS'].includes(r.code));
     if (real.length) throw new HttpException({ code: 'NOT_SELLABLE', message: 'These nights cannot be sold on this rate', reasons: real }, 409);

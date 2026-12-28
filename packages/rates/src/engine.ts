@@ -1,5 +1,5 @@
 import { addDays, diffDays, isoWeekday, nightsOf } from '@hos/domain-types';
-import type { BaseRate, DepositRule, NightPrice, PriceBook, Quote, RatePlanDef, Reason, Restriction, RoomTypeLimits, StayRequest } from './types.js';
+import type { BaseRate, DepositRule, NightPrice, PriceBook, PricingRule, Quote, RatePlanDef, Reason, Restriction, RoomTypeLimits, StayRequest } from './types.js';
 
 const ZERO = 0n;
 const key = (rt: string, d: string) => `${rt}|${d}`;
@@ -57,6 +57,34 @@ function combineRestrictions(rows: Restriction[], plan: RatePlanDef, roomTypeId:
   };
 }
 
+/** The rule of one kind reached on a night: the highest threshold among those that cover it and are reached. */
+function reached(rules: readonly PricingRule[], kind: PricingRule['kind'], date: string, measure: number): PricingRule | null {
+  let best: PricingRule | null = null;
+  for (const r of rules) {
+    if (r.kind !== kind || (r.validFrom && date < r.validFrom) || (r.validTo && date > r.validTo)) continue;
+    if ((kind === 'OCCUPANCY' ? r.threshold * 100 : r.threshold) > measure) continue;
+    if (!best || r.threshold > best.threshold) best = r;
+  }
+  return best;
+}
+function moveBy(rule: PricingRule, v: bigint): bigint {
+  if (rule.adjustType === 'FIXED') { const out = v + rule.adjustValue; return out < ZERO ? ZERO : out; }
+  return roundTo((v * (10000n + rule.adjustValue)) / 10000n, rule.roundToMinor);
+}
+/** Moves a night's room charge by the pricing rules reached (D6): occupancy first, then length of stay. */
+export function applyRules(rules: readonly PricingRule[], date: string, room: bigint, occupancyBp: number, nights: number): { room: bigint; applied: NonNullable<NightPrice['rules']> } {
+  const applied: NonNullable<NightPrice['rules']> = [];
+  let v = room;
+  for (const [kind, measure] of [['OCCUPANCY', occupancyBp], ['LENGTH_OF_STAY', nights]] as const) {
+    const r = reached(rules, kind, date, measure);
+    if (!r) continue;
+    const next = moveBy(r, v);
+    if (next !== v) applied.push({ id: r.id, name: r.name, kind, deltaMinor: next - v });
+    v = next;
+  }
+  return { room: v, applied };
+}
+
 export function depositFor(rule: DepositRule | null, nights: NightPrice[], total: bigint): bigint {
   if (!rule || total <= ZERO) return ZERO;
   let v: bigint;
@@ -69,8 +97,11 @@ export function depositFor(rule: DepositRule | null, nights: NightPrice[], total
 /** Prices one stay on one plan for one room type and evaluates every eligibility rule, returning reasons instead of throwing. */
 export function priceStay(args: {
   plan: RatePlanDef; book: PriceBook; restrictions: Restriction[]; limits: RoomTypeLimits; req: StayRequest;
+  /** The pricing rules that apply to this plan (D6). */
+  rules?: readonly PricingRule[];
 }): Quote {
   const { plan, book, restrictions, limits, req } = args;
+  const rules = args.rules ?? [];
   const reasons: Reason[] = [];
   const bad = (code: Reason['code'], message: string) => reasons.push({ code, message });
   const nightDates = nightsOf(req.arrival, req.departure);
@@ -108,15 +139,19 @@ export function priceStay(args: {
     const r = resolveBaseNight(book, req.roomTypeId, date, req.weekendDays);
     if (!r) { missing = true; continue; }
     const derived = plan.kind === 'DERIVED';
-    const room = derived ? applyDerive(plan, r.amount) : r.amount;
+    const priced = derived ? applyDerive(plan, r.amount) : r.amount;
+    const moved = rules.length ? applyRules(rules, date, priced, req.occupancyBp?.[date] ?? 0, nightDates.length) : null;
+    const room = moved ? moved.room : priced;
     const exA = derived && plan.derive!.type === 'PERCENT' ? applyDerive(plan, r.rate.extraAdult) : r.rate.extraAdult;
     const exC = derived && plan.derive!.type === 'PERCENT' ? applyDerive(plan, r.rate.extraChild) : r.rate.extraChild;
     const extraAdultMinor = BigInt(extraAdults) * exA;
     const extraChildMinor = BigInt(chargeableChildren) * exC;
     const extraBedMinor = BigInt(req.extraBeds) * plan.extraBedMinor;
     const mealMinor = mealed ? BigInt(extraAdults) * plan.extraAdultMealMinor + BigInt(chargeableChildren) * plan.extraChildMealMinor : ZERO;
-    nights.push({ date, source: derived ? `DERIVED(${plan.derive!.type === 'PERCENT' ? `${Number(plan.derive!.value) / 100}%` : 'FIXED'}) ← ${r.source}` : r.source,
-      roomMinor: room, extraAdultMinor, extraChildMinor, extraBedMinor, mealMinor, totalMinor: room + extraAdultMinor + extraChildMinor + extraBedMinor + mealMinor });
+    const source = derived ? `DERIVED(${plan.derive!.type === 'PERCENT' ? `${Number(plan.derive!.value) / 100}%` : 'FIXED'}) ← ${r.source}` : r.source;
+    nights.push({ date, source: moved?.applied.length ? `${source} + ${moved.applied.map((x) => `RULE:${x.name}`).join(' + ')}` : source,
+      roomMinor: room, extraAdultMinor, extraChildMinor, extraBedMinor, mealMinor, totalMinor: room + extraAdultMinor + extraChildMinor + extraBedMinor + mealMinor,
+      ...(moved?.applied.length ? { rules: moved.applied } : {}) });
   }
   if (missing) bad('NO_PRICE', 'No price is set for one or more nights');
 

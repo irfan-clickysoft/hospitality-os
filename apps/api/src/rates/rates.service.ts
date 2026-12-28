@@ -18,6 +18,7 @@ import { TaxService } from '../tax/tax.service.js';
 import { QuoteSigner } from './quote-signer.js';
 import { SalesControlsService } from './sales-controls.js';
 import { planPackageSnaps } from './packages.js';
+import { liveRules, occupancyBp, rulesFor } from './pricing-rules.js';
 import { nightParts, nightTaxLines, type PackageSnap } from './package-split.js';
 import { netNights } from './inclusive.js';
 import type { TaxVersionRule } from '../tax/engine.js';
@@ -306,7 +307,9 @@ export class RatesService {
 
   /** Prices one stay on one plan with the CURRENT rates. Used by reservations to re-verify a quote at booking/modification time. */
   async priceOne(trx: Trx, propertyId: string, planId: string, r: { roomTypeId: string; arrival: string; departure: string; adults: number; children: number; extraBeds: number;
-    channel: string; residency: 'RESIDENT' | 'NON_RESIDENT'; companyId: string | null; agentId?: string | null }) {
+    channel: string; residency: 'RESIDENT' | 'NON_RESIDENT'; companyId: string | null; agentId?: string | null;
+    /** A booking line priced again (its dates or room changed): its own nights are not counted in the occupancy its pricing rules read (D6). */
+    exceptLineId?: string | null }) {
     const p = await this.prop(trx, propertyId);
     const row = await this.planRow(trx, propertyId, planId);
     const baseId = row.kind === 'DERIVED' ? row.parent_rate_plan_id! : row.id;
@@ -314,10 +317,12 @@ export class RatesService {
     if (!rt) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room type not found' });
     const [books, restr] = await Promise.all([this.loadBooks(trx, propertyId, [baseId]), this.loadRestrictions(trx, [planId], r.arrival, r.departure)]);
     const incl = (await this.inclusiveBases(trx, [baseId])).has(baseId);
-    const quote = this.beforeTax(priceStay({ plan: this.toDef(row, p.currency), book: books.get(baseId)!, restrictions: restr.get(planId) ?? [],
+    const rules = rulesFor(await liveRules(trx, propertyId), row);                                        // pricing rules (D6)
+    const occ = rules.some((x) => x.kind === 'OCCUPANCY') ? await occupancyBp(trx, propertyId, r.arrival, r.departure, r.exceptLineId) : undefined;
+    const quote = this.beforeTax(priceStay({ plan: this.toDef(row, p.currency), book: books.get(baseId)!, restrictions: restr.get(planId) ?? [], rules,
       limits: { maxAdults: rt.max_adults, maxChildren: rt.max_children, maxOccupancy: rt.max_occupancy, baseOccupancy: rt.base_occupancy },
       req: { roomTypeId: r.roomTypeId, arrival: r.arrival, departure: r.departure, adults: r.adults, children: r.children, extraBeds: r.extraBeds, channel: r.channel as never, residency: r.residency,
-        companyId: r.companyId, agentId: r.agentId ?? null, today: p.business_date, weekendDays: p.weekend_days } }),
+        companyId: r.companyId, agentId: r.agentId ?? null, occupancyBp: occ, today: p.business_date, weekendDays: p.weekend_days } }),
       incl ? await this.tax.rulesFor(trx, propertyId) : null, { adults: r.adults, children: r.children, arrival: r.arrival, residency: r.residency },
       incl ? (await planPackageSnaps(trx, [planId], p.business_date)).get(planId) : null);
     const limit = (await this.sales.limitReasons(trx, propertyId, [planId], r.channel, r.arrival, r.departure, true)).get(planId);       // a sell limit reached since the quote (A7)
@@ -415,6 +420,8 @@ export class RatesService {
       const options: Array<{ sortKey: bigint; roomOrder: number; [k: string]: unknown }> = [];
       const snaps = await planPackageSnaps(trx, planRows.map((r) => r.id), p.business_date);      // what each plan includes, so the tax shown is the bill's (D1)
       const inclusive = await this.inclusiveBases(trx, baseIds);                                     // plans priced with tax included (D1 slice 4)
+      const ruleRows = await liveRules(trx, propertyId);                                             // pricing rules (D6): read once, with the occupancy they need
+      const occ = ruleRows.some((x) => x.kind === 'OCCUPANCY') ? await occupancyBp(trx, propertyId, i.arrival, i.departure) : undefined;
       const rules = inclusive.size ? await this.tax.rulesFor(trx, propertyId) : [];
       for (const t of types) {
         if (i.roomTypeId && t.id !== i.roomTypeId) continue;
@@ -426,8 +433,8 @@ export class RatesService {
           const promoHere = !!promo && promo.planIds.has(pr.id);
           if (pr.promo_only && !promoHere) continue;                                    // a plan only a promotion code opens
           const baseId = pr.kind === 'DERIVED' ? pr.parent_rate_plan_id! : pr.id;
-          const q = this.beforeTax(priceStay({ plan: this.toDef(pr, cur), book: books.get(baseId)!, restrictions: restr.get(pr.id) ?? [], limits,
-            req: { roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: i.extraBeds, channel: i.channel, residency: i.residency, companyId: i.companyId ?? null, agentId: i.agentId ?? null, today: p.business_date, weekendDays: p.weekend_days } }),
+          const q = this.beforeTax(priceStay({ plan: this.toDef(pr, cur), book: books.get(baseId)!, restrictions: restr.get(pr.id) ?? [], limits, rules: rulesFor(ruleRows, pr),
+            req: { roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: i.extraBeds, channel: i.channel, residency: i.residency, companyId: i.companyId ?? null, agentId: i.agentId ?? null, occupancyBp: occ, today: p.business_date, weekendDays: p.weekend_days } }),
             inclusive.has(baseId) ? rules : null, { adults: i.adults, children: i.children, arrival: i.arrival, residency: i.residency }, snaps.get(pr.id));
           const reasons: Array<{ code: string; message: string }> = [...q.reasons, ...(limited.get(pr.id) ?? [])];
           const eligible = reasons.length === 0;
@@ -461,7 +468,7 @@ export class RatesService {
             sortKey: discounted, roomOrder: types.indexOf(t),
             roomType: { id: t.id, code: t.code, name: t.name }, plan: { id: pr.id, code: pr.code, name: pr.name, mealPlan: pr.meal_plan, ...(snaps.get(pr.id) ? { includes: [...new Set(snaps.get(pr.id)!.parts.map((x) => x.name))], excludes: snaps.get(pr.id)!.packages.flatMap((x) => x.exclusions) } : {}) },
             sellable: eligible, available: rooms >= 1, roomsLeft: Math.max(0, rooms), bookable, reasons: reasons.map((r) => ({ code: r.code, message: r.message })),
-            nights: q.nights.map((n, k) => ({ date: n.date, source: n.source, room: fmt(n.roomMinor, cur).amount, extras: fmt(n.totalMinor - n.roomMinor, cur).amount, total: fmt(n.totalMinor, cur).amount,
+            nights: q.nights.map((n, k) => ({ date: n.date, source: n.source, ...(n.rules ? { rules: n.rules.map((x) => ({ name: x.name, kind: x.kind, change: `${x.deltaMinor < 0n ? '-' : ''}${fmt(x.deltaMinor < 0n ? -x.deltaMinor : x.deltaMinor, cur).amount}`, ...(x.kind === 'OCCUPANCY' && occ ? { occupancyPct: Math.floor((occ[n.date] ?? 0) / 100) } : {}) })) } : {}), room: fmt(n.roomMinor, cur).amount, extras: fmt(n.totalMinor - n.roomMinor, cur).amount, total: fmt(n.totalMinor, cur).amount,
               discountPct: exactCuts ? (n.totalMinor > 0n ? Number((shares[k]! * 10000n) / n.totalMinor) / 100 : 0) : promoHere ? pctHere : (nightBp[k] ?? 0) / 100, discount: fmt(shares[k]!, cur).amount, payable: fmt(n.totalMinor - shares[k]!, cur).amount })),
             subtotal: fmt(q.subtotalMinor, cur), discount: (promoHere ? pctHere : optPct ?? topPct) > 0 ? { pct: promoHere ? pctHere : optPct ?? topPct, amount: fmt(q.subtotalMinor - discounted, cur).amount, status: optDecision.effect === 'ALLOW' ? 'APPLIED' : 'APPROVAL_REQUIRED' } : null,
             promo: promoHere ? { code: promo!.code, name: promo!.name } : null,

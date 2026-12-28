@@ -27,6 +27,17 @@ export interface Restriction {
   minLos?: number | null; maxLos?: number | null; closedToArrival: boolean; closedToDeparture: boolean; stopSell: boolean;
   minAdvanceDays?: number | null; maxAdvanceDays?: number | null;
 }
+/**
+ * A pricing rule (D6): moves the room charge of a night. OCCUPANCY: when the share of the hotel's rooms sold that night (`occupancyBp`) has reached
+ * `threshold` percent. LENGTH_OF_STAY: when the stay has at least `threshold` nights. Of the rules of one kind that are reached, the highest threshold
+ * applies; occupancy first, then length of stay. The engine is given only the rules that apply to the plan being priced.
+ */
+export interface PricingRule {
+  id: string; name: string; kind: 'OCCUPANCY' | 'LENGTH_OF_STAY'; threshold: number;
+  adjustType: 'PERCENT' | 'FIXED'; adjustValue: bigint;   // PERCENT: basis points, signed; FIXED: minor units per night, signed
+  validFrom: string | null; validTo: string | null;        // nights covered, inclusive
+  roundToMinor: bigint;                                     // a percentage's result is rounded to this step
+}
 export interface RoomTypeLimits { maxAdults: number; maxChildren: number; maxOccupancy: number; baseOccupancy: number }
 
 export interface StayRequest {
@@ -34,6 +45,8 @@ export interface StayRequest {
   channel: Channel; residency: 'RESIDENT' | 'NON_RESIDENT'; companyId?: string | null;
   /** The travel agent the booking comes through (D5): a contracted agent rate lists the agent, as a corporate rate lists the company. */
   agentId?: string | null;
+  /** The share of the hotel's rooms sold on each night, in basis points (D6 occupancy rules). A night not listed counts as empty. */
+  occupancyBp?: Record<string, number>;
   /** Hotel business date "today" (property time zone) — used for advance-purchase windows. */
   today: string; weekendDays: number[];
 }
@@ -45,6 +58,8 @@ export interface Reason { code: ReasonCode; message: string }
 
 export interface NightPrice {
   date: string; source: string; roomMinor: bigint; extraAdultMinor: bigint; extraChildMinor: bigint; extraBedMinor: bigint; mealMinor: bigint; totalMinor: bigint;
+  /** The pricing rules that moved this night's room charge (D6), with what each one changed. */
+  rules?: Array<{ id: string; name: string; kind: PricingRule['kind']; deltaMinor: bigint }>;
 }
 export interface Quote {
   sellable: boolean; reasons: Reason[];
