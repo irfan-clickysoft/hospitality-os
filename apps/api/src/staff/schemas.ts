@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { uuid } from '../property-setup/schemas.js';
 
-export const CreateUser = z.object({ email: z.string().trim().toLowerCase().email().max(254), fullName: z.string().trim().min(2).max(120), locale: z.enum(['en', 'ur']).default('en') });
+export const CreateUser = z.object({ email: z.string().trim().toLowerCase().email().max(254), fullName: z.string().trim().min(2).max(120), locale: z.enum(['en', 'ur', 'ar']).default('en') });
 /** What the person may do alone; above it a manager must approve. The names are the ones the rules read (packages/auth). A discount limit left out means the usual one for the role; null means none. */
 const pct = z.number().min(0).max(100);
 const Limits = z.object({ maxDiscountPct: pct.nullish(), maxRefundMinor: z.number().int().min(0).optional(), maxAdjustmentMinor: z.number().int().min(0).optional() }).strict();

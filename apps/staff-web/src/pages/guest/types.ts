@@ -1,3 +1,4 @@
+import type { Locale } from '../../i18n/index.js';
 import type { policyLines } from '../../desk/policy.js';
 import type { HouseRule } from '../../lib/house-rules.js';
 import type { PreState } from '../PreCheckin.js';
@@ -61,7 +62,7 @@ export interface About { options: Array<{ id: string; category: string; name: st
 export interface Departure { date: string; time: string; text: string | null }
 export interface Page {
   account: { code: string; business: string } | null; stay: StayInfo; preCheckin: PreState | null; roomService: RoomServiceState | null; problems: ProblemsState | null;
-  property: { name: string; city: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; terms: string | null; color: string | null; logoUrl: string | null; footer: string | null; photos: Media[] }; features: Feature[];
+  property: { name: string; locale?: Locale | null; city: string | null; mapsUrl: string | null; checkInTime: string; checkOutTime: string; terms: string | null; color: string | null; logoUrl: string | null; footer: string | null; photos: Media[] }; features: Feature[];
   rules: { list: HouseRule[]; text: string | null; file: { pdf: boolean } | null }; change: CanChange;
   booking: { confirmationNo: string; status: string; guestName: string; arrival: string | null; departure: string | null; canRequest: boolean; specialRequests: string | null };
   feedback: { canGive: boolean; given: boolean }; pricing: Pricing | null; payments: Payments | null; onlinePayment: OnlinePay | null; closed: Closed | null; rooms: Room[]; requests: Req[];

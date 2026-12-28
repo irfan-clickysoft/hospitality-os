@@ -14,7 +14,7 @@
 }
 :root[data-theme="dark"] .bk { color-scheme: dark; --bk-ink: var(--bk-dark); --bk-soft: color-mix(in srgb, var(--bk) 26%, var(--card)); --bk-softer: color-mix(in srgb, var(--bk) 12%, var(--card)); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .bk { color-scheme: dark; --bk-ink: var(--bk-dark); --bk-soft: color-mix(in srgb, var(--bk) 26%, var(--card)); --bk-softer: color-mix(in srgb, var(--bk) 12%, var(--card)); } }
-.bk h1, .bk h2, .bk h3, .bk-dialog h2 { font-family: var(--display); font-weight: 700; letter-spacing: -.02em; margin: 0; text-wrap: balance; } html[lang="ur"] .bk :is(h1, h2, h3) { letter-spacing: 0; line-height: 1.6; }
+.bk h1, .bk h2, .bk h3, .bk-dialog h2 { font-family: var(--display); font-weight: 700; letter-spacing: -.02em; margin: 0; text-wrap: balance; } html[lang="ur"] .bk :is(h1, h2, h3), html[lang="ar"] .bk :is(h1, h2, h3) { letter-spacing: 0; line-height: 1.6; }
 .bk p { margin: 0; } .bk .gi, .bk-dialog .gi, .bk-viewer .gi { flex: 0 0 auto; display: block; } .bk small { font-size: .84rem; }
 .bk button, .bk a.button { gap: 8px; display: inline-flex; align-items: center; justify-content: center; } .bk button.link { color: var(--bk-ink); } .bk :where(a:not(.button)), .bk a:not([class]) { color: var(--bk-ink); }
 .bk-empty { min-height: 60dvh; place-content: center; justify-items: center; text-align: center; }
@@ -193,3 +193,6 @@ html[data-contrast="high"] .bk :is(.bk-sec, .bk-room, .bk-ticket, .bk-sidecard) 
 .bk-upsell-item:first-child { border-block-start: 0; padding-block-start: 4px; } .bk-upsell-text { display: grid; gap: 3px; } .bk-upsell-price { display: grid; justify-items: end; gap: 6px; text-align: end; }
 .bk-upsell-item.taken .bk-upsell-text strong::after { content: none; } .bk-upsell-price .bk-tag { gap: 5px; }
 @media (max-width: 420px) { .bk-upsell-item { grid-template-columns: 1fr; } .bk-upsell-price { justify-items: start; text-align: start; } }
+
+/* the other languages, next to the globe in the top bar (D7) */
+.bk-langs { display: inline-flex; align-items: center; gap: 2px; }

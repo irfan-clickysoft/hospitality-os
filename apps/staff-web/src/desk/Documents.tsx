@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { api, ApiError } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { BANKS, OTHER_BANK, sentFrom, WALLETS } from '../lib/banks.js';
@@ -58,7 +58,7 @@ export function PaymentSlips() {
             <span>{[s.claimed && money(s.claimed), s.bank, s.reference].filter(Boolean).join(' · ')}</span>
             {s.paidInto && <span>{t('doc.guestSaysInto')}: <AccountName a={s.paidInto} /></span>}
             {s.note && <span className="muted">{s.note}</span>}
-            <span className="muted">{new Date(s.submittedAt).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' })}{s.receiptNo ? ` · ${s.receiptNo}` : ''}{s.rejectReason ? ` · ${s.rejectReason}` : ''}</span>
+            <span className="muted">{new Date(s.submittedAt).toLocaleString(intlTag(locale), { dateStyle: 'medium', timeStyle: 'short' })}{s.receiptNo ? ` · ${s.receiptNo}` : ''}{s.rejectReason ? ` · ${s.rejectReason}` : ''}</span>
             <div className="row"><a className="button" href={`${b}/payment-slips/${s.id}/file`} target="_blank" rel="noreferrer">{t('doc.viewSlip')}</a>
               {s.status === 'SUBMITTED' && can('payment.take') && <button className="primary" disabled={busy} onClick={() => setRecording(s)}>{t('doc.record')}</button>}
               {s.status === 'SUBMITTED' && can('payment.take') && <button disabled={busy} onClick={() => reject(s)}>{t('doc.notMatching')}</button>}</div>

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money, shortDate } from '../lib/format.js';
@@ -42,7 +42,7 @@ const HOWS = ['PHONE', 'WHATSAPP', 'EMAIL', 'SMS', 'IN_PERSON'];
 /** "12 Nov, 14:30" in the person's language. */
 export function useWhen() {
   const { locale } = useT();
-  return (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+  return (iso: string | null) => (iso ? new Date(iso).toLocaleString(intlTag(locale), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 }
 type T = (k: Key, v?: Record<string, string | number>) => string;
 /** One line of why the booking's terms are what they are, with sources and methods named in the person's language. */

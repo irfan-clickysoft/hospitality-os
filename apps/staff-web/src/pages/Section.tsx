@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { helpTopicFor } from './Help.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { api } from '../api/client.js';
 import { useAction } from '../lib/action.js';
@@ -54,7 +54,7 @@ function GuestStays({ id }: { id: string }) {
   if (!stays.data) return <Waiting on={[g, stays]} rows={2} />;
   if (!stays.data.items.length) return <p className="muted small">{t('guests.noStays')}</p>;
   return <ul className="plain">{stays.data.items.filter((i) => i.guest.fullName === name).map((i) => (
-    <li key={i.lineId}><Link to={bookingLink(i.reservationId, i.lineId)} className="qrow slim"><span className="q-main"><strong>{i.confirmationNo}</strong><span className="muted small">{new Date(`${i.arrival}T00:00:00Z`).toLocaleDateString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })} → {i.departure} · {i.roomType?.code}</span></span><span className="q-badges"><ResStatus status={i.status} /></span><span className="q-next"><Icon name="chevron" size={18} /></span></Link></li>))}</ul>;
+    <li key={i.lineId}><Link to={bookingLink(i.reservationId, i.lineId)} className="qrow slim"><span className="q-main"><strong>{i.confirmationNo}</strong><span className="muted small">{new Date(`${i.arrival}T00:00:00Z`).toLocaleDateString(intlTag(locale), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })} → {i.departure} · {i.roomType?.code}</span></span><span className="q-badges"><ResStatus status={i.status} /></span><span className="q-next"><Icon name="chevron" size={18} /></span></Link></li>))}</ul>;
 }
 
 /** Find a guest by name, phone or email, and see their stays. */

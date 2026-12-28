@@ -27,6 +27,7 @@ export const d7En = {
   'bc.f.houseRules': 'House rules', 'bc.f.terms': 'Terms and conditions', 'bc.f.inspection': 'Rooms are inspected after cleaning', 'bc.f.pickup': 'Pick-up status', 'bc.f.turndown': 'Turndown', 'bc.f.turndownAt': 'Turndown time',
   'bc.f.countPackageUse': 'Count package use',
   'err.COPY_TO_ITSELF': 'A branch is copied to or from another branch, not itself.',
+  'lang.label': 'Language', 'lang.default': 'Default language', 'lang.defaultHelp': 'The guest page opens in this language for a guest who has not chosen one, and new staff here start in it. Everyone can still choose their own.',
 } as const;
 
 export const d7Ur: Record<keyof typeof d7En, string> = {
@@ -57,4 +58,5 @@ export const d7Ur: Record<keyof typeof d7En, string> = {
   'bc.f.houseRules': 'ہاؤس رولز', 'bc.f.terms': 'شرائط و ضوابط', 'bc.f.inspection': 'صفائی کے بعد کمروں کا معائنہ', 'bc.f.pickup': 'پک اپ کی حالت', 'bc.f.turndown': 'ٹرن ڈاؤن', 'bc.f.turndownAt': 'ٹرن ڈاؤن کا وقت',
   'bc.f.countPackageUse': 'پیکیج کا استعمال گنیں',
   'err.COPY_TO_ITSELF': 'نقل کسی دوسری شاخ میں یا اس سے ہوتی ہے، اسی شاخ میں نہیں۔',
+  'lang.label': 'زبان', 'lang.default': 'بنیادی زبان', 'lang.defaultHelp': 'جس مہمان نے زبان نہیں چنی اس کے لیے مہمان صفحہ اسی زبان میں کھلتا ہے، اور یہاں نیا عملہ اسی سے شروع کرتا ہے۔ ہر کوئی پھر بھی اپنی زبان چن سکتا ہے۔',
 };

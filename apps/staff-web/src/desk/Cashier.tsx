@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
@@ -48,7 +48,7 @@ export function Cashier() {
       ) : (
         <div className="card stack">
           <div className="row between"><strong>{s.registerName}</strong><Badge tone="clean">{t('cash.open.badge')}</Badge></div>
-          <p className="muted small">{t('cash.since')} {new Date(s.openedAt).toLocaleTimeString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { hour: '2-digit', minute: '2-digit' })} · {t('cash.float')}: {money(s.openingFloat)}</p>
+          <p className="muted small">{t('cash.since')} {new Date(s.openedAt).toLocaleTimeString(intlTag(locale), { hour: '2-digit', minute: '2-digit' })} · {t('cash.float')}: {money(s.openingFloat)}</p>
           <ul className="plain small">{(s.tenders ?? []).map((x) => <li key={`${x.method}${x.kind}`} className="row between"><span>{t(`pay.m.${x.method}` as Key)} · {t(`pay.k.${x.kind}` as Key)}</span><span>{x.count}{x.total ? ` · ${money(x.total)}` : ''}</span></li>)}</ul>
           {(s.foreign ?? []).length > 0 && <p className="small">{t('fc.inDrawer')}: {s.foreign!.map((x) => t('fc.inDrawerLine', { cur: x.currency, payments: String(x.payments ?? 0), exchanges: String(x.exchanges ?? 0) })).join(' · ')}</p>}
           <p className="muted small">{t('cash.blind')}</p>
@@ -60,7 +60,7 @@ export function Cashier() {
       {can('payment.verify') && <OnlinePaymentsHeld />}
       {operate && <h3>{t('cash.sessions')}</h3>}
       <ul className="plain rows">{(list.data?.items ?? []).map((x) => (
-        <li key={x.id}><button className="row-card" onClick={() => setShown(x)}><span className="rc-main"><strong>{x.registerName}</strong><span className="muted small">{new Date(x.openedAt).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })}</span></span>
+        <li key={x.id}><button className="row-card" onClick={() => setShown(x)}><span className="rc-main"><strong>{x.registerName}</strong><span className="muted small">{new Date(x.openedAt).toLocaleString(intlTag(locale), { dateStyle: 'short', timeStyle: 'short' })}</span></span>
           <span className="rc-side"><Badge tone={x.status === 'OPEN' ? 'clean' : x.status === 'CLOSED' ? 'warn' : 'neutral'}>{t(`cash.s.${x.status}` as Key)}</Badge>{x.variance && x.variance.amount !== '0.00' && <span className="error small">{money(x.variance)}</span>}{x.floatDiffers && <span className="error small">{t('cash.floatDiffers')}</span>}</span></button></li>))}</ul>
       {dlg === 'open' && <OpenSheet desks={cur.data?.registers ?? []} onDone={reload} onClose={() => setDlg(null)} />}
       {dlg === 'drop' && s && <DropSheet id={s.id} onDone={reload} onClose={() => setDlg(null)} />}

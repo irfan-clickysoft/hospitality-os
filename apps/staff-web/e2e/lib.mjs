@@ -36,6 +36,6 @@ export const goTab = async (page, name) => { await page.evaluate((h) => { window
 export const mainNav = (page) => page.getByRole('navigation', { name: /Main navigation|مین مینو/ }).first();
 /** The language switch lives in the profile menu. */
 export async function setLang(page, lang) {
-  await page.getByRole('button', { name: /Your profile|آپ کا پروفائل/ }).click();
-  await page.getByRole('button', { name: lang === 'ur' ? 'اردو' : 'English' }).click();
+  await page.getByRole('button', { name: /Your profile|آپ کا پروفائل|ملفك الشخصي/ }).click();
+  await page.getByRole('button', { name: lang === 'ur' ? 'اردو' : lang === 'ar' ? 'العربية' : 'English' }).click();
 }

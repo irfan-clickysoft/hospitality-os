@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import '@fontsource-variable/bricolage-grotesque/wght.css';
 import '../guest.css';
 import { api, ApiError } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, OtherLanguages } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { brandShades } from '../lib/brand-color.js';
 import { isNegative, isZero, nightsBetween } from '../lib/format.js';
@@ -34,9 +34,9 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 
 /** The guest's own booking page, opened from the link in the WhatsApp message. No sign-in; everything on it belongs to this one booking. */
 export function GuestBooking({ token }: { token: string }) {
-  const { t, locale } = useT(); const [words, setWords] = useState<OwnWords | null>(null); const shown = useRef(false); const [page, setPage] = useState<Page | null>(null); const [failed, setFailed] = useState<'gone' | 'offline' | null>(null);
+  const { t, locale, suggest } = useT(); const [words, setWords] = useState<OwnWords | null>(null); const shown = useRef(false); const [page, setPage] = useState<Page | null>(null); const [failed, setFailed] = useState<'gone' | 'offline' | null>(null);
   const load = useCallback(() => {
-    api<Page>('GET', `/v1/guest/booking/${token}`).then((p) => { setPage(p); setFailed(null); }).catch((e) => setFailed((f) => f ?? (e instanceof ApiError && e.status === 404 ? 'gone' : 'offline')));
+    api<Page>('GET', `/v1/guest/booking/${token}`).then((p) => { suggest(p.property.locale); setPage(p); setFailed(null); }).catch((e) => setFailed((f) => f ?? (e instanceof ApiError && e.status === 404 ? 'gone' : 'offline')));
   }, [token]);
   useEffect(load, [load]);
   // the hotel answers while the guest is elsewhere: look again when they come back, and every half minute while they wait for an answer
@@ -69,7 +69,7 @@ function Skeleton() {
 }
 
 function Booking({ page, token, had, setPage, load }: { page: Page; token: string; had: number | null; setPage: (f: (p: Page | null) => Page | null) => void; load: () => void }) {
-  const { t, locale, setLocale } = useT(); const { property: p, booking: b } = page; const stage = stageOf(b.status); const c = brandShades(p.color); const money = useMoney(page); const owes = !!money && !isZero(money.left) && !isNegative(money.left);
+  const { t, locale } = useT(); const { property: p, booking: b } = page; const stage = stageOf(b.status); const c = brandShades(p.color); const money = useMoney(page); const owes = !!money && !isZero(money.left) && !isNegative(money.left);
   const where = p.city && !p.name.toLowerCase().includes(p.city.toLowerCase()) ? `${p.name}, ${p.city}` : p.name; const patch = (x: Partial<Page>) => setPage((q) => (q ? { ...q, ...x } : q));
   const photo = [...p.photos, ...page.rooms.flatMap((r) => r.media)].find((m) => m.kind === 'IMAGE'); const live = stage !== 'cancelled'; const pre = page.preCheckin; const canAsk = b.canRequest || page.requests.some((q) => !q.change);
 
@@ -105,7 +105,7 @@ function Booking({ page, token, had, setPage, load }: { page: Page; token: strin
     <main className="bk" style={{ '--bk': c.solid, '--on-bk': c.onSolid, '--bk-light': c.text, '--bk-dark': c.textDark } as CSSProperties}>
       <header className="bk-top">
         <p className="bk-brand">{p.logoUrl ? <img src={p.logoUrl} alt={page.account?.business ?? p.name} /> : <strong>{page.account?.business ?? p.name}</strong>}</p>
-        <div className="noprint"><button type="button" onClick={() => setLocale(locale === 'ur' ? 'en' : 'ur')}><GIcon name="globe" size={20} />{t('nav.language')}</button><button type="button" onClick={() => window.print()} aria-label={t('gp.download')}><GIcon name="print" size={20} /><span className="bk-wide">{t('gp.download')}</span></button></div>
+        <div className="noprint"><span className="bk-langs" role="group" aria-label={t('lang.label')}><GIcon name="globe" size={20} /><OtherLanguages /></span><button type="button" onClick={() => window.print()} aria-label={t('gp.download')}><GIcon name="print" size={20} /><span className="bk-wide">{t('gp.download')}</span></button></div>
       </header>
       <div className={`bk-hero${photo ? '' : ' plain'}`}>
         {photo && <img src={`${photo.url}?w=1600`} srcSet={srcSet(photo.url)} sizes="(min-width: 1240px) 1200px, 100vw" alt="" fetchPriority="high" />}

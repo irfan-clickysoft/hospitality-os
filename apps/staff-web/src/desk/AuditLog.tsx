@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import { useLive } from '../state.js';
 import { Empty } from '../ui/kit.js';
 import { Waiting } from '../ui/Waiting.js';
@@ -18,7 +18,7 @@ export function AuditLog() {
   const log = useLive<{ items: Entry[] }>(`/v1/audit?limit=${limit}${g ? `&action=${encodeURIComponent(g)}` : ''}`, 0);
   // refused after a list was already shown (the code ran out, then the filter changed): ask again rather than leave the old list looking current
   const refused = log.error ? { data: null, error: log.error, reload: log.reload } : null;
-  const when = (iso: string) => new Date(iso).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'short', timeStyle: 'medium' });
+  const when = (iso: string) => new Date(iso).toLocaleString(intlTag(locale), { dateStyle: 'short', timeStyle: 'medium' });
   return (
     <section className="stack">
       <h2>{t('nav.audit2')}</h2>

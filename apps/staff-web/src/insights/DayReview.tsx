@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { addDays, money, shortDate } from '../lib/format.js';
 import { Link } from '../shell/router.js';
@@ -23,7 +23,7 @@ export function DayReview() {
   const bd = property!.businessDate;
   const [date, setDate] = useState(addDays(bd, -1));
   const d = useLive<Day>(`/v1/properties/${property!.id}/day-review?date=${date}`, 120_000);
-  const day = (x: string) => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${x}T00:00:00Z`));
+  const day = (x: string) => new Intl.DateTimeFormat(intlTag(locale), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${x}T00:00:00Z`));
   const list = (title: string, rows: Line[], extra?: (l: Line) => string | null) => (
     <section className="stack" aria-label={title}><h3>{title} <span className="muted">({rows.length})</span></h3>
       {rows.length === 0 ? <p className="muted small">{t('dy.none')}</p> : <ul className="plain rows">{rows.map((l) => (

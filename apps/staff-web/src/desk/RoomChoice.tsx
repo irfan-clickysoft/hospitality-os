@@ -58,7 +58,7 @@ export function BedWishField({ r, lineId, onChanged }: { r: ReservationDetail; l
   };
   return (
     <div className="stack" style={{ gap: 4 }}>
-      <Field label={t('bw.label')} hint={t('bw.hint')}>{(p) => (
+      <Field label={t('bedw.label')} hint={t('bedw.hint')}>{(p) => (
         <select {...p} value={v} disabled={!may || a.busy} onChange={(e) => void save(e.target.value)}>
           <option value="">{t('bw.any')}</option><option value="TWIN">{t('bw.TWIN')}</option><option value="DOUBLE">{t('bw.DOUBLE')}</option>
         </select>)}</Field>
@@ -134,7 +134,7 @@ export function StayRoomChoice({ r, onChanged }: { r: ReservationDetail; onChang
   if (!lines.length) return null;
   return <>{lines.map((l) => (
     <section key={l.id} className="block" aria-labelledby={`h-rc-${l.id}`}>
-      <h2 id={`h-rc-${l.id}`}>{lines.length > 1 ? t('rc.titleN', { n: l.lineNo }) : t('rc.title')}</h2>
+      <h2 id={`h-rc-${l.id}`}>{lines.length > 1 ? t('rch.titleN', { n: l.lineNo }) : t('rch.title')}</h2>
       <BedWishField r={r} lineId={l.id} onChanged={onChanged} />
       <PlannedMove r={r} lineId={l.id} onChanged={onChanged} />
     </section>))}</>;

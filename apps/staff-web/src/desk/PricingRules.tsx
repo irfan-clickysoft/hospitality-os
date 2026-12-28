@@ -50,8 +50,8 @@ export function PricingRules() {
   const dates = (r: Rule) => r.validFrom && r.validTo ? t('pr.dates', { from: shortDate(r.validFrom, locale), to: shortDate(r.validTo, locale) }) : r.validFrom ? t('pr.fromOnly', { from: shortDate(r.validFrom, locale) }) : r.validTo ? t('pr.toOnly', { to: shortDate(r.validTo, locale) }) : t('pr.everyNight');
   return (
     <section className="stack">
-      <h2>{t('pr.title')}</h2>
-      <p className="muted">{t('pr.intro')}</p>
+      <h2>{t('prr.title')}</h2>
+      <p className="muted">{t('prr.intro')}</p>
       {can('rate.manage') && !f && <div><button className="primary" onClick={() => setF({ ...empty })}>{t('pr.new')}</button></div>}
       {f && (
         <section className="card stack" aria-label={f.id ? t('pr.editing') : t('pr.new')}>
@@ -86,7 +86,7 @@ export function PricingRules() {
               <td>{r.plans.length ? r.plans.map((p) => p.name).join(', ') : t('pr.everyPublic')}</td>
               <td><Badge tone={r.status === 'ACTIVE' ? 'clean' : r.status === 'DRAFT' ? 'warn' : 'neutral'}>{t(`pr.st.${r.status}` as Key)}</Badge>
                 <div className="muted small">{t('pr.by', { name: r.createdBy.name ?? '?' })}{r.approvedBy ? ` · ${t('pr.approvedBy', { name: r.approvedBy.name ?? '?' })}` : ''}{r.offBy ? ` · ${t('pr.offBy', { name: r.offBy.name ?? '?', reason: r.offReason ?? '' })}` : ''}</div>
-                {r.status === 'DRAFT' && r.createdBy.id === me?.user.id && <div className="muted small">{t('pr.yours')}</div>}</td>
+                {r.status === 'DRAFT' && r.createdBy.id === me?.user.id && <div className="muted small">{t('prr.yours')}</div>}</td>
               <td><div className="actions">
                 {r.status === 'DRAFT' && can('rate.approve') && r.createdBy.id !== me?.user.id && <button className="primary" disabled={a.busy} onClick={() => act(() => api('POST', `${base}/pricing-rules/${r.id}/approve`))}>{t('pr.approve')}</button>}
                 {r.status === 'DRAFT' && can('rate.manage') && <button disabled={a.busy} onClick={() => edit(r)}>{t('pr.edit')}</button>}

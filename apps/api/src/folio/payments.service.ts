@@ -128,7 +128,7 @@ export class PaymentsService {
     const change = Money.parse(f.change, billCurrency).minor;
     if (change >= value) throw fail(422, 'CHANGE_TOO_LARGE', 'The change cannot be as much as the cash handed over.', { value: fmt(value, billCurrency) });
     const amount = value - change;
-    if (i.amount !== undefined && Money.parse(i.amount, billCurrency).minor !== amount) throw fail(422, 'AMOUNT_MISMATCH', 'The amount does not match the cash at today\'s rate less the change.', { amount: fmt(amount, billCurrency) });
+    if (i.amount !== undefined && Money.parse(i.amount, billCurrency).minor !== amount) throw fail(422, 'FX_AMOUNT_MISMATCH', 'The amount does not match the cash at today\'s rate less the change.', { amount: fmt(amount, billCurrency) });
     return { currency: fx.currency, tendered: tendered.minor, rateId: fx.id, rate: fx.rate, change, amount };
   }
 

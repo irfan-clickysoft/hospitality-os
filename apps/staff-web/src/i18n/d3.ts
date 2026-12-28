@@ -40,7 +40,6 @@ export const d3En = {
   // the desk: the guest's details, checked
   'pci.checkHint': 'Look at the details and ID photos. Once they agree, mark them checked: where the branch offers it, the guest can then check in on their booking page.',
   'pci.check': 'Details checked', 'pci.uncheck': 'Take the mark off', 'pci.checkedBy': 'Checked by {who}, {when}',
-  'err.PRE_CHECKIN_NOT_FOUND': 'The guest has not sent their details for this booking.', 'err.PRE_CHECKIN_NO_ID': 'The guest did not send the main guest’s ID number.',
   // the branch's guest information: self check-in and check-out
   'gi.self': 'Checking in and out on the booking page',
   'gi.selfCheckIn': 'Guests may check themselves in on their booking page',
@@ -109,7 +108,6 @@ export const d3Ur: Record<keyof typeof d3En, string> = {
   'err.SELF_SERVICE_OFF': 'براہِ کرم فرنٹ ڈیسک سے رابطہ کریں۔', 'err.SEE_DESK': 'براہِ کرم فرنٹ ڈیسک پر جائیں: وہ آپ کے ساتھ یہ مکمل کریں گے۔',
   'pci.checkHint': 'تفصیلات اور شناختی کارڈ کی تصاویر دیکھیں۔ اگر یہ آپس میں ملتی ہوں تو انہیں جانچا ہوا نشان زد کریں: جہاں برانچ یہ سہولت دیتی ہے، مہمان پھر اپنے بکنگ صفحے پر چیک اِن کر سکتا ہے۔',
   'pci.check': 'تفصیلات جانچ لی گئیں', 'pci.uncheck': 'نشان ہٹائیں', 'pci.checkedBy': '{who} نے جانچا، {when}',
-  'err.PRE_CHECKIN_NOT_FOUND': 'مہمان نے اس بکنگ کے لیے اپنی تفصیلات نہیں بھیجیں۔', 'err.PRE_CHECKIN_NO_ID': 'مہمان نے مرکزی مہمان کا شناختی نمبر نہیں بھیجا۔',
   'gi.self': 'بکنگ صفحے پر چیک اِن اور چیک آؤٹ',
   'gi.selfCheckIn': 'مہمان اپنے بکنگ صفحے پر خود چیک اِن کر سکیں',
   'gi.selfCheckIn.hint': 'آمد کے دن چیک اِن کے وقت سے، ایک کمرے کی ان بکنگز کے لیے جن کی ادائیگی پاکستان کا مہمان خود کرتا ہے: جب ڈیسک ان کی تفصیلات کو جانچا ہوا نشان زد کر دے، قیام کی ادائیگی ہو چکی ہو اور کمرہ صاف ہو۔ ڈیسک کو چابی دینے کا کام ملتا ہے۔',

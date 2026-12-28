@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money, shortDate } from '../lib/format.js';
@@ -154,7 +154,7 @@ export function RecentRuns() {
       {!items.length ? <p className="muted small">{t('bu.noneYet')}</p> : (
         <ul className="plain stack">{items.map((r) => (
           <li key={r.id} className="row between">
-            <span>{t(`bu.k.${r.kind}` as Key)} · <span className="muted small">{new Date(r.at).toLocaleString(locale === 'ur' ? 'ur-PK' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' })}{r.by ? ` · ${r.by}` : ''}</span><br />
+            <span>{t(`bu.k.${r.kind}` as Key)} · <span className="muted small">{new Date(r.at).toLocaleString(intlTag(locale), { dateStyle: 'medium', timeStyle: 'short' })}{r.by ? ` · ${r.by}` : ''}</span><br />
               <span className="small">{t('bu.tally', { done: r.done, failed: r.failed })}</span></span>
             <button onClick={() => void show(r.id)}>{t('bu.open')}</button>
           </li>))}</ul>)}

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag, OtherLanguages, type Locale } from '../i18n/index.js';
 import { setHomeScreenName } from '../lib/guest-install.js';
 import type { Key } from '../i18n/en.js';
 
-interface Config { business: string; channels: Array<'EMAIL' | 'PHONE'> }
+interface Config { business: string; locale?: Locale | null; channels: Array<'EMAIL' | 'PHONE'> }
 interface Stay { id: string; confirmationNo: string; status: string; property: string; city: string | null; arrival: string; departure: string; rooms: number; guests: number }
 interface Me { business: string; name: string | null; address: string; stays: Stay[] }
 
@@ -17,10 +17,10 @@ const todayLocal = () => { const d = new Date(); return `${d.getFullYear()}-${St
 
 /** The guest app: sign in with a code sent to your email, then see every stay you have with the business and open any of them. */
 export function GuestApp({ code }: { code: string }) {
-  const { t, locale, setLocale } = useT();
+  const { t, suggest } = useT();
   const [cfg, setCfg] = useState<Config | null>(null); const [me, setMe] = useState<Me | null | undefined>(undefined); const [missing, setMissing] = useState(false);
   const loadMe = useCallback(() => { api<Me>('GET', '/v1/guest-app/me').then(setMe).catch(() => setMe(null)); }, []);
-  useEffect(() => { api<Config>('GET', `/v1/guest-app/b/${code}`).then(setCfg).catch(() => setMissing(true)); loadMe(); }, [code, loadMe]);
+  useEffect(() => { api<Config>('GET', `/v1/guest-app/b/${code}`).then((c) => { suggest(c.locale); setCfg(c); }).catch(() => setMissing(true)); loadMe(); }, [code, loadMe]);
   useEffect(() => { if (cfg) setHomeScreenName(cfg.business); }, [cfg]); // the name an iPhone suggests for the home-screen icon
   if (missing) return <main className="gb"><p className="warnbox">{t('ga.notFound')}</p></main>;
   if (!cfg || me === undefined) return <main className="gb"><p className="muted">{t('common.loading')}</p></main>;
@@ -30,7 +30,7 @@ export function GuestApp({ code }: { code: string }) {
       <header className="gb-head">
         <div><h1>{cfg.business}</h1><p className="muted">{me ? t('ga.yourStays') : t('ga.title')}</p></div>
         <div className="gb-tools">
-          <button className="link" onClick={() => setLocale(locale === 'ur' ? 'en' : 'ur')}>{t('nav.language')}</button>
+          <span role="group" aria-label={t('lang.label')}><OtherLanguages className="link" /></span>
           {me && <button onClick={() => void signOut()}>{t('ga.signOut')}</button>}
         </div>
       </header>
@@ -81,7 +81,7 @@ function Stays({ me }: { me: Me }) {
   const { t, locale } = useT();
   const [busy, setBusy] = useState<string | null>(null); const [err, setErr] = useState<string | null>(null);
   const today = todayLocal();
-  const date = (d: string) => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
+  const date = (d: string) => new Intl.DateTimeFormat(intlTag(locale), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
   const nights = (s: Stay) => Math.round((Date.parse(s.departure) - Date.parse(s.arrival)) / 86_400_000);
   const open = async (id: string) => {
     setBusy(id); setErr(null);

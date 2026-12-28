@@ -1,8 +1,26 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { en } from './en.js';
 import { ur } from './ur.js';
-import { errorText, isRtl, translate } from './index.js';
+import { ar } from './ar.js';
+import { errorText, intlTag, isRtl, translate } from './index.js';
+import { uxEn, uxUr } from './ux.js';
+import { rvpEn, rvpUr } from './rvp.js';
+import { p1En, p1Ur } from './p1.js';
+import { a2En, a2Ur } from './a2.js';
+import { a3En, a3Ur } from './a3.js';
+import { a4En, a4Ur } from './a4.js';
+import { a5En, a5Ur } from './a5.js';
+import { a6En, a6Ur } from './a6.js';
+import { a7En, a7Ur } from './a7.js';
+import { a8En, a8Ur } from './a8.js';
+import { d1En, d1Ur } from './d1.js';
+import { d2En, d2Ur } from './d2.js';
+import { d3En, d3Ur } from './d3.js';
+import { d4En, d4Ur } from './d4.js';
+import { d5En, d5Ur } from './d5.js';
+import { d6En, d6Ur } from './d6.js';
+import { d7En, d7Ur } from './d7.js';
 
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
@@ -17,6 +35,51 @@ describe('translations', () => {
       if (!['nav.language', 'common.none', 'src.OTA_BOOKING_COM'].includes(k)) expect(v, `${k} is still English`).not.toBe(e);
       expect(placeholders(v), k).toEqual(placeholders(e));
     }
+  });
+  it('no text key is written twice with two different meanings (the later file would silently replace the earlier screen\'s text)', () => {
+    // e.g. 'pc.title' was both "Petty Cash" and "Promotion codes", so the Petty Cash page showed the wrong title
+    const parts = { uxEn, rvpEn, p1En, a2En, a4En, a3En, a5En, a6En, a7En, a8En, d1En, d2En, d3En, d4En, d5En, d6En, d7En };
+    const urParts = { uxUr, rvpUr, p1Ur, a2Ur, a4Ur, a3Ur, a5Ur, a6Ur, a7Ur, a8Ur, d1Ur, d2Ur, d3Ur, d4Ur, d5Ur, d6Ur, d7Ur };
+    for (const set of [parts, urParts]) {
+      const seen = new Map<string, [string, string]>();
+      for (const [name, part] of Object.entries(set)) for (const [k, v] of Object.entries(part as Record<string, string>)) {
+        const was = seen.get(k);
+        if (was) expect(v, `${k} in ${name} differs from ${was[1]}`).toBe(was[0]);
+        seen.set(k, [v, name]);
+      }
+    }
+    const inline = readFileSync(new URL('./en.ts', import.meta.url), 'utf8').split('...uxEn')[0]!;
+    for (const [k, v] of [...inline.matchAll(/'([\w.-]+)': '((?:[^'\\]|\\.)*)'/g)].map((m): [string, string] => [m[1]!, m[2]!.replace(/\\'/g, "'")])) expect((en as Record<string, string>)[k], k).toBe(v);
+  });
+  it('Arabic: only real keys, same {placeholders}, translated, and every text of the guest\'s own pages is in Arabic', () => {
+    const brand = ['app.name', 'src.OTA_BOOKING_COM', 'src.OTA_AIRBNB', 'src.OTA_AGODA', 'pr.night'];
+    for (const [k, v] of Object.entries(ar)) {
+      const e = (en as Record<string, string>)[k];
+      expect(e, `${k} is not an English key`).toBeDefined();
+      expect(v!.trim(), k).not.toBe('');
+      if (!brand.includes(k)) expect(v, `${k} is still English`).not.toBe(e);
+      expect(placeholders(v!), k).toEqual(placeholders(e!));
+    }
+    // each text is in one Arabic file only, so a later file never silently replaces an earlier translation
+    const dir = new URL('./', import.meta.url); const where = new Map<string, string>();
+    for (const f of readdirSync(dir).filter((n) => /^ar-[a-z0-9]+\.ts$/.test(n))) for (const m of readFileSync(new URL(f, dir), 'utf8').matchAll(/^ {2}'([\w.-]+)':/gm)) {
+      expect(where.get(m[1]!), `${m[1]} is in ${f} and ${where.get(m[1]!)}`).toBeUndefined(); where.set(m[1]!, f);
+    }
+    expect(where.size).toBe(Object.keys(ar).length);
+    const guest = Object.keys(en).filter((k) => /^(ga|gab|gk|gof|gp|gss)\./.test(k));
+    expect(guest.length).toBeGreaterThan(400);
+    expect(guest.filter((k) => !(k in ar)), 'guest-page texts without Arabic').toEqual([]);
+    for (const k of ['nav.today', 'today.v.arrivals', 'ci.title', 'co.title', 'board.title', 'err.generic', 'err.PERMISSION_DENIED']) expect(k in ar, k).toBe(true);
+  });
+  it('Arabic is right-to-left with 0-9 digits, and a text not yet in Arabic shows in English', () => {
+    expect(isRtl('ar')).toBe(true);
+    expect(intlTag('ar')).toBe('ar-u-nu-latn'); expect(intlTag('ur')).toBe('ur-PK-u-nu-latn'); expect(intlTag('en')).toBe('en-GB');
+    expect(new Intl.NumberFormat(intlTag('ar')).format(1234)).toMatch(/1.?234/);
+    const missing = (Object.keys(en) as (keyof typeof en)[]).find((k) => !(k in ar))!;
+    expect(translate('ar', missing)).toBe(translate('en', missing));
+    expect(translate('ar', 'gk.nightsN', { n: 3 })).toBe('3 ليالٍ');
+    expect(errorText('ar', 'NOT_YOUR_TASK')).toBe(ar['err.NOT_YOUR_TASK']);
+    expect(errorText('ar', 'SOMETHING_NEW')).toBe(ar['err.generic']);
   });
   it('substitutes values and keeps unknown placeholders visible', () => {
     expect(translate('en', 'banner.pending', { n: 3 })).toBe('3 waiting to send');

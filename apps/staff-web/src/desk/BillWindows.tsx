@@ -234,7 +234,7 @@ function FixedCharges({ base, r, v, onDone }: { base: string; r: ReservationDeta
       <h3>{t('fc.title')}</h3>
       {v.fixedCharges.length === 0 ? <p className="muted small">{t('fc.none')}</p> : <ul className="plain small">{v.fixedCharges.map((c) => (
         <li key={c.id} className="row between wrap"><span>{c.description} · <span dir="ltr">{money(c.amount)}</span>{c.quantity > 1 ? ` × ${c.quantity}` : ''} · {c.frequency === 'ONCE' ? t('fc.onceOn', { date: shortDate(c.startDate, locale) }) : t('fc.nightlyFrom', { date: shortDate(c.startDate, locale) })}{c.endDate ? ` → ${shortDate(c.endDate, locale)}` : ''}{lines.length > 1 ? ` · ${t('fc.room', { n: c.lineNo })}` : ''}</span>
-          {c.stopped ? <span className="muted">{t('fc.stopped')}</span> : c.extraId ? <span className="muted">{t('ex.extra')}</span> : may && <button className="link small" disabled={a.busy} onClick={async () => { if (await a.run(() => api('POST', `${base}/reservations/${r.id}/fixed-charges/${c.id}/stop`, {}))) onDone(); }}>{t('fc.stop')}</button>}</li>))}</ul>}
+          {c.stopped ? <span className="muted">{t('fc.stopped')}</span> : c.extraId ? <span className="muted">{t('xs.extra')}</span> : may && <button className="link small" disabled={a.busy} onClick={async () => { if (await a.run(() => api('POST', `${base}/reservations/${r.id}/fixed-charges/${c.id}/stop`, {}))) onDone(); }}>{t('fc.stop')}</button>}</li>))}</ul>}
       {may && lines.length > 0 && (open ? (
         <fieldset className="stack"><legend>{t('fc.add')}</legend>
           <p className="muted small">{t('fc.help')}</p>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import { addDays, money } from '../lib/format.js';
 import { useAuth } from '../state.js';
 import { navigate, useRoute, useSetQuery } from '../shell/router.js';
@@ -31,7 +31,7 @@ export function ReportView({ item }: { item: CatalogItem }) {
   const csvHref = `${root}/${item.id}?${new URLSearchParams([...new URLSearchParams(search).entries(), ['format', 'csv']]).toString()}`;
   const saveView = () => { const name = window.prompt(t('ins.viewName')); if (!name?.trim()) return; const next = [...views.filter((v) => v.name !== name.trim()), { name: name.trim(), q: search }]; setViews(next); try { localStorage.setItem(viewsKey(pid, item.id), JSON.stringify(next)); } catch { /* not saved */ } };
   const applyView = (q: string) => { const p = new URLSearchParams(q); const patch: Record<string, string | null> = { basis: null, from: null, to: null, view: null, group: null }; p.forEach((v, k) => { patch[k] = v; }); setQuery(patch); };
-  const asOf = m ? new Date(m.asOf).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: m.timezone }) : '';
+  const asOf = m ? new Date(m.asOf).toLocaleString(intlTag(locale), { dateStyle: 'medium', timeStyle: 'short', timeZone: m.timezone }) : '';
   const dateLabel = item.basis.find((b) => b.id === basis)?.label ?? item.basis[0]!.label;
   return (
     <article className="stack ins-report" aria-busy={loading}>

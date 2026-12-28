@@ -14,7 +14,7 @@ import { parseToken, sha256 } from './tokens.js';
 import { TotpService } from './totp.service.js';
 
 export interface ClientMeta { ip?: string; userAgent?: string; requestId?: string }
-export interface LoginResult { token: string; csrfToken: string; state: 'PENDING_MFA' | 'ACTIVE'; user: { id: string; email: string; fullName: string; locale: 'en' | 'ur' } }
+export interface LoginResult { token: string; csrfToken: string; state: 'PENDING_MFA' | 'ACTIVE'; user: { id: string; email: string; fullName: string; locale: 'en' | 'ur' | 'ar' } }
 
 const INVALID = () => new UnauthorizedException({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials, or the account is temporarily locked' });
 const aad = (tenantId: string, userId: string) => `${tenantId}:${userId}`;
@@ -173,7 +173,7 @@ export class IdentityService {
     return withTenant(this.db, tenantId, (trx) => trx.selectFrom('staff_user').select(['id', 'email', 'full_name', 'preferred_locale', 'mfa_enabled']).where('id', '=', userId).executeTakeFirstOrThrow());
   }
 
-  async setLocale(s: { tenantId: string; userId: string }, locale: 'en' | 'ur', meta: ClientMeta): Promise<void> {
+  async setLocale(s: { tenantId: string; userId: string }, locale: 'en' | 'ur' | 'ar', meta: ClientMeta): Promise<void> {
     await this.inTenant(s.tenantId, s.userId, meta, (trx) => trx.updateTable('staff_user').set({ preferred_locale: locale }).where('id', '=', s.userId).execute().then(() => undefined));
   }
 }

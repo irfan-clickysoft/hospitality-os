@@ -33,7 +33,7 @@ describe('foreign cash', () => {
     await code(pay(usd('100.005', r280.id)), 422, 'AMOUNT_INVALID');
     await code(pay(usd('100', r280.id, '28000')), 422, 'CHANGE_TOO_LARGE');
     await code(pay(usd('100', r280.id, '6000')), 422, 'NOT_ENOUGH_CASH');                          // only 5,000 in the drawer
-    await code(pay({ ...usd('100', r280.id, '500'), amount: '27000' }), 422, 'AMOUNT_MISMATCH');
+    await code(pay({ ...usd('100', r280.id, '500'), amount: '27000' }), 422, 'FX_AMOUNT_MISMATCH');
     // USD 100 for a bill of PKR 27,500: PKR 500 back, PKR 27,500 paid
     const p1 = await ok(pay({ ...usd('100', r280.id, '500'), amount: '27500' }), 201);
     expect(p1.payment).toMatchObject({ method: 'CASH', amount: { amount: '27500.00', currency: 'PKR' }, foreign: { currency: 'USD', amount: { amount: '100.00', currency: 'USD' }, rate: '280', change: { amount: '500.00' } } });

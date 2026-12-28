@@ -1,7 +1,7 @@
 import { ReferenceProblem } from './OtaReference.js';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { addDays, money, newKey, nightsBetween, shortDate } from '../lib/format.js';
@@ -127,7 +127,7 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
   };
   const renewHolds = async () => { const r = await run(() => Promise.all(holds.map((h) => api<{ id: string; expiresAt: string }>('POST', `${base}/holds/${h.id}/renew`)))); if (r) setHolds(r); };
   const heldNote = holds.length > 0 && (
-    <p className="okbox small" role="status">{t('hd.held', { time: new Date(holds.reduce((m, h) => (h.expiresAt < m ? h.expiresAt : m), holds[0]!.expiresAt)).toLocaleTimeString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) })} <button className="link small" onClick={renewHolds}>{t('hd.renew')}</button></p>);
+    <p className="okbox small" role="status">{t('hd.held', { time: new Date(holds.reduce((m, h) => (h.expiresAt < m ? h.expiresAt : m), holds[0]!.expiresAt)).toLocaleTimeString(intlTag(locale), { hour: '2-digit', minute: '2-digit' }) })} <button className="link small" onClick={renewHolds}>{t('hd.renew')}</button></p>);
   const book = async (g: { guestId?: string; guest?: Record<string, unknown> }, approval?: string) => {
     lastBook[1]({ g });
     const body = { ...g, source, lines: rooms.flatMap(({ o, n }) => Array.from({ length: n }, () => ({ quoteToken: o.quoteToken! }))), ...(holds.length ? { holdIds: holds.map((h) => h.id) } : {}), ...(hold ? { hold: holdKind === 'half' ? { minutes: holdHalf * 30 } : holdKind === 'days' ? { days: holdDays } : { untilDate: holdUntil } } : {}), ...(notes.trim() ? { notesInternal: notes.trim() } : {}), ...(ext.trim() ? { externalRef: ext.trim() } : {}), ...(segment ? { marketSegment: segment } : {}), ...(eta ? { expectedArrival: eta } : {}), ...(approval ? { complianceApproval: { reason: approval } } : {}), ...(discountOn ? { discountReason: whyBody(why) } : {}), ...(copyOf ? { copiedFrom: copyOf.id } : {}) };
@@ -137,7 +137,7 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
   };
   const name = guest?.fullName ?? nf.fullName;
   return (
-    <Sheet title={copyOf ? t('cp.title', { no: copyOf.confirmationNo }) : t('bk.new')} onClose={() => { releaseHolds(); onClose(); }} sticky>
+    <Sheet title={copyOf ? t('cp.copyTitle', { no: copyOf.confirmationNo }) : t('bk.new')} onClose={() => { releaseHolds(); onClose(); }} sticky>
       {step === 'search' && (<>
         {copyOf && <p className="muted small">{t('cp.intro')}</p>}
         <div className="grid2"><label>{t('bk.arrival')}<input type="date" value={arrival} min={businessDate} onChange={(e) => setArrival(e.target.value)} dir="ltr" /></label><label>{t('bk.departure')}<input type="date" value={departure} min={addDays(arrival, 1)} onChange={(e) => { if (e.target.value) setNights(Math.min(60, Math.max(1, nightsBetween(arrival, e.target.value)))); }} dir="ltr" /></label></div>

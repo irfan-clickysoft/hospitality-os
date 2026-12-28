@@ -33,9 +33,9 @@
 
 /* ── type ── */
 html { font-size: 100%; } html, body { font-family: var(--font); font-size: 1rem; line-height: 1.5; letter-spacing: -.003em; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
-html[lang="ur"] body { letter-spacing: 0; }
+html[lang="ur"] body, html[lang="ar"] body { letter-spacing: 0; }
 body { background: var(--bg); }
-h1, h2, h3 { letter-spacing: -.02em; font-weight: 700; } html[lang="ur"] h1, html[lang="ur"] h2, html[lang="ur"] h3 { letter-spacing: 0; }
+h1, h2, h3 { letter-spacing: -.02em; font-weight: 700; } html[lang="ur"] h1, html[lang="ur"] h2, html[lang="ur"] h3, html[lang="ar"] h1, html[lang="ar"] h2, html[lang="ar"] h3 { letter-spacing: 0; }
 h1 { font-size: 1.75rem; } h2 { font-size: 1.3rem; } h3 { font-size: 1.05rem; }
 .page-head h1 { font-size: 1.9rem; letter-spacing: -.03em; }
 .muted { color: var(--muted); }
@@ -291,6 +291,8 @@ label.check { align-items: flex-start; color: var(--ink); font-size: 1rem; font-
 /* text size: everything is in rem, so the whole app scales */
 html[data-text="large"] { font-size: 112.5%; } html[data-text="xlarge"] { font-size: 125%; }
 html[lang="ur"] body { font-size: 1.125rem; }
+/* Arabic letters join, so no spacing between them; its marks need a little more room between lines than Latin (D7) */
+html[lang="ar"] body { line-height: 1.7; } html[lang="ar"] * { letter-spacing: 0 !important; }
 html[data-text="xlarge"] .rail { --rail-w: 280px; } html[data-text="large"] .app, html[data-text="xlarge"] .app { --rail-w: 270px; }
 
 /* calmer motion, when asked for here (the device's own setting is already respected) */

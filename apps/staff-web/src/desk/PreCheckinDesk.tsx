@@ -1,5 +1,5 @@
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { dateTime } from '../lib/format.js';
@@ -16,7 +16,7 @@ export type PreView = { sent: false } | {
 /** The guest sent their details before arriving: who is coming, their IDs (shown masked) and photos of the cards. One tap fills the card; the desk still checks each card in hand. */
 export function PreCheckinOffer({ data, reservationId, onUse }: { data: Extract<PreView, { sent: true }>; reservationId: string; onUse: () => void }) {
   const { t, locale } = useT(); const { property, can } = useAuth();
-  const when = new Date(data.at).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+  const when = new Date(data.at).toLocaleString(intlTag(locale), { dateStyle: 'medium', timeStyle: 'short' });
   const file = (id: string) => `/v1/properties/${property!.id}/reservations/${reservationId}/pre-checkin/files/${id}`;
   return (
     <div className="card inner stack" role="group" aria-label={t('pci.title')}>

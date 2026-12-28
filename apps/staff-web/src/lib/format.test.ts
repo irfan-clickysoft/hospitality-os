@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addDays, branchNames, dayRange, isNegative, isZero, money, nightsBetween, whatsappNumber, dateTime, deadlineText } from './format.js';
 import { policyLines } from '../desk/policy.js';
-import { translate } from '../i18n/index.js';
+import { translate, type Locale } from '../i18n/index.js';
 
 describe('dates', () => {
   it('moves plain calendar days without touching time zones, across month and year ends', () => {
@@ -23,7 +23,7 @@ describe('WhatsApp numbers', () => {
   });
 });
 describe('cancellation policy sentences', () => {
-  const t = (l: 'en' | 'ur') => (k: Parameters<typeof translate>[1], v?: Record<string, string | number>) => translate(l, k, v);
+  const t = (l: Locale) => (k: Parameters<typeof translate>[1], v?: Record<string, string | number>) => translate(l, k, v);
   const policy = { cancellationRule: { freeUntilHoursBefore: 72, feeType: 'NIGHTS', feeValue: 1 }, noShowRule: { feeType: 'PERCENT', feeValue: 5000 }, depositRule: { type: 'FIXED', value: 500000 } };
   it('says each rule in plain words, in both languages', () => {
     expect(policyLines(t('en'), policy)).toEqual(['Free cancellation until 72 hours before arrival; after that 1 night(s).', 'No-show: 50%.', 'Deposit to guarantee: PKR 5,000.']);

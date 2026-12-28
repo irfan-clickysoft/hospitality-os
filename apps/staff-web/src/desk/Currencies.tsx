@@ -12,7 +12,7 @@ interface Cur { currency: string; rateSource: string; status: 'ACTIVE' | 'OFF'; 
 interface List { base: string; businessDate: string; canAdd: string[]; items: Cur[] }
 interface Hist { items: Array<{ id: string; date: string; rate: string; reason: string | null; setBy: { name: string | null }; setAt: string }> }
 const RATE = /^\d{1,9}(\.\d{1,6})?$/;
-const curName = (c: string, locale: string) => { try { return new Intl.DisplayNames([locale === 'ur' ? 'ur' : 'en'], { type: 'currency' }).of(c) ?? c; } catch { return c; } };
+const curName = (c: string, locale: string) => { try { return new Intl.DisplayNames([locale], { type: 'currency' }).of(c) ?? c; } catch { return c; } };
 
 /** The currencies a branch accepts and each day's exchange rate (D6). Guests are charged in the branch's own currency; others are shown at the day's rate. */
 export function Currencies() {

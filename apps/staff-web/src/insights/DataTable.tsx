@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
-import { useT } from '../i18n/index.js';
+import { useT, type Locale } from '../i18n/index.js';
 import { money, shortDate } from '../lib/format.js';
 import { navigate } from '../shell/router.js';
 import type { Cell, Col, Row } from './types.js';
 
 const minor = (v: string): string => { const n = BigInt(v); const neg = n < 0n; const a = neg ? -n : n; return `${neg ? '-' : ''}${a / 100n}.${(a % 100n).toString().padStart(2, '0')}`; };
-export function fmt(col: Col, v: Cell, row: Row | null, currency: string, locale: 'en' | 'ur'): string {
+export function fmt(col: Col, v: Cell, row: Row | null, currency: string, locale: Locale): string {
   if (v === null || v === undefined || v === '') return '';
   if (row?._fmt && (col.rowFmt || col.key === 'today' || col.key === 'mtd')) return row._fmt === 'money' ? money(String(v), currency) : row._fmt === 'pct' ? `${v}%` : String(v);
   switch (col.type) {

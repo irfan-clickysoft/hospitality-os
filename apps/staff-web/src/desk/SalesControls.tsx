@@ -69,10 +69,10 @@ export function PromoCodes({ base, plans }: { base: string; plans: SalesPlan[] }
   };
   return (
     <section className="card stack" aria-labelledby="h-promo">
-      <h3 id="h-promo">{t('pc.title')}</h3>
-      <p className="muted small">{t('pc.help')}</p>
+      <h3 id="h-promo">{t('promo.title')}</h3>
+      <p className="muted small">{t('promo.help')}</p>
       {list.data && list.data.items.length > 0 ? (
-        <table className="tbl compact"><thead><tr><th>{t('pc.code')}</th><th>{t('pc.off')}</th><th>{t('pc.plans')}</th><th>{t('pc.nights')}</th><th>{t('pc.used')}</th><th /></tr></thead>
+        <table className="tbl compact"><thead><tr><th>{t('pc.code')}</th><th>{t('pc.off')}</th><th>{t('pc.plans')}</th><th>{t('pc.nights')}</th><th>{t('promo.used')}</th><th /></tr></thead>
           <tbody>{list.data.items.map((p) => (
             <tr key={p.id}><td><strong dir="ltr">{p.code}</strong><br /><span className="muted small">{p.name}</span></td><td dir="ltr">{p.discountPct > 0 ? `${p.discountPct}%` : '—'}</td><td className="small">{p.plans.map((x) => x.name).join(', ')}</td>
               <td className="small">{shortDate(p.stayFrom, locale)} – {shortDate(p.stayTo, locale)}{p.bookUntil ? <><br />{t('pc.bookBy', { date: shortDate(p.bookUntil, locale) })}</> : null}</td>

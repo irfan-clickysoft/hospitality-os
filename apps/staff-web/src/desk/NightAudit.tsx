@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag, type Locale } from '../i18n/index.js';
 import { en, type Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { dateTime, money } from '../lib/format.js';
@@ -28,7 +28,7 @@ interface Report {
 }
 
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
-const when = (iso: string, locale: 'en' | 'ur') => new Date(iso).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+const when = (iso: string, locale: Locale) => new Date(iso).toLocaleString(intlTag(locale), { dateStyle: 'medium', timeStyle: 'short' });
 /** One readable line per item, in the staff member's language where we wrote the words; a guest's promised time is on the hotel's clock. */
 function describe(t: (k: Key, v?: Record<string, string | number>) => string, kind: string, it: Record<string, unknown>, at: (iso: string) => string): string {
   switch (kind) {

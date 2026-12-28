@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useLive } from '../state.js';
@@ -22,9 +22,9 @@ export function GuestOccasions({ guestId, editable }: { guestId: string; editabl
   const a = useAction();
   const [f, setF] = useState<{ kind: Occasion['kind']; month: number; day: number; year: string; note: string } | null>(null);
   if (!d.data) return <Waiting on={d} rows={1} />;
-  const fmt = new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+  const fmt = new Intl.DateTimeFormat(intlTag(locale), { day: 'numeric', month: 'long', timeZone: 'UTC' });
   const when = (o: { month: number; day: number }) => fmt.format(new Date(Date.UTC(2024, o.month - 1, o.day)));
-  const monthName = (m: number) => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK' : 'en-GB', { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, m - 1, 1)));
+  const monthName = (m: number) => new Intl.DateTimeFormat(intlTag(locale), { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, m - 1, 1)));
   const add = async () => {
     if (!f) return;
     const out = await a.run(() => api('POST', path, { kind: f.kind, month: f.month, day: f.day, ...(f.year.trim() ? { year: Number(f.year) } : {}), ...(f.note.trim() ? { note: f.note.trim() } : {}) }));

@@ -102,10 +102,11 @@ export function StayExtras({ r, onChanged }: { r: ReservationDetail; onChanged: 
   const done = (m: string) => { setMsg(m); setMode(null); d.reload(); onChanged(); };
   return (
     <section className="block stack" aria-labelledby="h-ex">
-      <h2 id="h-ex">{t('ex.title')}</h2>
+      <h2 id="h-ex">{t('xs.title')}</h2>
+      <p className="muted small">{t('xs.help')}</p>
       {msg && <p className="okbox" role="status">{msg}</p>}
       {items.length === 0 ? <p className="muted small">{t('ex.nothing')}</p> : (
-        <ul className="plain stack" aria-label={t('ex.title')}>{items.map((x) => <ExtraRow key={x.id} base={base} r={r} x={x} may={may} onCancelled={() => done(t('ex.wasCancelled'))} />)}</ul>)}
+        <ul className="plain stack" aria-label={t('xs.title')}>{items.map((x) => <ExtraRow key={x.id} base={base} r={r} x={x} may={may} onCancelled={() => done(t('ex.wasCancelled'))} />)}</ul>)}
       {may && lines.length > 0 && (mode === 'extra' ? <BookExtra base={base} r={r} lines={lines} onDone={() => done(t('ex.booked'))} onCancel={() => setMode(null)} />
         : mode === 'package' ? <AddPackage base={base} r={r} lines={lines} onDone={() => done(t('ex.booked'))} onCancel={() => setMode(null)} />
         : <div className="actions"><button onClick={() => { setMsg(null); setMode('extra'); }}>{t('ex.book')}</button><button onClick={() => { setMsg(null); setMode('package'); }}>{t('ex.bookPkg')}</button></div>)}
@@ -121,7 +122,7 @@ function transferLine(t: ReturnType<typeof useT>['t'], x: { transfer: Transfer |
 
 function ExtraRow({ base, r, x, may, onCancelled }: { base: string; r: ReservationDetail; x: Extra; may: boolean; onCancelled: () => void }) {
   const { t, locale } = useT(); const a = useAction();
-  const when = x.kind === 'PACKAGE' ? `${shortDate(x.serviceDate, locale)} · ${t('ex.nights', { n: x.nights ?? 0 })}` : `${shortDate(x.serviceDate, locale)}${x.serviceTime ? ` ${x.serviceTime}` : ''}`;
+  const when = x.kind === 'PACKAGE' ? `${shortDate(x.serviceDate, locale)} · ${t('xs.nights', { n: x.nights ?? 0 })}` : `${shortDate(x.serviceDate, locale)}${x.serviceTime ? ` ${x.serviceTime}` : ''}`;
   return (
     <li className="linecard" aria-label={x.name}>
       <div className="row between wrap">
@@ -182,7 +183,7 @@ function BookExtra({ base, r, lines, onDone, onCancel }: { base: string; r: Rese
         <label>{t('ex.passengers')}<input inputMode="numeric" dir="ltr" value={f.passengers} onChange={(e) => setF({ ...f, passengers: e.target.value.replace(/\D/g, '').slice(0, 2) })} /></label>
       </div>}
       <label>{t('ex.note')}<input maxLength={200} value={f.note} placeholder={t('ex.notePh')} onChange={(e) => setF({ ...f, note: e.target.value })} /></label>
-      <div className="actions"><button className="primary" disabled={!ready || a.busy} onClick={book}>{t('ex.confirm')}</button><button onClick={onCancel}>{t('pk.cancel')}</button></div>
+      <div className="actions"><button className="primary" disabled={!ready || a.busy} onClick={book}>{t('xs.confirm')}</button><button onClick={onCancel}>{t('pk.cancel')}</button></div>
       <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
     </fieldset>
   );
@@ -206,7 +207,7 @@ function AddPackage({ base, r, lines, onDone, onCancel }: { base: string; r: Res
       </div>
       {packageId && <p className="small">{t('pk.parts')}: {pkgs.find((p) => p.id === packageId)!.parts.map((x) => `${x.name} (${x.price} ${t(`pk.basis.${x.basis}` as Key)})`).join(' · ')}</p>}
       <label>{t('ex.note')}<input maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} /></label>
-      <div className="actions"><button className="primary" disabled={!packageId || a.busy} onClick={book}>{t('ex.confirm')}</button><button onClick={onCancel}>{t('pk.cancel')}</button></div>
+      <div className="actions"><button className="primary" disabled={!packageId || a.busy} onClick={book}>{t('xs.confirm')}</button><button onClick={onCancel}>{t('pk.cancel')}</button></div>
       <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
     </fieldset>
   );

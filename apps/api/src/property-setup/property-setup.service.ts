@@ -33,7 +33,7 @@ export class PropertySetupService {
     return p;
   }
   private propDto(p: Awaited<ReturnType<PropertySetupService['prop']>>) {
-    return { id: p.id, code: p.code, name: p.name, legalEntityId: p.legal_entity_id, brandId: p.brand_id, timezone: p.timezone, currency: p.currency, businessDate: p.business_date, weekendDays: p.weekend_days, city: p.city, mapsUrl: p.maps_url, registrationStrict: p.registration_strict, nicopAloneOk: p.nicop_alone_ok, terms: p.terms_text, registrationRules: p.registration_rules, shortStayRule: p.short_stay_rule ?? null, timingFeeRule: p.timing_fee_rule ?? null, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5), status: p.status, version: p.version, address: p.address, phone: p.phone, landline: p.landline, receiptFooter: p.receipt_footer, brandColor: p.brand_color, logoUrl: p.logo_file ? mediaUrl(currentTenant().tenantId, p.logo_file, '') : null };
+    return { id: p.id, code: p.code, name: p.name, defaultLocale: p.default_locale, legalEntityId: p.legal_entity_id, brandId: p.brand_id, timezone: p.timezone, currency: p.currency, businessDate: p.business_date, weekendDays: p.weekend_days, city: p.city, mapsUrl: p.maps_url, registrationStrict: p.registration_strict, nicopAloneOk: p.nicop_alone_ok, terms: p.terms_text, registrationRules: p.registration_rules, shortStayRule: p.short_stay_rule ?? null, timingFeeRule: p.timing_fee_rule ?? null, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5), status: p.status, version: p.version, address: p.address, phone: p.phone, landline: p.landline, receiptFooter: p.receipt_footer, brandColor: p.brand_color, logoUrl: p.logo_file ? mediaUrl(currentTenant().tenantId, p.logo_file, '') : null };
   }
 
   /** Properties the current user may view (property-scoped users see only theirs). */
@@ -53,7 +53,7 @@ export class PropertySetupService {
     const rows = await this.tdb.tx((trx) => trx.selectFrom('property').selectAll().where('status', '<>', 'ARCHIVED' as never).orderBy('name').execute());
     const { decide } = await import('@hos/auth');
     return rows.filter((p) => grants.some((g) => decide([g], { permission: g.permission, scope: { propertyId: p.id, legalEntityId: p.legal_entity_id } }).effect === 'ALLOW'))
-      .map((p) => ({ id: p.id, code: p.code, name: p.name, businessDate: p.business_date, timezone: p.timezone, status: p.status, city: p.city, mapsUrl: p.maps_url, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5) }));
+      .map((p) => ({ id: p.id, code: p.code, name: p.name, defaultLocale: p.default_locale, businessDate: p.business_date, timezone: p.timezone, status: p.status, city: p.city, mapsUrl: p.maps_url, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5) }));
   }
 
   async createProperty(i: z.infer<typeof S.CreateProperty>) {
@@ -88,6 +88,7 @@ export class PropertySetupService {
       if (i.shortStayRule !== undefined) set.short_stay_rule = i.shortStayRule === null ? null : JSON.stringify(i.shortStayRule);
       if (i.address !== undefined) set.address = i.address || null; if (i.phone !== undefined) set.phone = i.phone || null; if (i.landline !== undefined) set.landline = i.landline || null; if (i.receiptFooter !== undefined) set.receipt_footer = i.receiptFooter || null; if (i.brandColor !== undefined) set.brand_color = i.brandColor || null;
       if (i.mapsUrl !== undefined) set.maps_url = i.mapsUrl;
+      if (i.defaultLocale !== undefined) set.default_locale = i.defaultLocale;
       if (i.checkInTime !== undefined) set.check_in_time = i.checkInTime;
       if (i.checkOutTime !== undefined) set.check_out_time = i.checkOutTime;
       if (i.weekendDays !== undefined) set.weekend_days = [...new Set(i.weekendDays)].sort();

@@ -78,7 +78,7 @@ export class GuestPortalService {
     return this.tdb.tx(async (trx) => {
       const r = await trx.selectFrom('reservation').selectAll().where('id', '=', reservationId).executeTakeFirstOrThrow();
       const [p, g, lines, reqs] = await Promise.all([
-        trx.selectFrom('property').select(['name', 'city', 'maps_url', 'check_in_time', 'check_out_time', 'terms_text', 'registration_rules', 'phone', 'landline', 'address', 'guest_info', 'house_rules', 'house_rules_file', 'brand_color', 'logo_file', 'receipt_footer']).where('id', '=', r.property_id).executeTakeFirstOrThrow(),
+        trx.selectFrom('property').select(['name', 'default_locale', 'city', 'maps_url', 'check_in_time', 'check_out_time', 'terms_text', 'registration_rules', 'phone', 'landline', 'address', 'guest_info', 'house_rules', 'house_rules_file', 'brand_color', 'logo_file', 'receipt_footer']).where('id', '=', r.property_id).executeTakeFirstOrThrow(),
         trx.selectFrom('guest').select('full_name').where('id', '=', r.guest_id).executeTakeFirstOrThrow(),
         trx.selectFrom('reservation_room').selectAll().where('reservation_id', '=', reservationId).orderBy('line_no').execute(),
         trx.selectFrom('guest_request').selectAll().where('reservation_id', '=', reservationId).orderBy('created_at').execute(),
@@ -106,7 +106,7 @@ export class GuestPortalService {
         offers: await this.offers.forGuest(trx, r, lines),                                    // offers that fit the booking (D3 slice 3)                                  // checking in and out on this page, where the branch offers it
         about: await this.about.forPage(trx, r), departure: await this.about.departureFor(trx, r, lines.map((l) => ({ status: l.status, departure: String(l.departure), lateUntil: l.late_until }))),
         stay, preCheckin: await this.pre.forGuest(trx, reservationId), roomService: await this.roomService.forPage(trx, reservationId), problems: await this.problems.forPage(trx, reservationId),
-        property: { name: p.name, city: p.city, mapsUrl: p.maps_url, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5), terms: p.terms_text,
+        property: { name: p.name, locale: p.default_locale, city: p.city, mapsUrl: p.maps_url, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5), terms: p.terms_text,
           color: p.brand_color, logoUrl: p.logo_file ? mediaUrl(tenantId, p.logo_file, '') : null, footer: p.receipt_footer, photos: branch.photos },
         features: branch.features,
         // the branch's own list for guests, or the rules it prints on its registration card where it has written none; and the document, where it has uploaded one

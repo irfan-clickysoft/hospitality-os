@@ -11,7 +11,7 @@ export const p1En = {
   'err.SEGMENT_UNKNOWN': 'Choose a market segment from the list.', 'err.SEGMENT_EXISTS': 'There is already a segment with this name.', 'err.LAST_SEGMENT': 'Keep at least one segment switched on.',
   'err.ALERT_CLOSED': 'Someone has already dealt with this alert. The list is up to date now.', 'err.TOO_MANY_ALERTS': 'This booking already has 10 alerts waiting. Mark some done first.',
   'err.ALERT_BOOKING_CLOSED': 'This booking is closed, so an alert on it would never pop up.', 'err.ALERT_AFTER_CHECK_IN': 'The guest is already in. Add the alert for check-out instead.',
-  'cp.copy': 'Copy booking', 'cp.title': 'Copy booking {no}', 'cp.intro': 'A new booking with the same guest, rooms and details. Choose the new dates: it is priced again and takes no payment from the original.',
+  'cp.copy': 'Copy booking', 'cp.copyTitle': 'Copy booking {no}', 'cp.intro': 'A new booking with the same guest, rooms and details. Choose the new dates: it is priced again and takes no payment from the original.',
   'cp.sameGuest': 'Same guest: {name}', 'cp.otherGuest': 'Or another guest', 'hist.COPIED_FROM': 'Copied from', 'hist.COPIED_TO': 'Copied to', 'err.COPY_SOURCE_NOT_FOUND': 'The booking to copy was not found.',
 };
 
@@ -27,6 +27,6 @@ export const p1Ur: Record<keyof typeof p1En, string> = {
   'err.SEGMENT_UNKNOWN': 'فہرست میں سے مارکیٹ سیگمنٹ منتخب کریں۔', 'err.SEGMENT_EXISTS': 'اس نام کا سیگمنٹ پہلے سے موجود ہے۔', 'err.LAST_SEGMENT': 'کم از کم ایک سیگمنٹ چالو رکھیں۔',
   'err.ALERT_CLOSED': 'اس الرٹ پر کوئی پہلے ہی کام کر چکا ہے۔ فہرست اب تازہ ہے۔', 'err.TOO_MANY_ALERTS': 'اس بکنگ پر پہلے ہی 10 الرٹس منتظر ہیں۔ پہلے کچھ کو "ہو گیا" کریں۔',
   'err.ALERT_BOOKING_CLOSED': 'یہ بکنگ بند ہو چکی ہے، اس لیے اس پر الرٹ کبھی سامنے نہیں آئے گا۔', 'err.ALERT_AFTER_CHECK_IN': 'مہمان پہلے ہی آ چکا ہے۔ الرٹ چیک آؤٹ کے لیے شامل کریں۔',
-  'cp.copy': 'بکنگ کی نقل بنائیں', 'cp.title': 'بکنگ {no} کی نقل', 'cp.intro': 'اسی مہمان، کمروں اور تفصیلات کے ساتھ نئی بکنگ۔ نئی تاریخیں منتخب کریں: قیمت دوبارہ لگے گی اور اصل بکنگ کی کوئی ادائیگی اس میں نہیں آئے گی۔',
+  'cp.copy': 'بکنگ کی نقل بنائیں', 'cp.copyTitle': 'بکنگ {no} کی نقل', 'cp.intro': 'اسی مہمان، کمروں اور تفصیلات کے ساتھ نئی بکنگ۔ نئی تاریخیں منتخب کریں: قیمت دوبارہ لگے گی اور اصل بکنگ کی کوئی ادائیگی اس میں نہیں آئے گی۔',
   'cp.sameGuest': 'وہی مہمان: {name}', 'cp.otherGuest': 'یا کوئی اور مہمان', 'hist.COPIED_FROM': 'اس سے نقل کی گئی', 'hist.COPIED_TO': 'اس میں نقل کی گئی', 'err.COPY_SOURCE_NOT_FOUND': 'جس بکنگ کی نقل بنانی تھی وہ نہیں ملی۔',
 };

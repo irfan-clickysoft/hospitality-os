@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { errorText, useT } from '../i18n/index.js';
+import { errorText, useT, OtherLanguages } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { branchNames, shortDate, weekday } from '../lib/format.js';
 import { useSwitchBranch } from './branch.js';
@@ -148,7 +148,7 @@ function Frame() {
               <div className="pop-body">
                 <p><strong>{me?.user.fullName}</strong><br /><span className="muted small">{me?.user.email}</span></p>
                 <p><span className="st st-neutral"><Icon name="user" size={14} />{t(`role.${persona}` as Key)}</span></p>
-                <button onClick={() => { setLocale(locale === 'ur' ? 'en' : 'ur'); close(); }}>{t('nav.language')}</button>
+                <div role="group" aria-label={t('lang.label')} className="row wrap"><OtherLanguages onPick={close} /></div>
                 <button onClick={() => { setDisplayOpen(true); close(); }}>{t('dsp.title')}</button>
                 {!inst.standalone && !inst.installedHere && <button onClick={() => { close(); void (inst.canPrompt ? promptInstall() : Promise.resolve('unavailable')).then((r) => { if (r === 'unavailable') setInstall(true); }); }}>{t('inst.menu')}</button>}
                 <button onClick={() => { setAccount(true); close(); }}>{t('acct.title')}</button>

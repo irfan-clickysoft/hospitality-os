@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import { useAction } from '../lib/action.js';
 import { shortDate, whatsappNumber } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
@@ -18,7 +18,7 @@ export function Callbacks() {
   const { busy, problem, run } = useAction();
   if (!list.data) return <Waiting on={list} />;
   const open = list.data.items.filter((c) => c.status === 'NEW'); const done = list.data.items.filter((c) => c.status !== 'NEW');
-  const when = (iso: string) => new Date(iso).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+  const when = (iso: string) => new Date(iso).toLocaleString(intlTag(locale), { dateStyle: 'medium', timeStyle: 'short' });
   const close = async (c: Cb, how: 'done' | 'cancel') => { if (await run(() => api('POST', `${base}/${c.id}/${how}`, { ...(note[c.id]?.trim() ? { outcome: note[c.id]!.trim() } : {}) }))) list.reload(); };
   return (
     <section className="stack">

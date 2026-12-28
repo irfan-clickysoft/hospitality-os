@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BookingAgent } from '../desk/Agents.js';
 import { BookingCurrency } from '../desk/Currencies.js';
 import { api, ApiError, NetworkError } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { GuestMessagePicker } from '../desk/GuestMessage.js';
@@ -57,7 +57,7 @@ export function ConflictBanner({ stay }: { stay: Stay }) {
   const c: Changed = stay.changes[0]!;
   if (c.kind === 'money') return <Banner level="INFO" title={t('conflict.money')} action={<button onClick={stay.acknowledge}>{t('conflict.moneyOk')}</button>}>{t('conflict.moneyText', { amount: money(stay.r!.guarantee.depositPaid) })}</Banner>;
   const last = stay.r?.history[stay.r.history.length - 1];
-  const when = last ? new Date(last.at).toLocaleTimeString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
+  const when = last ? new Date(last.at).toLocaleTimeString(intlTag(locale), { hour: '2-digit', minute: '2-digit' }) : '';
   const what = c.kind === 'status' ? t('conflict.status', { status: t(`rs.${c.status}` as Key) }) : c.kind === 'room' ? t('conflict.room', { room: c.room ?? t('d.noRoom') }) : t('conflict.other');
   return <Banner level="BLOCKER" title={t('conflict.title')} action={<button className="primary" onClick={stay.acknowledge}>{t('conflict.review')}</button>}>{what}{when ? ` · ${t('conflict.at', { time: when })}` : ''}</Banner>;
 }
@@ -231,7 +231,7 @@ function Timeline({ r }: { r: ReservationDetail }) {
             {(h.action === 'COPIED_FROM' || h.action === 'COPIED_TO') && h.details?.reservationId && <> <Link to={`/reservations/${h.details.reservationId}`} dir="ltr">{h.details.confirmationNo}</Link></>}
             {(h.action === 'MOVED_TO_BRANCH' || h.action === 'MOVED_FROM_BRANCH') && h.details?.reservationId && <> {String(h.details.branch ?? '')} · <button className="link" dir="ltr" onClick={() => openAt(String(h.details!.propertyId), String(h.details!.reservationId))}>{String(h.details.confirmationNo)}</button>{h.details.deposit ? ` · ${t('mb.deposit', { amount: String(h.details.deposit) })}` : ''}</>}
             {h.reason && <p className="small">{h.reason}</p>}
-            <p className="muted small">{new Date(h.at).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</p></div></li>))}</ol>
+            <p className="muted small">{new Date(h.at).toLocaleString(intlTag(locale), { dateStyle: 'medium', timeStyle: 'short' })}</p></div></li>))}</ol>
       {can('audit.view') && <p><Link to="/reports?tab=trail">{t('ws.fullAudit')}</Link></p>}
     </section>
   );
@@ -284,7 +284,7 @@ function Done({ stay, kind, dismiss }: { stay: Stay; kind: string; dismiss: () =
   const leaving = kind === 'checkout' && can('frontdesk.check_out') ? r.lines.filter((l) => l.id !== line.id && l.status === 'CHECKED_IN') : [];     // the rooms still in the house: the bill stays open for them
   const entry = [...r.history].reverse().find((h) => (kind === 'checkin' ? h.action === 'CHECK_IN' : kind === 'move' ? h.action === 'ROOM_MOVED' || h.action === 'ROOM_ASSIGNED' : kind === 'checkout' ? h.action === 'CHECK_OUT' : false));
   if (!entry) return null;
-  const time = new Date(entry.at).toLocaleTimeString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+  const time = new Date(entry.at).toLocaleTimeString(intlTag(locale), { hour: '2-digit', minute: '2-digit' });
   const undo = (reason: string) => a.run(() => withStepUp(() => api('POST', `/v1/properties/${property!.id}/reservations/${r.id}/rooms/${line.id}/undo-check-in`, { reason }))).then((x) => { if (x) { stay.settle(x as ReservationDetail); dismiss(); } });
   return (
     <ConfirmCard title={t(`done.${kind}` as Key, { time, room: line.assignedRoom?.number ?? '' })} action={<button className="link" onClick={dismiss}>{t('common.close')}</button>}>

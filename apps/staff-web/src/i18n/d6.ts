@@ -1,7 +1,7 @@
 // Phase 2 D6 (docs/opera-gap-analysis/03-phase-2-plan.md): currencies and pricing rules.
 export const d6En = {
-  'pr.nav': 'Pricing rules', 'pr.title': 'Pricing rules',
-  'pr.intro': 'Move your public rates with how full the hotel is, and give a lower price for longer stays. Of the rules of one kind that are reached, the one with the highest threshold applies: how full the hotel is first, then the length of stay. A rule changes the room charge only, and goes live when a different manager approves it.',
+  'pr.nav': 'Pricing rules', 'prr.title': 'Pricing rules',
+  'prr.intro': 'Move your public rates with how full the hotel is, and give a lower price for longer stays. Of the rules of one kind that are reached, the one with the highest threshold applies: how full the hotel is first, then the length of stay. A rule changes the room charge only, and goes live when a different manager approves it.',
   'pr.new': 'New rule', 'pr.editing': 'Change this draft', 'pr.name': 'Name',
   'pr.kind': 'Kind', 'pr.k.OCCUPANCY': 'How full the hotel is', 'pr.k.LENGTH_OF_STAY': 'Length of stay',
   'pr.thOcc': 'When at least this % of rooms is sold', 'pr.thLos': 'For stays of at least this many nights',
@@ -14,7 +14,7 @@ export const d6En = {
   'pr.upPct': 'up {v}%', 'pr.downPct': 'down {v}%', 'pr.upAmt': '{v} more a night', 'pr.downAmt': '{v} less a night',
   'pr.everyPublic': 'every public rate', 'pr.everyNight': 'every night', 'pr.dates': '{from} to {to}', 'pr.fromOnly': 'from {from}', 'pr.toOnly': 'until {to}',
   'pr.by': 'Written by {name}', 'pr.approvedBy': 'approved by {name}', 'pr.offBy': 'switched off by {name}: {reason}',
-  'pr.none': 'No pricing rules yet.', 'pr.yours': 'You wrote this rule, so a different manager approves it.',
+  'pr.none': 'No pricing rules yet.', 'prr.yours': 'You wrote this rule, so a different manager approves it.',
   'pr.night': '{name}: {change}', 'pr.nightOcc': '{name}: {change} ({pct}% sold)',
   'err.RULE_LIVE': 'Only a draft can be changed. Switch this rule off and write a new one.', 'err.RULE_NOT_DRAFT': 'This rule is no longer a draft. Reload to see it.',
   'fx.nav': 'Currencies', 'fx.title': 'Currencies and exchange rates',
@@ -39,14 +39,14 @@ export const d6En = {
   'err.FOREIGN_CASH_ONLY': 'Only cash can be taken in another currency. A card or a transfer is taken in the bill\'s currency.',
   'err.RATE_CHANGED': 'Today\'s rate changed after it was shown. The new rate is shown now: tell the guest the new amount and try again.',
   'err.CHANGE_TOO_LARGE': 'The change cannot be as much as the cash handed over.', 'err.NOT_ENOUGH_CASH': 'There is not that much cash in the drawer.',
-  'err.AMOUNT_MISMATCH': 'The amount does not match the cash at today\'s rate less the change.', 'err.COUNT_MISSING': 'Count every currency in the drawer, foreign cash too.',
+  'err.FX_AMOUNT_MISMATCH': 'The amount does not match the cash at today\'s rate less the change.', 'err.COUNT_MISSING': 'Count every currency in the drawer, foreign cash too.',
   'err.COUNT_INVALID': 'Count each currency once, as an amount in that currency.', 'err.ALREADY_CANCELLED': 'This is already cancelled.',
   'err.SESSION_NOT_OPEN': 'This drawer is closed.', 'err.NOT_YOUR_SESSION': 'Only the cashier whose drawer it is can do that.',
 } as const;
 
 export const d6Ur: Record<keyof typeof d6En, string> = {
-  'pr.nav': 'قیمت کے اصول', 'pr.title': 'قیمت کے اصول',
-  'pr.intro': 'ہوٹل کتنا بھرا ہے اس کے مطابق عوامی ریٹ اوپر نیچے کریں، اور لمبے قیام پر کم قیمت دیں۔ ایک قسم کے جو اصول پورے ہوں ان میں سب سے اونچی حد والا لگتا ہے: پہلے ہوٹل کا بھرنا، پھر قیام کی لمبائی۔ اصول صرف کمرے کا کرایہ بدلتا ہے، اور تب لاگو ہوتا ہے جب کوئی دوسرا مینیجر منظور کرے۔',
+  'pr.nav': 'قیمت کے اصول', 'prr.title': 'قیمت کے اصول',
+  'prr.intro': 'ہوٹل کتنا بھرا ہے اس کے مطابق عوامی ریٹ اوپر نیچے کریں، اور لمبے قیام پر کم قیمت دیں۔ ایک قسم کے جو اصول پورے ہوں ان میں سب سے اونچی حد والا لگتا ہے: پہلے ہوٹل کا بھرنا، پھر قیام کی لمبائی۔ اصول صرف کمرے کا کرایہ بدلتا ہے، اور تب لاگو ہوتا ہے جب کوئی دوسرا مینیجر منظور کرے۔',
   'pr.new': 'نیا اصول', 'pr.editing': 'یہ مسودہ بدلیں', 'pr.name': 'نام',
   'pr.kind': 'قسم', 'pr.k.OCCUPANCY': 'ہوٹل کتنا بھرا ہے', 'pr.k.LENGTH_OF_STAY': 'قیام کی لمبائی',
   'pr.thOcc': 'جب کم از کم اتنے % کمرے بک ہوں', 'pr.thLos': 'کم از کم اتنی راتوں کے قیام پر',
@@ -59,7 +59,7 @@ export const d6Ur: Record<keyof typeof d6En, string> = {
   'pr.upPct': '{v}% اوپر', 'pr.downPct': '{v}% نیچے', 'pr.upAmt': 'ہر رات {v} زیادہ', 'pr.downAmt': 'ہر رات {v} کم',
   'pr.everyPublic': 'ہر عوامی ریٹ', 'pr.everyNight': 'ہر رات', 'pr.dates': '{from} سے {to} تک', 'pr.fromOnly': '{from} سے', 'pr.toOnly': '{to} تک',
   'pr.by': '{name} نے لکھا', 'pr.approvedBy': '{name} نے منظور کیا', 'pr.offBy': '{name} نے بند کیا: {reason}',
-  'pr.none': 'ابھی قیمت کا کوئی اصول نہیں۔', 'pr.yours': 'یہ اصول آپ نے لکھا ہے، اس لیے کوئی دوسرا مینیجر اسے منظور کرے گا۔',
+  'pr.none': 'ابھی قیمت کا کوئی اصول نہیں۔', 'prr.yours': 'یہ اصول آپ نے لکھا ہے، اس لیے کوئی دوسرا مینیجر اسے منظور کرے گا۔',
   'pr.night': '{name} کی وجہ سے {change}', 'pr.nightOcc': '{name} کی وجہ سے {change} ({pct}% بک)',
   'err.RULE_LIVE': 'صرف مسودہ بدلا جا سکتا ہے۔ یہ اصول بند کر کے نیا لکھیں۔', 'err.RULE_NOT_DRAFT': 'یہ اصول اب مسودہ نہیں رہا۔ دیکھنے کے لیے دوبارہ لوڈ کریں۔',
   'fx.nav': 'کرنسیاں', 'fx.title': 'کرنسیاں اور شرحِ مبادلہ',
@@ -84,7 +84,7 @@ export const d6Ur: Record<keyof typeof d6En, string> = {
   'err.FOREIGN_CASH_ONLY': 'دوسری کرنسی میں صرف نقدی لی جا سکتی ہے۔ کارڈ یا ٹرانسفر بل کی کرنسی میں لیا جاتا ہے۔',
   'err.RATE_CHANGED': 'دکھانے کے بعد آج کی شرح بدل گئی۔ نئی شرح اب دکھائی جا رہی ہے: مہمان کو نئی رقم بتائیں اور دوبارہ کریں۔',
   'err.CHANGE_TOO_LARGE': 'ریزگاری دی گئی نقدی کے برابر نہیں ہو سکتی۔', 'err.NOT_ENOUGH_CASH': 'دراز میں اتنی نقدی نہیں ہے۔',
-  'err.AMOUNT_MISMATCH': 'رقم آج کی شرح پر نقدی میں سے ریزگاری نکال کر نہیں بنتی۔', 'err.COUNT_MISSING': 'دراز کی ہر کرنسی گنیں، غیر ملکی نقدی بھی۔',
+  'err.FX_AMOUNT_MISMATCH': 'رقم آج کی شرح پر نقدی میں سے ریزگاری نکال کر نہیں بنتی۔', 'err.COUNT_MISSING': 'دراز کی ہر کرنسی گنیں، غیر ملکی نقدی بھی۔',
   'err.COUNT_INVALID': 'ہر کرنسی ایک بار گنیں، اسی کرنسی کی رقم میں۔', 'err.ALREADY_CANCELLED': 'یہ پہلے ہی منسوخ ہو چکا ہے۔',
   'err.SESSION_NOT_OPEN': 'یہ دراز بند ہے۔', 'err.NOT_YOUR_SESSION': 'یہ صرف وہی کیشیئر کر سکتا ہے جس کی دراز ہے۔',
 };

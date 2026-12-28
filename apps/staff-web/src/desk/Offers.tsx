@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money, shortDate } from '../lib/format.js';
@@ -116,7 +116,7 @@ function OffersReport({ base }: { base: string }) {
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
   const q = range ? `?from=${range.from}&to=${range.to}` : '';
   const rep = useLive<Report>(`${base}/offers-report${q}`, 300_000);
-  const d = rep.data; const pct = (x: number | null) => (x === null ? '—' : `${x.toLocaleString(locale === 'ur' ? 'ur-PK' : 'en-GB')}%`);
+  const d = rep.data; const pct = (x: number | null) => (x === null ? '—' : `${x.toLocaleString(intlTag(locale))}%`);
   return (
     <section className="stack" aria-labelledby="h-offrep">
       <h4 id="h-offrep">{t('of.reportTitle')}</h4>
