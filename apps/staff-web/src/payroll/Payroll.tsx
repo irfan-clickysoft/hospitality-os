@@ -15,8 +15,8 @@ interface List { currency: string; items: Employee[]; active: number; monthly: s
 interface Salary { id: string; fromMonth: string; amount: string; reason: string; by: string | null; at: string; replaced: boolean }
 interface Accounts { ready: boolean; items: Array<{ code: string; name: string; status: 'READY' | 'MISSING' | 'UNUSABLE' }> }
 
-const clean = (v: string) => v.replace(/[^\d.]/g, '');
-const money = (v: string) => { const [i, d] = v.split('.'); return `${i!.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${d && d !== '00' ? `.${d}` : ''}`; };
+export const clean = (v: string) => v.replace(/[^\d.]/g, '');
+export const money = (v: string) => { const [i, d] = v.split('.'); return `${i!.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${d && d !== '00' ? `.${d}` : ''}`; };
 const JOBS = ['Manager', 'Front desk', 'Housekeeper', 'Cook', 'Waiter', 'Security guard', 'Driver', 'Maintenance', 'Accountant', 'Sales'];
 
 /** The people the hotels pay: who they are, where they work and what they are paid. They need no login. */

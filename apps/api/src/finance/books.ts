@@ -353,6 +353,7 @@ export class BooksService {
       if (e.voided_at) throw err(409, 'ALREADY_VOIDED', 'This entry is already voided');
       const all = e.transfer_id ? await trx.selectFrom('book_entry').selectAll().where('transfer_id', '=', e.transfer_id).execute() : [e];
       if (all.some((x) => x.book === 'PETTY')) throw err(409, 'PETTY_ISSUE', 'This money went into petty cash. Undo the issue from Petty Cash, so the branch’s petty cash is corrected too');
+      if (await trx.selectFrom('payroll_payment').select('id').where('book_entry_id', '=', id).executeTakeFirst()) throw err(409, 'PAYROLL_PAYMENT', 'This is a salary payment. Undo it in Payroll, on its pay run, so the staff are shown as unpaid too');
       await this.scope.assert('books.record', all.map((x) => x.property_id));
       await trx.updateTable('book_entry').set({ voided_by: userId, voided_at: sql`now()`, void_reason: i.reason } as never).where('id', 'in', all.map((x) => x.id)).where('voided_at', 'is', null).execute();
       await this.posting.onVoid(trx, e, i.reason);
@@ -368,6 +369,7 @@ export class BooksService {
       if (e.voided_at) throw err(409, 'ALREADY_VOIDED', 'This entry is voided');
       if (e.kind === 'TRANSFER') throw err(409, 'NOT_FOR_TRANSFER', 'A move between books has no expense head: it goes from one money account to the other');
       await this.scope.assert('books.record', [e.property_id]);
+      if (await trx.selectFrom('payroll_payment').select('id').where('book_entry_id', '=', id).executeTakeFirst()) throw err(409, 'PAYROLL_PAYMENT', 'This is a salary payment: its account is set by Payroll');
       const to = await this.posting.check(trx, i.accountId);
       if (e.gl_account_id === to.id) return { id, account: { code: to.code, name: to.name } };
       const was = e.gl_account_id ? await trx.selectFrom('gl_account').select(['code', 'name']).where('id', '=', e.gl_account_id).executeTakeFirst() : undefined;
