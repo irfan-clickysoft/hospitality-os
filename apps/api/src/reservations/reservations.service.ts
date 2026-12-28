@@ -51,7 +51,7 @@ function zoneOffsetMs(tz: string, at: number) {
   return Date.UTC(+x.year!, +x.month! - 1, +x.day!, +x.hour!, +x.minute!, +x.second!) - Math.floor(at / 1000) * 1000;
 }
 /** The instant a date ends in the property's own clock (midnight at the start of the next day). */
-function endOfDateIn(tz: string, date: string) {
+export function endOfDateIn(tz: string, date: string) {
   const guess = Date.parse(`${addDays(date, 1)}T00:00:00Z`);
   return guess - zoneOffsetMs(tz, guess - zoneOffsetMs(tz, guess));
 }
@@ -157,8 +157,11 @@ export class ReservationsService {
     });
   }
 
-  /** `group`: the booking is made for a group (its segment then defaults to the group one). */
-  async createIn(trx: Trx, propertyId: string, userId: string, i: z.infer<typeof S.CreateReservation>, opts: { group?: boolean } = {}) {
+  /**
+   * `userId` is null for a booking nobody at the hotel made: the booking page's (its history then shows no staff member).
+   * `group`: the booking is made for a group (its segment then defaults to the group one).
+   */
+  async createIn(trx: Trx, propertyId: string, userId: string | null, i: z.infer<typeof S.CreateReservation>, opts: { group?: boolean } = {}) {
     const p = await this.prop(trx, propertyId);
     if (p.status !== 'LIVE') throw new UnprocessableEntityException({ code: 'PROPERTY_NOT_LIVE', message: 'This property is not live yet' });
     const now = this.clock.now();
@@ -203,7 +206,10 @@ export class ReservationsService {
     const enforced = await this.compliance.enforce(trx, cctx, userId, null, i.complianceApproval);
 
     // 3. take the inventory atomically (rolls back everything if any night is full); rooms this person held while making it are given back first (A7)
-    if (i.holdIds?.length) await this.holds.consume(trx, propertyId, userId, i.holdIds);
+    if (i.holdIds?.length) {
+      if (!userId) throw new UnprocessableEntityException({ code: 'HOLDS_NEED_STAFF', message: 'Rooms held at the desk are given back by the person who held them' });   // the booking page holds its own way
+      await this.holds.consume(trx, propertyId, userId, i.holdIds);
+    }
     const promoIds = [...new Set(verified.map((v) => v.claims.promoId).filter((x): x is string => !!x))];
     if (promoIds.length > 1) throw new UnprocessableEntityException({ code: 'MIXED_QUOTES', message: 'One booking can use one promotion code' });
     const promo = promoIds[0] ? await this.sales.usePromo(trx, propertyId, promoIds[0], p.business_date) : null;
@@ -249,7 +255,7 @@ export class ReservationsService {
         disc = { code: i.discountReason?.code ?? null, note: i.discountReason?.note ?? null, approvedBy: null, approvedAt: null, approvalId: null };
         if (c.promoId && promo) disc = { code: 'PROMO', note: `Promotion ${promo.code}`, approvedBy: null, approvedAt: null, approvalId: null };
         if (c.approvalId) {
-          const ap = await consumeApproval(trx, c.approvalId, userId);
+          const ap = userId ? await consumeApproval(trx, c.approvalId, userId) : undefined;      // a manager's approval is for the person who asked for it
           if (!ap) throw new HttpException({ code: 'APPROVAL_INVALID', message: 'The manager’s approval for this discount can no longer be used (used up, expired or withdrawn). Ask again.' }, 409);
           disc = { code: i.discountReason?.code ?? ap.code, note: i.discountReason?.note ?? ap.note, approvedBy: ap.decided_by, approvedAt: ap.decided_at, approvalId: ap.id };
         }
@@ -264,13 +270,14 @@ export class ReservationsService {
         ...(v.discountMinor > 0n ? { discount_code: disc.code, discount_note: disc.note, discount_given_by: userId, discount_approved_by: disc.approvedBy, discount_approved_at: disc.approvedAt, discount_approval_id: disc.approvalId } : {}),
       } as never).returning('id').executeTakeFirstOrThrow()).id;
       await this.insertNights(trx, propertyId, lineId, q.nights.map((n) => ({ date: n.date, source: n.source, room: n.roomMinor, extras: n.totalMinor - n.roomMinor })), v.discountMinor, v.nightCuts);
-      await this.history(trx, propertyId, res.id, { lineId, action: 'CREATE', from: null, to: status, details: { roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, total: fmt(q.subtotalMinor - v.discountMinor, p.currency).amount } });
+      await this.history(trx, propertyId, res.id, { lineId, action: 'CREATE', from: null, to: status, reason: userId ? null : 'Booked by the guest on the website', details: { roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, total: fmt(q.subtotalMinor - v.discountMinor, p.currency).amount } });
     }
     if (copiedFrom) {                                                               // a copy: both bookings say so; nothing else (money, notes of payment) comes across
       await this.history(trx, propertyId, res.id, { action: 'COPIED_FROM', details: { reservationId: copiedFrom.id, confirmationNo: copiedFrom.confirmation_no } });
       await this.history(trx, propertyId, copiedFrom.id, { action: 'COPIED_TO', details: { reservationId: res.id, confirmationNo } });
     }
-    const vip = await prepareVip(trx, propertyId, res.id, guest!.id, verified.map((v) => v.claims.arrival).sort()[0]!, userId);   // the amenity for housekeeping and the alert for the desk
+    // the amenity for housekeeping and the alert for the desk. A booking with no staff member is the booking page's, made for a new guest record, never a VIP
+    const vip = userId ? await prepareVip(trx, propertyId, res.id, guest!.id, verified.map((v) => v.claims.arrival).sort()[0]!, userId) : null;
     await this.audit.record(trx, { action: 'reservation.create', resourceType: 'reservation', resourceId: res.id, propertyId, after: { confirmationNo, status, source: i.source, lines: verified.length, vip, guestId: guest!.id, ...(copiedFrom ? { copiedFrom: copiedFrom.confirmation_no } : {}) } });
     await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationCreated', propertyId, businessDate: p.business_date, payload: {
       reservationId: res.id, confirmationNo, status, channel: first.channel, source: i.source, guestId: guest!.id, atRisk: needsGuarantee, depositRequiredMinor: res.deposit_required_minor, guaranteeDeadline: res.guarantee_deadline, currency: p.currency } });

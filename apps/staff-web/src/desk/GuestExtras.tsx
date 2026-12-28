@@ -98,7 +98,7 @@ export function GuestExtras({ id, editable, onChanged, onOpen }: { id: string; e
                     {!v && <option value="">{t('gx.notAsked')}</option>}
                     <option value="yes">{t('gx.yes')}</option><option value="no">{t('gx.no')}</option>
                   </select>
-                  {v && <div className="muted small">{v.by ?? ''}</div>}
+                  {v && <div className="muted small">{v.by ?? (v.source === 'BOOKING_PAGE' || v.source === 'EMAIL_LINK' ? t(`gx.src.${v.source}` as Key) : '')}</div>}   {/* the guest's own word has no staff member */}
                 </td>);
             })}</tr>))}</tbody>
         </table>

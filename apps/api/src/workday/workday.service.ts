@@ -210,6 +210,12 @@ export class WorkdayService {
         const answered = await sql<{ id: string; number: string; customer_name: string; status: string; responded_at: Date }>`SELECT id, number, customer_name, status, responded_at FROM quotation WHERE tenant_id = ${t} AND property_id = ${propertyId}
           AND status IN ('ACCEPTED','DECLINED') AND responded_at IS NOT NULL AND desk_seen_at IS NULL ORDER BY responded_at`.execute(trx);
         for (const x of answered.rows) items.push({ id: `QUOTATION_${x.status}:${x.id}`, kind: `QUOTATION_${x.status}`, level: x.status === 'ACCEPTED' ? 'ACTION' : 'INFO', at: x.responded_at.toISOString(), guest: x.customer_name, title: x.number });
+        // a booking a guest made on the booking page, until someone at the desk has looked at it (docs/booking-page.md, step 6); once the stay has begun or ended, it leaves
+        const web = await sql<{ id: string; reservation_id: string; confirmation_no: string; guest: string | null; status: string; at: Date }>`
+          SELECT h.id, h.reservation_id, r.confirmation_no, g.full_name AS guest, r.status, h.ended_at AS at FROM booking_hold h
+          JOIN reservation r ON r.tenant_id = h.tenant_id AND r.id = h.reservation_id LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
+          WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.status = 'CONVERTED' AND h.desk_seen_at IS NULL AND r.status IN ('OPTION','CONFIRMED') ORDER BY h.ended_at, r.confirmation_no LIMIT 50`.execute(trx);
+        for (const w of web.rows) items.push({ id: `WEB_BOOKING:${w.id}`, kind: w.status === 'OPTION' ? 'WEB_BOOKING_TRANSFER' : 'WEB_BOOKING', level: 'ACTION', at: new Date(w.at).toISOString(), reservationId: w.reservation_id, guest: w.guest ?? undefined, title: w.confirmation_no });
         const reqs = await sql<{ id: string; kind: string; created_at: Date; reservation_id: string; guest: string | null }>`
           SELECT q.id, q.kind, q.created_at, q.reservation_id, g.full_name AS guest FROM guest_request q JOIN reservation r ON r.tenant_id = q.tenant_id AND r.id = q.reservation_id
           LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id WHERE q.tenant_id = ${t} AND q.property_id = ${propertyId} AND q.status = 'NEW' AND ${requestNeeded(bd)} ORDER BY q.created_at LIMIT 30`.execute(trx);
