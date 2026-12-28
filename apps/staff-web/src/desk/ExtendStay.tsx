@@ -3,7 +3,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import { useAction } from '../lib/action.js';
 import { bookingLink } from '../lib/booking-link.js';
-import { addDays, money, shortDate } from '../lib/format.js';
+import { addDays, money, shortDate, houseCurrency } from '../lib/format.js';
 import { useStepUp } from '../lib/stepup.js';
 import { navigate } from '../shell/router.js';
 import { useAuth, useLive } from '../state.js';
@@ -38,7 +38,7 @@ export function ExtendStaySheet({ reservationId, line, onDone, onClose }: { rese
   const cents = (a: string) => Math.round(Number(a) * 100);
   /** what one extra night costs after the discount, in minor units: the same arithmetic the server does */
   const after = (rate: string): number => { const g = cents(rate); if (!(pctNum > 0 && pctOk)) return g; return mode === 'PCT' ? g - Math.floor((g * Math.round(pctNum * 100)) / 10000) : Math.max(0, g - Math.round(pctNum * 100)); };
-  const shown = (minor: number) => money({ amount: (minor / 100).toFixed(2), currency: pre.data?.subtotal.currency ?? 'PKR' });
+  const shown = (minor: number) => money({ amount: (minor / 100).toFixed(2), currency: pre.data?.subtotal.currency ?? houseCurrency() });
   const carry = pre.data?.guest ?? null;
   const keep = !!carry && basis === 'GUEST';           // the guest's own price carries on: no discount to give here
   const discounted = !keep && pctNum > 0 && pctOk && !!pre.data;

@@ -3,7 +3,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { dateTime, money, newKey } from '../lib/format.js';
+import { dateTime, money, newKey, houseCurrency } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import type { Amount } from './types.js';
@@ -124,7 +124,7 @@ function AddCharge({ base, asks, onDone, onClose }: { base: string; asks: boolea
           <label>{t('kt.howMany')}<input inputMode="numeric" dir="ltr" value={qty} onChange={(e) => setQty(e.target.value)} /></label></div>
         <label className="row"><input type="checkbox" checked={digital} onChange={(e) => setDigital(e.target.checked)} /> {t('kt.payDigital')}</label>
         <ErrorLine code={problem?.code} detail={problem?.detail} />
-        <div className="actions"><button className="primary" disabled={busy || !ready} onClick={go}>{ready && room ? t(asks ? 'kt.chargeAsk' : 'kt.chargeGo', { amount: money({ amount: (Number(price) * n).toFixed(2), currency: 'PKR' }), room }) : t('kt.addCharge')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
+        <div className="actions"><button className="primary" disabled={busy || !ready} onClick={go}>{ready && room ? t(asks ? 'kt.chargeAsk' : 'kt.chargeGo', { amount: money({ amount: (Number(price) * n).toFixed(2), currency: houseCurrency() }), room }) : t('kt.addCharge')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
       </>)}
     </Sheet>
   );
@@ -183,7 +183,7 @@ function TakeOrder({ base, locale, offMenu, asks, onDone, onClose }: { base: str
             <button className="link" onClick={() => setLines(lines.filter((x) => x.key !== l.key))}>{t('mn.remove')}</button></div>))}</div>}
         <label>{t('common.note')}<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
         <label className="row"><input type="checkbox" checked={digital} onChange={(e) => setDigital(e.target.checked)} /> {t('kt.payDigital')}</label>
-        <div className="row between"><strong>{t('tax.total')}</strong><strong>{money({ amount: total.toFixed(2), currency: 'PKR' })}</strong></div>
+        <div className="row between"><strong>{t('tax.total')}</strong><strong>{money({ amount: total.toFixed(2), currency: houseCurrency() })}</strong></div>
         {ask && <p className="warnbox small" role="note">{t('kt.askFirst')}</p>}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         <div className="actions"><button className="primary" disabled={busy || !stay || lines.length === 0} onClick={go}>{t(ask ? 'kt.sendApproval' : 'kt.send')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
@@ -230,7 +230,7 @@ function Choose({ base, card, onAdd, onClose }: { base: string; card: Card; onAd
       {x.removableIngredients.length > 0 && <fieldset className="stack"><legend>{t('mn.leaveOut')}</legend>{x.removableIngredients.map((r) => <label key={r} className="row"><input type="checkbox" checked={removed.includes(r)} onChange={() => setRemoved((p) => (p.includes(r) ? p.filter((y) => y !== r) : [...p, r]))} /> {t('kt.no')} {r}</label>)}</fieldset>}
       {x.specialInstructions && <label>{t('mn.instructions')}<input value={note} maxLength={160} onChange={(e) => setNote(e.target.value)} /></label>}
       <div className="row"><button aria-label="−" onClick={() => setQty(Math.max(x.minQuantity, qty - 1))}>−</button><strong style={{ minWidth: 24, textAlign: 'center' }}>{qty}</strong><button aria-label="+" onClick={() => setQty(Math.min(x.maxQuantity, qty + 1))}>+</button></div>
-      <div className="actions"><button className="primary" disabled={(sizes.length > 0 && !chosen) || !okGroups} onClick={() => onAdd({ item: card, variantId: chosen?.id ?? null, variantName: chosen?.name ?? null, unit, optionIds: picked, optionNames: picked.map((id) => opts.find((o) => o.id === id)?.name ?? ''), removed, note, qty })}>{t('mn.addToOrder')} · {money({ amount: (unit * qty).toFixed(2), currency: 'PKR' })}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
+      <div className="actions"><button className="primary" disabled={(sizes.length > 0 && !chosen) || !okGroups} onClick={() => onAdd({ item: card, variantId: chosen?.id ?? null, variantName: chosen?.name ?? null, unit, optionIds: picked, optionNames: picked.map((id) => opts.find((o) => o.id === id)?.name ?? ''), removed, note, qty })}>{t('mn.addToOrder')} · {money({ amount: (unit * qty).toFixed(2), currency: houseCurrency() })}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
     </Sheet>
   );
 }

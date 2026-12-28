@@ -30,6 +30,8 @@ COPY packages/rates/package.json packages/rates/
 COPY packages/revenue-protect/package.json packages/revenue-protect/
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --prod --frozen-lockfile --filter "@hos/api..."
 COPY --from=build /repo/apps/api/dist apps/api/dist
+# the pictures of the demonstration hotels (test copies only: apps/api/src/cli/seed-demo-hotel.ts)
+COPY --from=build /repo/apps/api/demo-media apps/api/demo-media
 COPY --from=build /repo/packages/auth/dist packages/auth/dist
 COPY --from=build /repo/packages/db/dist packages/db/dist
 COPY --from=build /repo/packages/db/migrations packages/db/migrations

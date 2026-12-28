@@ -3,7 +3,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { addDays, nightsBetween, whatsappNumber } from '../lib/format.js';
+import { addDays, nightsBetween, whatsappNumber, houseCurrency } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { Link } from '../shell/router.js';
@@ -215,7 +215,7 @@ function QuotationView({ id, base, onClose, onEdit }: { id: string; base: string
     try { const r = await run(() => api<Detail & { bookings: Array<{ id: string; confirmationNo: string }> }>('POST', `${base}/${id}/convert`, { acceptNewPrice })); if (r) { setMade(r.bookings); d.reload(); } }
     catch { /* shown below */ }
   };
-  useEffect(() => { if (problem?.code === 'PRICE_CHANGED') { api<Detail>('GET', `${base}/${id}`).then((x) => setNewPrice({ was: x.pricing?.total ?? '0', now: '', currency: x.pricing?.currency ?? 'PKR' })).catch(() => undefined); } }, [problem, base, id]);
+  useEffect(() => { if (problem?.code === 'PRICE_CHANGED') { api<Detail>('GET', `${base}/${id}`).then((x) => setNewPrice({ was: x.pricing?.total ?? '0', now: '', currency: x.pricing?.currency ?? houseCurrency() })).catch(() => undefined); } }, [problem, base, id]);
   useEffect(() => { if (q?.response && !q.response.seen) void api('POST', `${base}/${id}/seen`, {}).catch(() => undefined); }, [q?.response?.at]);   // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Sheet title={q ? `${q.number} · ${q.customerName}` : '…'} onClose={onClose} wide>

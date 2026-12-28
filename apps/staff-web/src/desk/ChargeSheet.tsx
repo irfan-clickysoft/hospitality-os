@@ -4,12 +4,12 @@ import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { lineTotal, readAmount, readQuantity } from '../lib/amount.js';
-import { money, newKey } from '../lib/format.js';
+import { money, newKey, houseCurrency } from '../lib/format.js';
 import { useAuth } from '../state.js';
 import { ErrorLine, Sheet } from '../ui/kit.js';
 
 const CODES = ['FNB', 'FNB_DIGITAL', 'LAUNDRY', 'TRANSPORT_OWNED', 'TRANSPORT_THIRDPARTY', 'MINIBAR', 'MISC'] as const;
-export function ChargeSheet({ folioId, currency = 'PKR', onDone, onClose }: { folioId: string; currency?: string; onDone: () => void; onClose: () => void }) {
+export function ChargeSheet({ folioId, currency = houseCurrency(), onDone, onClose }: { folioId: string; currency?: string; onDone: () => void; onClose: () => void }) {
   const { t } = useT();
   const { property } = useAuth();
   const [code, setCode] = useState<(typeof CODES)[number]>('FNB'); const [amount, setAmount] = useState(''); const [qty, setQty] = useState('1'); const [desc, setDesc] = useState('');
