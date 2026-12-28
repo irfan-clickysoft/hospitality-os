@@ -5,7 +5,8 @@ import { zonedToUtcMs } from '@hos/domain-types';
 import { addUser, adminDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
 
 // What a bill correction may not do: leave half a night on the bill, take back money a company or the group pays, change an invoiced line,
-// lose a race with a move of the same line, or be left waiting when the guest checks out.
+// lose a race with a move of the same line, or be left waiting when the guest checks out. Nor raise a charge, take off a fee decided in its own place, or close
+// a request for something it did not do; and a charge key sent again for another charge is refused.
 let app: NestFastifyApplication;
 let T: Awaited<ReturnType<typeof provision>>;
 let O: Record<string, string>; let OM: Record<string, string>; let ACCM: Record<string, string>;
@@ -209,5 +210,93 @@ describe('check-out with a correction waiting (D-85)', () => {
     await code(call('POST', u(b, `reservations/${res.id}/rooms/${res.lines[1].id}/check-out`), b.desk.h, {}), 409, 'CORRECTION_WAITING');
     const first = await call('POST', u(b, `reservations/${res.id}/rooms/${res.lines[0].id}/check-out`), b.desk.h, {});
     expect(first.json().code).not.toBe('CORRECTION_WAITING');                         // the other room's correction is not this room's to wait for
+  });
+});
+
+describe('what a correction may change, and how a request is answered (D-89 to D-93)', () => {
+  it('a correction only lowers a charge, asked for or made by whoever may adjust bills (D-89)', async () => {
+    const b = await branch(); const g = await guest(b);
+    const c = await ok(laundry(b, g, '100'), 201);
+    await code(ask(b, g, c.postingId, { rightAmount: '900000', reason: 'Should have been 900,000' }), 422, 'RAISE_NOT_ALLOWED');
+    expect((await call('POST', u(b, `folios/${g.fid}/charges`), ACCM, { txnCode: 'LAUNDRY', amount: '100', description: 'Laundry' })).statusCode).toBe(403);   // the accountant may not charge
+    const rev = (body: object) => call('POST', u(b, `folios/${g.fid}/postings/${c.postingId}/reverse`), ACCM, body);
+    await code(rev({ reason: 'Wrong amount', rightAmount: '999999999' }), 422, 'RAISE_NOT_ALLOWED');                           // nor charge more by correcting
+    await ok(rev({ reason: 'Wrong amount', rightAmount: '60' }));                                                              // lowering it is what a correction is for
+    expect(live(await bill(b, g))).toContainEqual(['LAUNDRY', '60.00']);
+  });
+
+  it('a charge key sent again for another charge, or by someone else, is refused, not answered as done (D-90)', async () => {
+    const b = await branch(); const g = await guest(b);
+    const k = { 'idempotency-key': `chg-${++n}-${Date.now()}` }; const body = { txnCode: 'LAUNDRY', amount: '5000', description: 'Laundry, 2 shirts' };
+    const charge = (h: Record<string, string>, x: object) => call('POST', u(b, `folios/${g.fid}/charges`), h, x, k);
+    const first = await ok(charge(b.desk.h, body), 201);
+    expect(await ok(charge(b.desk.h, body), 201)).toMatchObject({ postingId: first.postingId, replayed: true });             // the same request again is the same charge
+    await code(charge(b.desk.h, { ...body, amount: '500' }), 422, 'IDEMPOTENCY_KEY_REUSED');
+    await code(charge(b.desk.h, { ...body, txnCode: 'TRANSPORT_OWNED' }), 422, 'IDEMPOTENCY_KEY_REUSED');
+    await code(charge(b.gm.h, body), 422, 'IDEMPOTENCY_KEY_REUSED');
+    expect(live(await bill(b, g)).filter((x: string[]) => x[0] === 'LAUNDRY' || x[0] === 'TRANSPORT_OWNED')).toEqual([['LAUNDRY', '5000.00']]);
+  });
+
+  it('a manager who takes a line off answers the request on it for what was done (D-91)', async () => {
+    const b = await branch(); const g = await guest(b);
+    const reverse = (postingId: string, body: object) => call('POST', u(b, `folios/${g.fid}/postings/${postingId}/reverse`), b.gm.hm, body);
+    const req = (id: string) => adminDb.selectFrom('bill_correction').select(['status', 'decided_by', 'decision_note', 'new_posting_id']).where('id', '=', id).executeTakeFirstOrThrow();
+    // asked for another amount, taken off altogether: not what was asked
+    const c1 = await ok(laundry(b, g, '5000'), 201);
+    const r1 = await ok(ask(b, g, c1.postingId, { rightAmount: '500', reason: 'Typed 5000 for 500' }), 201);
+    await ok(reverse(c1.postingId, { reason: 'Not this guest’s laundry at all' }));
+    expect(await req(r1.id)).toMatchObject({ status: 'REJECTED', decided_by: b.gm.id, new_posting_id: null, decision_note: expect.stringMatching(/without the amount asked for/) });
+    // asked for another amount, given exactly that: done, with the new line
+    const c2 = await ok(laundry(b, g, '3000'), 201);
+    const r2 = await ok(ask(b, g, c2.postingId, { rightAmount: '300', reason: 'Typed 3000 for 300' }), 201);
+    const fixed = await ok(reverse(c2.postingId, { reason: 'Typed 3000 for 300', rightAmount: '300' }));
+    expect(await req(r2.id)).toMatchObject({ status: 'DONE', decided_by: b.gm.id, new_posting_id: fixed.postingId });
+    // asked to take it off, taken off: done
+    const c3 = await ok(laundry(b, g, '700'), 201);
+    const r3 = await ok(ask(b, g, c3.postingId, { reason: 'Another room’s laundry' }), 201);
+    await ok(reverse(c3.postingId, { reason: 'Another room’s laundry' }));
+    expect(await req(r3.id)).toMatchObject({ status: 'DONE', new_posting_id: null });
+    const trail = (await adminDb.selectFrom('audit_log').select('action').where('resource_id', '=', g.fid).execute()).map((x) => x.action);
+    expect(trail.filter((x) => x === 'folio.correction_closed_by_reversal')).toHaveLength(1);
+    expect(trail.filter((x) => x === 'folio.correction_done_by_reversal')).toHaveLength(2);
+    expect((await bill(b, g)).corrections.find((x: any) => x.id === r1.id).status).toBe('REJECTED');
+  });
+
+  it('a typed charge moved to another bill window can still be given the right amount (D-92)', async () => {
+    const b = await branch(); const g = await guest(b);
+    const c = await ok(laundry(b, g, '5000'), 201);
+    const w2 = await ok(call('POST', u(b, `reservations/${g.id}/windows`), b.gm.h, { label: 'Office', payer: { kind: 'OTHER', name: 'Visiting office' } }), 201);
+    await ok(call('POST', u(b, `reservations/${g.id}/postings/${c.postingId}/move`), b.gm.hm, { toFolioId: w2.id, reason: 'The office pays laundry' }));
+    const copy = (await ok(call('GET', u(b, `reservations/${g.id}/windows`), O))).windows[1].charges.find((x: any) => x.movedFrom && !x.reversed);
+    const at2 = (body: object) => call('POST', u(b, `folios/${w2.id}/postings/${copy.id}/corrections`), b.desk.h, body);
+    await code(at2({ rightAmount: '50000', reason: 'Typed 5000 for 50,000' }), 422, 'RAISE_NOT_ALLOWED');
+    const r = await ok(at2({ rightAmount: '500', reason: 'Typed 5000 for 500' }), 201);
+    await ok(approve(b, r.id));
+    const after = await ok(call('GET', u(b, `reservations/${g.id}/windows`), O));
+    expect(after.windows[1].charges.filter((x: any) => !x.reversed).map((x: any) => x.amount.amount)).toEqual(['500.00']);   // on the window it was moved to
+  });
+
+  it('an early or late fee and a damage charge are decided in their own place, not by a correction (D-93)', async () => {
+    const b = await branch();
+    await ok(call('PATCH', `/v1/properties/${b.pid}`, O, { version: (await ok(call('GET', `/v1/properties/${b.pid}`, O))).version, timingFeeRule: { early: [], late: [{ upToMinutes: 180, percent: 50 }] } }));
+    at('2026-11-01', '15:00'); const g = await guest(b);
+    at('2026-11-01', '23:30'); await ok(call('POST', u(b, 'night-audit/runs'), OM, {}));
+    at('2026-11-02', '14:00');
+    await ok(call('POST', u(b, `reservations/${g.id}/rooms/${g.line}/timing-fee`), b.desk.h, { kind: 'LATE_CHECKOUT', action: 'CHARGE' }));
+    const d = u(b, 'damage');
+    const dmg = await ok(call('POST', d, b.desk.h, { reservationId: g.id, area: 'Bedside lamp', category: 'FIXTURE', severity: 'MINOR', description: 'Lamp shade torn and base cracked', estimatedCost: '2500' }), 201);
+    await ok(call('POST', `${d}/${dmg.id}/verify`, b.desk.h, { note: 'Seen in room', actualCost: '3000' }));
+    await ok(call('POST', `${d}/${dmg.id}/notify-guest`, b.desk.h)); await ok(call('POST', `${d}/${dmg.id}/guest-response`, b.desk.h, { response: 'ACKNOWLEDGED', note: 'Guest agreed' }));
+    await ok(call('POST', `${d}/${dmg.id}/approve-charge`, OM, { amount: '3000', reason: 'Replacement lamp' })); await ok(call('POST', `${d}/${dmg.id}/charge`, OM));
+    const f = await bill(b, g);
+    const fee = f.postings.find((p: any) => p.sourceType === 'TIMING_FEE' && p.type === 'CHARGE'); const lamp = f.postings.find((p: any) => p.sourceType === 'DAMAGE' && p.type === 'CHARGE');
+    await code(ask(b, g, fee.id, { reason: 'Guest asked for it to be waived' }), 422, 'USE_TIMING_FEE');
+    await code(ask(b, g, lamp.id, { reason: 'Guest says the lamp was broken already' }), 422, 'USE_DAMAGE_CASE');
+    // a request asked for before this rule is not approved either
+    const seq = Number((await adminDb.selectFrom('bill_correction').select((e) => e.fn.max('seq').as('m')).where('tenant_id', '=', T.tenantId).executeTakeFirst())?.m ?? 0) + 1;
+    const old = await adminDb.insertInto('bill_correction').values({ tenant_id: T.tenantId, seq, property_id: b.pid, folio_id: g.fid, posting_id: lamp.id, reason: 'Asked before', requested_by: b.desk.id } as never).returning('id').executeTakeFirstOrThrow();
+    await code(approve(b, old.id), 422, 'USE_DAMAGE_CASE');
+    expect(live(await bill(b, g)).filter((x: string[]) => x[0] === 'MISC')).toHaveLength(2);                                 // both still on the bill
+    await ok(call('POST', u(b, `folios/${g.fid}/postings/${fee.id}/reverse`), b.gm.hm, { reason: 'Manager waived the late check-out' }));   // a manager still takes a wrong one off
   });
 });

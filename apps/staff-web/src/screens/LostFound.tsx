@@ -3,7 +3,7 @@ import { api, ApiError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { shortDate, whatsappNumber } from '../lib/format.js';
+import { dateTime, fromWallInput, shortDate, wallInput, whatsappNumber } from '../lib/format.js';
 import { useAuth, useLive, useWork } from '../state.js';
 import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { Waiting } from '../ui/Waiting.js';
@@ -18,12 +18,15 @@ interface Detail extends Omit<Row, 'coverPhotoId' | 'guestName'> {
 interface Suggestion { guestId: string; reservationId: string; guestName: string; confirmationNo: string; arrival: string; departure: string }
 type Filter = 'OPEN' | 'RETURNED' | 'DISPOSED';
 const tone = (s: string) => (s === 'RETURNED' ? 'clean' : s === 'DISPOSED' ? 'neutral' : s === 'OWNER_CONTACTED' ? 'cleaning' : 'warn') as 'clean' | 'neutral' | 'cleaning' | 'warn';
-const nowLocal = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+/** Times here are the hotel's, wherever the person typing or reading is: the time an item was found decides whose stay it was from, and when the room was checked. */
+const zoneOf = (p: { timezone?: string } | null | undefined) => p?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+/** The hotel's day an item was found on. */
+const foundDay = (iso: string, zone: string) => wallInput(Date.parse(iso), zone).slice(0, 10);
 
 /** Lost & found: log an item with a picture, find who it may belong to, tell them, and hand it back with a record of who took it. */
 export function LostFound() {
   const { t, locale } = useT();
-  const { property, can } = useAuth();
+  const { property, can } = useAuth(); const zone = zoneOf(property);
   const base = `/v1/properties/${property!.id}/lost-found`;
   const [filter, setFilter] = useState<Filter>('OPEN'); const [q, setQ] = useState('');
   const live = useLive<{ items: Row[]; counts: Record<string, number> }>(`${base}?status=${filter}${q.trim() ? `&q=${encodeURIComponent(q.trim())}` : ''}`, 60_000);
@@ -37,7 +40,7 @@ export function LostFound() {
         <ul className="plain rows">{live.data.items.map((i) => (
           <li key={i.id}><button className="row-card" onClick={() => setOpen(i.id)}>
             {i.coverPhotoId ? <img className="lf-thumb" src={`${base}/${i.id}/photos/${i.coverPhotoId}`} alt="" loading="lazy" /> : <span className="lf-thumb lf-none" aria-hidden="true">?</span>}
-            <span className="rc-main"><strong>{i.item}</strong><span className="muted small">{[i.ref, t(`lfw.c.${i.category}` as Key), i.roomNumber && `${t('common.room')} ${i.roomNumber}`, i.location, shortDate(i.foundAt.slice(0, 10), locale), i.guestName, i.storageLocation].filter(Boolean).join(' · ')}</span></span>
+            <span className="rc-main"><strong>{i.item}</strong><span className="muted small">{[i.ref, t(`lfw.c.${i.category}` as Key), i.roomNumber && `${t('common.room')} ${i.roomNumber}`, i.location, shortDate(foundDay(i.foundAt, zone), locale), i.guestName, i.storageLocation].filter(Boolean).join(' · ')}</span></span>
             <span className="rc-side">{i.highValue && <Badge tone="urgent">{t('lfw.highValue')}</Badge>}{i.dueForDisposal && <Badge tone="dirty">{t('lfw.dueDisposal')}</Badge>}<Badge tone={tone(i.status)}>{t(`lfw.s.${i.status}` as Key)}</Badge></span>
           </button></li>))}</ul>)}
       {creating && <CreateSheet base={base} onDone={() => { setCreating(false); live.reload(); }} onClose={() => setCreating(false)} />}
@@ -48,10 +51,10 @@ export function LostFound() {
 
 function CreateSheet({ base, onDone, onClose }: { base: string; onDone: () => void; onClose: () => void }) {
   const { t } = useT();
-  const { property } = useAuth();
+  const { property } = useAuth(); const zone = zoneOf(property);
   const work = useWork();
   const rooms = useLive<{ items: Array<{ id: string; number: string }> }>(`/v1/properties/${property!.id}/rooms`, 600_000);
-  const [f, setF] = useState({ item: '', category: 'OTHER', description: '', roomId: '', location: '', storage: '', foundAt: nowLocal(), high: false });
+  const [f, setF] = useState({ item: '', category: 'OTHER', description: '', roomId: '', location: '', storage: '', foundAt: wallInput(Date.now(), zone), high: false });
   const [owner, setOwner] = useState<Suggestion | null>(null); const [sug, setSug] = useState<Suggestion[]>([]);
   const [photos, setPhotos] = useState<File[]>([]); const pick = useRef<HTMLInputElement>(null);
   const { busy, problem, run } = useAction(); const [queued, setQueued] = useState(false);
@@ -63,7 +66,7 @@ function CreateSheet({ base, onDone, onClose }: { base: string; onDone: () => vo
     return () => { dead = true; };
   }, [f.roomId, f.foundAt, base]);
   const go = async () => {
-    const body = { item: f.item.trim(), category: f.category, highValue: f.high, foundAt: new Date(f.foundAt).toISOString(), ...(f.description.trim() ? { description: f.description.trim() } : {}), ...(f.roomId ? { roomId: f.roomId } : {}), ...(f.location.trim() ? { location: f.location.trim() } : {}),
+    const body = { item: f.item.trim(), category: f.category, highValue: f.high, foundAt: fromWallInput(f.foundAt, zone), ...(f.description.trim() ? { description: f.description.trim() } : {}), ...(f.roomId ? { roomId: f.roomId } : {}), ...(f.location.trim() ? { location: f.location.trim() } : {}),
       ...(f.storage.trim() ? { storageLocation: f.storage.trim() } : {}), ...(owner ? { guestId: owner.guestId, reservationId: owner.reservationId } : {}) };
     const out = await run(async () => {
       const r = await work.run<{ id: string }>({ method: 'POST', path: base, body, effect: { kind: 'lostfound' } });
@@ -83,7 +86,7 @@ function CreateSheet({ base, onDone, onClose }: { base: string; onDone: () => vo
         </div>
         <label>{t('lf.item')}<input value={f.item} onChange={set('item')} placeholder={t('lfw.itemEx')} autoFocus /></label>
         <div className="grid2"><label>{t('mt.category')}<select value={f.category} onChange={set('category')}>{CATS.map((c) => <option key={c} value={c}>{t(`lfw.c.${c}` as Key)}</option>)}</select></label>
-          <label>{t('lfw.foundAt')}<input type="datetime-local" value={f.foundAt} max={nowLocal()} onChange={set('foundAt')} dir="ltr" /></label></div>
+          <label>{t('lfw.foundAt')}<input type="datetime-local" value={f.foundAt} max={wallInput(Date.now(), zone)} onChange={set('foundAt')} dir="ltr" /></label></div>
         <label>{t('lfw.details')}<textarea rows={2} value={f.description} onChange={set('description')} placeholder={t('lfw.descEx')} /></label>
         <div className="grid2"><label>{t('d.room')}<select value={f.roomId} onChange={set('roomId')}><option value="">—</option>{rooms.data?.items.map((r) => <option key={r.id} value={r.id}>{r.number}</option>)}</select></label>
           <label>{t('lf.location')}<input value={f.location} onChange={set('location')} placeholder={t('lfw.locEx')} /></label></div>
@@ -101,7 +104,7 @@ function CreateSheet({ base, onDone, onClose }: { base: string; onDone: () => vo
 
 function DetailSheet({ base, id, onChanged, onClose }: { base: string; id: string; onChanged: () => void; onClose: () => void }) {
   const { t, locale } = useT();
-  const { can, me } = useAuth();
+  const { can, me, property } = useAuth(); const zone = zoneOf(property);
   const d = useLive<Detail>(`${base}/${id}`, 20_000);
   const [mode, setMode] = useState<null | 'message' | 'return' | 'dispose' | 'note' | 'reopen' | 'owner'>(null);
   const { busy, problem, run, clear } = useAction();
@@ -123,7 +126,7 @@ function DetailSheet({ base, id, onChanged, onClose }: { base: string; id: strin
         <div className="card inner stack small">
           <div className="row between"><span>{t(`lfw.c.${o.category}` as Key)}{o.highValue ? ` · ${t('lfw.highValue')}` : ''}</span><Badge tone={tone(o.status)}>{t(`lfw.s.${o.status}` as Key)}</Badge></div>
           {o.description && <span>{o.description}</span>}
-          <span className="muted">{[o.roomNumber && `${t('common.room')} ${o.roomNumber}`, o.location, shortDate(o.foundAt.slice(0, 10), locale), o.foundBy].filter(Boolean).join(' · ')}</span>
+          <span className="muted">{[o.roomNumber && `${t('common.room')} ${o.roomNumber}`, o.location, shortDate(foundDay(o.foundAt, zone), locale), o.foundBy].filter(Boolean).join(' · ')}</span>
           {o.storageLocation && <span>{t('lfw.storage')}: <strong>{o.storageLocation}</strong></span>}
           <span>{o.guest ? <>{t('lfw.ownerIs')}: <strong>{o.guest.name}</strong>{o.reservationRef ? ` (${o.reservationRef})` : ''}</> : <span className="muted">{t('lfw.noOwner')}</span>}</span>
           {o.disposeAfter && open && <span className={o.canDisposeNow ? 'warnbox' : 'muted'}>{t('lfw.keepUntil')} {shortDate(o.disposeAfter, locale)}</span>}
@@ -170,7 +173,7 @@ function DetailSheet({ base, id, onChanged, onClose }: { base: string; id: strin
           <div className="row"><input value={f.reason} placeholder={t('common.reason')} onChange={(e) => setF({ ...f, reason: e.target.value })} /><button disabled={busy || f.reason.trim().length < 3} onClick={() => act('reopen', { reason: f.reason.trim() })}>{t('lfw.reopen')}</button></div>)}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         <h3>{t('rs.tab.history')}</h3>
-        <ul className="plain small">{o.events.map((e, i) => <li key={i} className="row between"><span>{t(`lfw.e.${e.action}` as Key) === `lfw.e.${e.action}` ? e.action : t(`lfw.e.${e.action}` as Key)}{e.note ? ` · ${e.note}` : ''}</span><span className="muted">{e.by} · {new Date(e.at).toLocaleString(locale === 'ur' ? 'ur-PK' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })}</span></li>)}</ul>
+        <ul className="plain small">{o.events.map((e, i) => <li key={i} className="row between"><span>{t(`lfw.e.${e.action}` as Key) === `lfw.e.${e.action}` ? e.action : t(`lfw.e.${e.action}` as Key)}{e.note ? ` · ${e.note}` : ''}</span><span className="muted">{e.by} · {dateTime(e.at, locale, zone)}</span></li>)}</ul>
       </>)}
     </Sheet>
   );

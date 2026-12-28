@@ -203,8 +203,8 @@ export class FrontDeskService {
 
     const early = bd === line.arrival && hoursBeforeArrival(line.arrival, p.check_in_time, p.timezone, this.clock.now()) > 0;
     const lateArrival = bd > line.arrival;
-    await this.res.history(trx, propertyId, id, { lineId, action: 'CHECK_IN_DETAILS', details: { room: room.number, occupants: occupants.length, early, lateArrival, byCalendar: datedByCalendar({ businessDate: p.business_date, timezone: p.timezone, now: this.clock.now() }), ...(held ? { heldNight: true } : {}), ...(bd !== p.business_date ? { arrivedOn: bd, businessDate: p.business_date } : {}) } });
-    await this.audit.record(trx, { action: 'frontdesk.check_in', resourceType: 'reservation', resourceId: id, propertyId, after: { room: room.number, occupants: occupants.length, early, lateArrival, ...(held ? { heldNight: true } : {}), notReadyOverride: !i.continuing && room.hk_status === 'DIRTY', ...(i.continuing ? { continuing: true } : {}), ...(bd !== p.business_date ? { arrivedOn: bd, businessDate: p.business_date } : {}) } });
+    await this.res.history(trx, propertyId, id, { lineId, action: 'CHECK_IN_DETAILS', details: { room: room.number, occupants: occupants.length, early, lateArrival, byCalendar: datedByCalendar({ businessDate: p.business_date, timezone: p.timezone, now: this.clock.now() }), ...(held ? { heldNight: true } : {}), ...(bd !== p.business_date || bd !== today ? { arrivedOn: bd, businessDate: p.business_date, today } : {}) } });
+    await this.audit.record(trx, { action: 'frontdesk.check_in', resourceType: 'reservation', resourceId: id, propertyId, after: { room: room.number, occupants: occupants.length, early, lateArrival, ...(held ? { heldNight: true } : {}), notReadyOverride: !i.continuing && room.hk_status === 'DIRTY', ...(i.continuing ? { continuing: true } : {}), ...(bd !== p.business_date || bd !== today ? { arrivedOn: bd, businessDate: p.business_date, today } : {}) } });
     const complianceHits = await this.compliance.record(trx, cctx, userId, id, enforced);
     return { room: { id: room.id, number: room.number }, earlyCheckIn: early, lateArrival, occupants: occupants.length, compliance: complianceHits, registration };
   }
@@ -357,9 +357,13 @@ export class FrontDeskService {
       // but not the nights the guest slept that the night audit has not closed yet (the audit is late, and last night is still the open day): they were sold,
       // and a guest who says they came last night must not be sold them again. Only nights that are over by the calendar: a guest who leaves before the
       // night is over (a short stay, that evening) gives it back to be sold again, as before
-      const outDay = line.checked_in_business_date && line.checked_in_business_date > bd ? line.checked_in_business_date : bd;     // the business day of this check-out
-      const over = this.arrivalDay(p), keptTo = newDeparture < over ? newDeparture : over;
-      const kept = outDay < keptTo ? { from: outDay, to: keptTo } : null;
+      // the day of this check-out is the day the guest leaves, by the same rule as a check-in: the calendar day from 6 AM while the audit is late. A morning check-out
+      // before a late audit is then still this morning's departure once that audit has run, on Today and in the Day Review, and can be undone today like a check-in
+      const over = this.arrivalDay(p);
+      const inDay = line.checked_in_business_date ? String(line.checked_in_business_date).slice(0, 10) : null;
+      const outDay = inDay && inDay > over ? inDay : over;
+      const keptFrom = inDay && inDay > bd ? inDay : bd, keptTo = newDeparture < over ? newDeparture : over;
+      const kept = keptFrom < keptTo ? { from: keptFrom, to: keptTo } : null;
       if (kept) await this.inv.reserve(trx, { propertyId, roomTypeId: line.room_type_id, arrival: kept.from, departure: kept.to, ref: { type: 'reservation', id } });
       const early = newDeparture < line.departure;
       let shortInfo: { mode: string; percent: number; hours: number; charged: string; waived: string } | null = null;
@@ -521,8 +525,10 @@ export class FrontDeskService {
   private async walkInIn(trx: Trx, propertyId: string, userId: string, i: z.infer<typeof S.WalkIn>) {
     const p = await this.res.prop(trx, propertyId);
     // booked from today, also while last night's audit has not been run. Then the desk may still say the guest came in last night (it was busy, or the guest came at 4 AM): the days since the open date are offered
+    // last night at the earliest, however many audits are still to be run: a guest who came before that is booked as a booking, by someone who may date one
     const today = this.arrivalDay(p); const arrival = i.arrival ?? today, departure = addDays(arrival, i.nights);
-    if (arrival < p.business_date || arrival > today) throw fail(422, 'WALK_IN_DATE', today === p.business_date ? `A walk-in arrives today, ${today}. For another date, make a booking.` : `This guest can have arrived between ${p.business_date} and ${today}.`, { field: 'arrival' });
+    const earliest = addDays(today, -1) > p.business_date ? addDays(today, -1) : p.business_date;
+    if (arrival < earliest || arrival > today) throw fail(422, 'WALK_IN_DATE', today === p.business_date ? `A walk-in arrives today, ${today}. For another date, make a booking.` : `This guest can have arrived last night (${earliest}) or today (${today}). For another date, make a booking.`, { field: 'arrival' });
     let residency: 'RESIDENT' | 'NON_RESIDENT';
     if (i.guestId) { const g = await trx.selectFrom('guest').select(['residency']).where('id', '=', i.guestId).executeTakeFirst(); if (!g) throw fail(422, 'REFERENCE_INVALID', 'Guest not found'); residency = g.residency; }
     else residency = residencyOf(i.guest!.nationality);

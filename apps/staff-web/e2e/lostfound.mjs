@@ -14,8 +14,8 @@ const types = (await hira.get(`/v1/properties/${pid}/rack?days=1`)).roomTypes;
 await hira.post(`/v1/properties/${pid}/front-desk/walk-ins`, { guest: { fullName: `Zubair Lost ${stamp}`, phone: `0333${stamp}1`, nationality: 'PK' }, roomTypeId: types.find((x) => x.availability[0].available > 0).id, nights: 1, adults: 1,
   occupants: [{ fullName: `Zubair Lost ${stamp}`, isPrimary: true, idType: 'CNIC', idNumber: '35202-1234567-1', nationality: 'PK' }] }, { 'idempotency-key': `lf-e2e-${stamp}-0001` });
 
-async function login(email, width = 1280) {
-  const ctx = await browser.newContext({ viewport: { width, height: 900 } });
+async function login(email, width = 1280, timezoneId = undefined) {
+  const ctx = await browser.newContext({ viewport: { width, height: 900 }, ...(timezoneId ? { timezoneId } : {}) });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => { console.log('PAGEERROR', e.message); fail.push('pageerror ' + e.message); });
   await page.goto(BASE);
@@ -26,8 +26,15 @@ async function login(email, width = 1280) {
 }
 const sheet = (p) => p.locator('.sheet').last();
 
-const sana = await login('sana@sunset.local');
+// on a phone whose clock is not set to Pakistan time: the time found is the hotel's all the same
+const sana = await login('sana@sunset.local', 1280, 'UTC');
+const hotelNow = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date()).replace(' ', 'T');
 await sana.getByRole('button', { name: 'Add a found item' }).click();
+const foundOn = sheet(sana).getByLabel('Found on');
+const shown = await foundOn.inputValue();
+check('the time found starts at the hotel’s time now', Math.abs(Date.parse(`${shown}Z`) - Date.parse(`${hotelNow()}Z`)) <= 3 * 60_000);
+const typed = `${shown.slice(0, 10)}T00:30`;                                                       // just after midnight at the hotel: the browser's day is the one before
+await foundOn.fill(typed);
 await sheet(sana).locator('input[type=file]').setInputFiles({ name: 'wallet.png', mimeType: 'image/png', buffer: PNG });
 await sheet(sana).getByLabel('What was found?').fill(`Black wallet ${stamp}`);
 await sheet(sana).locator('select').first().selectOption('DOCUMENT');
@@ -35,6 +42,8 @@ await sheet(sana).getByLabel('Kept at').fill('Front desk safe');
 await sheet(sana).getByRole('button', { name: 'Save item' }).click();
 const row = sana.locator('li', { hasText: `Black wallet ${stamp}` });
 await row.waitFor();
+const saved = (await hira.get(`/v1/properties/${pid}/lost-found?status=OPEN&q=${stamp}`)).items.find((x) => x.item === `Black wallet ${stamp}`);
+check('the time typed is saved as the hotel’s time', new Date(saved?.foundAt ?? 0).toISOString() === new Date(`${typed}:00+05:00`).toISOString());
 check('the item is listed with its reference, place kept and a picture', (await row.innerText()).includes('Front desk safe') && /LF-[A-Z]+-\d\d-\d{5}/.test(await row.innerText()) && (await row.locator('img.lf-thumb').count()) === 1);
 
 await row.click();

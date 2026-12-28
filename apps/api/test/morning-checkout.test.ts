@@ -110,7 +110,7 @@ describe('checking out in the morning before the night audit', () => {
     expect(out.checkOut).toMatchObject({ earlyDeparture: false, originalDeparture: null, overstayNights: 0, leftOn: '2026-11-08', folio: { closed: true, balance: { amount: '0.00' } } });
     expect(out.lines[0]).toMatchObject({ status: 'CHECKED_OUT', departure: '2026-11-08' });
     expect(nightsOn(await folio(b, g))).toEqual([['Room 2026-11-05', '2026-11-07'], ['Room 2026-11-06', '2026-11-07'], ['Room 2026-11-07', '2026-11-07']]);
-    const rep = await ok(call('GET', u(b, 'insights/checkouts?from=2026-11-07&to=2026-11-07'), O));
+    const rep = await ok(call('GET', u(b, 'insights/checkouts?from=2026-11-08&to=2026-11-08'), O));                          // the day they left, counted from 6 AM, as arrivals are
     expect(rep.rows).toEqual([expect.objectContaining({ how: 'On the day', change: '', nights: 3 })]);
   });
 
@@ -156,7 +156,7 @@ describe('checking out in the morning before the night audit', () => {
     expect(await ok(call('GET', `${fee}?kind=LATE_CHECKOUT`, b.desk))).toMatchObject({ applies: true, minutes: 120, suggested: { amount: '6000.00' } });
     await ok(call('POST', fee, b.desk, { kind: 'LATE_CHECKOUT', action: 'CHARGE' })); await pay(b, g, '6000');
     expect((await ok(checkOut(b, g))).checkOut.folio.closed).toBe(true);
-    const rep = await ok(call('GET', u(b, 'insights/early-late?from=2026-11-07&to=2026-11-07'), O));
+    const rep = await ok(call('GET', u(b, 'insights/early-late?from=2026-11-08&to=2026-11-08'), O));
     expect(rep.rows).toEqual([expect.objectContaining({ kind: 'Late checkout', mins: 120, status: 'Charged' })]);
   });
 

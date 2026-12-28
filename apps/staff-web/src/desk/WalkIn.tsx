@@ -27,7 +27,9 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation }
   const base = `/v1/properties/${property!.id}`;
   // while last night's audit is late the guest is booked from today; the desk may still say they came in last night, when the entry is made in the morning
   const [came, setCame] = useState<string | null>(null);
-  const arrival = came && came >= businessDate && came <= arrivalDate ? came : arrivalDate;
+  // last night at the earliest: a guest who came on an earlier day is a booking, not a walk-in, even while several audits are still to be run
+  const earliest = addDays(arrivalDate, -1) > businessDate ? addDays(arrivalDate, -1) : businessDate;
+  const arrival = came && came >= earliest && came <= arrivalDate ? came : arrivalDate;
   const rack = useLive<RackData>(`${base}/rack?days=1&from=${arrival}`, 30_000);
   const matrix = useLive<Matrix>(`${base}/registration/requirements`, 600_000).data;
   const key = useMemo(newKey, []);
@@ -112,8 +114,8 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation }
           </div>
         )}
         <label>{t('wi.type')}<select value={typeId} onChange={(e) => setTypeId(e.target.value)}>{types.map((x) => <option key={x.id} value={x.id} disabled={free(x.id) <= 0}>{x.name} ({t('bk.left', { n: free(x.id) })})</option>)}</select></label>
-        <div className="grid2"><label>{t('bk.arrival')}{businessDate < arrivalDate ? <input type="date" value={arrival} min={businessDate} max={arrivalDate} onChange={(e) => { setCame(e.target.value || null); setApproval(null); }} dir="ltr" /> : <input type="date" value={arrival} readOnly disabled dir="ltr" />}</label><label>{t('bk.departure')}<input type="date" value={addDays(arrival, nights)} min={addDays(arrival, 1)} max={addDays(arrival, 30)} onChange={(e) => { if (e.target.value) setNights(Math.min(30, Math.max(1, nightsBetween(arrival, e.target.value)))); }} dir="ltr" /></label></div>
-        {businessDate < arrivalDate && <p className={arrival < arrivalDate ? 'warnbox small' : 'hint'} role="status">{t(arrival < arrivalDate ? 'wi.cameEarlier' : 'wi.lateRun', { date: shortDate(arrival < arrivalDate ? arrival : businessDate, locale), today: shortDate(arrivalDate, locale) })}</p>}
+        <div className="grid2"><label>{t('bk.arrival')}{businessDate < arrivalDate ? <input type="date" value={arrival} min={earliest} max={arrivalDate} onChange={(e) => { setCame(e.target.value || null); setApproval(null); }} dir="ltr" /> : <input type="date" value={arrival} readOnly disabled dir="ltr" />}</label><label>{t('bk.departure')}<input type="date" value={addDays(arrival, nights)} min={addDays(arrival, 1)} max={addDays(arrival, 30)} onChange={(e) => { if (e.target.value) setNights(Math.min(30, Math.max(1, nightsBetween(arrival, e.target.value)))); }} dir="ltr" /></label></div>
+        {businessDate < arrivalDate && <p className={arrival < arrivalDate ? 'warnbox small' : 'hint'} role="status">{t(arrival < arrivalDate ? 'wi.cameEarlier' : 'wi.lateRun', { date: shortDate(arrival < arrivalDate ? arrival : businessDate, locale), today: shortDate(arrivalDate, locale), night: shortDate(earliest, locale) })}</p>}
         <div className="grid2">{stepper(t('bk.nights'), nights, setNights, 1, 30)}{stepper(t('d.adults'), adults, setAdults, 1, 6)}{stepper(t('d.children'), children, setChildren, 0, 6)}{stepper(t('wi.mattress'), extraBeds, setExtraBeds, 0, 3)}</div>
         <p className="muted small">{t('wi.mattressHint')}</p>
         <div className="stack" role="group" aria-label={t('wi.room')}>
