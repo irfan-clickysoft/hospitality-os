@@ -1,8 +1,9 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { businessDate } from '../property-setup/schemas.js';
+import { AutomaticNightRun } from './automatic.js';
 import { NightAuditService } from './night-audit.service.js';
 import * as S from './schemas.js';
 
@@ -11,11 +12,14 @@ const uuid = () => new ParseUUIDPipe();
 
 @Controller('v1/properties/:propertyId/night-audit')
 export class NightAuditController {
-  constructor(@Inject(NightAuditService) private readonly svc: NightAuditService) {}
+  constructor(@Inject(NightAuditService) private readonly svc: NightAuditService, @Inject(AutomaticNightRun) private readonly auto: AutomaticNightRun) {}
 
-  /** What stands between us and closing the day: blocking and warning exceptions, the last audit, any run in progress. */
+  /** What stands between us and closing the day: blocking and warning exceptions, the last audit, any run in progress, and whether it runs by itself. */
   @Get('status') @RequirePermission('nightaudit.run', P)
-  status(@Param('propertyId', uuid()) pid: string) { return this.svc.status(pid); }
+  async status(@Param('propertyId', uuid()) pid: string) { const s = await this.svc.status(pid); return { ...s, automatic: await this.auto.view(pid) }; }
+  /** Switches the automatic night audit on or off, or changes its hour: for those who may also run it past a blocking exception (the branch's managers), with a second factor. */
+  @Put('automatic') @RequirePermission('nightaudit.override', P)
+  setAutomatic(@Param('propertyId', uuid()) pid: string, @Body() body: unknown) { return this.auto.set(pid, currentTenant().actorId!, parse(S.Automatic, body)); }
   /** Starts the audit for the current business date, or resumes a failed one. Runs to the end before it answers. */
   @Post('runs') @RequirePermission('nightaudit.run', P) @HttpCode(200)
   start(@Param('propertyId', uuid()) pid: string, @Body() body: unknown) { return this.svc.start(pid, currentTenant().actorId!, parse(S.StartRun, body ?? {})); }

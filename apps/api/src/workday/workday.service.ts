@@ -8,6 +8,7 @@ import { TenantDb } from '../db/tenant-db.js';
 import { loadBillCorrections } from '../folio/bill-correction-view.js';
 import { FolioService } from '../folio/folio.service.js';
 import { arrivalDay } from '../folio/leaving-date.js';
+import { autoState } from '../night-audit/automatic-window.js';
 import { openRejections } from '../folio/open-rejections.js';
 import { otherSales } from '../folio/other-sales.js';
 import { requestNeeded } from '../guest-portal/request-needed.js';
@@ -48,7 +49,9 @@ export class WorkdayService {
     const run = await trx.selectFrom('night_audit_run').select(['status', 'updated_at']).where('property_id', '=', propertyId).where('business_date', '=', bd).where('status', 'in', ['RUNNING', 'FAILED']).orderBy('started_at', 'desc').limit(1).executeTakeFirst();
     const stopped = !!run && (run.status === 'FAILED' || now - new Date(run.updated_at).getTime() > AUDIT_STALL_MS);
     const live = p.status === 'LIVE';
-    return { localDate, daysBehind: live ? daysBehind : 0, due: live && !run && daysBehind === 0 && localDate === bd && hour >= AUDIT_DUE_HOUR, stopped: live && stopped, running: !!run && !stopped };
+    // where the night audit runs by itself, nobody needs to run it: until its hour, and while it keeps trying, they need to clear its way
+    const auto = live && daysBehind <= 1 ? await autoState(trx, propertyId, bd, p.timezone, now) : null;
+    return { automatic: auto && auto.phase !== 'OVER' && (daysBehind === 1 || (localDate === bd && hour >= AUDIT_DUE_HOUR)) ? { time: auto.time, until: auto.until, trying: auto.phase === 'TRYING', waitingFor: auto.attempt?.status === 'WAITING' ? auto.attempt.reasons.map((r) => r.kind) : [] } : null, localDate, daysBehind: live ? daysBehind : 0, due: live && !run && daysBehind === 0 && localDate === bd && hour >= AUDIT_DUE_HOUR, stopped: live && stopped, running: !!run && !stopped };
   }
 
   /** What the branch has sold and taken for one business day (today by default): room nights, food and other charges, and cancellation and no-show charges on their own, then the money received by how it was paid.
@@ -192,9 +195,15 @@ export class WorkdayService {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const items: InboxItem[] = [];
       // closing the day: a night audit that stopped, a night that was never closed (everything since is recorded on the old date), or tonight's audit now due
-      if (runAudit || manage) {
-        const c = await this.closing(trx, propertyId, bd);
-        if (c.stopped && runAudit) items.push({ id: `AUDIT_STOPPED:${bd}`, kind: 'AUDIT_STOPPED', level: 'BLOCKER', at: null, title: bd });
+      const c = runAudit || manage || take ? await this.closing(trx, propertyId, bd) : null;
+      // it closes by itself in the morning, and a drawer left open is what stops it most: its cashier hears it from 23:00 on, and while it waits
+      if (c?.automatic && take) {
+        const mine = await trx.selectFrom('cashier_session').select('id').where('property_id', '=', propertyId).where('user_id', '=', userId).where('status', '=', 'OPEN').limit(1).executeTakeFirst();
+        if (mine) items.push({ id: `DRAWER_BEFORE_AUDIT:${mine.id}`, kind: 'DRAWER_BEFORE_AUDIT', level: c.automatic.trying ? 'BLOCKER' : 'ACTION', at: null, title: c.automatic.trying ? c.automatic.until : c.automatic.time });
+      }
+      if (c && (runAudit || manage)) {
+        if (c.automatic && !c.stopped) { if (c.automatic.waitingFor.length) items.push({ id: `AUDIT_WAITING:${bd}`, kind: 'AUDIT_WAITING', level: 'BLOCKER', at: null, title: bd }); }
+        else if (c.stopped && runAudit) items.push({ id: `AUDIT_STOPPED:${bd}`, kind: 'AUDIT_STOPPED', level: 'BLOCKER', at: null, title: bd });
         else if (c.daysBehind > 0 && !c.running) items.push({ id: `AUDIT_MISSED:${bd}`, kind: 'AUDIT_MISSED', level: 'BLOCKER', at: null, count: c.daysBehind, title: bd });
         else if (c.due && runAudit) items.push({ id: `AUDIT_DUE:${bd}`, kind: 'AUDIT_DUE', level: 'ACTION', at: null, title: bd });
       }
