@@ -3,7 +3,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { money, shortDate } from '../lib/format.js';
+import { money, shortDate, houseCurrency } from '../lib/format.js';
 import { Link } from '../shell/router.js';
 import { useAuth } from '../state.js';
 import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
@@ -58,7 +58,7 @@ export function CardSettlements() {
   const done = () => { setSheet(null); void loadOverview(); void loadAccount(); };
 
   const chosen = useMemo(() => (open ? open.lines.filter((l) => picked.has(l.key)) : []), [open, picked]);
-  const cur = open?.account.currency ?? 'PKR';
+  const cur = open?.account.currency ?? houseCurrency();
   const gross = chosen.reduce((s, l) => s + minor(l.amount.amount), 0n);
   const expected = chosen.some((l) => minor(l.amount.amount) > 0n && !l.expectedFee) ? null : chosen.reduce((s, l) => s + (l.expectedFee ? minor(l.expectedFee.amount) : 0n), 0n);
 

@@ -62,6 +62,7 @@ services:
       HOS_TEST_COPY: ${HOS_TEST_COPY:-0}
       ONLINE_PAYMENT_LIVE: ${ONLINE_PAYMENT_LIVE:-0}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      DEMO_HOTEL_PASSWORD: ${DEMO_HOTEL_PASSWORD:-}
       MCP_ENABLED: ${MCP_ENABLED:-0}                # the voice agent's MCP server at /v1/mcp (see deploy/.env.example)
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
       METRICS_TOKEN: ${METRICS_TOKEN:-}             # for a monitoring system (see docs/hosting.md)

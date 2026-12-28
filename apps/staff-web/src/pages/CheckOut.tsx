@@ -4,7 +4,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { isZero, money, shortDate, weekday } from '../lib/format.js';
+import { isZero, money, shortDate, weekday, houseCurrency } from '../lib/format.js';
 import { StepUpSlot, useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive, useWork } from '../state.js';
 import { CompanyBillings } from '../desk/BillToCompany.js';
@@ -66,7 +66,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
   const toAdd = roomAdd ?? (f ? (early ? (f.projection.leavingTodayDue ?? f.projection.unpostedDue) : f.projection.unpostedRemainingStay) : undefined);
   const notStayed = picked && mineNow ? minor(mineNow.unpostedRemainingStay) - minor(picked.due) : mineOnly ? (early ? minor(mineOnly.unpostedRemainingStay) - minor(mineOnly.leavingTodayDue) : 0) : f && early && f.projection.leavingTodayDue ? minor(f.projection.unpostedRemainingStay) - minor(f.projection.leavingTodayDue) : 0;
   const final: Amount | undefined = finalBase && shortAdj ? { amount: ((minor(finalBase) - shortAdj) / 100).toFixed(2), currency: finalBase.currency } : finalBase;
-  const cur = current?.currency ?? 'PKR';
+  const cur = current?.currency ?? houseCurrency();
   const day = (d: string) => `${weekday(d, locale)} ${shortDate(d, locale)}`;
   const [paying, setPaying] = useState(false); const [refunding, setRefunding] = useState(false); const [reason, setReason] = useState('');
   const [changed, setChanged] = useState<{ delta: number } | null>(null); const [lock, setLock] = useState(false);

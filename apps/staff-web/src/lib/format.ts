@@ -28,8 +28,13 @@ export const fromWallInput = (value: string, timeZone: string): string => {
 };
 export const isWeekend = (d: string): boolean => { const w = new Date(`${d}T00:00:00Z`).getUTCDay(); return w === 5 || w === 6; };
 
-/** "12000.00" → "12,000" (whole rupees when there are no paisa). */
-export function money(amount: string | { amount: string; currency?: string }, currency = 'PKR'): string {
+/** The currency of the branch on screen, for an amount that does not say its own. The signed-in app sets it (state.tsx). */
+let house = 'PKR';
+export const setHouseCurrency = (c: string | null | undefined): void => { house = c || 'PKR'; };
+export const houseCurrency = (): string => house;
+
+/** "12000.00" → "PKR 12,000" (no decimals when they are zero). */
+export function money(amount: string | { amount: string; currency?: string }, currency = house): string {
   const a = typeof amount === 'string' ? amount : amount.amount;
   const cur = typeof amount === 'string' ? currency : amount.currency ?? currency;
   const neg = a.startsWith('-');

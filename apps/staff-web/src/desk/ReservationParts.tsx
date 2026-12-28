@@ -4,7 +4,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { isNegative, money } from '../lib/format.js';
+import { isNegative, money, houseCurrency } from '../lib/format.js';
 import { StepUpSlot, useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
@@ -106,7 +106,7 @@ export function FolioPanel({ f, r, online, open, onAskAgain, onChanged }: { f: F
   return (
     <div className="stack">
       <div className="card inner">
-        <div className="row between"><span>{t('co.balanceNow')} {f.folio ? <span className="muted small" dir="ltr">{f.folio.folioNo}</span> : ''}</span><strong className={bal && bal.amount !== '0.00' ? (isNegative(bal) ? 'ok' : 'error') : ''}>{bal ? money(bal) : money({ amount: '0.00', currency: 'PKR' })}</strong></div>
+        <div className="row between"><span>{t('co.balanceNow')} {f.folio ? <span className="muted small" dir="ltr">{f.folio.folioNo}</span> : ''}</span><strong className={bal && bal.amount !== '0.00' ? (isNegative(bal) ? 'ok' : 'error') : ''}>{bal ? money(bal) : money({ amount: '0.00', currency: houseCurrency() })}</strong></div>
         {f.projection.unpostedNights > 0 && <p className="muted small">{t('fo.projection', { due: money(f.projection.unpostedDue), end: money(f.projection.balanceAtEndOfStay) })}</p>}
         {r.guarantee.depositPaid.amount !== '0.00' && <p className="muted small">{t('fo.depositHeld')}: {money(r.guarantee.depositPaid)}</p>}
       </div>
