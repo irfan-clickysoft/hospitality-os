@@ -65,15 +65,35 @@ export const bookingPace: Def = {
   },
 };
 
+/** Groups (D10 slice 2, register 19.17), for each stay date: nights of group bookings on the books, and rooms still held in open blocks and not yet taken, with the
+ *  group's agreed rate (rooms whose block has no agreed rate are counted apart and valued at the date's ADR). */
+async function groupNights(c: Ctx) {
+  const otb = await sql<{ d: string; n: number; rev: string }>`SELECT n.business_date::text AS d, count(*)::int AS n, coalesce(sum(n.total_minor), 0)::text AS rev FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id
+    JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id
+    WHERE n.tenant_id = ${c.tenantId} AND n.property_id = ${c.propertyId} AND n.business_date BETWEEN ${c.from}::date AND ${c.to}::date AND l.status IN ('CONFIRMED','CHECKED_IN') AND r.group_id IS NOT NULL GROUP BY n.business_date`.execute(c.trx);
+  const held = await sql<{ d: string; rated: number; rev: string; unrated: number }>`SELECT n.business_date::text AS d,
+      coalesce(sum(n.rooms - n.picked) FILTER (WHERE b.rate_minor IS NOT NULL), 0)::int AS rated, coalesce(sum((n.rooms - n.picked)::bigint * b.rate_minor) FILTER (WHERE b.rate_minor IS NOT NULL), 0)::text AS rev,
+      coalesce(sum(n.rooms - n.picked) FILTER (WHERE b.rate_minor IS NULL), 0)::int AS unrated
+    FROM group_block_night n JOIN group_block b ON b.tenant_id = n.tenant_id AND b.id = n.block_id JOIN reservation_group g ON g.tenant_id = b.tenant_id AND g.id = b.group_id
+    WHERE n.tenant_id = ${c.tenantId} AND b.property_id = ${c.propertyId} AND n.business_date BETWEEN ${c.from}::date AND ${c.to}::date AND b.released_at IS NULL AND g.status = 'OPEN' AND n.rooms > n.picked
+    GROUP BY n.business_date`.execute(c.trx);
+  return { otb: new Map(otb.rows.map((x) => [x.d, { n: x.n, rev: BigInt(x.rev) }])), held: new Map(held.rows.map((x) => [x.d, { rated: x.rated, rev: BigInt(x.rev), unrated: x.unrated }])) };
+}
+
 export const BUCKETS: Array<[number, number]> = [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 14], [15, 21], [22, 30], [31, 60], [61, 90], [91, 180], [181, 365]];
 export const bucketOf = (lead: number) => BUCKETS.findIndex(([a, b]) => lead >= a && lead <= b);
 export const MIN_SAMPLES = 8;
 
 export const forecast: Def = {
   id: 'forecast', name: 'Occupancy and revenue forecast', category: 'sales', kind: 'analytical', permissions: ['management.view', 'report.view'], roles: ['manager', 'accounts'],
-  purpose: 'Expected room nights, occupancy and room revenue for coming dates: what is on the books plus the pickup that usually follows at that distance from the date, with the evidence shown.',
+  purpose: 'Expected room nights, occupancy and room revenue for coming dates: what is on the books plus the pickup that usually follows at that distance from the date, with the evidence shown, and the group business on the books and still held.',
   basis: [{ id: 'stay', label: 'Stay date' }], range: 'next30',
-  definitions: [{ term: 'Method', text: 'Forecast nights = nights on the books now + typical pickup, capped at sellable rooms. Typical pickup for a distance (lead) of L days is the average, over the last 90 stay dates, of (rooms finally sold − nights that were on the books L days before). Leads are grouped (0,1,2…7, 8–14, 15–21, 22–30, 31–60, 61–90, 91–180, 181–365).' },
+  params: [{ key: 'view', label: 'Rooms held for groups', default: 'BESIDE', options: [{ value: 'BESIDE', label: 'Shown beside the forecast' }, { value: 'ADD', label: 'Added to the forecast' }] }],
+  definitions: [{ term: 'Group nights and revenue on the books', text: 'Confirmed and in-house nights of bookings made for a group, at booked prices before tax. They are already part of “On the books”.' },
+    { term: 'Group rooms still held', text: 'Rooms held in open group blocks for the date and not yet taken by a booking. They go back on sale at the group’s cutoff.' },
+    { term: 'Group revenue still held', text: 'Rooms still held × the group’s agreed rate; where a block has no agreed rate, the ADR used for the date.' },
+    { term: 'Added to the forecast', text: 'When chosen, the rooms still held are added to the forecast nights (never above the sellable rooms) and their revenue to the forecast revenue. Shown beside it, the forecast is the statistical one alone.' },
+    { term: 'Method', text: 'Forecast nights = nights on the books now + typical pickup, capped at sellable rooms. Typical pickup for a distance (lead) of L days is the average, over the last 90 stay dates, of (rooms finally sold − nights that were on the books L days before). Leads are grouped (0,1,2…7, 8–14, 15–21, 22–30, 31–60, 61–90, 91–180, 181–365).' },
     { term: 'Samples', text: 'How many past (date, lead) pairs the typical pickup is based on. Fewer than 8: no forecast is shown for that date. Fewer than 30: low confidence.' }, { term: 'Forecast revenue', text: 'Forecast nights × room ADR. ADR is the average price of the nights on the books for that date; if none, the property’s ADR over the last 30 closed days.' },
     { term: 'Not the same as', text: 'On the books (confirmed only), the sales pipeline (unconfirmed), recognized revenue (earned) or cash collected. A forecast is an estimate, never a promise.' }],
   async run(c) {
@@ -81,7 +101,8 @@ export const forecast: Def = {
     const hist = await sql<{ lead: number; pickup: number }>`WITH h AS (SELECT snapshot_date AS sd, stay_date AS d, sum(rooms)::int AS otb FROM booking_snapshot WHERE tenant_id = ${c.tenantId} AND property_id = ${c.propertyId} AND stay_date BETWEEN ${addDays(bd, -90)}::date AND ${addDays(bd, -1)}::date AND snapshot_date <= stay_date GROUP BY 1, 2)
       SELECT (h.d - h.sd)::int AS lead, (s.rooms_sold - h.otb)::int AS pickup FROM h JOIN daily_property_stats s ON s.tenant_id = ${c.tenantId} AND s.property_id = ${c.propertyId} AND s.business_date = h.d`.execute(c.trx);
     const stats = BUCKETS.map(() => ({ n: 0, sum: 0 })); for (const x of hist.rows) { const b = bucketOf(x.lead); if (b >= 0) { stats[b]!.n++; stats[b]!.sum += x.pickup; } }
-    const now = await booksNow(c); const sell = await sellable(c);
+    const now = await booksNow(c); const sell = await sellable(c); const grp = await groupNights(c); const addGroups = c.params.view === 'ADD';
+    let unpriced = 0;
     const adrRow = await sql<{ rev: string; sold: string }>`SELECT coalesce(sum(room_revenue_minor), 0)::text AS rev, coalesce(sum(rooms_sold), 0)::text AS sold FROM daily_property_stats WHERE tenant_id = ${c.tenantId} AND property_id = ${c.propertyId} AND business_date BETWEEN ${addDays(bd, -30)}::date AND ${addDays(bd, -1)}::date`.execute(c.trx);
     const recentAdr = BigInt(adrRow.rows[0]!.sold) > 0n ? BigInt(adrRow.rows[0]!.rev) / BigInt(adrRow.rows[0]!.sold) : null;
     const rows: Row[] = []; let missing = 0;
@@ -91,19 +112,30 @@ export const forecast: Def = {
       const o = now.get(d) ?? { n: 0, rev: 0n }; const cap = sell.get(d) ?? 0; const enough = st.n >= MIN_SAMPLES;
       const pickup = enough ? Math.round((st.sum / st.n) * 10) / 10 : null; const fn = enough ? Math.min(cap, Math.max(0, Math.round(o.n + (st.sum / st.n)))) : null;
       const adr = o.n > 0 ? o.rev / BigInt(o.n) : recentAdr; if (!enough) missing++;
-      rows.push({ date: d, lead, otb: o.n, pickup, samples: st.n, nights: fn, occ: fn === null ? null : pctOf(fn, cap), adr: adr === null ? null : adr.toString(), revenue: fn === null || adr === null ? null : (adr * BigInt(fn)).toString(), confidence: !enough ? 'Not enough history' : st.n >= 30 ? 'Good' : 'Low' });
+      const go = grp.otb.get(d) ?? { n: 0, rev: 0n }; const gh = grp.held.get(d) ?? { rated: 0, rev: 0n, unrated: 0 };
+      const held = gh.rated + gh.unrated; const heldRev = gh.rev + (adr ?? 0n) * BigInt(gh.unrated); if (adr === null) unpriced += gh.unrated;
+      let nights = fn; let revenue = fn === null || adr === null ? null : adr * BigInt(fn);
+      if (addGroups && nights !== null && held > 0) { const added = Math.min(cap, nights + held) - nights; nights += added; revenue = (revenue ?? 0n) + (heldRev * BigInt(added)) / BigInt(held); }
+      rows.push({ date: d, lead, otb: o.n, pickup, samples: st.n, nights, occ: nights === null ? null : pctOf(nights, cap), adr: adr === null ? null : adr.toString(), revenue: revenue === null ? null : revenue.toString(),
+        gOtb: go.n, gRev: go.rev.toString(), held, heldRev: heldRev.toString(), confidence: !enough ? 'Not enough history' : st.n >= 30 ? 'Good' : 'Low' });
     }
     const ok = rows.filter((r) => r.nights !== null); const tN = ok.reduce((t, r) => t + Number(r.nights), 0); const tO = ok.reduce((t, r) => t + Number(r.otb), 0); const tS = ok.reduce((t, r) => t + (sell.get(r.date as string) ?? 0), 0);
     const tRev = ok.reduce((t, r) => t + BigInt((r.revenue as string | null) ?? 0), 0n);
     const warnings: string[] = [];
     if (hist.rows.length === 0) warnings.push('No snapshot history yet, so no forecast can be made. Snapshots are saved each time a business day closes; a forecast needs a few weeks of them.');
     else if (missing) warnings.push(`${missing} of ${rows.length} dates do not have enough history at their distance (fewer than ${MIN_SAMPLES} samples) and show no forecast.`);
-    return { kpis: [{ key: 'n', label: 'Forecast room nights', value: ok.length ? tN : '—', type: ok.length ? 'int' : 'text', definition: 'Sum of forecast nights for dates that have a forecast.' }, { key: 'otb', label: 'Of which on the books', value: ok.length ? tO : '—', type: ok.length ? 'int' : 'text', definition: 'Confirmed and in-house nights for the same dates.' },
+    if (unpriced) warnings.push(`${unpriced} group room-night(s) still held have no agreed rate and no ADR to value them with, so they are counted at nothing.`);
+    const gOn = rows.reduce((t, r) => t + BigInt(r.gRev as string), 0n); const gHeld = rows.reduce((t, r) => t + BigInt(r.heldRev as string), 0n); const hN = rows.reduce((t, r) => t + Number(r.held), 0);
+    return { kpis: [{ key: 'grp', label: 'Group revenue on the books and held', value: dec(gOn + gHeld), type: 'money', definition: 'Revenue of group bookings on the books, plus the rooms still held for groups at their agreed rate, for the dates shown. Before tax.' },
+      { key: 'held', label: 'Group rooms still held', value: hN, type: 'int', definition: 'Room-nights held in open group blocks and not yet taken.' }, { key: 'n', label: 'Forecast room nights', value: ok.length ? tN : '—', type: ok.length ? 'int' : 'text', definition: 'Sum of forecast nights for dates that have a forecast.' }, { key: 'otb', label: 'Of which on the books', value: ok.length ? tO : '—', type: ok.length ? 'int' : 'text', definition: 'Confirmed and in-house nights for the same dates.' },
         { key: 'occ', label: 'Forecast occupancy', value: ok.length ? pctOf(tN, tS) : '—', type: ok.length ? 'pct' : 'text', definition: 'Forecast nights ÷ sellable nights for those dates.' }, { key: 'rev', label: 'Forecast room revenue', value: ok.length ? dec(tRev) : '—', type: ok.length ? 'money' : 'text', definition: 'Forecast nights × ADR, excluding tax. An estimate.' }],
       columns: [{ key: 'date', label: 'Stay date', type: 'date' }, { key: 'lead', label: 'Days ahead', type: 'int' }, { key: 'otb', label: 'On the books', type: 'int', total: true }, { key: 'pickup', label: 'Typical pickup (nights)' }, { key: 'samples', label: 'Samples', type: 'int', hidden: false }, { key: 'nights', label: 'Forecast nights', type: 'int', total: true }, { key: 'occ', label: 'Forecast occupancy %', type: 'pct' },
-        { key: 'adr', label: 'ADR used', type: 'money' }, { key: 'revenue', label: 'Forecast revenue', type: 'money', total: true }, { key: 'confidence', label: 'Confidence', type: 'badge' }],
+        { key: 'adr', label: 'ADR used', type: 'money' }, { key: 'revenue', label: 'Forecast revenue', type: 'money', total: true },
+        { key: 'gOtb', label: 'Group nights on the books', type: 'int', total: true }, { key: 'gRev', label: 'Group revenue on the books', type: 'money', total: true },
+        { key: 'held', label: 'Group rooms still held', type: 'int', total: true }, { key: 'heldRev', label: 'Group revenue still held', type: 'money', total: true }, { key: 'confidence', label: 'Confidence', type: 'badge' }],
       chart: { kind: 'line', x: 'date', series: [{ key: 'occ', label: 'Forecast occupancy %' }] }, rows, warnings,
-      notes: ['A statistical estimate from this property’s own history; it does not know about events, rate changes or groups not yet booked. Each row shows what it was based on.', 'How close past forecasts were is in the Forecast accuracy report.'] };
+      notes: ['A statistical estimate from this property’s own history; it does not know about events, rate changes or groups not yet blocked. Each row shows what it was based on.',
+        addGroups ? 'Rooms still held for groups are added to the forecast nights and revenue.' : 'Rooms still held for groups are shown beside the forecast, not in it: choose “Added to the forecast” to count them in.', 'How close past forecasts were is in the Forecast accuracy report.'] };
   },
 };
 

@@ -148,7 +148,7 @@ export class SalesService {
   // ---------------------------------------------------------------- how they are shown
 
   private async leadsWhere(trx: Trx, where: (q: ReturnType<SalesService['leadBase']>) => ReturnType<SalesService['leadBase']>, today: string) {
-    const rows = await where(this.leadBase(trx)).orderBy('l.created_at', 'desc').limit(300).execute();
+    const rows = await where(this.leadBase(trx)).orderBy('l.created_at', 'desc').orderBy('l.updated_at', 'desc').limit(300).execute();
     return rows.map((r) => ({
       id: r.id, name: r.name, contactName: r.contact_name, phone: r.phone, email: r.email, source: r.source, status: r.status, note: r.note,
       property: r.property_id ? { id: r.property_id, name: r.property_name! } : null, company: r.company_id ? { id: r.company_id, name: r.company_name! } : null,
@@ -232,7 +232,7 @@ export class SalesService {
       await this.property(trx, i.propertyId); await this.company(trx, i.companyId);
       const l = await trx.insertInto('sales_lead').values({
         tenant_id: currentTenant().tenantId, name: i.name, contact_name: i.contactName, phone: i.phone, email: i.email, source: i.source, property_id: i.propertyId ?? null,
-        company_id: i.companyId ?? null, owner_id: ownerId, note: i.note, created_by: me(),
+        company_id: i.companyId ?? null, owner_id: ownerId, note: i.note, created_by: me(), created_at: new Date(this.clock.now()),
       }).returningAll().executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'sales.lead.add', resourceType: 'sales_lead', resourceId: l.id, propertyId: l.property_id ?? undefined, after: { name: l.name, source: l.source, ownerId, companyId: l.company_id } });
       return { id: l.id, status: l.status, version: l.version };
@@ -269,9 +269,9 @@ export class SalesService {
       const companyId = i.companyId === undefined ? l.company_id : i.companyId; await this.company(trx, companyId);
       const o = await trx.insertInto('sales_opportunity').values({
         tenant_id: currentTenant().tenantId, property_id: p.id, name: i.name ?? l.name, company_id: companyId, lead_id: l.id, owner_id: l.owner_id,
-        value_minor: Money.parse(i.value, p.currency).minor.toString(), currency: p.currency, expected_on: i.expectedOn, room_nights: i.roomNights ?? null, note: l.note, created_by: me(),
+        value_minor: Money.parse(i.value, p.currency).minor.toString(), currency: p.currency, expected_on: i.expectedOn, room_nights: i.roomNights ?? null, note: l.note, created_by: me(), created_at: new Date(this.clock.now()),
       }).returningAll().executeTakeFirstOrThrow();
-      const n = await trx.updateTable('sales_lead').set({ status: 'QUALIFIED', opportunity_id: o.id, company_id: companyId, property_id: p.id, closed_at: sql<Date>`now()` as never, ...bump(l.version) })
+      const n = await trx.updateTable('sales_lead').set({ status: 'QUALIFIED', opportunity_id: o.id, company_id: companyId, property_id: p.id, closed_at: new Date(this.clock.now()), ...bump(l.version) })
         .where('id', '=', lid).returning(['version']).executeTakeFirstOrThrow();
       if (companyId) await this.toAccount(trx, lid, companyId);
       await this.audit.record(trx, { action: 'sales.lead.qualify', resourceType: 'sales_lead', resourceId: lid, propertyId: p.id, after: { opportunityId: o.id, value: i.value, currency: p.currency, expectedOn: i.expectedOn } });
@@ -284,7 +284,7 @@ export class SalesService {
     return this.tdb.tx(async (trx) => {
       const l = await this.leadRow(trx, lid, true); this.same(l.version, i.version);
       if (l.status === 'QUALIFIED' || l.status === 'DISQUALIFIED') throw err(409, 'LEAD_CLOSED', 'This lead is closed already');
-      const n = await trx.updateTable('sales_lead').set({ status: 'DISQUALIFIED', closed_reason: i.reason, closed_at: sql<Date>`now()` as never, ...bump(l.version) }).where('id', '=', lid).returning(['version']).executeTakeFirstOrThrow();
+      const n = await trx.updateTable('sales_lead').set({ status: 'DISQUALIFIED', closed_reason: i.reason, closed_at: new Date(this.clock.now()), ...bump(l.version) }).where('id', '=', lid).returning(['version']).executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'sales.lead.disqualify', resourceType: 'sales_lead', resourceId: lid, propertyId: l.property_id ?? undefined, note: i.reason });
       return { id: lid, status: 'DISQUALIFIED', version: n.version };
     });
@@ -357,7 +357,7 @@ export class SalesService {
       const p = (await this.property(trx, i.propertyId))!; await this.company(trx, i.companyId);
       const o = await trx.insertInto('sales_opportunity').values({
         tenant_id: currentTenant().tenantId, property_id: p.id, name: i.name, company_id: i.companyId ?? null, owner_id: ownerId, value_minor: Money.parse(i.value, p.currency).minor.toString(),
-        currency: p.currency, expected_on: i.expectedOn, room_nights: i.roomNights ?? null, note: i.note, created_by: me(),
+        currency: p.currency, expected_on: i.expectedOn, room_nights: i.roomNights ?? null, note: i.note, created_by: me(), created_at: new Date(this.clock.now()),
       }).returningAll().executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'sales.opportunity.add', resourceType: 'sales_opportunity', resourceId: o.id, propertyId: p.id, after: { name: o.name, value: i.value, currency: p.currency, expectedOn: i.expectedOn, ownerId } });
       return { id: o.id, stage: o.stage, version: o.version };
@@ -391,7 +391,7 @@ export class SalesService {
       const o = await this.oppRow(trx, oid, true); this.same(o.version, i.version);
       if (o.stage === i.stage) throw err(409, 'SAME_STAGE', 'It is at that stage already');
       const closing = i.stage === 'WON' || i.stage === 'LOST';
-      const n = await trx.updateTable('sales_opportunity').set({ stage: i.stage, lost_reason: i.stage === 'LOST' ? i.reason! : null, closed_at: closing ? sql<Date>`now()` as never : null, ...bump(o.version) })
+      const n = await trx.updateTable('sales_opportunity').set({ stage: i.stage, lost_reason: i.stage === 'LOST' ? i.reason! : null, closed_at: closing ? new Date(this.clock.now()) : null, ...bump(o.version) })
         .where('id', '=', oid).returning(['version']).executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: closing ? (i.stage === 'WON' ? 'sales.opportunity.won' : 'sales.opportunity.lost') : 'sales.opportunity.stage', resourceType: 'sales_opportunity', resourceId: oid,
         propertyId: o.property_id, before: { stage: o.stage }, after: { stage: i.stage }, note: i.reason });
@@ -484,8 +484,10 @@ export class SalesService {
 
   account(cid: string) {
     return this.tdb.tx(async (trx) => {
-      const c = await trx.selectFrom('company').select(['id', 'name']).where('id', '=', cid).executeTakeFirst();
-      if (!c) throw err(404, 'NOT_FOUND', 'Account not found');
+      const row = await trx.selectFrom('company as co').leftJoin('staff_user as u', (j) => j.onRef('u.tenant_id', '=', 'co.tenant_id').onRef('u.id', '=', 'co.sales_owner_id'))
+        .select(['co.id', 'co.name', 'u.id as owner_id', 'u.full_name as owner_name']).where('co.id', '=', cid).executeTakeFirst();
+      if (!row) throw err(404, 'NOT_FOUND', 'Account not found');
+      const c = { id: row.id, name: row.name, salesOwner: row.owner_id ? { id: row.owner_id, name: row.owner_name } : null };
       const today = await this.today(trx);
       const opportunities = await this.oppsWhere(trx, (q) => q.where('o.company_id', '=', cid), today);
       const leads = await this.leadsWhere(trx, (q) => q.where('l.company_id', '=', cid).where('l.status', 'in', ['NEW', 'WORKING']), today);

@@ -15,7 +15,7 @@ import { Waiting } from '../ui/Waiting.js';
  * One sales team for the business: the board covers every branch unless narrowed to one.
  */
 interface Amount { amount: string; currency: string }
-interface Ref { id: string; name: string }
+export interface Ref { id: string; name: string }
 type Stage = 'PROSPECT' | 'PROPOSAL' | 'NEGOTIATION' | 'WON' | 'LOST';
 interface Activity { id: string; kind: string; subject: string; note: string | null; status: 'PLANNED' | 'DONE' | 'CANCELLED'; dueOn: string | null; doneAt: string | null; outcome: string | null; cancelledReason: string | null;
   owner: Ref; by: string; overdue: boolean; dueToday: boolean; company: Ref | null; lead: Ref | null; opportunity: Ref | null; version: number }
@@ -28,13 +28,13 @@ interface Board { today: string; recentDays: number; stages: Array<{ stage: Stag
 export const SOURCES = ['PHONE', 'EMAIL', 'WEBSITE', 'WALK_IN', 'REFERRAL', 'EVENT', 'SOCIAL', 'OTHER'] as const;
 const STAGES: Stage[] = ['PROSPECT', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'];
 const KINDS = ['CALL', 'VISIT', 'EMAIL', 'MEETING'] as const;
-const day = (d: string, locale: Locale) => new Intl.DateTimeFormat(intlTag(locale), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${d.slice(0, 10)}T00:00:00Z`));
+export const day = (d: string, locale: Locale) => new Intl.DateTimeFormat(intlTag(locale), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${d.slice(0, 10)}T00:00:00Z`));
 const worth = (xs: Amount[]) => xs.map((x) => money(x)).join(' + ');
-const usePeople = () => useLive<{ items: Ref[] }>('/v1/sales/people', 300_000);
+export const usePeople = () => useLive<{ items: Ref[] }>('/v1/sales/people', 300_000);
 /** A plain amount for an input box: "480000.00" → "480000". */
 const plain = (a: string) => a.replace(/\.00$/, '');
 
-function OwnerChips({ value, onChange }: { value: 'me' | 'all'; onChange: (v: 'me' | 'all') => void }) {
+export function OwnerChips({ value, onChange }: { value: 'me' | 'all'; onChange: (v: 'me' | 'all') => void }) {
   const { t } = useT();
   return <div className="chips" role="group" aria-label={t('crm.whose')}>{(['me', 'all'] as const).map((o) => <Chip key={o} active={value === o} onClick={() => onChange(o)}>{t(o === 'me' ? 'crm.mine' : 'crm.everyone')}</Chip>)}</div>;
 }
@@ -112,15 +112,15 @@ function OppForm({ companyId, onClose, onDone }: { companyId?: string; onClose: 
 }
 
 /** The company accounts a lead or opportunity may be with. */
-function CompanySelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function CompanySelect({ value, onChange, required }: { value: string; onChange: (v: string) => void; required?: boolean }) {
   const { t } = useT();
   const list = useLive<{ items: Array<Ref & { status: string }> }>('/v1/companies', 300_000);
   const items = (list.data?.items ?? []).filter((c) => c.status !== 'ARCHIVED' || c.id === value);
-  return <label>{t('crm.account')} ({t('common.optional')})<select value={value} onChange={(e) => onChange(e.target.value)}><option value="">{t('crm.noAccount')}</option>
+  return <label>{t('crm.account')}{required ? '' : ` (${t('common.optional')})`}<select value={value} onChange={(e) => onChange(e.target.value)}><option value="">{required ? '…' : t('crm.noAccount')}</option>
     {items.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>;
 }
 
-function OwnerSelect({ value, people, onChange }: { value: string; people?: Ref[]; onChange: (v: string) => void }) {
+export function OwnerSelect({ value, people, onChange }: { value: string; people?: Ref[]; onChange: (v: string) => void }) {
   const { t } = useT();
   return <label>{t('crm.salesperson')}<select value={value} onChange={(e) => onChange(e.target.value)}>
     {!people?.some((p) => p.id === value) && <option value={value}>{t('crm.me')}</option>}
@@ -454,7 +454,27 @@ export function SalesFollowUps() {
 
 // ------------------------------------------------------------------ on a company's account
 
-interface Account { company: Ref; today: string; opportunities: Opp[]; leads: Lead[]; planned: Activity[]; activities: Activity[] }
+/** Who looks after the account (D10 slice 2): their production is the stays booked for it. */
+function AccountOwner({ companyId, owner, onChanged }: { companyId: string; owner: Ref | null; onChanged: () => void }) {
+  const { t } = useT();
+  const { can } = useAuth();
+  const people = usePeople();
+  const a = useAction();
+  const [value, setValue] = useState(owner?.id ?? '');                                       // shows the choice at once, and goes back if it is refused
+  const set = async (v: string) => { const was = value; setValue(v); if (await a.run(() => api('PUT', `/v1/sales/accounts/${companyId}/owner`, { ownerId: v || null }))) onChanged(); else setValue(was); };
+  if (!can('sales.manage')) return <p className="small" data-account-owner><span className="muted">{t('crm.lookedAfterBy')}:</span> {owner?.name ?? t('crm.nobody')}</p>;
+  return (
+    <div className="stack" data-account-owner>
+      <label className="row">{t('crm.lookedAfterBy')}<select value={value} disabled={a.busy} onChange={(e) => set(e.target.value)}>
+        <option value="">{t('crm.nobody')}</option>
+        {owner && !people.data?.items.some((p) => p.id === owner.id) && <option value={owner.id}>{owner.name}</option>}
+        {(people.data?.items ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+      <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
+    </div>
+  );
+}
+
+interface Account { company: Ref & { salesOwner: Ref | null }; today: string; opportunities: Opp[]; leads: Lead[]; planned: Activity[]; activities: Activity[] }
 /** On a company's account: its business in the pipeline, open leads, and the calls, visits and e-mails with it. */
 export function AccountSales({ companyId }: { companyId: string }) {
   const { t, locale } = useT();
@@ -466,6 +486,7 @@ export function AccountSales({ companyId }: { companyId: string }) {
   return (
     <section className="stack" data-account-sales>
       <div className="row between"><h3>{t('crm.salesTitle')}</h3>{can('sales.manage') && <button onClick={() => setAdding(true)}>{t('crm.newOpp')}</button>}</div>
+      <AccountOwner companyId={companyId} owner={x.company.salesOwner} onChanged={acc.reload} />
       {x.opportunities.length === 0 ? <p className="muted small">{t('crm.noOpps')}</p> : (
         <ul className="plain rows">{x.opportunities.map((o) => (
           <li key={o.id}><button className="row-card" onClick={() => setOpen(o.id)}>

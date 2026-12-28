@@ -1,4 +1,5 @@
 import { dayIn, followUpsDue } from '../sales/sales.js';
+import { renewalsDue } from '../sales/contracts.js';
 import { HttpException, Inject, Injectable } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
 import type { DB } from '@hos/db';
@@ -209,6 +210,8 @@ export class WorkdayService {
         const tz = (await trx.selectFrom('property').select('timezone').where('id', '=', propertyId).executeTakeFirst())?.timezone ?? 'Asia/Karachi';
         const n = await followUpsDue(trx, userId, dayIn(this.clock.now(), tz));
         if (n) items.push({ id: `SALES_FOLLOW_UPS:${userId}`, kind: 'SALES_FOLLOW_UPS', level: 'ACTION', at: null, count: n });
+        const r = await renewalsDue(trx, userId, dayIn(this.clock.now(), tz));       // D10 slice 2: contracts whose renewal notice has started
+        if (r) items.push({ id: `CONTRACTS_TO_RENEW:${userId}`, kind: 'CONTRACTS_TO_RENEW', level: 'ACTION', at: null, count: r });
       }
       if (seeRes) {
         const today = await this.today(propertyId);

@@ -62,6 +62,7 @@ export const SECTIONS: Section[] = [
     { id: 'pipeline', label: 'crm.pipeline', show: any('sales.view'), Page: L(() => import('../desk/Sales.js'), 'SalesPipeline') },
     { id: 'leads', label: 'crm.leads', show: any('sales.view'), Page: L(() => import('../desk/Sales.js'), 'SalesLeads') },
     { id: 'followups', label: 'crm.followUps', show: any('sales.view'), Page: L(() => import('../desk/Sales.js'), 'SalesFollowUps') },
+    { id: 'contracts', label: 'crm.contracts', show: any('sales.view'), Page: L(() => import('../desk/SalesContracts.js'), 'SalesContracts') },
   ] },
   { id: 'inbox', path: '/inbox', label: 'nav.inbox', icon: 'inbox', show: exceptKitchen(() => true), primary: true },
   { id: 'tasks', path: '/tasks', label: 'nav.tasks', icon: 'tasks', show: exceptKitchen(any('maintenance.view', 'maintenance.request', 'compliance.view', 'fnb.order', 'visitor.log', 'arrivals.view_masked', 'frontdesk.check_in', 'damage.view', 'damage.report', 'case.view', 'case.report')), tabs: [
