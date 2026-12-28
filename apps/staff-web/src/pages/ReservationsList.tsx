@@ -80,7 +80,7 @@ export function ReservationsList() {
             {picking && <input type="checkbox" checked={picked.has(i.lineId)} disabled={!picked.has(i.lineId) && picked.size >= MAX_PICK} onChange={(e) => pick(i, e.target.checked)} aria-label={t('bu.pickOne', { name: i.guest.fullName, no: i.confirmationNo })} />}
             <Link to={bookingLink(i.reservationId, i.lineId)} className="qrow" style={picking ? { flex: 1 } : undefined}>
               <span className="q-main"><strong>{i.guest.fullName}{i.guest.vip && <span className="vip"> ★</span>}</strong>
-                <span className="muted small">{i.confirmationNo} · {i.roomType?.code} · {shortDate(i.arrival, locale)} → {shortDate(i.departure, locale)} · {t('d.nights', { n: i.nights })} · {i.assignedRoom ? `${t('d.room')} ${i.assignedRoom}` : t('d.noRoom')}</span></span>
+                <span className="muted small">{i.confirmationNo} · {i.roomType?.code} · {shortDate(i.arrival, locale)} → {shortDate(i.departure, locale)} · {t('d.nights', { n: i.nights })} · {i.assignedRoom ? `${t('d.room')} ${i.assignedRoom}` : t('d.noRoom')}{i.agent ? ` · ${t('ag.agent')}: ${i.agent.name}` : ''}</span></span>
               <span className="q-badges"><ResStatus status={i.status} />
                 {i.atRisk && (i.status === 'OPTION' || i.status === 'CONFIRMED') && <StatusBadge tone="warn" icon="alert">{t('rs.atRiskShort')}</StatusBadge>}
                 {i.deposit.paid.amount !== '0.00' && <StatusBadge tone="neutral" icon="card">{t('fo.depositHeld')} {money(i.deposit.paid)}</StatusBadge>}</span>

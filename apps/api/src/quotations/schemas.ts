@@ -18,6 +18,8 @@ const line = z.object({
 const phone = z.string().trim().max(40).regex(/^[+\d][\d\s\-()+]{5,39}$/, 'a phone number');
 export const QuotationBody = z.object({
   customerName: z.string().trim().min(2).max(120), address: z.string().trim().max(300).nullish(), customerRef: z.string().trim().max(60).nullish(), balanceDueDays: z.number().int().min(0).max(365).nullish(), companyId: uuid.nullish(), guestId: uuid.nullish(),
+  /** The travel agent asking for the quotation (D5): its agent rates open, and the booking made from it names the agent. */
+  agentId: uuid.nullish(),
   contactName: z.string().trim().max(120).nullish(), phone: phone.nullish(), email: z.string().trim().email().max(254).nullish(),
   residency: z.enum(['RESIDENT', 'NON_RESIDENT']).default('RESIDENT'), title: z.string().trim().max(160).nullish(), validUntil: businessDate,
   discount: DiscountIn.default({ kind: 'NONE' }), discountReason: z.string().trim().max(200).nullish(), deposit: DepositIn.default({ kind: 'NONE' }),

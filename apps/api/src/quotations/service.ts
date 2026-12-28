@@ -23,7 +23,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const toUuid = (h: string) => `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 const SELLER = ['DRAFT', 'SENT', 'ACCEPTED', 'DECLINED'] as const;
 
-type Row = { id: string; property_id: string; number: string; status: string; company_id: string | null; guest_id: string | null; customer_name: string; contact_name: string | null; phone: string | null; email: string | null;
+type Row = { id: string; property_id: string; number: string; status: string; company_id: string | null; agent_id: string | null; guest_id: string | null; customer_name: string; contact_name: string | null; phone: string | null; email: string | null;
   residency: 'RESIDENT' | 'NON_RESIDENT'; title: string | null; address: string | null; customer_ref: string | null; balance_due_days: number | null; valid_until: string; discount_kind: 'NONE' | 'PCT' | 'AMOUNT'; discount_value: string; discount_reason: string | null; deposit_kind: 'NONE' | 'PCT' | 'AMOUNT'; deposit_value: string;
   special_requests: string | null; amenities: string[]; terms: string | null; notes_internal: string | null; pricing: Pricing | null; version: number; created_at: Date; sent_at: Date | null; sent_by: string | null; viewed_at: Date | null; views: number; responded_at: Date | null;
   responded_name: string | null; responded_note: string | null; desk_seen_at: Date | null; converted_at: Date | null; reservation_ids: string[] };
@@ -49,12 +49,12 @@ export class QuotationsService {
   // ───────────── pricing ─────────────
   /** Works out every figure with today's rates (seasons included) and the rules for discounts. Nothing is saved. */
   async price(propertyId: string, userId: string, i: z.infer<typeof S.QuotationBody>, lineIds: Array<string | null> = []): Promise<Pricing> {
-    const channel = i.companyId ? 'CORPORATE' : 'DIRECT';
+    const channel = i.companyId ? 'CORPORATE' : i.agentId ? 'AGENT' : 'DIRECT';
     let cur = 'PKR';
     type Opt = { roomType: { id: string; name: string }; plan: { id: string; name: string; mealPlan: string | null }; sellable: boolean; available: boolean; roomsLeft: number; nights: Array<{ date: string; source: string; total: string }>; subtotal: { amount: string; currency: string };
       totalExTax: { amount: string }; taxTotal: { amount: string }; totalIncTax: { amount: string }; taxes?: Array<{ code: string; ratePercent: number; tax: { amount: string } }> };
     const ask = async (l: (typeof i.lines)[number], discountAmount?: string): Promise<{ opts: Opt[]; currency: string }> => {
-      const r = await this.rates.quote(propertyId, userId, { arrival: l.arrival, departure: l.departure, adults: l.adults, children: l.children, extraBeds: l.extraBeds, channel, residency: i.residency, companyId: i.companyId ?? null,
+      const r = await this.rates.quote(propertyId, userId, { arrival: l.arrival, departure: l.departure, adults: l.adults, children: l.children, extraBeds: l.extraBeds, channel, residency: i.residency, companyId: i.companyId ?? null, agentId: i.agentId ?? null,
         roomTypeId: l.roomTypeId, discountPct: 0, nightDiscounts: [], includeUnavailable: true, ...(discountAmount ? { discountAmount } : {}) } as never);
       return { opts: r.options as unknown as Opt[], currency: r.currency };
     };
@@ -104,7 +104,7 @@ export class QuotationsService {
   }
   private view(q: Row, lines: LineRow[], bd: string) {
     const expired = q.status === 'SENT' && q.valid_until < bd;
-    return { id: q.id, number: q.number, status: q.status, expired, customerName: q.customer_name, companyId: q.company_id, guestId: q.guest_id, contactName: q.contact_name, phone: q.phone, email: q.email, residency: q.residency, title: q.title, address: q.address, customerRef: q.customer_ref, balanceDueDays: q.balance_due_days, validUntil: q.valid_until,
+    return { id: q.id, number: q.number, status: q.status, expired, customerName: q.customer_name, companyId: q.company_id, agentId: q.agent_id, guestId: q.guest_id, contactName: q.contact_name, phone: q.phone, email: q.email, residency: q.residency, title: q.title, address: q.address, customerRef: q.customer_ref, balanceDueDays: q.balance_due_days, validUntil: q.valid_until,
       discount: q.discount_kind === 'NONE' ? { kind: 'NONE' } : { kind: q.discount_kind, value: q.discount_kind === 'PCT' ? String(Number(q.discount_value) / 100) : null, minor: q.discount_kind === 'AMOUNT' ? q.discount_value : null }, discountReason: q.discount_reason,
       deposit: q.deposit_kind === 'NONE' ? { kind: 'NONE' } : { kind: q.deposit_kind, value: q.deposit_kind === 'PCT' ? String(Number(q.deposit_value) / 100) : null, minor: q.deposit_kind === 'AMOUNT' ? q.deposit_value : null },
       specialRequests: q.special_requests, amenities: q.amenities, terms: q.terms, notesInternal: q.notes_internal, pricing: q.pricing, version: q.version, createdAt: q.created_at, sentAt: q.sent_at, viewedAt: q.viewed_at, views: q.views,
@@ -137,13 +137,14 @@ export class QuotationsService {
     await trx.deleteFrom('quotation_line').where('quotation_id', '=', id).execute();
     await trx.insertInto('quotation_line').values(i.lines.map((l, k) => ({ tenant_id: currentTenant().tenantId, quotation_id: id, line_no: k + 1, room_type_id: l.roomTypeId, rate_plan_id: l.ratePlanId ?? pricing.lines[k]!.planId, rooms: l.rooms, arrival: l.arrival, departure: l.departure,
       adults: l.adults, children: l.children, extra_beds: l.extraBeds, discount_kind: l.discount.kind, discount_value: dv(l.discount).toString(), note: l.note ?? null, room_numbers: l.roomNumbers ?? null }))).execute();
-    return { customer_name: i.customerName, company_id: i.companyId ?? null, guest_id: i.guestId ?? null, contact_name: i.contactName ?? null, phone: i.phone ?? null, email: i.email ?? null, residency: i.residency, title: i.title ?? null, address: i.address ?? null, customer_ref: i.customerRef ?? null, balance_due_days: i.balanceDueDays ?? null, valid_until: i.validUntil,
+    return { customer_name: i.customerName, company_id: i.companyId ?? null, agent_id: i.agentId ?? null, guest_id: i.guestId ?? null, contact_name: i.contactName ?? null, phone: i.phone ?? null, email: i.email ?? null, residency: i.residency, title: i.title ?? null, address: i.address ?? null, customer_ref: i.customerRef ?? null, balance_due_days: i.balanceDueDays ?? null, valid_until: i.validUntil,
       discount_kind: i.discount.kind, discount_value: dv(i.discount).toString(), discount_reason: i.discountReason ?? null, deposit_kind: i.deposit.kind, deposit_value: dv(i.deposit).toString(), special_requests: i.specialRequests ?? null,
       amenities: i.amenities, terms: i.terms ?? null, notes_internal: i.notesInternal ?? null, pricing: JSON.stringify(pricing) };
   }
   private async check(trx: Parameters<Parameters<TenantDb['tx']>[0]>[0], i: z.infer<typeof S.QuotationBody>, bd: string) {
     if (i.validUntil < bd) throw fail(422, 'VALIDATION_FAILED', 'The quotation cannot be valid until a day that has passed');
     if (i.companyId && !(await trx.selectFrom('company').select('id').where('id', '=', i.companyId).executeTakeFirst())) throw fail(422, 'REFERENCE_INVALID', 'Company not found');
+    if (i.agentId) await this.rates.companies.assertAgent(trx, i.agentId);
     if (i.guestId && !(await trx.selectFrom('guest').select('id').where('id', '=', i.guestId).executeTakeFirst())) throw fail(422, 'REFERENCE_INVALID', 'Guest not found');
   }
 
@@ -232,7 +233,7 @@ export class QuotationsService {
   private toBody(q: Row, lines: LineRow[]): z.infer<typeof S.QuotationBody> {
     const cur = q.pricing?.currency ?? 'PKR';
     const d = (k: 'NONE' | 'PCT' | 'AMOUNT', v: string) => (k === 'NONE' ? { kind: 'NONE' as const } : k === 'PCT' ? { kind: 'PCT' as const, value: String(Number(v) / 100) } : { kind: 'AMOUNT' as const, value: Money.ofMinor(BigInt(v), cur).toDecimalString() });
-    return { customerName: q.customer_name, companyId: q.company_id, guestId: q.guest_id, contactName: q.contact_name, phone: q.phone, email: q.email, residency: q.residency, title: q.title, address: q.address, customerRef: q.customer_ref, balanceDueDays: q.balance_due_days, validUntil: q.valid_until, discount: d(q.discount_kind, q.discount_value),
+    return { customerName: q.customer_name, companyId: q.company_id, agentId: q.agent_id, guestId: q.guest_id, contactName: q.contact_name, phone: q.phone, email: q.email, residency: q.residency, title: q.title, address: q.address, customerRef: q.customer_ref, balanceDueDays: q.balance_due_days, validUntil: q.valid_until, discount: d(q.discount_kind, q.discount_value),
       discountReason: q.discount_reason, deposit: d(q.deposit_kind, q.deposit_value), specialRequests: q.special_requests, amenities: q.amenities, terms: q.terms, notesInternal: q.notes_internal,
       lines: lines.map((l) => ({ roomTypeId: l.room_type_id, ratePlanId: l.rate_plan_id, rooms: l.rooms, arrival: l.arrival, departure: l.departure, adults: l.adults, children: l.children, extraBeds: l.extra_beds, discount: d(l.discount_kind, l.discount_value), note: l.note, roomNumbers: l.room_numbers })) } as never;
   }
@@ -317,11 +318,11 @@ export class QuotationsService {
     await this.tdb.tx((trx) => trx.updateTable('quotation').set({ guest_id: guestId } as never).where('id', '=', id).execute());
     for (const [k, l] of cur.lines.entries()) if (fresh.lines[k]!.roomsLeft < l.rooms) throw fail(409, 'NOT_AVAILABLE', `${fresh.lines[k]!.roomTypeName} is not available for ${l.arrival} → ${l.departure} in that number: ${l.rooms} asked, ${fresh.lines[k]!.roomsLeft} free. Change the quotation or free the rooms.`);
     // one signed quote per room, carrying that room's share of the agreed discount
-    const channel = cur.q.company_id ? 'CORPORATE' : 'DIRECT';
+    const channel = cur.q.company_id ? 'CORPORATE' : cur.q.agent_id ? 'AGENT' : 'DIRECT';
     const tokens: string[] = [];
     for (const [k, l] of cur.lines.entries()) {
       for (const d of fresh.lines[k]!.roomDiscounts) {
-        const r = await this.rates.quote(propertyId, by!, { arrival: l.arrival, departure: l.departure, adults: l.adults, children: l.children, extraBeds: l.extra_beds, channel, residency: cur.q.residency, companyId: cur.q.company_id, roomTypeId: l.room_type_id,
+        const r = await this.rates.quote(propertyId, by!, { arrival: l.arrival, departure: l.departure, adults: l.adults, children: l.children, extraBeds: l.extra_beds, channel, residency: cur.q.residency, companyId: cur.q.company_id, agentId: cur.q.agent_id, roomTypeId: l.room_type_id,
           discountPct: 0, nightDiscounts: [], includeUnavailable: false, ...(BigInt(d) > 0n ? { discountAmount: Money.ofMinor(BigInt(d), fresh.currency).toDecimalString() } : {}) } as never);
         const o = (r.options as unknown as Array<{ plan: { id: string }; quoteToken: string | null }>).find((x) => x.plan.id === fresh.lines[k]!.planId && x.quoteToken);
         if (!o?.quoteToken) throw fail(409, 'NOT_AVAILABLE', `${fresh.lines[k]!.roomTypeName} is not available for ${l.arrival} → ${l.departure}${l.rooms > 1 ? ` (${l.rooms} rooms)` : ''}. Change the quotation or free the rooms.`);
@@ -333,7 +334,7 @@ export class QuotationsService {
     for (let c = done.length * 10; c < tokens.length; c += 10) {
       let res: { id: string };
       try {
-        res = await this.reservations.create(propertyId, userId, `quotation-${id}-${c / 10}`, { guestId, source: cur.q.company_id ? 'CORPORATE' : 'PHONE', companyId: cur.q.company_id, lines: tokens.slice(c, c + 10).map((quoteToken) => ({ quoteToken })), discountReason: { code: cur.q.company_id ? 'CORPORATE' : 'NEGOTIATED', note: (cur.q.discount_reason ?? 'Agreed in quotation').slice(0, 300) },
+        res = await this.reservations.create(propertyId, userId, `quotation-${id}-${c / 10}`, { guestId, source: cur.q.company_id ? 'CORPORATE' : cur.q.agent_id ? 'TRAVEL_AGENT' : 'PHONE', companyId: cur.q.company_id, lines: tokens.slice(c, c + 10).map((quoteToken) => ({ quoteToken })), discountReason: { code: cur.q.company_id ? 'CORPORATE' : 'NEGOTIATED', note: (cur.q.discount_reason ?? 'Agreed in quotation').slice(0, 300) },
         specialRequests: cur.q.special_requests, notesInternal: `From quotation ${cur.q.number}`, ...(cur.q.title ? { externalRef: cur.q.number } : {}) } as never) as { id: string };
       } catch (e) {
         const code = (e as { getResponse?: () => { code?: string } }).getResponse?.()?.code;

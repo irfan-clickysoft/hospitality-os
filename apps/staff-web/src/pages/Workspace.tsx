@@ -1,5 +1,6 @@
 import { RegSign } from '../desk/RegExtras.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { BookingAgent } from '../desk/Agents.js';
 import { api, ApiError, NetworkError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
@@ -111,6 +112,7 @@ function ContextRail({ stay }: { stay: Stay }) {
           : t(`src.${r.source}` as Key)}</p>
         {srcMsg && <p className="small" role="alert">{srcMsg}</p>}
         <SegmentLine r={r} onChanged={stay.refresh} />
+        <BookingAgent r={r} onChanged={stay.refresh} />
         {phone ? <p className="small"><a href={`tel:${phone}`} dir="ltr">{phone}</a>{wa && <> · <a href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer">{t('wa.open')}</a></>}</p> : <p className="small"><StatusBadge tone="warn" icon="alert">{t('ws.noPhone')}</StatusBadge></p>}
       </section>
       <section className="ctx-card" aria-labelledby="ctx-stay"><h2 id="ctx-stay">{t('ws.stay')}</h2>
@@ -126,7 +128,7 @@ function ContextRail({ stay }: { stay: Stay }) {
         <CreditBadge reservationId={r.id} />
         {line.status === 'CHECKED_OUT' && <UndoCheckOut base={`/v1/properties/${property!.id}`} reservationId={r.id} lineId={line.id} onDone={(x) => stay.settle(x as ReservationDetail)} />}
         {copying && <NewBooking businessDate={stay.businessDate} initial={{ arrival: line.arrival > stay.businessDate ? line.arrival : stay.businessDate }} onClose={() => setCopying(false)} onOpenReservation={(id) => { setCopying(false); navigate(`/reservations/${id}`); }}
-          copyOf={{ id: r.id, confirmationNo: r.confirmationNo, guest: { ...r.guest, residency: r.residency === 'NON_RESIDENT' ? 'NON_RESIDENT' : 'RESIDENT' }, source: r.source, companyId: r.companyId, marketSegment: r.marketSegment ?? null, nights: line.nights, adults: line.adults, children: line.children, notes: r.notes.internal,
+          copyOf={{ id: r.id, confirmationNo: r.confirmationNo, guest: { ...r.guest, residency: r.residency === 'NON_RESIDENT' ? 'NON_RESIDENT' : 'RESIDENT' }, source: r.source, companyId: r.companyId, agentId: r.agent?.id ?? null, marketSegment: r.marketSegment ?? null, nights: line.nights, adults: line.adults, children: line.children, notes: r.notes.internal,
             lines: r.lines.filter((l) => l.status !== 'CANCELLED' && l.status !== 'NO_SHOW').map((l) => ({ roomTypeId: l.roomType.id, ratePlanId: l.ratePlan.id })) }} />}
       </section>
       <section className="ctx-card" aria-labelledby="ctx-room"><h2 id="ctx-room">{t('d.room')}</h2>

@@ -11,6 +11,7 @@ import { PromoCodes, SellLimits } from './SalesControls.js';
 import { Packages, PlanPackages } from './Packages.js';
 import { Addons } from './Extras.js';
 import { Offers } from './Offers.js';
+import { PlanSoldTo } from './Agents.js';
 
 interface Plan { promoOnly?: boolean; pricesIncludeTax?: boolean; id: string; code: string; name: string; kind: 'BASE' | 'DERIVED'; parentPlanId: string | null; derive: { type: string; value: number | string; roundTo: string } | null; extraBed: Amount; status: string; version: number }
 interface PlanDetail extends Plan { baseRates: Array<{ roomTypeId: string; amount: Amount; weekendAmount: Amount | null; extraAdult: Amount; extraChild: Amount }> }
@@ -37,6 +38,7 @@ export function Rates() {
         <WeekendCard base={base} />
         <div className="chips">{list.map((p) => <Chip key={p.id} active={plan?.id === p.id} onClick={() => setPick(p.id)}>{p.name}</Chip>)}</div>
         {plan && <PlanEditor key={plan.id} base={base} plan={plan} all={list} onSaved={plans.reload} />}
+        {plan && <PlanSoldTo key={`st-${plan.id}`} base={base} plan={plan} onSaved={plans.reload} />}
         {plan && <PlanPackages key={`pp-${plan.id}-${pkgs}`} base={base} plan={plan} onChanged={() => setPlanPkgs((n) => n + 1)} />}
         {plan && <SellLimits key={`sl-${plan.id}`} base={base} plan={plan} onSaved={plans.reload} />}
         <Packages base={base} tick={planPkgs} onChanged={() => setPkgs((n) => n + 1)} />

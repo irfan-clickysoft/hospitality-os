@@ -141,6 +141,13 @@ export class ReservationsService {
    * One OTA booking is entered once: a second entry would take a second room out of sale for the same guest. Only for OTA bookings; elsewhere the field holds
    * a purchase order or quotation number that several bookings may share. Two people entering it at the same moment are stopped by the unique index.
    */
+  /** The travel agent a booking came through, as the booking shows it. */
+  private async agentOf(trx: Trx, id: string | null) {
+    if (!id) return null;
+    const a = await trx.selectFrom('company').select(['id', 'name', 'iata_code', 'status']).where('id', '=', id).executeTakeFirst();
+    return a ? { id: a.id, name: a.name, iataCode: a.iata_code, status: a.status } : null;
+  }
+
   private async otaReferenceFree(trx: Trx, propertyId: string, source: string, ref: string | null, exceptId?: string) {
     if (!ref || !source.startsWith('OTA_')) return;
     let q = trx.selectFrom('reservation as r').innerJoin('guest as g', 'g.id', 'r.guest_id').select(['r.id', 'r.confirmation_no', 'g.full_name']).where('r.property_id', '=', propertyId).where('r.source', '=', source as never)
@@ -174,7 +181,7 @@ export class ReservationsService {
       if (claims.propertyId !== propertyId) throw new UnprocessableEntityException({ code: 'QUOTE_INVALID', message: 'This quote belongs to another property' });
       if (claims.discountPct > 0 && !claims.discountApproved) throw new ForbiddenException({ code: 'APPROVAL_REQUIRED', message: 'This discount needs approval before it can be booked' });
       const { quote } = await this.rates.priceOne(trx, propertyId, claims.planId, { roomTypeId: claims.roomTypeId, arrival: claims.arrival, departure: claims.departure, adults: claims.adults,
-        children: claims.children, extraBeds: claims.extraBeds, channel: claims.channel, residency: claims.residency as 'RESIDENT' | 'NON_RESIDENT', companyId: claims.companyId });
+        children: claims.children, extraBeds: claims.extraBeds, channel: claims.channel, residency: claims.residency as 'RESIDENT' | 'NON_RESIDENT', companyId: claims.companyId, agentId: claims.agentId ?? null });
       if (!quote.sellable) throw new HttpException({ code: 'NOT_SELLABLE', message: 'This rate is no longer available for these dates', reasons: quote.reasons }, 409);
       const exact = claims.nightCutsMinor && claims.nightCutsMinor.length === quote.nights.length ? claims.nightCutsMinor.map((c, k) => (BigInt(c) > quote.nights[k]!.totalMinor ? quote.nights[k]!.totalMinor : BigInt(c))) : null;
       const nightCuts = exact ?? (claims.nightBp && claims.nightBp.length === quote.nights.length ? perNightDiscounts(quote.nights.map((n) => n.totalMinor), claims.nightBp) : null);
@@ -187,8 +194,8 @@ export class ReservationsService {
     }
     if (verified.some((v) => v.discountMinor > 0n && !v.claims.approvalId && !v.claims.promoId) && !i.discountReason) throw new UnprocessableEntityException({ code: 'DISCOUNT_REASON_REQUIRED', message: 'Say why the discount is given.' });
     const first = verified[0]!.claims;
-    if (verified.some((v) => v.claims.channel !== first.channel || v.claims.residency !== first.residency || (v.claims.companyId ?? null) !== (first.companyId ?? null))) {
-      throw new UnprocessableEntityException({ code: 'MIXED_QUOTES', message: 'All rooms in one reservation must come from the same channel, residency and company' });
+    if (verified.some((v) => v.claims.channel !== first.channel || v.claims.residency !== first.residency || (v.claims.companyId ?? null) !== (first.companyId ?? null) || (v.claims.agentId ?? null) !== (first.agentId ?? null))) {
+      throw new UnprocessableEntityException({ code: 'MIXED_QUOTES', message: 'All rooms in one reservation must come from the same channel, residency, company and travel agent' });
     }
 
     // 2. the guest (existing or created in this transaction) — local/foreign rate must match the guest
@@ -237,7 +244,7 @@ export class ReservationsService {
     const status: ResStatus = hold ? 'OPTION' : 'CONFIRMED';
     const res = await trx.insertInto('reservation').values({
       tenant_id: currentTenant().tenantId, id: newId, property_id: propertyId, confirmation_no: confirmationNo, guest_id: guest!.id, status, source: i.source, channel: first.channel, market_segment: segment,
-      external_ref: i.externalRef ?? null, company_id: first.companyId ?? null, residency: first.residency as 'RESIDENT' | 'NON_RESIDENT', currency: p.currency, option_expires_at: optionExpiresAt,
+      external_ref: i.externalRef ?? null, company_id: first.companyId ?? null, agent_id: first.agentId ?? null, residency: first.residency as 'RESIDENT' | 'NON_RESIDENT', currency: p.currency, option_expires_at: optionExpiresAt,
       guarantee_type: guaranteeType, at_risk: needsGuarantee, guarantee_deadline: needsGuarantee && terms.dueAt ? new Date(terms.dueAt) : confirmOnPayment ? optionExpiresAt : null,
       deposit_required_minor: needsGuarantee || guaranteeType === 'COMPANY' || confirmOnPayment ? depositTotal.toString() : '0', confirm_on_payment: confirmOnPayment, notes_internal: i.notesInternal ?? null, notes_guest: i.notesGuest ?? null,
       special_requests: i.specialRequests ?? null, expected_arrival: i.expectedArrival ?? null, created_by: userId, promo_code_id: promo?.id ?? null,
@@ -317,7 +324,7 @@ export class ReservationsService {
     const link = (lineId: string, dir: 'NEXT' | 'PREV') => { const x = links.rows.find((r) => r.line_id === lineId && r.dir === dir); return x ? { reservationId: x.reservation_id, lineId: x.other_line, confirmationNo: x.confirmation_no, status: x.status, arrival: x.arrival, departure: x.departure } : null; };
     return {
       group: group ? { id: group.id, code: `GRP-${String(group.seq).padStart(4, '0')}`, name: group.name } : null,
-      id: res.id, confirmationNo: res.confirmation_no, status: res.status, source: res.source, channel: res.channel, marketSegment: res.market_segment, segment: await this.segments.nameIn(trx, res.market_segment), externalRef: res.external_ref, companyId: res.company_id,
+      id: res.id, confirmationNo: res.confirmation_no, status: res.status, source: res.source, channel: res.channel, marketSegment: res.market_segment, segment: await this.segments.nameIn(trx, res.market_segment), externalRef: res.external_ref, companyId: res.company_id, agent: await this.agentOf(trx, res.agent_id),
       alerts: await this.alerts.openIn(trx, id),
       residency: res.residency, guest: { id: guest.id, fullName: guest.full_name, phone: guest.phone, email: guest.email, nationality: guest.nationality, vip: guest.vip },
       guarantee: { type: res.guarantee_type, atRisk: res.at_risk, deadline: res.guarantee_deadline, depositRequired: fmt(res.deposit_required_minor, cur), depositPaid: fmt(res.deposit_paid_minor, cur), reconfirmedAt: res.reconfirmed_at },
@@ -345,7 +352,7 @@ export class ReservationsService {
       const date = q.date ?? p.business_date;
       let qb = trx.selectFrom('reservation_room as rr').innerJoin('reservation as r', 'r.id', 'rr.reservation_id').innerJoin('guest as g', 'g.id', 'r.guest_id')
         .select(['rr.id as line_id', 'r.id', 'r.confirmation_no', 'r.status as res_status', 'rr.status', 'r.source', 'r.at_risk', 'r.guarantee_type', 'r.deposit_required_minor', 'r.deposit_paid_minor', 'r.currency',
-          'rr.arrival', 'rr.departure', 'rr.adults', 'rr.children', 'rr.room_type_id', 'rr.total_minor', 'g.full_name', 'g.phone', 'g.vip', 'r.external_ref'])
+          'rr.arrival', 'rr.departure', 'rr.adults', 'rr.children', 'rr.room_type_id', 'rr.total_minor', 'g.full_name', 'g.phone', 'g.vip', 'r.external_ref', 'r.agent_id'])
         .where('rr.property_id', '=', propertyId);
       if (q.view === 'arrivals') qb = qb.where('rr.arrival', '=', date).where('rr.status', 'in', ['OPTION', 'CONFIRMED', 'CHECKED_IN']);
       else if (q.view === 'departures') qb = qb.where('rr.departure', '=', date).where('rr.status', 'in', ['CHECKED_IN', 'CHECKED_OUT']);
@@ -356,6 +363,7 @@ export class ReservationsService {
       if (q.source) qb = qb.where('r.source', '=', q.source);
       if (q.segment) qb = qb.where('r.market_segment', '=', q.segment);
       if (q.atRisk) qb = qb.where('r.at_risk', '=', q.atRisk === 'true');
+      if (q.agentId) qb = qb.where('r.agent_id', '=', q.agentId);
       if (q.q) {
         const t = q.q.trim(); const digits = t.replace(/\D/g, '');
         qb = qb.where((eb) => eb.or([eb('r.confirmation_no', 'ilike', `${t.replace(/[%_]/g, '')}%`), eb('g.full_name', 'ilike', `%${t.replace(/[%_]/g, '')}%`), eb('r.external_ref', '=', t),
@@ -370,11 +378,13 @@ export class ReservationsService {
       const page = rows.slice(0, q.limit);
       const types = await trx.selectFrom('room_type').select(['id', 'code', 'name']).where('property_id', '=', propertyId).execute();
       const assigns = page.length ? await trx.selectFrom('room_assignment as a').innerJoin('room as r', 'r.id', 'a.room_id').select(['a.assignment_ref', 'r.number']).where('a.assignment_ref', 'in', page.map((r) => r.line_id)).where('a.status', 'in', ['ASSIGNED', 'IN_HOUSE']).execute() : [];
+      const agentIds = [...new Set(page.map((r) => r.agent_id).filter((x): x is string => !!x))];
+      const agents = agentIds.length ? new Map((await trx.selectFrom('company').select(['id', 'name']).where('id', 'in', agentIds).execute()).map((a) => [a.id, a.name])) : new Map<string, string>();
       const last = page[page.length - 1];
       return {
         date, items: page.map((r) => ({ reservationId: r.id, lineId: r.line_id, confirmationNo: r.confirmation_no, status: r.status, reservationStatus: r.res_status, guest: { fullName: r.full_name, phone: r.phone, vip: r.vip },
           roomType: types.find((t) => t.id === r.room_type_id), arrival: r.arrival, departure: r.departure, nights: nightsOf(r.arrival, r.departure).length, adults: r.adults, children: r.children,
-          assignedRoom: assigns.find((a) => a.assignment_ref === r.line_id)?.number ?? null, source: r.source, atRisk: r.at_risk, externalRef: r.external_ref, total: fmt(r.total_minor, r.currency),
+          assignedRoom: assigns.find((a) => a.assignment_ref === r.line_id)?.number ?? null, source: r.source, atRisk: r.at_risk, externalRef: r.external_ref, total: fmt(r.total_minor, r.currency), agent: r.agent_id ? { id: r.agent_id, name: agents.get(r.agent_id) ?? '' } : null,
           deposit: { required: fmt(r.deposit_required_minor, r.currency), paid: fmt(r.deposit_paid_minor, r.currency) } })),
         nextCursor: rows.length > q.limit && last ? Buffer.from(`${last.arrival}|${last.line_id}`).toString('base64url') : null,
       };
@@ -392,6 +402,16 @@ export class ReservationsService {
         if (used.rows[0]!.n > 0) throw new HttpException({ code: 'SOURCE_LOCKED', message: 'Commission has already been worked out for this stay, or an OTA fee has been claimed, so its source can no longer be changed' }, 409);
         m.source = i.source;
       }
+      if (i.agentId !== undefined && (i.agentId ?? null) !== res.agent_id) {   // D5: naming or correcting the agent the booking came through
+        const accrued = await trx.selectFrom('commission_accrual').select('id').where('reservation_id', '=', id).executeTakeFirst();
+        if (accrued) throw new HttpException({ code: 'AGENT_LOCKED', message: 'Commission has already been worked out for this stay, so its travel agent can no longer be changed' }, 409);
+        if (i.agentId) await this.rates.companies.assertAgent(trx, i.agentId);
+        const tied = await sql<{ name: string; ids: string[] }>`SELECT DISTINCT p.name, p.company_ids AS ids FROM reservation_room l JOIN rate_plan p ON p.tenant_id = l.tenant_id AND p.id = l.rate_plan_id
+          WHERE l.tenant_id = ${currentTenant().tenantId} AND l.reservation_id = ${id} AND l.status NOT IN ('CANCELLED', 'NO_SHOW') AND p.audience <> 'PUBLIC'`.execute(trx);
+        const lost = tied.rows.filter((r) => ![res.company_id, i.agentId].some((x) => x && r.ids.includes(x)));   // a room on a rate contracted with the agent keeps the agent
+        if (lost.length) throw new HttpException({ code: 'RATE_NEEDS_AGENT', message: `A room is on ${lost[0]!.name}, a rate for its contracted agent or company only: change the rate first`, plans: lost.map((r) => r.name) }, 409);
+        m.agent_id = i.agentId ?? null;
+      }
       const ref = i.externalRef === undefined ? res.external_ref : i.externalRef, source = i.source ?? res.source;
       if (source !== res.source || (ref ?? '').trim().toLowerCase() !== (res.external_ref ?? '').trim().toLowerCase()) {
         if (res.status !== 'CANCELLED') await this.otaReferenceFree(trx, propertyId, source, ref, id);
@@ -400,7 +420,7 @@ export class ReservationsService {
       const after = await trx.updateTable('reservation').set(m as never).where('id', '=', id).where('version', '=', i.version).returning('id').executeTakeFirst();
       if (!after) throw stale();
       await this.history(trx, propertyId, id, { action: 'UPDATE_DETAILS', details: { fields: Object.keys(i).filter((k) => k !== 'version') } });
-      await this.audit.record(trx, { action: 'reservation.update', resourceType: 'reservation', resourceId: id, propertyId, before: { notesInternal: res.notes_internal, externalRef: res.external_ref, source: res.source, marketSegment: res.market_segment }, after: i });
+      await this.audit.record(trx, { action: 'reservation.update', resourceType: 'reservation', resourceId: id, propertyId, before: { notesInternal: res.notes_internal, externalRef: res.external_ref, source: res.source, marketSegment: res.market_segment, agentId: res.agent_id }, after: i });
       return this.detail(trx, propertyId, id);
     });
   }
@@ -577,7 +597,7 @@ export class ReservationsService {
       await this.inv.lockNights(trx, propertyId, [line.room_type_id, next.roomTypeId], from, to);
 
       const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: next.roomTypeId, arrival: next.arrival, departure: next.departure, adults: next.adults, children: next.children, extraBeds: next.extraBeds,
-        channel: res.channel, residency: res.residency, companyId: res.company_id });
+        channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: res.agent_id });
       if (!quote.sellable) throw new HttpException({ code: 'NOT_SELLABLE', message: 'The new dates or room cannot be sold on this rate', reasons: quote.reasons }, 409);
 
       // kept nights keep their original price unless the room type / occupancy changed (or the rate is explicitly kept)
@@ -657,7 +677,7 @@ export class ReservationsService {
     const arrival = live.map((l) => l.arrival).sort()[0]!, departure = live.map((l) => l.departure).sort().slice(-1)[0]!, status = live[0]!.status;
     let found: { planId: string; quote: Awaited<ReturnType<RatesService['priceOne']>>['quote'] } | null = null; let why: unknown[] = [];
     for (const planId of [...new Set(live.map((l) => l.rate_plan_id))]) {
-      const { quote } = await this.rates.priceOne(trx, propertyId, planId, { roomTypeId: i.roomTypeId, arrival, departure, adults: i.adults, children: i.children, extraBeds: 0, channel: res.channel, residency: res.residency, companyId: res.company_id });
+      const { quote } = await this.rates.priceOne(trx, propertyId, planId, { roomTypeId: i.roomTypeId, arrival, departure, adults: i.adults, children: i.children, extraBeds: 0, channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: res.agent_id });
       if (quote.sellable) { found = { planId, quote }; break; }
       why = quote.reasons;
     }

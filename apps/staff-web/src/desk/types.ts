@@ -1,7 +1,7 @@
 export interface Amount { amount: string; currency: string }
 export interface ListItem {
   reservationId: string; lineId: string; confirmationNo: string; status: string; reservationStatus: string; guest: { fullName: string; phone: string | null; vip: boolean };
-  roomType?: { id: string; code: string; name: string }; arrival: string; departure: string; nights: number; adults: number; children: number; assignedRoom: string | null; source: string; atRisk: boolean;
+  roomType?: { id: string; code: string; name: string }; arrival: string; departure: string; nights: number; adults: number; children: number; assignedRoom: string | null; agent?: { id: string; name: string } | null; source: string; atRisk: boolean;
   externalRef: string | null; total: Amount; deposit: { required: Amount; paid: Amount };
 }
 export interface Line {
@@ -15,7 +15,7 @@ export interface Line {
 export interface LineLink { reservationId: string; lineId: string; confirmationNo: string; status: string; arrival: string; departure: string }
 export interface BookingAlert { id: string; moment: 'CHECK_IN' | 'CHECK_OUT'; message: string; createdAt: string; createdBy: string | null; doneAt: string | null; doneBy: string | null; removedAt: string | null; state: 'OPEN' | 'DONE' | 'REMOVED' }
 export interface ReservationDetail {
-  id: string; confirmationNo: string; status: string; source: string; channel: string; externalRef: string | null; companyId: string | null; residency: string; version: number;
+  id: string; confirmationNo: string; status: string; source: string; channel: string; externalRef: string | null; companyId: string | null; agent?: { id: string; name: string; iataCode: string | null; status: string } | null; residency: string; version: number;
   guest: { id: string; fullName: string; phone: string | null; email: string | null; nationality: string | null; vip: boolean };
   guarantee: { type: string; atRisk: boolean; deadline: string | null; depositRequired: Amount; depositPaid: Amount };
   optionExpiresAt: string | null; penalty: { amount: Amount; reason: string | null; waived: boolean; /** what is still charged for it on the bill, with tax */ onBill?: Amount }; notes: { internal: string | null; guest: string | null; specialRequests: string | null }; expectedArrival?: string | null; totalExTax: Amount; lines: Line[];

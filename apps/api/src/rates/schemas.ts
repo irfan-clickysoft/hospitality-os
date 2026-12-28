@@ -53,6 +53,8 @@ export const CalendarQuery = z.object({ planId: uuid, from: businessDate, to: bu
 export const QuoteRequest = z.object({
   arrival: businessDate, departure: businessDate, adults: z.number().int().min(1).max(20), children: z.number().int().min(0).max(20).default(0), extraBeds: z.number().int().min(0).max(5).default(0),
   channel: channel.default('DIRECT'), residency: z.enum(['RESIDENT', 'NON_RESIDENT']).default('RESIDENT'), companyId: uuid.nullish(),
+  /** The travel agent the booking comes through (D5). Its contracted agent rates open to it. */
+  agentId: uuid.nullish(),
   roomTypeId: uuid.nullish(), discountPct: z.number().min(0).max(100).default(0),
   /** Quote a room for a group's guest: the rooms its block is holding count as available to this quote. */
   groupId: uuid.optional(),

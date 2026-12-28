@@ -6,7 +6,7 @@ import { useAction } from '../lib/action.js';
 import { money, whatsappNumber } from '../lib/format.js';
 import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
-import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { EmailSend } from './EmailSend.js';
 import { CompanyBilling, CompanyContacts, CompanyPeople } from './CompanyContacts.js';
 import { AdjustItem, CompanyAdjustments, CompanyReminders, PendingAdjustments, ReceivablesSettings } from './ArAdjustments.js';
@@ -14,8 +14,9 @@ import { AccountPicker } from './AccountPicker.js';
 import type { Billing, CompanyLite } from './BillToCompany.js';
 import type { Amount } from './types.js';
 import { Waiting } from '../ui/Waiting.js';
+import { AgentFields, agentBody, agentFieldsFrom, agentFieldsValid, AgentSummary, type Commission } from './Agents.js';
 
-interface Company extends CompanyLite { ntn: string | null; strn: string | null; address: string | null; contactName: string | null; contactPhone: string | null; contactEmail: string | null; holdReason: string | null; notes: string | null; overdue: Amount }
+interface Company extends CompanyLite { kind: 'COMPANY' | 'TRAVEL_AGENT'; iataCode: string | null; commission: Commission | null; commissionOnFees: boolean; ntn: string | null; strn: string | null; address: string | null; contactName: string | null; contactPhone: string | null; contactEmail: string | null; holdReason: string | null; notes: string | null; overdue: Amount }
 interface Receipt { id: string; companyId: string; companyName?: string; method: string; amount: Amount; withheld: Amount; total: Amount; reference: string; receivedOn: string; status: string; withholdingRef: string | null; createdBy: string }
 interface Aging { asOf: string; totals: Record<string, Amount>; totalOpen: Amount; items: Array<{ companyId: string; company: string; totalOpen: Amount }> }
 const BUCKETS = ['current', 'd1_30', 'd31_60', 'd61_90', 'd90plus'] as const;
@@ -26,8 +27,10 @@ const statusTone = (s: string) => (s === 'ACTIVE' ? 'clean' : s === 'ON_HOLD' ? 
 export function Companies() {
   const { t } = useT();
   const { can } = useAuth();
-  const [q, setQ] = useState(''); const [open, setOpen] = useState<string | null>(null); const [creating, setCreating] = useState(false);
-  const list = useLive<{ items: Company[] }>(`/v1/companies${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`, 60_000);
+  const [q, setQ] = useState(''); const [open, setOpen] = useState<string | null>(null); const [creating, setCreating] = useState<false | 'COMPANY' | 'TRAVEL_AGENT'>(false);
+  const [kind, setKind] = useState<'' | 'COMPANY' | 'TRAVEL_AGENT'>('');          // D5: companies and travel agents share this list
+  const params = new URLSearchParams({ ...(q.trim() ? { q: q.trim() } : {}), ...(kind ? { kind } : {}) }).toString();
+  const list = useLive<{ items: Company[] }>(`/v1/companies${params ? `?${params}` : ''}`, 60_000);
   const aging = useLive<Aging>('/v1/ar/aging', 120_000);
   const pending = useLive<{ items: Receipt[] }>(can('ar.verify') ? '/v1/ar/receipts?status=PENDING_VERIFICATION' : null, 60_000);
   const reload = () => { list.reload(); aging.reload(); pending.reload(); };
@@ -41,15 +44,16 @@ export function Companies() {
         </div>)}
       {pending.data && pending.data.items.length > 0 && <PendingReceipts items={pending.data.items} onDone={reload} />}
       <PendingAdjustments onChanged={reload} />
-      <div className="row"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('ar.search')} aria-label={t('ar.search')} />{can('company.manage') && <button className="primary" onClick={() => setCreating(true)}>{t('ar.newCompany')}</button>}</div>
+      <div className="row"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('ar.search')} aria-label={t('ar.search')} />{can('company.manage') && <button className="primary" onClick={() => setCreating('COMPANY')}>{t('ar.newCompany')}</button>}{can('company.manage') && <button onClick={() => setCreating('TRAVEL_AGENT')}>{t('ag.new')}</button>}</div>
+      <div className="chips" role="group" aria-label={t('ag.kindLabel')}>{(['', 'COMPANY', 'TRAVEL_AGENT'] as const).map((k) => <Chip key={k || 'all'} active={kind === k} onClick={() => setKind(k)}>{t(k ? `ag.ks.${k}` as Key : 'ag.ks.all')}</Chip>)}</div>
       {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('common.none')} /> : (
         <ul className="plain rows">{list.data.items.map((c) => (
           <li key={c.id}><button className="row-card" onClick={() => setOpen(c.id)}>
-            <span className="rc-main"><strong>{c.name}</strong><span className="muted small">{t('ar.limit', { amount: money(c.creditLimit) })} · {t('ar.terms', { n: c.termsDays })}</span></span>
+            <span className="rc-main"><strong>{c.name}</strong><span className="muted small">{c.kind === 'TRAVEL_AGENT' ? `${t('ag.k.TRAVEL_AGENT')}${c.iataCode ? ` · IATA ${c.iataCode}` : ''}${c.commission ? ` · ${c.commission.pct}%` : ''} · ` : ''}{t('ar.limit', { amount: money(c.creditLimit) })} · {t('ar.terms', { n: c.termsDays })}</span></span>
             <span className="rc-side"><strong>{c.owed ? money(c.owed) : ''}</strong>{c.overdue && !zero(c.overdue) ? <Badge tone="dirty">{t('ar.overdueAmount', { amount: money(c.overdue) })}</Badge> : c.status !== 'ACTIVE' ? <Badge tone={statusTone(c.status)}>{t(`co.s.${c.status}` as Key)}</Badge> : null}</span>
           </button></li>))}</ul>)}
       {can('finance.setup') && <ReceivablesSettings />}
-      {creating && <CompanyForm onDone={(id) => { setCreating(false); reload(); setOpen(id); }} onClose={() => setCreating(false)} />}
+      {creating && <CompanyForm agent={creating === 'TRAVEL_AGENT'} onDone={(id) => { setCreating(false); reload(); setOpen(id); }} onClose={() => setCreating(false)} />}
       {open && <CompanySheet id={open} onChanged={reload} onClose={() => setOpen(null)} />}
     </section>
   );
@@ -75,22 +79,24 @@ function PendingReceipts({ items, onDone }: { items: Receipt[]; onDone: () => vo
   );
 }
 
-function CompanyForm({ company, onDone, onClose }: { company?: Company; onDone: (id: string) => void; onClose: () => void }) {
+function CompanyForm({ company, agent, onDone, onClose }: { company?: Company; agent?: boolean; onDone: (id: string) => void; onClose: () => void }) {
   const { t } = useT();
   const withStepUp = useStepUp();
   const [f, setF] = useState({ name: company?.name ?? '', ntn: company?.ntn ?? '', strn: company?.strn ?? '', address: company?.address ?? '', contactName: company?.contactName ?? '', contactPhone: company?.contactPhone ?? '', contactEmail: company?.contactEmail ?? '',
     creditLimit: company ? company.creditLimit.amount.replace(/\.00$/, '') : '0', termsDays: String(company?.termsDays ?? 30), notes: company?.notes ?? '' });
   const { busy, problem, run } = useAction();
+  const [ag, setAg] = useState(agentFieldsFrom(company, agent));
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
   const go = async () => {
-    const body = { name: f.name.trim(), ntn: f.ntn.trim() || null, strn: f.strn.trim() || null, address: f.address.trim() || null, contactName: f.contactName.trim() || null, contactPhone: f.contactPhone.trim() || null, contactEmail: f.contactEmail.trim() || null,
+    const body = { ...agentBody(ag, company), name: f.name.trim(), ntn: f.ntn.trim() || null, strn: f.strn.trim() || null, address: f.address.trim() || null, contactName: f.contactName.trim() || null, contactPhone: f.contactPhone.trim() || null, contactEmail: f.contactEmail.trim() || null,
       creditLimit: f.creditLimit.trim() || '0', termsDays: Number(f.termsDays), notes: f.notes.trim() || null };
     const r = await run(() => withStepUp(() => company ? api<{ id: string }>('PATCH', `/v1/companies/${company.id}`, body) : api<{ id: string }>('POST', '/v1/companies', body)));
     if (r) onDone(r.id);
   };
   return (
-    <Sheet title={company ? company.name : t('ar.newCompany')} onClose={onClose}>
+    <Sheet title={company ? company.name : t(agent ? 'ag.new' : 'ar.newCompany')} onClose={onClose}>
       <label>{t('ar.name')}<input value={f.name} onChange={set('name')} /></label>
+      <AgentFields v={ag} set={setAg} />
       <div className="grid2"><label>{t('inv.ntn')}<input value={f.ntn} onChange={set('ntn')} dir="ltr" /></label><label>{t('inv.strn')}<input value={f.strn} onChange={set('strn')} dir="ltr" /></label></div>
       <label>{t('inv.address')}<input value={f.address} onChange={set('address')} /></label>
       <label>{t('ar.contactName')}<input value={f.contactName} onChange={set('contactName')} /></label>
@@ -98,7 +104,7 @@ function CompanyForm({ company, onDone, onClose }: { company?: Company; onDone: 
       <div className="grid2"><label>{t('ar.creditLimit')}<input inputMode="decimal" value={f.creditLimit} onChange={set('creditLimit')} dir="ltr" /></label><label>{t('ar.termsDays')}<input inputMode="numeric" value={f.termsDays} onChange={set('termsDays')} dir="ltr" /></label></div>
       <p className="muted small">{t('ar.limitHelp')}</p>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
-      <div className="actions"><button className="primary" disabled={busy || f.name.trim().length < 2} onClick={go}>{t('common.save')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
+      <div className="actions"><button className="primary" disabled={busy || f.name.trim().length < 2 || !agentFieldsValid(ag)} onClick={go}>{t('common.save')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
     </Sheet>
   );
 }
@@ -122,6 +128,7 @@ function CompanySheet({ id, onChanged, onClose }: { id: string; onChanged: () =>
           {c.available && <div className="row between"><span className="muted">{t('ar.availableLabel')}</span><span dir="ltr">{money(c.available)}</span></div>}
           <div className="row between"><span className="muted">{t('ar.termsDays')}</span><span>{c.termsDays}</span></div>
           <div className="row between"><span className="muted">{t('co.status')}</span><Badge tone={statusTone(c.status)}>{t(`co.s.${c.status}` as Key)}</Badge></div>
+          <AgentSummary c={c} />
           {c.holdReason && <p className="warnbox">{c.holdReason}</p>}
           <span className="muted" dir="ltr">{[c.ntn && `NTN ${c.ntn}`, c.strn && `STRN ${c.strn}`].filter(Boolean).join(' · ')}</span>
           <span className="muted">{[c.contactName, c.contactPhone, c.contactEmail].filter(Boolean).join(' · ')}</span>

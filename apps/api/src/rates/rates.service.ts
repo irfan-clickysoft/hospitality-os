@@ -42,7 +42,7 @@ export class RatesService {
     @Inject(AuthorizationService) private readonly authz: AuthorizationService,
     @Inject(QuoteSigner) private readonly signer: QuoteSigner,
     @Inject(TaxService) private readonly tax: TaxService,
-    @Inject(CompaniesService) private readonly companies: CompaniesService,
+    @Inject(CompaniesService) readonly companies: CompaniesService,
     @Inject(CLOCK) private readonly clock: ClockLike,
   ) {}
 
@@ -300,7 +300,7 @@ export class RatesService {
 
   /** Prices one stay on one plan with the CURRENT rates. Used by reservations to re-verify a quote at booking/modification time. */
   async priceOne(trx: Trx, propertyId: string, planId: string, r: { roomTypeId: string; arrival: string; departure: string; adults: number; children: number; extraBeds: number;
-    channel: string; residency: 'RESIDENT' | 'NON_RESIDENT'; companyId: string | null }) {
+    channel: string; residency: 'RESIDENT' | 'NON_RESIDENT'; companyId: string | null; agentId?: string | null }) {
     const p = await this.prop(trx, propertyId);
     const row = await this.planRow(trx, propertyId, planId);
     const baseId = row.kind === 'DERIVED' ? row.parent_rate_plan_id! : row.id;
@@ -311,7 +311,7 @@ export class RatesService {
     const quote = this.beforeTax(priceStay({ plan: this.toDef(row, p.currency), book: books.get(baseId)!, restrictions: restr.get(planId) ?? [],
       limits: { maxAdults: rt.max_adults, maxChildren: rt.max_children, maxOccupancy: rt.max_occupancy, baseOccupancy: rt.base_occupancy },
       req: { roomTypeId: r.roomTypeId, arrival: r.arrival, departure: r.departure, adults: r.adults, children: r.children, extraBeds: r.extraBeds, channel: r.channel as never, residency: r.residency,
-        companyId: r.companyId, today: p.business_date, weekendDays: p.weekend_days } }),
+        companyId: r.companyId, agentId: r.agentId ?? null, today: p.business_date, weekendDays: p.weekend_days } }),
       incl ? await this.tax.rulesFor(trx, propertyId) : null, { adults: r.adults, children: r.children, arrival: r.arrival, residency: r.residency },
       incl ? (await planPackageSnaps(trx, [planId], p.business_date)).get(planId) : null);
     const limit = (await this.sales.limitReasons(trx, propertyId, [planId], r.channel, r.arrival, r.departure, true)).get(planId);       // a sell limit reached since the quote (A7)
@@ -325,11 +325,12 @@ export class RatesService {
   /** A signed quote for exactly one room/plan with no discount — used by flows that price and book in one step (walk-ins). */
   async issueQuoteToken(trx: Trx, propertyId: string, planId: string, r: Parameters<RatesService['priceOne']>[3]): Promise<string> {
     if (r.companyId) await this.companies.assertBookable(trx, r.companyId);
+    if (r.agentId) await this.companies.assertAgent(trx, r.agentId);
     const { quote, currency } = await this.priceOne(trx, propertyId, planId, r);
     if (!quote.sellable) throw new HttpException({ code: 'NOT_SELLABLE', message: 'This rate is not available for these dates', reasons: quote.reasons }, 409);
     const nightsHash = Buffer.from(quote.nights.map((n) => `${n.date}:${n.totalMinor}`).join('|')).toString('base64url').slice(0, 64);
     return this.signer.sign({ propertyId, planId, roomTypeId: r.roomTypeId, arrival: r.arrival, departure: r.departure, adults: r.adults, children: r.children, extraBeds: r.extraBeds,
-      channel: r.channel, residency: r.residency, companyId: r.companyId, currency, subtotalMinor: quote.subtotalMinor.toString(), discountPct: 0, discountApproved: true,
+      channel: r.channel, residency: r.residency, companyId: r.companyId, agentId: r.agentId ?? null, currency, subtotalMinor: quote.subtotalMinor.toString(), discountPct: 0, discountApproved: true,
       depositDueMinor: quote.depositDueMinor.toString(), nightsHash }, 900, this.clock.now());
   }
 
@@ -386,6 +387,7 @@ export class RatesService {
       if (i.arrival < p.business_date) throw new UnprocessableEntityException({ code: 'DATE_IN_PAST', message: `Arrival cannot be before the business date (${p.business_date})` });
       nightsOf(i.arrival, i.departure, 90);
       if (i.companyId) await this.companies.assertBookable(trx, i.companyId);
+      if (i.agentId) await this.companies.assertAgent(trx, i.agentId);
       const promo = i.promoCode ? await this.sales.resolvePromo(trx, propertyId, i.promoCode, p.business_date, i.arrival, i.departure) : null;     // a promotion code opens its plans, with its discount (A7)
       if (promo && (topPct > 0 || i.discountAmount || i.agreedTotal || nightPrices.length > 0 || i.approvalId)) throw new UnprocessableEntityException({ code: 'PROMO_WITH_DISCOUNT', message: 'A promotion code cannot be combined with another discount' });
       const planRows = await trx.selectFrom('rate_plan').selectAll().where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').orderBy('sort_order').orderBy('code').execute();
@@ -419,7 +421,7 @@ export class RatesService {
           if (pr.promo_only && !promoHere) continue;                                    // a plan only a promotion code opens
           const baseId = pr.kind === 'DERIVED' ? pr.parent_rate_plan_id! : pr.id;
           const q = this.beforeTax(priceStay({ plan: this.toDef(pr, cur), book: books.get(baseId)!, restrictions: restr.get(pr.id) ?? [], limits,
-            req: { roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: i.extraBeds, channel: i.channel, residency: i.residency, companyId: i.companyId ?? null, today: p.business_date, weekendDays: p.weekend_days } }),
+            req: { roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: i.extraBeds, channel: i.channel, residency: i.residency, companyId: i.companyId ?? null, agentId: i.agentId ?? null, today: p.business_date, weekendDays: p.weekend_days } }),
             inclusive.has(baseId) ? rules : null, { adults: i.adults, children: i.children, arrival: i.arrival, residency: i.residency }, snaps.get(pr.id));
           const reasons: Array<{ code: string; message: string }> = [...q.reasons, ...(limited.get(pr.id) ?? [])];
           const eligible = reasons.length === 0;
@@ -462,7 +464,7 @@ export class RatesService {
             taxes: [...taxByCode.values()].map((e) => ({ code: e.code, ratePercent: e.rateBp / 100, taxable: fmt(e.taxableMinor, cur), tax: fmt(e.taxMinor, cur) })), taxTotal: fmt(taxTotal, cur), totalIncTax: fmt(discounted + taxTotal, cur),
             depositDue: fmt(q.depositDueMinor, cur), policy: q.policy,
             quoteToken: bookable ? this.signer.sign({ propertyId, planId: pr.id, roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: i.extraBeds,
-              channel: i.channel, residency: i.residency, companyId: i.companyId ?? null, currency: cur, subtotalMinor: discounted.toString(), discountPct: promoHere ? pctHere : optPct ?? i.discountPct, discountApproved: optDecision.effect === 'ALLOW', ...(approvedHere ? { approvalId: approval!.id } : {}), ...(promoHere ? { promoId: promo!.id } : {}), ...(exactCuts ? { nightCutsMinor: exactCuts.map((c) => c.toString()) } : perNight ? { nightBp } : {}), ...(fixedCut > 0n ? { discountAmountMinor: fixedCut.toString() } : {}),
+              channel: i.channel, residency: i.residency, companyId: i.companyId ?? null, agentId: i.agentId ?? null, currency: cur, subtotalMinor: discounted.toString(), discountPct: promoHere ? pctHere : optPct ?? i.discountPct, discountApproved: optDecision.effect === 'ALLOW', ...(approvedHere ? { approvalId: approval!.id } : {}), ...(promoHere ? { promoId: promo!.id } : {}), ...(exactCuts ? { nightCutsMinor: exactCuts.map((c) => c.toString()) } : perNight ? { nightBp } : {}), ...(fixedCut > 0n ? { discountAmountMinor: fixedCut.toString() } : {}),
               depositDueMinor: q.depositDueMinor.toString(), nightsHash }, 900, this.clock.now()) : null,
           });
         }

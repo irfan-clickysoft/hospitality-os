@@ -38,7 +38,9 @@ export const CreateReservation = z.object({
   holdIds: z.array(uuid).max(10).optional(),
 }).refine((v) => (v.guestId ? 1 : 0) + (v.guest ? 1 : 0) === 1, { message: 'provide either guestId or guest' });
 
-export const UpdateReservation = z.object({ source: z.enum(SOURCES).optional(), expectedArrival: z.union([hhmm, z.literal(''), z.null()]).optional(), notesInternal: text(2000), notesGuest: text(2000), specialRequests: text(2000), externalRef: reference, marketSegment: z.string().trim().min(1).max(30).optional(), version: z.number().int() });
+export const UpdateReservation = z.object({ source: z.enum(SOURCES).optional(), expectedArrival: z.union([hhmm, z.literal(''), z.null()]).optional(), notesInternal: text(2000), notesGuest: text(2000), specialRequests: text(2000), externalRef: reference, marketSegment: z.string().trim().min(1).max(30).optional(),
+  /** The travel agent the booking came through (D5), or null for none. Not once commission has been worked out for the stay. */
+  agentId: uuid.nullable().optional(), version: z.number().int() });
 export const ModifyLine = z.object({
   arrival: businessDate.optional(), departure: businessDate.optional(), roomTypeId: uuid.optional(),
   adults: z.number().int().min(1).max(20).optional(), children: z.number().int().min(0).max(20).optional(), extraBeds: z.number().int().min(0).max(5).optional(),
@@ -58,5 +60,7 @@ export const AvailableRoomsQuery = z.object({ roomTypeId: uuid.optional(), arriv
 export const ListQuery = z.object({
   status: z.enum(['OPTION', 'CONFIRMED', 'CHECKED_IN', 'CHECKED_OUT', 'CANCELLED', 'NO_SHOW']).optional(), view: z.enum(['arrivals', 'departures', 'in-house']).optional(), date: businessDate.optional(),
   arrivalFrom: businessDate.optional(), arrivalTo: businessDate.optional(), q: z.string().max(80).optional(), source: z.enum(SOURCES).optional(), segment: z.string().trim().min(1).max(30).optional(), atRisk: z.enum(['true', 'false']).optional(),
+  /** Only the bookings a travel agent brought (D5). */
+  agentId: uuid.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25), cursor: z.string().max(200).optional(),
 });

@@ -32,6 +32,8 @@ export interface RoomTypeLimits { maxAdults: number; maxChildren: number; maxOcc
 export interface StayRequest {
   roomTypeId: string; arrival: string; departure: string; adults: number; children: number; extraBeds: number;
   channel: Channel; residency: 'RESIDENT' | 'NON_RESIDENT'; companyId?: string | null;
+  /** The travel agent the booking comes through (D5): a contracted agent rate lists the agent, as a corporate rate lists the company. */
+  agentId?: string | null;
   /** Hotel business date "today" (property time zone) — used for advance-purchase windows. */
   today: string; weekendDays: number[];
 }

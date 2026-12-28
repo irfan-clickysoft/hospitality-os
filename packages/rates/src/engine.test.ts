@@ -131,6 +131,10 @@ describe('eligibility', () => {
     expect(codes(price({ plan: corp }))).toEqual(['COMPANY_REQUIRED']);
     expect(codes(price({ plan: corp, req: { companyId: 'co-2' } }))).toEqual(['COMPANY_REQUIRED']);
     expect(price({ plan: corp, req: { companyId: 'co-1' } }).sellable).toBe(true);
+    const agent = basePlan({ audience: 'AGENT', companyIds: ['ag-1'] });                      // a contracted agent rate: the agent the booking comes through, beside any company that pays
+    expect(codes(price({ plan: agent, req: { companyId: 'co-1' } }))).toEqual(['COMPANY_REQUIRED']);
+    expect(codes(price({ plan: agent, req: { agentId: 'ag-2' } }))).toEqual(['COMPANY_REQUIRED']);
+    expect(price({ plan: agent, req: { companyId: 'co-1', agentId: 'ag-1' } }).sellable).toBe(true);
     expect(codes(price({ plan: basePlan({ status: 'INACTIVE' }) }))).toEqual(['PLAN_INACTIVE']);
     expect(codes(price({ plan: basePlan({ validTo: '2026-10-18' }), req: { arrival: '2026-10-18', departure: '2026-10-20' } }))).toEqual(['OUTSIDE_VALIDITY']); // night of the 19th is outside
     expect(price({ plan: basePlan({ validTo: '2026-10-18' }), req: { arrival: '2026-10-17', departure: '2026-10-19' } }).sellable).toBe(true);                // last night = 18th (inclusive)
