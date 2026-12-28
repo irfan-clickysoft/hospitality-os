@@ -32,9 +32,9 @@ const go = async (page, hash) => { await page.evaluate((h) => { window.location.
 const sheetOf = (page) => page.locator('.sheet').last();
 const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 try {
-  // last night's audit has not been run, and the rooms can be sold for that night too
+  // last night's audit has not been run, and the rooms can be sold from that night on (before 6 AM the demo's own first day is a day later still)
   psql(`BEGIN;
-    INSERT INTO inventory_day SELECT (jsonb_populate_record(i, jsonb_build_object('business_date', '${lastNight}'::date, 'reserved', 0))).* FROM inventory_day i WHERE property_id = '${pid}' AND business_date = '${addDays(before, 20)}' ON CONFLICT DO NOTHING;
+    INSERT INTO inventory_day SELECT (jsonb_populate_record(i, jsonb_build_object('business_date', d::date, 'reserved', 0))).* FROM inventory_day i, generate_series('${lastNight}'::date, '${before}'::date, interval '1 day') d WHERE property_id = '${pid}' AND business_date = '${addDays(before, 20)}' ON CONFLICT DO NOTHING;
     UPDATE property SET business_date = '${lastNight}' WHERE id = '${pid}'; COMMIT;`);
   let b = null; for (const type of ['STD', 'DLX', 'EXE', 'FAM']) { b = await book(mgr, pid, { name: `Morning Arrival ${stamp}`, phone: `0300${stamp}1`, arrival: today, nights: 2, type }).catch(() => null); if (b) break; }
   if (!b) throw new Error('no room free: reset the local demo');
