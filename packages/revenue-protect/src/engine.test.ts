@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { amountsFor, assess, checkStep, afterStep, CASE_STEPS, decideTerms, dueSteps, DEFAULT_RISK, DEFAULT_WORKFLOWS, followUpSettings, nextStep, overlapping, reapplyTerms, refundability, resolvePolicy,
-  reviewNoShow, scoreRisk, segmentOf, shareFixed, validatePolicy, validateSteps, approvedCardMethods, isOtaSource, RISK_FACTORS, type AssuranceInput, type BookingFacts, type ChannelProfile, type PaymentPolicy, type RiskInput } from './index.js';
+  reviewNoShow, scoreRisk, bookingRisk, leadBand, noShowRate, segmentOf, shareFixed, validatePolicy, validateSteps, approvedCardMethods, isOtaSource, RISK_FACTORS, type AssuranceInput, type BookingFacts, type ChannelProfile, type PaymentPolicy, type RiskInput } from './index.js';
 
 const H = 3_600_000;
 const NOW = Date.parse('2026-12-01T06:00:00Z');                       // 11:00 in Karachi
@@ -227,6 +227,57 @@ describe('risk', () => {
     for (const k of ['nationality', 'residency', 'country', 'name', 'gender', 'age', 'religion']) expect(keys).not.toContain(k);
     expect(RISK_FACTORS.every((f) => DEFAULT_RISK.weights[f] !== undefined)).toBe(true);
   });
+  it('a source or lead time with many no-shows at the branch counts, but only on a big enough sample', () => {
+    expect(noShowRate({ noShows: 5, total: 19 })).toBeNull();                              // below the default sample of 20
+    expect(noShowRate({ noShows: 5, total: 20 })).toBe(25);
+    const r = scoreRisk({ ...base, source: 'OTA_AGODA', sourceHistory: { noShows: 6, total: 30 }, leadDays: 45, leadHistory: { noShows: 4, total: 25 } });
+    expect(r.factors).toEqual([
+      { factor: 'NO_SHOW_PRONE_SOURCE', points: 15, params: { source: 'OTA_AGODA', rate: 20, of: 30 } },
+      { factor: 'NO_SHOW_PRONE_LEAD_TIME', points: 10, params: { band: 'D31_90', rate: 16, of: 25 } },
+    ]);
+    expect(r).toMatchObject({ level: 'MEDIUM', score: 25 });
+    expect(scoreRisk({ ...base, source: 'PHONE', sourceHistory: { noShows: 2, total: 40 } }).factors).toEqual([]);          // 5%: below 15%
+    expect(scoreRisk({ ...base, source: 'PHONE', sourceHistory: { noShows: 2, total: 8 } }, { ...DEFAULT_RISK, minSample: 5 }).factors[0]).toMatchObject({ factor: 'NO_SHOW_PRONE_SOURCE', params: { rate: 25 } });
+  });
+  it('lead time falls in bands', () => {
+    expect([0, 1, 2, 7, 8, 30, 31, 90, 91, 400].map(leadBand)).toEqual(['D0_1', 'D0_1', 'D2_7', 'D2_7', 'D8_30', 'D8_30', 'D31_90', 'D31_90', 'D91_PLUS', 'D91_PLUS']);
+  });
+  it('a returning guest lowers it, unless they have a no-show here', () => {
+    expect(scoreRisk({ ...base, overlapping: 1, priorStays: 2 }).factors).toEqual([{ factor: 'OVERLAPPING_BOOKINGS', points: 25 }, { factor: 'RETURNING_GUEST', points: -10, params: { stays: 2 } }]);
+    expect(scoreRisk({ ...base, priorNoShows: 1, priorStays: 3 }).factors.map((f) => f.factor)).toEqual(['PRIOR_NO_SHOW']);
+  });
+  it('at booking it sees only the guest\'s record, overlaps and the branch\'s own rates, never the money', () => {
+    const b = { priorNoShows: 1, priorStays: 0, overlapping: 0, source: 'OTA_AGODA', sourceHistory: { noShows: 9, total: 30 }, leadDays: 3, leadHistory: null };
+    expect(bookingRisk(b)).toMatchObject({ level: 'MEDIUM', score: 40 });
+    expect(bookingRisk({ ...b, overlapping: 1 })).toMatchObject({ level: 'HIGH', score: 65 });
+    expect(bookingRisk({ ...b, priorNoShows: 0, sourceHistory: null, priorStays: 4 })).toEqual({ level: 'LOW', score: 0, factors: [{ factor: 'RETURNING_GUEST', points: -10, params: { stays: 4 } }] });
+  });
+});
+
+describe('risk in the terms', () => {
+  const due = { at: 'BOOKING' as const, withinHours: 2 };
+  const risky = policy({ conditions: { riskLevels: ['HIGH', 'CRITICAL'] }, requirement: { method: 'FULL', due } });
+  const usual = policy({ requirement: { method: 'FIRST_NIGHT', due: { at: 'BOOKING', withinHours: 24 } } });
+  const high = bookingRisk({ priorNoShows: 1, priorStays: 0, overlapping: 1, source: 'PHONE', sourceHistory: null, leadDays: 9, leadHistory: null });
+  it('a policy aimed at risky bookings applies to them, and says why', () => {
+    const t = decideTerms({ facts: facts({ risk: high }), policies: [risky, usual], channel: null, hold: false });
+    expect(t.policy!.id).toBe(risky.id); expect(t.requiredMinor).toBe(R(38000).toString());
+    expect(t.explanation[1]).toEqual({ code: 'RISK_AT_BOOKING', params: { level: 'HIGH', score: 50 } });
+    expect(t.risk).toEqual(high);
+  });
+  it('not to others, nor where risk is not scored', () => {
+    const low = bookingRisk({ priorNoShows: 0, priorStays: 0, overlapping: 0, source: 'PHONE', sourceHistory: null, leadDays: 9, leadHistory: null });
+    expect(decideTerms({ facts: facts({ risk: low }), policies: [risky, usual], channel: null, hold: false }).policy!.id).toBe(usual.id);
+    const none = decideTerms({ facts: facts(), policies: [risky, usual], channel: null, hold: false });
+    expect(none.policy!.id).toBe(usual.id); expect(none.risk).toBeUndefined();
+    expect(resolvePolicy([risky], facts()).candidates[0]!.failed).toEqual(['riskLevels']);
+  });
+  it('policies for different risk levels do not overlap', () => {
+    const a = policy({ conditions: { riskLevels: ['HIGH'] }, requirement: { method: 'FULL', due } });
+    const b = policy({ conditions: { riskLevels: ['MEDIUM'] }, requirement: { method: 'FIRST_NIGHT', due } });
+    expect(overlapping(a, [b])).toEqual([]);
+    expect(overlapping(a, [policy({ conditions: { riskLevels: ['HIGH', 'CRITICAL'] }, requirement: { method: 'FIRST_NIGHT', due } })])).toHaveLength(1);
+  });
 });
 
 describe('follow-up', () => {
@@ -235,6 +286,9 @@ describe('follow-up', () => {
     const f = { arrival: '2026-12-10', businessDate: '2026-12-01', nights: 3, rooms: 1, valueMinor: R(38000), companyId: null };
     expect(segmentOf({ ...f, arrival: '2026-12-01' }, s)).toBe('SAME_DAY');
     expect(segmentOf({ ...f, arrival: '2026-12-02' }, s)).toBe('NEXT_DAY');
+    expect(segmentOf({ ...f, riskLevel: 'HIGH', valueMinor: R(200000) }, s)).toBe('HIGH_RISK');
+    expect(segmentOf({ ...f, riskLevel: 'CRITICAL', arrival: '2026-12-02' }, s)).toBe('NEXT_DAY');
+    expect(segmentOf({ ...f, riskLevel: 'MEDIUM' }, s)).toBe('FUTURE');
     expect(segmentOf({ ...f, valueMinor: R(200000) }, s)).toBe('HIGH_VALUE');
     expect(segmentOf({ ...f, rooms: 2 }, s)).toBe('MULTI_ROOM');
     expect(segmentOf({ ...f, nights: 9 }, s)).toBe('EXTENDED_STAY');

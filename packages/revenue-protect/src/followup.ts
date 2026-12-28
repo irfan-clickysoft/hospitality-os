@@ -4,9 +4,9 @@
  *
  * The deadline step is a review by a person. Nothing here cancels a booking: an OTA booking is never cancelled because a payment link was not used.
  */
-export type Segment = 'SAME_DAY' | 'NEXT_DAY' | 'HIGH_VALUE' | 'MULTI_ROOM' | 'EXTENDED_STAY' | 'PEAK' | 'CORPORATE' | 'FUTURE';
+export type Segment = 'SAME_DAY' | 'NEXT_DAY' | 'HIGH_RISK' | 'HIGH_VALUE' | 'MULTI_ROOM' | 'EXTENDED_STAY' | 'PEAK' | 'CORPORATE' | 'FUTURE';
 /** Checked in this order: the first that fits a booking decides its steps. */
-export const SEGMENTS: readonly Segment[] = ['SAME_DAY', 'NEXT_DAY', 'HIGH_VALUE', 'MULTI_ROOM', 'EXTENDED_STAY', 'PEAK', 'CORPORATE', 'FUTURE'];
+export const SEGMENTS: readonly Segment[] = ['SAME_DAY', 'NEXT_DAY', 'HIGH_RISK', 'HIGH_VALUE', 'MULTI_ROOM', 'EXTENDED_STAY', 'PEAK', 'CORPORATE', 'FUTURE'];
 export type StepAction = 'REMIND' | 'CALL' | 'ESCALATE' | 'FINAL_REMINDER' | 'DEADLINE_REVIEW';
 export interface Step {
   key: string; action: StepAction;
@@ -37,6 +37,7 @@ const DEFAULT: Step[] = [
 export const DEFAULT_WORKFLOWS: Record<Segment, Step[]> = {
   SAME_DAY: [{ key: 'call-1', action: 'CALL', afterMinutes: 30 }, { key: 'escalate-1', action: 'ESCALATE', afterMinutes: 90 }, { key: 'final', action: 'FINAL_REMINDER', beforeDeadlineMinutes: 60 }, { key: 'deadline', action: 'DEADLINE_REVIEW', beforeDeadlineMinutes: 0 }],
   NEXT_DAY: [{ key: 'remind-1', action: 'REMIND', afterMinutes: 60 }, { key: 'call-1', action: 'CALL', afterMinutes: 180 }, { key: 'escalate-1', action: 'ESCALATE', afterMinutes: 480 }, { key: 'final', action: 'FINAL_REMINDER', beforeDeadlineMinutes: 120 }, { key: 'deadline', action: 'DEADLINE_REVIEW', beforeDeadlineMinutes: 0 }],
+  HIGH_RISK: [{ key: 'remind-1', action: 'REMIND', afterMinutes: 30 }, { key: 'call-1', action: 'CALL', afterMinutes: 90 }, { key: 'escalate-1', action: 'ESCALATE', afterMinutes: 240 }, { key: 'final', action: 'FINAL_REMINDER', beforeDeadlineMinutes: 180 }, { key: 'deadline', action: 'DEADLINE_REVIEW', beforeDeadlineMinutes: 0 }],
   HIGH_VALUE: [{ key: 'remind-1', action: 'REMIND', afterMinutes: 60 }, { key: 'call-1', action: 'CALL', afterMinutes: 120 }, { key: 'escalate-1', action: 'ESCALATE', afterMinutes: 360 }, { key: 'final', action: 'FINAL_REMINDER', beforeDeadlineMinutes: 180 }, { key: 'deadline', action: 'DEADLINE_REVIEW', beforeDeadlineMinutes: 0 }],
   MULTI_ROOM: DEFAULT, EXTENDED_STAY: DEFAULT, PEAK: DEFAULT, CORPORATE: [{ key: 'call-1', action: 'CALL', afterMinutes: 240 }, { key: 'deadline', action: 'DEADLINE_REVIEW', beforeDeadlineMinutes: 0 }], FUTURE: DEFAULT,
 };
@@ -45,11 +46,16 @@ export const DEFAULT_FOLLOW_UP: FollowUpSettings = { active: false, autoEmail: t
 export function followUpSettings(saved: Partial<FollowUpSettings> | null | undefined): FollowUpSettings { return { ...DEFAULT_FOLLOW_UP, ...(saved ?? {}), workflows: { ...(saved?.workflows ?? {}) } }; }
 export function stepsFor(s: FollowUpSettings, seg: Segment): Step[] { return s.workflows[seg]?.length ? s.workflows[seg]! : DEFAULT_WORKFLOWS[seg]; }
 
-export interface SegmentFacts { arrival: string; businessDate: string; nights: number; rooms: number; valueMinor: bigint; companyId: string | null }
+export interface SegmentFacts {
+  arrival: string; businessDate: string; nights: number; rooms: number; valueMinor: bigint; companyId: string | null;
+  /** The booking's risk when it was made: a high or critical one is followed up sooner and more often. */
+  riskLevel?: string | null;
+}
 export function segmentOf(f: SegmentFacts, s: FollowUpSettings): Segment {
   const days = Math.round((Date.parse(f.arrival) - Date.parse(f.businessDate)) / 86_400_000);
   if (days <= 0) return 'SAME_DAY';
   if (days === 1) return 'NEXT_DAY';
+  if (f.riskLevel === 'HIGH' || f.riskLevel === 'CRITICAL') return 'HIGH_RISK';
   if (f.valueMinor >= BigInt(s.highValueMinor)) return 'HIGH_VALUE';
   if (f.rooms > 1) return 'MULTI_ROOM';
   if (f.nights >= s.extendedStayNights) return 'EXTENDED_STAY';

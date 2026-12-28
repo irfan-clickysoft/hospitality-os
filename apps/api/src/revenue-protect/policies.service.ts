@@ -139,7 +139,11 @@ export class PoliciesService {
         rateDepositMinor: quote.depositDueMinor, rateDueWithinHours: quote.policy.depositRule?.dueWithinHours ?? null, cancellation: (quote.policy.cancellationRule as CancellationRule | null) ?? null,
         noShowFeeMinor: noShowFee({ nights: quote.nights, subtotalMinor: quote.subtotalMinor, policy: quote.policy }) };
       const facts = this.terms.facts(p, { propertyId, source: i.source, channel: i.channel, companyId: i.companyId ?? null, guestClasses: i.guestClasses, bookedAtMs: this.clock.now() }, Array.from({ length: i.rooms }, () => line));
-      let policies = (await this.terms.features(trx)).has('RP_POLICIES') ? await this.terms.publishedPolicies(trx, propertyId) : [];
+      const features = await this.terms.features(trx);
+      // the risk such a booking would carry: its guest's record as the classes say, with the branch's own no-show rates for its source and lead time
+      if (features.has('RP_RISK')) facts.risk = await this.terms.bookingRisk(trx, p, { propertyId, source: i.source, leadDays: facts.leadDays, overlapping: 0,
+        record: { stays: i.guestClasses.includes('RETURNING') ? 1 : 0, noShows: i.guestClasses.includes('PRIOR_NO_SHOW') ? 1 : 0 } });
+      let policies = features.has('RP_POLICIES') ? await this.terms.publishedPolicies(trx, propertyId) : [];
       if (i.draftId) {
         const d = await this.own(trx, propertyId, i.draftId);
         if (d.status !== 'DRAFT') throw fail(409, 'NOT_A_DRAFT', 'Only a draft can be tried');

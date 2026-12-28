@@ -13,12 +13,13 @@ import { Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { Waiting } from '../ui/Waiting.js';
 
 export interface Amount { amount: string; currency: string }
-interface Factor { factor: string; points: number }
+export interface Factor { factor: string; points: number; params?: Record<string, string | number> }
 export interface Item {
   reservationId: string; confirmationNo: string; status: string; source: string; externalRef: string | null; guest: string; phone: string | null; hasEmail: boolean;
   arrival: string | null; departure: string | null; nights: number; rooms: number; value: Amount; required: Amount; paid: Amount; outstanding: Amount;
   deadline: string | null; requestFrom: string | null; confirmOnPayment: boolean; holdUntil: string | null; terms: { basis: string; responsibility: string; restrictions: string[] } | null;
   assurance: { status: string; tone: Tone }; /** null when risk levels are not in the plan */ risk: { level: string; score: number; factors: Factor[] } | null;
+  /** The risk it carried when it was made (D8), which chose its terms and follow-up; null for older bookings. */ bookedRisk?: { level: string; score: number; factors: Factor[] } | null;
   request: { status: string; toldAt: string | null; startedAt: string | null; expiresAt: string | null } | null; lastContact: { at: string; outcome: string } | null;
   promisedUntil: string | null; lateArrivalUntil: string | null; exception: { kind: string; until: string | null } | null; openCases: number; nextTaskAt: string | null; tasksDue: number;
 }
@@ -48,7 +49,19 @@ type T = (k: Key, v?: Record<string, string | number>) => string;
 /** One line of why the booking's terms are what they are, with sources and methods named in the person's language. */
 export function whyText(t: T, when: (iso: string | null) => string, e: { code: string; params?: Record<string, string | number> }): string {
   const p = e.params ?? {};
-  return t(`rvp.why.${e.code}` as Key, { ...p, ...(p.source ? { source: t(`src.${p.source}` as Key) } : {}), ...(p.method ? { method: t(`rvp.m.${p.method}` as Key) } : {}), ...(p.until ? { until: when(String(p.until)) } : {}) });
+  return t(`rvp.why.${e.code}` as Key, { ...p, ...(p.source ? { source: t(`src.${p.source}` as Key) } : {}), ...(p.method ? { method: t(`rvp.m.${p.method}` as Key) } : {}), ...(p.until ? { until: when(String(p.until)) } : {}),
+    ...(p.level ? { level: t(`rvp.risk.${p.level}` as Key) } : {}) });
+}
+/** One reason for a risk score, with the figures it rests on (the branch's own no-show rate for the source or lead time, the guest's stays) where it has them. */
+export function factorText(t: T, f: Factor): string {
+  if (!f.params) return t(`rvp.rf.${f.factor}` as Key);
+  const p = f.params;
+  return t(`rvp.rfd.${f.factor}` as Key, { ...p, ...(p.source ? { source: t(`src.${p.source}` as Key) } : {}), ...(p.band ? { band: t(`rvp.band.${p.band}` as Key) } : {}) });
+}
+/** The reasons, each with its points. */
+export function Factors({ factors }: { factors: Factor[] }) {
+  const { t } = useT();
+  return <ul className="small">{factors.map((f) => <li key={f.factor}>{factorText(t, f)} <span className="muted" dir="ltr">({f.points > 0 ? '+' : ''}{f.points})</span></li>)}</ul>;
 }
 export function Assurance({ status, tone }: { status: string; tone: Tone }) { const { t } = useT(); return <StatusBadge tone={tone} icon={AS_ICON[tone]}>{t(`rvp.as.${status}` as Key)}</StatusBadge>; }
 export function RiskBadge({ level }: { level: string }) { const { t } = useT(); const [tone, icon] = RISK[level] ?? ['neutral', 'ring']; return <StatusBadge tone={tone} icon={icon}>{t(`rvp.risk.${level}` as Key)}</StatusBadge>; }
@@ -136,7 +149,10 @@ export function BookingSheet({ id, onClose, onChanged }: { id: string; onClose: 
           {x.segment && <><dt>{t('rvp.k.segment')}</dt><dd>{t(`rvp.seg.${x.segment}` as Key)}</dd></>}
           {!x.mayAsk.ok && <><dt>{t('rvp.k.link')}</dt><dd>{t(`err.${x.mayAsk.code}` as Key)}</dd></>}
         </dl>
-        {x.risk && x.risk.factors.length > 0 && <div className="stack"><h3>{t('rvp.riskWhy')}</h3><ul className="small">{x.risk.factors.map((f) => <li key={f.factor}>{t(`rvp.rf.${f.factor}` as Key)} <span className="muted" dir="ltr">({f.points > 0 ? '+' : ''}{f.points})</span></li>)}</ul></div>}
+        {x.risk && x.risk.factors.length > 0 && <div className="stack"><h3>{t('rvp.riskWhy')}</h3><Factors factors={x.risk.factors} /></div>}
+        {x.bookedRisk && <div className="stack" data-booked-risk={x.bookedRisk.level}><h3>{t('rvp.bookedRisk')}</h3>
+          <div className="row wrap"><RiskBadge level={x.bookedRisk.level} /><span className="muted small">{t('rvp.bookedRiskHelp')}</span></div>
+          {x.bookedRisk.factors.length > 0 && <Factors factors={x.bookedRisk.factors} />}</div>}
         {terms && <div className="stack"><h3>{t('rvp.termsTitle')}</h3>
           <p className="muted small">{t('rvp.termsBasis', { basis: t(`rvp.basis.${terms.basis}` as Key), version: terms.version, by: terms.createdBy ?? t('rvp.system'), when: when(terms.createdAt) })}</p>
           <ul className="small">{terms.detail.explanation.map((e, k) => <li key={k}>{whyText(t, when, e)}</li>)}</ul>
