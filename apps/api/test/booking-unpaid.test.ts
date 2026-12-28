@@ -32,7 +32,7 @@ const book = async (type: string, arrival: string, departure: string, pay: 'AT_H
   const h = await ok(hold(o!.priceToken), 201) as { token: string };
   await ok(inject('PATCH', `${page}/holds/${h.token}/guest`, me()));
   const x = await ok(inject('POST', `${page}/holds/${h.token}/confirm`, { pay, total: o!.total }));
-  return (await adminDb.selectFrom('reservation').select(['id', 'status', 'deposit_paid_minor']).where('confirmation_no', '=', x.confirmationNo).executeTakeFirstOrThrow());
+  return (await adminDb.selectFrom('reservation').select(['id', 'status', 'deposit_paid_minor']).where('tenant_id', '=', T.tenantId).where('confirmation_no', '=', x.confirmationNo).executeTakeFirstOrThrow());
 };
 const setPage = async (change: Record<string, unknown>) => { const s = await H.ok(H.call('GET', H.u('booking-page'))); return H.ok(H.call('PUT', H.u('booking-page'), { ...change, version: s.version })); };
 const heldOn = async (type: string, d: string) => (await H.day(type, d)).held;

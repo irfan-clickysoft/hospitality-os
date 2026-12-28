@@ -34,7 +34,7 @@ const book = async (o: { pay?: 'AT_HOTEL' | 'TRANSFER'; language?: 'en' | 'ur'; 
   const guest = me({ offers: o.offers ?? false, ...o.guest });
   await ok(inject('PATCH', `${page}/holds/${h.token}/guest`, guest));
   const x = await ok(inject('POST', `${page}/holds/${h.token}/confirm`, { pay: o.pay ?? 'AT_HOTEL', total: offer.total, ...(o.language ? { language: o.language } : {}) }));
-  const res = await adminDb.selectFrom('reservation').select(['id', 'guest_id']).where('confirmation_no', '=', x.confirmationNo).executeTakeFirstOrThrow();
+  const res = await adminDb.selectFrom('reservation').select(['id', 'guest_id']).where('tenant_id', '=', T.tenantId).where('confirmation_no', '=', x.confirmationNo).executeTakeFirstOrThrow();
   return { no: x.confirmationNo as string, id: res.id, guestId: res.guest_id, email: guest.email as string, total: offer.total };
 };
 const relay = () => app.get(OutboxRelay).drain();
