@@ -59,4 +59,4 @@ The system was built for hotels in Pakistan first. We know of these and would li
 
 It loads by itself, once, on a hosted test copy (`HOS_TEST_COPY=1`), beside the running server, a minute or a few after the start. The log says `demo hotel ready`. It never loads on a real system. `DEMO_HOTEL_PASSWORD` gives it a password of its own; without it, it uses `DEMO_PASSWORD`, which also opens the Sunset demo.
 
-The hotel's day moves on only when someone runs the night audit, so an old copy looks out of date. For a fresh one, load it under another company code: `DEMO_HOTEL_SLUG=larkmont2 node apps/api/dist/cli/seed-demo-hotel.js` in the API container, or `pnpm --filter @hos/api seed:demo-hotel` on a developer's machine.
+The hotel's day moves on only when the night audit runs, so an old copy looks out of date. The automatic night run (off to begin with) closes days that nothing blocks; guests due to leave still need checking out. For a fresh one, load it under another company code: `DEMO_HOTEL_SLUG=larkmont2 node apps/api/dist/cli/seed-demo-hotel.js` in the API container, or `pnpm --filter @hos/api seed:demo-hotel` on a developer's machine.

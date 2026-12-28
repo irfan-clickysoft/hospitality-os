@@ -1,4 +1,4 @@
--- 0149 Amounts that were kept in PKR unless told otherwise now start in the business's own currency: that of its first open branch.
+-- 0150 Amounts that were kept in PKR unless told otherwise now start in the business's own currency: that of its first open branch.
 -- Without this a hotel that works in dollars got PKR payment accounts (which its own payments then could not use), company accounts, rate proposals and books.
 -- A business with no branch yet, and every business that works in PKR, gets PKR as before. Rows that exist keep the currency they have.
 CREATE FUNCTION business_currency() RETURNS char(3)

@@ -13,7 +13,7 @@ import type * as S from './schemas.js';
 export type Trx = Transaction<DB>;
 export const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
 export const fmt = (m: bigint | string | number, cur: string) => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
-/** The currency of this business where no branch is named: that of its first open branch (migration 0149). */
+/** The currency of this business where no branch is named: that of its first open branch (migration 0150). */
 export const businessCurrency = async (trx: Trx): Promise<string> => (await sql<{ c: string }>`SELECT business_currency() AS c`.execute(trx)).rows[0]!.c;
 const FRESH_MFA_MS = 10 * 60 * 1000;
 
