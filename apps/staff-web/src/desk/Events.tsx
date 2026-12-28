@@ -3,10 +3,11 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { money } from '../lib/format.js';
+import { dateTime, money } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { Waiting } from '../ui/Waiting.js';
+import { BeoSheet } from './Beo.js';
 import { CateringCatalogue, EventCatering, type Estimate, type EventPkg, type FnbLine } from './Catering.js';
 import { NewGroupSheet } from './Groups.js';
 import { PaymentSheet } from './PaymentSheet.js';
@@ -15,7 +16,8 @@ import { SETUP_STYLES, type Space } from './Spaces.js';
 import type { Amount } from './types.js';
 
 // Phase 2 F1 (docs/opera-gap-analysis/03-phase-2-plan.md#f1): an event (a wedding, a conference) as one record: its functions in the halls,
-// its agenda, its guests' rooms as a group, and one bill (21.01, 21.02, 21.04, 21.08, 21.09); sold on a package, with its food and drink (21.10–21.12).
+// its agenda, its guests' rooms as a group, and one bill (21.01, 21.02, 21.04, 21.08, 21.09); sold on a package, with its food and drink (21.10–21.12),
+// and its banquet event order (21.16).
 
 const KINDS = ['WEDDING', 'CONFERENCE', 'MEETING', 'PARTY', 'OTHER'] as const;
 type Status = 'TENTATIVE' | 'DEFINITE' | 'CANCELLED';
@@ -29,6 +31,7 @@ interface EventView {
   functions: Fn[]; agenda: Array<{ id: string; date: string; startTime: string; endTime: string | null; title: string; functionId: string | null; note: string | null; function: string | null }>;
   invoices: Array<{ id: string; number: string; docType: string; total: Amount }>;
   fnb: FnbLine[]; package: EventPkg | null; estimate: Estimate;
+  beo: { revision: number; issuedAt: string; signedBy: string | null; signedOn: string | null } | null;
 }
 type Fit = Space & { takes: number | null; offered: boolean; bigEnough: boolean; free: boolean; clash: { number: string; eventName: string } | null };
 const tone = (s: Status) => (s === 'DEFINITE' ? 'inspected' : s === 'CANCELLED' ? 'neutral' : 'warn') as 'inspected' | 'neutral' | 'warn';
@@ -107,11 +110,13 @@ function EventSheet({ base, id, onChanged, onClose }: { base: string; id: string
   const { property, can } = useAuth();
   const ev = useLive<EventView>(`${base}/events/${id}`, 30_000);
   const { busy, problem, run } = useAction();
-  const [panel, setPanel] = useState<'' | 'function' | 'agenda' | 'edit' | 'group' | 'newGroup' | 'pay'>('');
+  const [panel, setPanel] = useState<'' | 'function' | 'agenda' | 'edit' | 'group' | 'newGroup' | 'pay' | 'beo'>('');
   const e = ev.data; const book = can('space.book');
   const done = () => { ev.reload(); onChanged(); };
   const post = async (path: string, body: unknown = {}, method: 'POST' | 'PUT' = 'POST') => { if (await run(() => api(method, `${base}/${path}`, body))) done(); };
   const live = e?.status !== 'CANCELLED';
+  // the BEO takes the event's place while it is open, rather than lying over it: one sheet, one Escape, one page to print
+  if (e && panel === 'beo') return <BeoSheet base={base} eventId={id} functions={e.functions} contactName={e.contactName} onChanged={done} onClose={() => setPanel('')} />;
   return (
     <Sheet title={e ? `${e.name} · ${e.number}` : t('ev.nav')} onClose={onClose} wide>
       {!e ? <Waiting on={ev} /> : (<div className="stack">
@@ -124,6 +129,9 @@ function EventSheet({ base, id, onChanged, onClose }: { base: string; id: string
           <button disabled={busy} onClick={() => setPanel(panel === 'edit' ? '' : 'edit')}>{t('sp.change')}</button>
           <button className="link" disabled={busy} onClick={() => { const r = window.prompt(t('ev.cancelWhy')); if (r && r.trim().length >= 3) void post(`events/${id}/cancel`, { reason: r.trim() }); }}>{t('ev.cancel')}</button></div>}
         {panel === 'edit' && <EditEvent base={base} ev={e} onDone={() => { setPanel(''); done(); }} onClose={() => setPanel('')} />}
+        <div className="row between wrap card inner small">
+          <span>{e.beo ? (e.beo.signedBy ? t('beo.summarySigned', { n: e.beo.revision, name: e.beo.signedBy }) : t('beo.summary', { n: e.beo.revision, d: dateTime(e.beo.issuedAt, locale, property?.timezone ?? 'Asia/Karachi') })) : t('beo.summaryNone')}</span>
+          <button onClick={() => setPanel('beo')}>{t('beo.open')}</button></div>
         <ErrorLine code={problem?.code} detail={problem?.detail} />
 
         <h3>{t('ev.functions')}</h3>

@@ -120,3 +120,14 @@ fieldset.plan { min-width: 0; }   /* a fieldset grows to fit its table by defaul
 .crm-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; align-items: start; }
 .crm-board .row-card { flex-direction: column; align-items: stretch; gap: 6px; }   /* a narrow column: the worth goes under the name */
 .crm-board .rc-side { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; }
+
+/* F1: the banquet event order. Facts as label and value, a changed section marked, lines to sign at the foot */
+.beo-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+.beo-facts dt, .beo-facts dd { margin: 0; }
+.beo-block h3 { align-items: center; gap: 8px; margin-bottom: 0; }
+.beo-sign { margin-top: 12px; gap: 24px; }
+.beo-line { display: block; border-bottom: 1px solid var(--ink); height: 32px; }
+.beo-charges { max-width: 420px; }
+.beo-scroll { max-width: 100%; overflow-x: auto; }
+.beo-charges td.num, .beo-charges th.num { text-align: end; }
+.beo-charges th { font-weight: 700; }

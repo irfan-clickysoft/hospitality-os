@@ -21,6 +21,7 @@ import { d9Ur } from './d9.js';
 import { d10Ur } from './d10.js';
 import { f1Ur } from './f1.js';
 import { f1cUr } from './f1c.js';
+import { f1bUr } from './f1b.js';
 
 /** اردو — same keys as English; the compiler rejects a missing or extra key. */
 export const ur: Record<Key, string> = {
@@ -610,4 +611,5 @@ export const ur: Record<Key, string> = {
   ...d10Ur,
   ...f1Ur,
   ...f1cUr,
+  ...f1bUr,
 };

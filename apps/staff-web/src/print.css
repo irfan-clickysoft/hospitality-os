@@ -79,6 +79,19 @@
   .prn-area li, .prn-area svg, .prn-area figure { break-inside: avoid; }
   .prn-area ul.rows li { padding: 2px 0; border-bottom: 1px solid #e8ebef; }
 
+  /* the banquet event order (F1, 21.16): its tables keep their headings on each page and no row is cut in two; the lines to sign stay together */
+  .prn-area.beo-doc .nighttable { display: table !important; font-size: 8.5pt; }
+  .prn-area.beo-doc .nighttable thead { display: table-header-group !important; }
+  .prn-area.beo-doc .nighttable tr { break-inside: avoid; }
+  .prn-area.beo-doc .nighttable thead th { font-size: 7.5pt; color: #566171; border-bottom: 1.5px solid var(--prn-brand, #8591a1); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .prn-area.beo-doc .beo-block { break-inside: auto; }
+  .prn-area.beo-doc .beo-scroll { overflow: visible !important; max-width: none !important; }
+  .prn-area.beo-doc .beo-block h3 .badge { border: 1px solid #b26a00; color: #b26a00; background: none !important; font-size: 7.5pt; padding: 0 5px; }
+  .prn-area.beo-doc .beo-sign { display: grid !important; grid-template-columns: 1fr 1fr; break-inside: avoid; margin-top: 8px; gap: 2px 24px; }
+  .prn-area.beo-doc .beo-sign .stack { gap: 2px; }
+  .prn-area.beo-doc .beo-line { border-bottom: 1px solid #11161d; height: 24px; }
+  .prn-area.beo-doc .beo-charges th { font-weight: 700; color: #11161d; }
+
   /* definitions print open, as the last thing on the report */
   .prn-area details::details-content { display: block; content-visibility: visible; }
   .prn-area details > summary { list-style: none; font-weight: 600; }

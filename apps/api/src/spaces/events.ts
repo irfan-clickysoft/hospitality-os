@@ -113,17 +113,21 @@ export class EventsService {
     }
     const live = fns.filter((b) => b.status !== 'CANCELLED');
     const catering = await cateringView(trx, e, p.currency, functions);
+    const beo = await trx.selectFrom('event_beo').select(['revision', 'issued_at', 'signed_by', 'signed_on']).where('event_id', '=', e.id).orderBy('revision', 'desc').limit(1).executeTakeFirst();
     return { id: e.id, number: e.number, name: e.name, kind: e.kind, status: e.status, contactName: e.contact_name, contactPhone: e.contact_phone, contactEmail: e.contact_email,
       company: e.company_id ? { id: e.company_id, name: company?.name ?? '' } : null, firstDate: e.first_date, lastDate: e.last_date, expectedGuests: e.expected_guests, note: e.note, cancelReason: e.cancel_reason,
       statusChangedAt: e.status_changed_at, version: e.version,
       bill: { folioId: e.folio_id, folioNo: bill.folio_no, balance: fmt(bill.balance_minor, p.currency), status: bill.status, withGroup: !!bill.group_id },
       hallTotal: fmt(live.reduce((a, b) => a + BigInt(b.amount_minor), 0n).toString(), p.currency),
       group, functions, ...catering,
+      beo: beo ? { revision: beo.revision, issuedAt: beo.issued_at, signedBy: beo.signed_by, signedOn: beo.signed_on ? d10(beo.signed_on) : null } : null,
       agenda: agenda.map((a) => ({ id: a.id, date: d10(a.on_date), startTime: String(a.starts_at).slice(0, 5), endTime: a.ends_at ? String(a.ends_at).slice(0, 5) : null, title: a.title, functionId: a.space_booking_id, note: a.note,
         function: a.space_booking_id ? (functions.find((f) => f.id === a.space_booking_id)?.eventName ?? null) : null })),
       invoices: invoices.map((x) => ({ id: x.id, number: x.number, docType: x.doc_type, total: fmt(x.total_minor, x.currency) })) };
   }
   async get(propertyId: string, id: string) { return this.tdb.tx(async (trx) => this.view(trx, await this.row(trx, propertyId, id))); }
+  /** The event as its view shows it, in the caller's transaction: the banquet event order is made from it. */
+  async viewIn(trx: Trx, propertyId: string, id: string, lock = false) { return this.view(trx, await this.row(trx, propertyId, id, lock)); }
 
   async list(propertyId: string, q: z.infer<typeof EventsQuery>) {
     return this.tdb.tx(async (trx) => {

@@ -36,13 +36,13 @@ An area's score is the average of its features' scores, each feature counting th
 
 | Features (areas 2–30) | Completed | Requires improvement | Partially completed | Missing | Requires integration |
 |---:|---:|---:|---:|---:|---:|
-| 538 | 442 | 4 | 25 | 43 | 24 |
+| 538 | 443 | 4 | 25 | 42 | 24 |
 
 ## Score by area
 
 | Area | Founder priority | Features | Completed | Improve | Partial | Integration | Missing | Today | After P1 | After P2 | After P3 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1. Product ecosystem | P1 | 11 | 3 | 1 | 6 | 0 | 1 | 61% | 75% | 95% | 100% |
+| 1. Product ecosystem | P1 | 11 | 4 | 1 | 5 | 0 | 1 | 66% | 80% | 95% | 100% |
 | 2. Management dashboard | P1 | 18 | 17 | 0 | 0 | 0 | 1 | 94% | 94% | 94% | 100% |
 | 3. Property configuration | P1 | 20 | 15 | 1 | 3 | 0 | 1 | 86% | 86% | 92% | 100% |
 | 4. Reservation management | P1 | 31 | 28 | 1 | 1 | 0 | 1 | 94% | 95% | 95% | 100% |
@@ -62,7 +62,7 @@ An area's score is the average of its features' scores, each feature counting th
 | 18. Night audit and end-of-day | P1 | 18 | 17 | 0 | 1 | 0 | 0 | 97% | 97% | 97% | 100% |
 | 19. Group and block management | P2 | 24 | 21 | 0 | 0 | 0 | 3 | 88% | 88% | 88% | 100% |
 | 20. Sales CRM and pipeline | P2 | 15 | 11 | 0 | 1 | 0 | 3 | 77% | 77% | 77% | 100% |
-| 21. Events, weddings and banquets | P2 | 20 | 14 | 0 | 1 | 0 | 5 | 72% | 72% | 78% | 100% |
+| 21. Events, weddings and banquets | P2 | 20 | 15 | 0 | 1 | 0 | 4 | 78% | 78% | 78% | 100% |
 | 22. Digital guest experience | P2 | 13 | 9 | 0 | 1 | 3 | 0 | 73% | 85% | 85% | 100% |
 | 23. Loyalty and membership | P2 | 15 | 15 | 0 | 0 | 0 | 0 | 100% | 100% | 100% | 100% |
 | 24. Guest engagement and upselling | P2 | 9 | 7 | 0 | 0 | 0 | 2 | 78% | 78% | 78% | 100% |
@@ -82,7 +82,7 @@ An area's score is the average of its features' scores, each feature counting th
 | B. Revenue and commercial | 76 | 70% | 88% | 93% | 100% |
 | C. Housekeeping and operations | 54 | 100% | 100% | 100% | 100% |
 | D. Finance and accounting | 83 | 95% | 96% | 98% | 100% |
-| E. Sales, events and banquets | 59 | 80% | 80% | 81% | 100% |
+| E. Sales, events and banquets | 59 | 81% | 81% | 81% | 100% |
 | F. Guest experience and loyalty | 37 | 85% | 89% | 89% | 100% |
 | G. Reporting and BI | 30 | 88% | 88% | 92% | 100% |
 | H. Enterprise and technology | 62 | 65% | 73% | 77% | 100% |
@@ -93,8 +93,8 @@ The windows are a proposal. They depend on the size of the team and on the found
 
 | Phase | Window | Theme | Items (areas 2–31) | Core | Optional | Enterprise | S | M | L | XL | Measure at the end |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| Phase 1 | Jan–Jun 2027 | Complete the core PMS and open distribution | 27 | 27 | 0 | 0 | 3 | 14 | 6 | 4 | Founder Priority 1 areas from 88% to 92% |
-| Phase 2 | Jul–Dec 2027 | Enterprise capabilities | 26 | 10 | 7 | 9 | 1 | 15 | 10 | 0 | Founder Priority 2 areas from 77% to 83% |
+| Phase 1 | Jan–Jun 2027 | Complete the core PMS and open distribution | 27 | 27 | 0 | 0 | 3 | 14 | 6 | 4 | Founder Priority 1 areas from 89% to 94% |
+| Phase 2 | Jul–Dec 2027 | Enterprise capabilities | 25 | 10 | 6 | 9 | 1 | 14 | 10 | 0 | Founder Priority 2 areas from 78% to 83% |
 | Phase 3 | 2028 | Differentiators and long tail | 62 | 0 | 39 | 23 | 26 | 30 | 5 | 1 | Founder Priority 3 list from 50% to 100% |
 
 **Phase 1** — booking engine and channel manager (following the channel-manager blueprint); central reservations across Creek, Boulevard and Ramna on one screen; billing windows and automatic routing; guest profile merge, structured preferences, VIP levels and consent; waitlist, copy booking, market segment, alerts, group check-in and check-out, undo check-out; traces, guest messages and wake-up calls; housekeeping auto-allocation and discrepancies; online deposits live once the owner signs off PayFast testing.
@@ -110,7 +110,7 @@ Two choices differ from the founder's first priority tables: loyalty is in Phase
 | Tier | Open | Phase 1 | Phase 2 | Phase 3 |
 |---|---:|---:|---:|---:|
 | Core | 37 | 27 | 10 | 0 |
-| Optional | 46 | 0 | 7 | 39 |
+| Optional | 45 | 0 | 6 | 39 |
 | Enterprise | 32 | 0 | 9 | 23 |
 
 ## Keeping the register current
