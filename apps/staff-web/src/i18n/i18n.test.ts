@@ -32,11 +32,12 @@ describe('translations', () => {
     expect(translate('en', 'reo.b1.CASHIER', { n: 1, date: '2026-12-19' })).toBe('1 cashier drawer opened on 2026-12-19');
   });
   it('every kind of cash a drawer reports has a label, including security deposits taken and returned', () => {
-    // the drawer lists payments by their kind, plus the security-deposit rows the API adds in cashier.service.ts
-    const api = readFileSync(new URL('../../../api/src/folio/cashier.service.ts', import.meta.url), 'utf8');
+    // the drawer lists payments by their kind, plus the security-deposit rows the API adds in drawer.ts, and foreign cash at its value (D6)
+    const api = readFileSync(new URL('../../../api/src/folio/drawer.ts', import.meta.url), 'utf8');
     const extra = [...api.matchAll(/SELECT method, '([A-Z_]+)'/g)].map((m) => m[1]!);
     expect(extra.sort()).toEqual(['DEPOSIT_HELD', 'DEPOSIT_RETURNED']);
-    for (const k of ['PAYMENT', 'DEPOSIT', 'REFUND', ...extra]) expect(`pay.k.${k}` in en, k).toBe(true);
+    expect(api).toContain("kind: 'FOREIGN'");
+    for (const k of ['PAYMENT', 'DEPOSIT', 'REFUND', 'FOREIGN', ...extra]) expect(`pay.k.${k}` in en, k).toBe(true);
     expect(translate('en', 'pay.k.DEPOSIT_HELD', {})).toBe('Security deposit taken');
   });
   it('the drawer shows what the cashier wrote on closing, labelled apart from the review note', () => {

@@ -77,10 +77,17 @@ export class DocumentsService {
     return {
       title: refund ? 'REFUND VOUCHER' : p.kind === 'DEPOSIT' ? 'RECEIPT — ADVANCE DEPOSIT' : 'RECEIPT', number: p.receipt_no, status,
       meta: [[refund ? 'Paid to' : 'Received from', guest?.full_name ?? co?.name ?? null], ['Booking', res?.confirmation_no ?? null], ['Bill', f.folio_no], ['Date', day(p.business_date)], ['Time', time], ['Method', METHOD[p.method] ?? p.method],
-        ['Reference', p.reference], ['Bank', p.counterparty], ['Card', p.card_last4 ? `•••• ${p.card_last4}` : null], ['Refund of receipt', original?.receipt_no ?? null], ['Note', p.status === 'VOIDED' ? p.void_reason : p.note]],
+        ['Reference', p.reference], ['Bank', p.counterparty], ['Card', p.card_last4 ? `•••• ${p.card_last4}` : null], ...this.foreignRows(p), ['Refund of receipt', original?.receipt_no ?? null], ['Note', p.status === 'VOIDED' ? p.void_reason : p.note]],
       totals: [[refund ? 'Amount refunded' : 'Amount received', fmtAmt(amt), true], ...(balAfter === null ? [['Balance on the bill when printed', fmtAmt({ amount: Money.ofMinor(BigInt(f.balance_minor), f.currency).toDecimalString(), currency: f.currency })] as [string, string]] : [['Balance of the booking after this payment', fmtAmt({ amount: Money.ofMinor(balAfter, f.currency).toDecimalString(), currency: f.currency })] as [string, string]])],
       notes: p.status === 'PENDING_VERIFICATION' ? ['A bank transfer is confirmed once the money is seen in the hotel’s account. This page is updated when that happens.'] : [],
     };
+  }
+  /** Cash paid in a foreign currency (D6): what was handed over, the rate it was taken at, and the change given back. */
+  private foreignRows(p: { currency: string; tendered_currency: string | null; tendered_minor: string | null; fx_rate: string | null; change_minor: string | null }): Array<[string, string | null]> {
+    if (!p.tendered_currency) return [];
+    const rate = p.fx_rate!.includes('.') ? p.fx_rate!.replace(/0+$/, '').replace(/\.$/, '') : p.fx_rate!;
+    return [['Cash handed over', fmtAmt({ amount: Money.ofMinor(BigInt(p.tendered_minor!), p.tendered_currency).toDecimalString(), currency: p.tendered_currency })], ['Rate', `${rate} ${p.currency} to 1 ${p.tendered_currency}`],
+      ['Change given', BigInt(p.change_minor ?? '0') > 0n ? fmtAmt({ amount: Money.ofMinor(BigInt(p.change_minor!), p.currency).toDecimalString(), currency: p.currency }) : null]];
   }
   private async statementDoc(trx: Trx, propertyId: string, reservationId: string): Promise<Doc> {
     const r = await trx.selectFrom('reservation').select(['confirmation_no', 'guest_id']).where('id', '=', reservationId).where('property_id', '=', propertyId).executeTakeFirst();

@@ -73,5 +73,12 @@ describe('Money', () => {
     expect(() => Money.ofMinor(100n, 'PKR').atRate('XYZ', '2')).toThrow(RangeError);
     expect(Money.currencies()).toContain('AED');
   });
+  it('turns foreign cash into the branch currency at the day\'s rate (D6)', () => {
+    expect(Money.parse('100', 'USD').byRate('PKR', '278.50').toDecimalString()).toBe('27850.00');
+    expect(Money.parse('0.01', 'USD').byRate('PKR', '278.555555').toDecimalString()).toBe('2.79');          // 2.78555 → 2.79
+    expect(Money.parse('50', 'KWD').byRate('PKR', '905.123456').toDecimalString()).toBe('45256.17');         // 45256.1728
+    expect(Money.parse('1000', 'JPY').byRate('PKR', '1.8').toDecimalString()).toBe('1800.00');
+    expect(() => Money.parse('1', 'USD').byRate('PKR', '0')).toThrow(RangeError);
+  });
 });
 

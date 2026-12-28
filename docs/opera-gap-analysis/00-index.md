@@ -36,7 +36,7 @@ An area's score is the average of its features' scores, each feature counting th
 
 | Features (areas 2–30) | Completed | Requires improvement | Partially completed | Missing | Requires integration |
 |---:|---:|---:|---:|---:|---:|
-| 538 | 401 | 4 | 36 | 73 | 24 |
+| 538 | 401 | 4 | 38 | 71 | 24 |
 
 ## Score by area
 
@@ -56,7 +56,7 @@ An area's score is the average of its features' scores, each feature counting th
 | 12. Housekeeping management | P1 | 28 | 28 | 0 | 0 | 0 | 0 | 100% | 100% | 100% | 100% |
 | 13. Maintenance management | P1 | 12 | 12 | 0 | 0 | 0 | 0 | 100% | 100% | 100% | 100% |
 | 14. Guest services and concierge | P1 | 14 | 14 | 0 | 0 | 0 | 0 | 100% | 100% | 100% | 100% |
-| 15. Billing and cashiering | P1 | 30 | 26 | 0 | 0 | 2 | 2 | 87% | 87% | 97% | 100% |
+| 15. Billing and cashiering | P1 | 30 | 26 | 0 | 2 | 2 | 0 | 90% | 90% | 97% | 100% |
 | 16. Accounts receivable | P2 | 16 | 16 | 0 | 0 | 0 | 0 | 100% | 100% | 100% | 100% |
 | 17. Deposit, cancellation and no-show management | P1 | 19 | 18 | 0 | 1 | 0 | 0 | 97% | 100% | 100% | 100% |
 | 18. Night audit and end-of-day | P1 | 18 | 17 | 0 | 1 | 0 | 0 | 97% | 97% | 97% | 100% |
@@ -81,7 +81,7 @@ An area's score is the average of its features' scores, each feature counting th
 | A. Core PMS | 137 | 91% | 92% | 94% | 100% |
 | B. Revenue and commercial | 76 | 69% | 87% | 93% | 100% |
 | C. Housekeeping and operations | 54 | 100% | 100% | 100% | 100% |
-| D. Finance and accounting | 83 | 94% | 95% | 98% | 100% |
+| D. Finance and accounting | 83 | 95% | 96% | 98% | 100% |
 | E. Sales, events and banquets | 59 | 53% | 53% | 79% | 100% |
 | F. Guest experience and loyalty | 37 | 46% | 50% | 89% | 100% |
 | G. Reporting and BI | 30 | 87% | 87% | 92% | 100% |
