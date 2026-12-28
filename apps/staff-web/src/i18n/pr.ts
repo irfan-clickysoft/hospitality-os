@@ -1,0 +1,38 @@
+/** Payroll: employees, salaries and the accounts payroll is posted to. Same keys in both languages. */
+export const prEn = {
+  'pr.nav': 'Payroll', 'pr.employees': 'Employees', 'pr.accounts': 'Accounts for payroll', 'pr.add': 'Add an employee',
+  'pr.help': 'Everyone the hotels pay, including guards and cleaners. They do not need a login. Only people with the payroll right can see this page.',
+  'pr.total': '{n} working here. Salaries each month:', 'pr.search': 'Find by name, job or number', 'pr.allBranches': 'All branches', 'pr.showLeft': 'Show people who left ({n})',
+  'pr.no': 'No.', 'pr.name': 'Name and job', 'pr.fullName': 'Full name', 'pr.job': 'Job', 'pr.branch': 'Branch', 'pr.joined': 'Joined on', 'pr.phone': 'Phone', 'pr.paidBy': 'Paid by', 'pr.salary': 'Salary',
+  'pr.CASH': 'Cash', 'pr.BANK': 'Bank transfer', 'pr.bank': 'Bank', 'pr.accTitle': 'Account title', 'pr.accNo': 'Account number or IBAN', 'pr.accKeep': 'Leave this empty to keep the account on file.',
+  'pr.badIban': 'This IBAN is not right. Check the number.', 'pr.note': 'Note', 'pr.monthlySalary': 'Monthly salary ({c})',
+  'pr.lastDay': 'Last working day (if leaving)', 'pr.lastDayHelp': 'After this day they are no longer in payroll. Their record is kept. Clear it if they come back.',
+  'pr.leftOn': 'Left {d}', 'pr.leavesOn': 'Leaving {d}', 'pr.nextPay': '{a} from {m}', 'pr.none': 'No employees yet. Add the first one.', 'pr.noMatch': 'Nobody matches.',
+  'pr.edit': 'Edit', 'pr.editOf': 'Edit {name}', 'pr.salaryOf': 'Salary of {name}', 'pr.save': 'Save employee',
+  'pr.from': 'From month', 'pr.why': 'Reason', 'pr.whyPh': 'Yearly increase', 'pr.by': 'Entered by', 'pr.replaced': 'Corrected', 'pr.change': 'Change the salary',
+  'pr.changeHelp': 'The new salary counts from the month you choose. Older salaries stay on the list. To correct a mistake, enter the same month again.', 'pr.saveSalary': 'Save salary',
+  'pr.accountsHelp': 'Salaries, bonuses and advances are kept in these accounts in the books. Add the missing ones once, before the first pay run.', 'pr.accountsReady': 'All accounts are ready.',
+  'pr.code': 'Code', 'pr.account': 'Account', 'pr.status': 'Status', 'pr.as.READY': 'Ready', 'pr.as.MISSING': 'Missing', 'pr.as.UNUSABLE': 'Cannot be used: wrong kind or switched off',
+  'pr.addAccounts': 'Add the missing accounts', 'pr.askSetup': 'Ask someone who sets up finance to add the missing accounts.',
+  'err.BANK_DETAILS_NEEDED': 'To pay by bank, enter the bank and the account number.', 'err.LEFT_BEFORE_JOINED': 'The last working day cannot be before the joining date.',
+  'err.SALARY_STARTS_LATER': 'The salary on file starts after this joining date. First enter a salary from the joining month, then change the date.', 'err.EMPLOYEE_LEFT': 'This person left before that month.',
+};
+
+export const prUr: Record<keyof typeof prEn, string> = {
+  'pr.nav': 'تنخواہیں', 'pr.employees': 'ملازمین', 'pr.accounts': 'تنخواہوں کے کھاتے', 'pr.add': 'ملازم شامل کریں',
+  'pr.help': 'وہ سب لوگ جنہیں ہوٹل تنخواہ دیتے ہیں، گارڈ اور صفائی والے بھی۔ انہیں لاگ اِن کی ضرورت نہیں۔ یہ صفحہ صرف وہ دیکھ سکتے ہیں جنہیں تنخواہوں کا اختیار ہے۔',
+  'pr.total': '{n} لوگ کام کر رہے ہیں۔ ہر ماہ کی تنخواہیں:', 'pr.search': 'نام، کام یا نمبر سے تلاش کریں', 'pr.allBranches': 'تمام برانچیں', 'pr.showLeft': 'چھوڑ جانے والے دکھائیں ({n})',
+  'pr.no': 'نمبر', 'pr.name': 'نام اور کام', 'pr.fullName': 'پورا نام', 'pr.job': 'کام', 'pr.branch': 'برانچ', 'pr.joined': 'شمولیت کی تاریخ', 'pr.phone': 'فون', 'pr.paidBy': 'ادائیگی کا طریقہ', 'pr.salary': 'تنخواہ',
+  'pr.CASH': 'نقد', 'pr.BANK': 'بینک ٹرانسفر', 'pr.bank': 'بینک', 'pr.accTitle': 'اکاؤنٹ کا نام', 'pr.accNo': 'اکاؤنٹ نمبر یا IBAN', 'pr.accKeep': 'پہلے سے درج اکاؤنٹ رکھنے کے لیے اسے خالی چھوڑ دیں۔',
+  'pr.badIban': 'یہ IBAN درست نہیں۔ نمبر دوبارہ دیکھیں۔', 'pr.note': 'نوٹ', 'pr.monthlySalary': 'ماہانہ تنخواہ ({c})',
+  'pr.lastDay': 'کام کا آخری دن (اگر چھوڑ رہے ہیں)', 'pr.lastDayHelp': 'اس دن کے بعد وہ تنخواہوں میں شامل نہیں ہوں گے۔ ان کا ریکارڈ محفوظ رہتا ہے۔ واپس آئیں تو اسے خالی کر دیں۔',
+  'pr.leftOn': '{d} کو چھوڑ گئے', 'pr.leavesOn': '{d} کو چھوڑ رہے ہیں', 'pr.nextPay': '{m} سے {a}', 'pr.none': 'ابھی کوئی ملازم نہیں۔ پہلا شامل کریں۔', 'pr.noMatch': 'کوئی نہیں ملا۔',
+  'pr.edit': 'تبدیل کریں', 'pr.editOf': '{name} کی معلومات تبدیل کریں', 'pr.salaryOf': '{name} کی تنخواہ', 'pr.save': 'ملازم محفوظ کریں',
+  'pr.from': 'کس مہینے سے', 'pr.why': 'وجہ', 'pr.whyPh': 'سالانہ اضافہ', 'pr.by': 'درج کرنے والا', 'pr.replaced': 'درست کی گئی', 'pr.change': 'تنخواہ تبدیل کریں',
+  'pr.changeHelp': 'نئی تنخواہ آپ کے چنے ہوئے مہینے سے شمار ہوتی ہے۔ پرانی تنخواہیں فہرست میں رہتی ہیں۔ غلطی درست کرنے کے لیے وہی مہینہ دوبارہ درج کریں۔', 'pr.saveSalary': 'تنخواہ محفوظ کریں',
+  'pr.accountsHelp': 'تنخواہیں، بونس اور ایڈوانس حساب میں ان کھاتوں میں رکھے جاتے ہیں۔ جو کھاتے موجود نہیں انہیں پہلی تنخواہ سے پہلے ایک بار شامل کریں۔', 'pr.accountsReady': 'تمام کھاتے تیار ہیں۔',
+  'pr.code': 'کوڈ', 'pr.account': 'کھاتہ', 'pr.status': 'حالت', 'pr.as.READY': 'تیار', 'pr.as.MISSING': 'موجود نہیں', 'pr.as.UNUSABLE': 'استعمال نہیں ہو سکتا: غلط قسم کا یا بند ہے',
+  'pr.addAccounts': 'باقی کھاتے شامل کریں', 'pr.askSetup': 'فنانس ترتیب دینے والے سے کہیں کہ باقی کھاتے شامل کرے۔',
+  'err.BANK_DETAILS_NEEDED': 'بینک سے ادائیگی کے لیے بینک اور اکاؤنٹ نمبر درج کریں۔', 'err.LEFT_BEFORE_JOINED': 'کام کا آخری دن شمولیت کی تاریخ سے پہلے نہیں ہو سکتا۔',
+  'err.SALARY_STARTS_LATER': 'درج تنخواہ اس شمولیت کی تاریخ کے بعد شروع ہوتی ہے۔ پہلے شمولیت کے مہینے سے تنخواہ درج کریں، پھر تاریخ بدلیں۔', 'err.EMPLOYEE_LEFT': 'یہ شخص اس مہینے سے پہلے چھوڑ چکا ہے۔',
+};

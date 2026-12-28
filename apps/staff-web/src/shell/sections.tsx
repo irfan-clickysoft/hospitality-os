@@ -10,7 +10,7 @@ export interface Section { id: string; path: string; label: Key; icon: IconName;
 const any = (...p: string[]) => (can: Can) => p.some(can);
 
 // any of these means the person has other work than the kitchen's, and keeps the ordinary menu
-const NOT_ONLY_KITCHEN = ['management.view', 'reservation.view', 'frontdesk.check_in', 'housekeeping.view', 'housekeeping.update', 'maintenance.view', 'maintenance.work', 'cashier.operate', 'payment.verify', 'report.view', 'report.center', 'finance.view', 'books.view',
+const NOT_ONLY_KITCHEN = ['management.view', 'reservation.view', 'frontdesk.check_in', 'housekeeping.view', 'housekeeping.update', 'maintenance.view', 'maintenance.work', 'cashier.operate', 'payment.verify', 'report.view', 'report.center', 'finance.view', 'books.view', 'payroll.view',
   'company.view', 'visitor.log', 'arrivals.view_masked', 'compliance.view', 'case.view', 'damage.view', 'space.view', 'rate.manage', 'property.manage', 'user.manage', 'tax.configure', 'tax.approve'];
 /** A cook, a chef or a kitchen helper with no other job here: their menu is the orders, the menu and the recipes, and nothing else. */
 export const kitchenOnly = (can: Can): boolean => can('fnb.order') && !NOT_ONLY_KITCHEN.some(can);
@@ -23,7 +23,7 @@ export function kitchenPlace(seg: string | undefined, tab: string | null): strin
 }
 
 /**
- * The ten places staff can go. Each section shows only what the signed-in person may use; the screens built earlier live on as tabs inside the section they belong to,
+ * The places staff can go. Each section shows only what the signed-in person may use; the screens built earlier live on as tabs inside the section they belong to,
  * so nothing was removed — it was put where a hotel person would look for it. People who work only in the kitchen get three places of their own instead (the last three).
  */
 export const SECTIONS: Section[] = [
@@ -116,6 +116,10 @@ export const SECTIONS: Section[] = [
     { id: 'interbranch', label: 'fin.interbranch', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinInterBranch') },
     { id: 'posting', label: 'fin.posting', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinPosting') },
     { id: 'periods', label: 'fin.periods', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinPeriods') },
+  ] },
+  { id: 'payroll', path: '/payroll', label: 'pr.nav', icon: 'user', show: any('payroll.view'), tabs: [
+    { id: 'employees', label: 'pr.employees', show: any('payroll.view'), Page: L(() => import('../payroll/Payroll.js'), 'Employees') },
+    { id: 'accounts', label: 'pr.accounts', show: any('payroll.view'), Page: L(() => import('../payroll/Payroll.js'), 'PayrollAccounts') },
   ] },
   { id: 'admin', path: '/admin', label: 'nav.admin', icon: 'admin', show: exceptKitchen(any('property.manage', 'property.guest_info', 'integration.manage', 'rate.manage', 'tax.configure', 'tax.approve', 'paymentaccount.view', 'management.view', 'user.manage', 'data.import', 'fnb.manage', 'booking_page.manage')), tabs: [
     { id: 'properties', label: 'nav.properties', show: any('property.manage'), Page: L(() => import('../pages/PropertyAdmin.js'), 'PropertiesTab') },

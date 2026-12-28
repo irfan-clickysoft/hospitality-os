@@ -10,6 +10,7 @@ import { a7En } from './a7.js';
 import { d1En } from './d1.js';
 import { a8En } from './a8.js';
 import { bpEn } from './bp.js';
+import { prEn } from './pr.js';
 /** English strings. Urdu (ur.ts) must define exactly the same keys — the compiler and a test enforce it. */
 export const en = {
   'app.name': 'Stay360',
@@ -587,6 +588,7 @@ export const en = {
   ...a7En,
   ...a8En,
   ...bpEn,
+  ...prEn,
   ...d1En,
 } as const;
 export type Key = keyof typeof en;
