@@ -19,6 +19,7 @@ Caddy gets the HTTPS certificates by itself once the A records point at the serv
 SITE_ADDRESS=stay360.sunsetbb.com
 PUBLIC_BASE_URL=https://stay360.sunsetbb.com
 BOOK_ADDRESS=book.sunsetbb.com                   # the booking page's own name; empty keeps it at https://stay360.sunsetbb.com/book/…
+HOTEL_ADDRESSES=                                  # on: each hotel's owner may give its page a name of its own (docs/hosting.md); empty keeps it off
 POSTGRES_PASSWORD=<openssl rand -hex 24>
 HOS_OWNER_PASSWORD=<openssl rand -hex 24>
 HOS_APP_PASSWORD=<openssl rand -hex 24>

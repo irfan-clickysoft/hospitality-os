@@ -1,3 +1,6 @@
+/** A business in these states has no booking page: its addresses answer as if they never existed. */
+export const CLOSED_BUSINESS = ['CANCELLED', 'ARCHIVED', 'SUSPENDED'];
+
 /**
  * The booking page's own address (the owner's decision of 28 December 2026; docs/booking-page.md, "The page's own address"): the guests' page
  * is served from a name of its own, such as https://book.sunsetbb.com, apart from the staff app and its sign-ins.

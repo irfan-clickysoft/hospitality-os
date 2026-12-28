@@ -4,6 +4,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
+import { StepUpSlot, useStepUp } from '../lib/stepup.js';
 import { websiteButton } from '../lib/website-button.js';
 import { bookingLink } from '../lib/booking-link.js';
 import { lastDays, share, type Figures } from '../lib/booking-figures.js';
@@ -26,6 +27,8 @@ interface Settings {
   emailOn: boolean; unsent: Unsent[];
   /** For the button on the hotel's website: the branch's colour, the most guests a room takes, and the page of all branches with how many are open on it. */
   color: string | null; guests: { adults: number; children: number }; all: { address: string; open: number };
+  /** The business's own address, once in use (OwnAddress below): where guests' links lead. The preview stays at `address`. */
+  hotel: { host: string; url: string; all: string } | null;
 }
 /** A booking email a guest did not get (the last 30 days, newest first): `why` names a known reason; any other is the mail service's own words. */
 interface Unsent {
@@ -42,6 +45,8 @@ interface Trial {
 
 /** Where guests open the page: its own address, once the system has one (the owner's decision of 28 December 2026), or this app's. */
 const siteOf = (s: Pick<Settings, 'site'>) => s.site ?? window.location.origin;
+/** The links guests get: the business's own address once it is in use, else the page's address. */
+const linksOf = (s: Settings) => ({ branch: s.hotel?.url ?? `${siteOf(s)}${s.address}`, all: s.hotel?.all ?? `${siteOf(s)}${s.all.address}` });
 
 /** What the form edits: the settings as text, as the fields hold them. */
 const draftOf = (s: Settings) => ({
@@ -86,8 +91,7 @@ function Screen({ pid, data, reload }: { pid: string; data: Settings; reload: ()
     const done = await run(async () => { await api('PUT', `/v1/properties/${pid}/booking-page`, { ...patch, version: data.version }); return true; });
     if (done) { setSaved(true); setBase(-1); reload(); }
   };
-  const site = siteOf(data);
-  const url = `${site}${data.address}`;
+  const links = linksOf(data); const url = links.branch;
   const todo = data.checks.filter((c) => !c.done).length;
   return (
     <section className="stack" aria-labelledby="h-bp">
@@ -99,9 +103,11 @@ function Screen({ pid, data, reload }: { pid: string; data: Settings; reload: ()
         <h3>{t('bp.address')}</h3>
         <p dir="ltr"><a href={url} target="_blank" rel="noopener">{url}</a></p>
         <div className="actions"><CopyButton text={url} /><a className="button" href={`${data.address}?preview=${pid}`} target="_blank" rel="noopener">{t('bp.open')}</a></div>
-        <p className="small">{t('bp.allAddress', { n: data.all.open })}: <a dir="ltr" href={`${site}${data.all.address}`} target="_blank" rel="noopener">{`${site}${data.all.address}`}</a></p>
+        <p className="small">{t('bp.allAddress', { n: data.all.open })}: <a dir="ltr" href={links.all} target="_blank" rel="noopener">{links.all}</a></p>
         <ReceptionCard url={url} name={property!.name} />
       </div>
+
+      <OwnAddress onChanged={reload} />
 
       <WebsiteButton data={data} name={property!.name} />
 
@@ -186,6 +192,74 @@ function Screen({ pid, data, reload }: { pid: string; data: Settings; reload: ()
   );
 }
 
+/** What GET /v1/booking-page-address answers (apps/api/src/booking-page/hotel-address.ts, `read`). */
+interface Own {
+  available: boolean; target: string | null; canChange: boolean;
+  address: { host: string; status: 'PENDING' | 'LIVE'; url: string; version: number; records: Array<{ type: 'CNAME' | 'TXT'; name: string; value: string | null }>;
+    checkedAt: string | null; problems: Array<'CNAME' | 'TXT'>; liveSince: string | null } | null;
+}
+
+/**
+ * The business's own address for its booking page, such as book.creekhotel.pk (docs/booking-page.md, "Each hotel's own address"). The owner
+ * types the name; the screen shows the two DNS records to add, and checks them. One for the whole business: every branch's page is under it.
+ */
+function OwnAddress({ onChanged }: { onChanged: () => void }) {
+  const { t, locale } = useT(); const { property } = useAuth();
+  const s = useLive<Own>('/v1/booking-page-address', 300_000);
+  const [name, setName] = useState(''); const [editing, setEditing] = useState(false);
+  const { busy, problem, run } = useAction(); const withStepUp = useStepUp();
+  if (!s.data) return <Waiting on={s} rows={2} />;
+  const o = s.data; const a = o.address;
+  if (!o.available && !a) return null;                          // not offered on this system: nothing to show
+  const done = async (p: Promise<unknown>) => { if (await run(async () => { await p; return true; })) { setEditing(false); setName(''); s.reload(); onChanged(); } };
+  // choosing or removing the name changes every branch's links: the owner's right, with a fresh second factor (tenant.manage)
+  const set = () => done(withStepUp(() => api('PUT', '/v1/booking-page-address', { host: name })));
+  const check = () => done(api('POST', '/v1/booking-page-address/check', {}));
+  const remove = () => { if (a && window.confirm(t('bp.ownRemoveSure', { host: a.host }))) void done(withStepUp(() => api('DELETE', '/v1/booking-page-address'))); };
+  const when = (iso: string) => dateTime(iso, locale, property!.timezone);
+  return (
+    <div className="card stack" aria-labelledby="h-own">
+      <div className="row between"><h3 id="h-own">{t('bp.own')}</h3>{a && <Badge tone={a.status === 'LIVE' ? 'clean' : 'warn'}>{t(`bp.ownStatus.${a.status}` as Key)}</Badge>}</div>
+      <p className="muted small">{t('bp.ownIntro')}</p>
+      <StepUpSlot />
+      {!o.available && <p className="small" role="note">{t('err.ADDRESSES_OFF')}</p>}
+      {a && (
+        <>
+          <p dir="ltr">{a.status === 'LIVE' ? <a href={a.url} target="_blank" rel="noopener">{a.url}</a> : <strong>{a.host}</strong>}</p>
+          {a.status === 'LIVE' && a.liveSince && <p className="small">{t('bp.ownLive', { at: when(a.liveSince) })}</p>}
+          {(a.status === 'PENDING' || a.problems.length > 0) && (
+            <>
+              <p className="small">{t(a.status === 'LIVE' ? 'bp.ownPutBack' : 'bp.ownRecords')}</p>
+              <div className="tablewrap"><table className="nighttable small" dir="ltr">
+                <thead><tr><th scope="col">{t('bp.ownType')}</th><th scope="col">{t('bp.ownRecName')}</th><th scope="col">{t('bp.ownValue')}</th><th scope="col"><span className="sr-only">{t('bp.copy')}</span></th></tr></thead>
+                <tbody>{a.records.map((r) => (
+                  <tr key={r.type}>
+                    <td>{r.type}</td><td><code>{r.name}</code></td><td><code>{r.value ?? '—'}</code></td>
+                    <td>{r.value && <CopyButton text={r.value} label="bp.ownCopy" done="bp.ownCopied" />}{a.problems.includes(r.type) && <Badge tone="dirty">{t('bp.ownNotFound')}</Badge>}</td>
+                  </tr>))}</tbody>
+              </table></div>
+              <p className="muted small">{t('bp.ownWait')}{a.checkedAt ? ` ${t('bp.ownChecked', { at: when(a.checkedAt) })}` : ''}</p>
+            </>)}
+          <div className="actions">
+            {o.available && (a.status === 'PENDING' || a.problems.length > 0) && <button className="primary" disabled={busy} onClick={() => void check()}>{t('bp.ownCheck')}</button>}
+            {o.canChange && !editing && <button disabled={busy} onClick={() => setEditing(true)}>{t('bp.ownChange')}</button>}
+            {o.canChange && <button className="link" disabled={busy} onClick={remove}>{t('bp.ownRemove')}</button>}
+          </div>
+        </>)}
+      {o.available && (!a || editing) && (o.canChange ? (
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); void set(); }}>
+          <label>{t('bp.ownName')}<input dir="ltr" inputMode="url" autoComplete="off" spellCheck={false} placeholder="book.yourhotel.pk" maxLength={253} value={name} onChange={(e) => setName(e.target.value)} />
+            <span className="muted small">{t('bp.ownNameHelp')}</span></label>
+          <div className="actions">
+            <button className="primary" type="submit" disabled={busy || !name.trim()}>{t('bp.ownSet')}</button>
+            {editing && <button type="button" disabled={busy} onClick={() => { setEditing(false); setName(''); }}>{t('common.cancel')}</button>}
+          </div>
+        </form>) : <p className="muted small">{t('bp.ownOwnerOnly')}</p>)}
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+    </div>
+  );
+}
+
 function CopyButton({ text, label = 'bp.copy', done: said = 'bp.copied' }: { text: string; label?: Key; done?: Key }) {
   const { t } = useT(); const [done, setDone] = useState(false);
   const copy = async () => { try { await navigator.clipboard.writeText(text); setDone(true); window.setTimeout(() => setDone(false), 3000); } catch { /* it is on screen to copy by hand */ } };
@@ -198,7 +272,8 @@ function CopyButton({ text, label = 'bp.copy', done: said = 'bp.copied' }: { tex
  */
 function WebsiteButton({ data, name }: { data: Settings; name: string }) {
   const { t } = useT(); const [all, setAll] = useState(false); const [lang, setLang] = useState<'en' | 'ur'>('en');
-  const html = websiteButton({ url: `${siteOf(data)}${all ? data.all.address : data.address}`, name: all ? `all branches (${data.all.address})` : name, lang, adults: data.guests.adults, children: data.guests.children, color: data.color });
+  const links = linksOf(data);
+  const html = websiteButton({ url: all ? links.all : links.branch, name: all ? `all branches (${links.all})` : name, lang, adults: data.guests.adults, children: data.guests.children, color: data.color });
   const preview = `<!doctype html><meta charset="utf-8"><body style="margin:0;padding:12px;background:#fff;color:#1d2a30">${html.replace('target="_top"', 'target="_blank"')}`;
   return (
     <div className="card stack">

@@ -18,7 +18,8 @@ import { endOfDateIn } from '../reservations/reservations.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { WHY } from './emails.js';
 import type { ChangeSettingsT, OfferSearchT } from './schemas.js';
-import { bookSite } from './site.js';
+import { liveHostIn, pageLinks } from './hotel-address.js';
+import { CLOSED_BUSINESS, bookSite } from './site.js';
 import { unpaidRoomsLeft } from './unpaid.js';
 import { visitorAddress } from './visitor.js';
 
@@ -36,7 +37,6 @@ export interface PilotDay {
 const pct = (a: number, b: number) => (b > 0 ? Math.round((a * 1000) / b) / 10 : null);
 /** One answer for every address that has no open page: an unknown business or branch, a page that is OFF, in TEST or PAUSED, a branch not yet live. */
 export const NO_PAGE = () => new NotFoundException({ code: 'NOT_FOUND', message: 'There is no booking page at this address.' });
-const CLOSED_BUSINESS = ['CANCELLED', 'ARCHIVED', 'SUSPENDED'];
 const CACHE_MS = 30_000, CACHE_MAX = 2_000, BOOK_AHEAD_DAYS = 365;
 const SOLD_OUT = { code: 'SOLD_OUT', message: 'Nothing is free for these dates and guests. Try other dates, or call us.' };
 
@@ -153,8 +153,12 @@ export class BookingPageService {
         .where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').executeTakeFirst();
       let open = 0;
       for (const x of await trx.selectFrom('property').select('id').where('status', '=', 'LIVE').execute()) if ((await this.settingsOf(trx, x.id)).state === 'ON') open++;
-      // site: the page's own address, if it has one (site.ts); the staff app adds its own otherwise
+      // site: the page's own address, if it has one (site.ts); the staff app adds its own otherwise. hotel: the business's own address, once
+      // LIVE (hotel-address.ts), where guests' links lead; the manager's preview stays at `address`, on the staff app's own address.
+      const own = await liveHostIn(trx);
+      const links = own ? pageLinks(own, String(slug).toLowerCase()) : null;
       return { ...plain(s), site: bookSite(), address: `/book/${slug}/${p.code.toLowerCase()}`, branchLive: p.status === 'LIVE',
+        hotel: links ? { host: own, url: links.branch(p.code), all: links.all() } : null,
         color: (await trx.selectFrom('property').select('brand_color').where('id', '=', propertyId).executeTakeFirstOrThrow()).brand_color,
         all: { address: `/book/${slug}`, open }, guests: { adults: Math.max(1, Number(g?.adults ?? 2)), children: Math.max(0, Number(g?.children ?? 0)) },
         transferAccount: acct ? { id: acct.id, bank: acct.bank, title: acct.title, last4: (acct.accountNumber ?? acct.iban ?? '').slice(-4) } : null,

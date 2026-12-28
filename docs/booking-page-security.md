@@ -18,9 +18,11 @@ No sign-in is needed for any of these. Every one answers an address whose page i
 | `POST …/holds/<token>/confirm` | books it: paid at the hotel, or by bank transfer |
 | `GET /v1/public-business/<business>` and `…/offers` | the page of all a business's branches, and one search across them |
 | `GET /book/…` | the page itself, with what a shared link shows written in by the API |
-| `POST /v1/public/offers-stop` | the link in every booking email that stops offers |
+| `POST /v1/public-offers/stop` | the link in every booking email that stops offers |
 | `GET /v1/media/<tenant>/<file>` | the pictures |
 | `GET /v1/health/address` | the address the server records for whoever asks (see T4) |
+| `GET /v1/public-domains/allowed?domain=…` | whether a name is a hotel's own address in use: the web server asks it from inside before getting a certificate; from the internet it is not found (T17) |
+| `GET /`, `/<branch>`, `/stop-offers` on a hotel's own name | that hotel's page of all branches, a branch's page, and the link that stops offers (T17) |
 
 ## What must be kept safe
 
@@ -139,6 +141,25 @@ at confirm, and refuses discounts, company prices, extra beds and other channels
 **T16. Floods of requests** (plan). The limits above are per visitor. A flood from many addresses is for the edge of the live system (WAF rate
 rules), set up in another repository.
 
+**T17. A hotel's own name** (the owner's choice of 28 December 2026: `book.creekhotel.pk`; `booking-page/hotel-address.ts`).
+- *Taking another's name:* a business could type a name it does not own, or one another business uses. A name is used only once its TXT
+  record `_stay360.<name>` holds a proof made for that business when the name was typed, new each time; one name belongs to one business
+  (unique in the database, also with other capitals); and only the owner may type or remove it (`tenant.manage`, with a fresh second
+  factor). A branch manager sees it and may check its records.
+- *Certificates for any name:* the web server gets a certificate only for a name the API says is in use (`on_demand_tls` with `ask`), so a
+  stranger pointing names at the server cannot make it ask Let's Encrypt for them. Only the web server asks, from inside (from the internet
+  the question is not found), and each answer, also a no, is kept 30 seconds, so made-up names cost one small look-up each.
+- *What the name reaches:* only that business's page. The web server sends it the page's own routes alone; the API checks again by the
+  request's name (`authz/permission.guard.ts`): only routes marked as the page's (`@HotelPage`), and only that business in them (its
+  `:business`, its pictures' `tenantId`). The staff app, its sign-in and any staff route are not found there, and the staff's `__Host-`
+  cookies are never sent to it. The page's origin there may send what the page sends, to those routes alone (T8's rule).
+- *Changes:* a name that is changed, removed, or whose business is closed stops at once on the server that changed it, and within 30
+  seconds on others (each keeps which name is whose for 30 seconds). Old `/book/…` links go on to the hotel's name (308); a manager's
+  preview stays in the staff app.
+- *Left:* a hotel whose CNAME stays after it stops using the name sends visitors to a *Not found*, not to another business's page. A
+  name in use whose records go missing stays in use until the owner removes it, as its visitors could not reach the server anyway; the
+  screen says the record was not found at the last check. Each name's certificate counts towards Let's Encrypt's limits (docs/hosting.md).
+
 ## The limits, per visitor
 
 | | at most |
@@ -185,3 +206,5 @@ hold was left open. The automatic checks run a shorter version on every pull req
    busy night: past it, the page gives the hotel's phone.
 3. **The booking page on its own address, before the pilot** (T8): **built.** `BOOK_ADDRESS` names it; one DNS record for the live system and
    one for staging, added by the owner, and the name in each one's settings (docs/hosting.md, "The booking page's own address").
+4. **Each hotel's own address** (T17), chosen the same day: **built**, off until `HOTEL_ADDRESSES=on`. The owner types a sub-name on the
+   booking page screen, the hotel adds a CNAME and a TXT proof, and the screen checks them (docs/hosting.md, "Each hotel's own address").

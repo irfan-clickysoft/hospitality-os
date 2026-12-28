@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { visitName, type BranchPage, type BusinessPage, type Offer } from './api.js';
 import { limitsOf } from './Business.js';
-import { addressOf, announcement, askedSearch, businessOf, byRoom, clockText, emailOk, firstSearch, fits, guestPageHref, holdTokens, phoneOk, roomChoices, searchProblem, withinRooms, withoutSearch } from './flow.js';
+import { addressOf, announcement, askedSearch, branchHref, businessHref, businessOf, byRoom, hotelOf, pageAt, clockText, emailOk, firstSearch, fits, guestPageHref, holdTokens, phoneOk, roomChoices, searchProblem, withinRooms, withoutSearch } from './flow.js';
 import { firstLocale, say } from './locale.js';
 import { en, troubleKey, ur } from './words.js';
 
@@ -84,6 +84,26 @@ describe('the booking page’s rules', () => {
   it('reads /book/<business> as the page of all its branches; the link that stops offers is not a business', () => {
     expect(businessOf('/book/Sunset')).toBe('sunset'); expect(businessOf('/book/sunset/')).toBe('sunset');
     for (const bad of ['/book/stop-offers', '/book/sunset/creek', '/book/-x', '/book/', '/']) expect(businessOf(bad), bad).toBeNull();
+  });
+  it('on a hotel’s own address, reads / as all branches, /<branch> as one, and /stop-offers; /book/ addresses are no page there', () => {
+    expect(pageAt('/', 'creekhotel')).toEqual({ kind: 'business', business: 'creekhotel' });
+    expect(pageAt('/Creek/', 'creekhotel')).toEqual({ kind: 'branch', business: 'creekhotel', branch: 'creek' });
+    expect(pageAt('/stop-offers', 'creekhotel')).toEqual({ kind: 'stop' });
+    for (const none of ['/book/creekhotel/creek', '/book/creekhotel', '/creek/x', '/cr eek', '/book/stop-offers']) expect(pageAt(none, 'creekhotel'), none).toEqual({ kind: 'none' });
+    // on the system's own address, as before
+    expect(pageAt('/book/sunset/creek', null)).toEqual({ kind: 'branch', business: 'sunset', branch: 'creek' });
+    expect(pageAt('/book/sunset', null)).toEqual({ kind: 'business', business: 'sunset' });
+    expect(pageAt('/book/stop-offers/', null)).toEqual({ kind: 'stop' });
+    for (const none of ['/', '/creek', '/stop-offers']) expect(pageAt(none, null), none).toEqual({ kind: 'none' });
+  });
+  it('writes its own links short on a hotel’s own address, and under /book/ elsewhere', () => {
+    expect(branchHref('creekhotel', 'CREEK', 'creekhotel')).toBe('/creek'); expect(businessHref('creekhotel', 'creekhotel')).toBe('/');
+    expect(branchHref('sunset', 'CREEK', null)).toBe('/book/sunset/creek'); expect(businessHref('sunset', null)).toBe('/book/sunset');
+  });
+  it('knows a hotel’s own address only by the server’s mark, and only a business name in it', () => {
+    const doc = (content: string | null) => ({ querySelector: () => (content === null ? null : { getAttribute: () => content }) }) as unknown as Pick<Document, 'querySelector'>;
+    expect(hotelOf(doc('creekhotel'))).toBe('creekhotel');
+    for (const bad of [null, '', 'Creek Hotel', '-x', '"><script>', 'a'.repeat(64)]) expect(hotelOf(doc(bad)), String(bad)).toBeNull();
   });
   it('takes the dates and guests a link brings (the hotel’s website button), and drops them from the address once used', () => {
     expect(askedSearch('?arrival=2027-01-10&departure=2027-01-12&adults=3&children=1')).toEqual({ arrival: '2027-01-10', departure: '2027-01-12', adults: 3, children: 1, abroad: false });

@@ -1,6 +1,6 @@
 # Booking page: each branch's own page where guests book
 
-**Status, 27 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Steps 1 to 9 are built: the server, the page a guest books on at `/book/<business>/<branch>`, the emails a guest gets after booking, the manager's screen with the preview, the test booking, Selling online in the Setup check and new web bookings in the inbox, and the page of all a business's branches at `/book/<business>`, the button for the hotel's own website and link previews. Step 8 hardened it: a threat model and review ([booking-page-security.md](booking-page-security.md)), tests that one business never sees another's data, a load test, each visitor's own address behind proxies, and the browser test in the automatic checks. Step 9 added the staff guide under Help, in English and Urdu, the pilot's figures on the manager's screen, and the pilot's steps ([booking-page-pilot.md](booking-page-pilot.md)). On 28 December 2026 the owner decided the review's three questions; two are built: a share of rooms for web bookings with nothing paid, set by the manager, and the page on an address of its own (see "The owner's decisions of 28 December 2026" after step 9). The page is OFF for every branch until a manager turns it on, so nothing is public yet: the pilot at Creek starts with the Urdu review.**
+**Status, 27 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Steps 1 to 9 are built: the server, the page a guest books on at `/book/<business>/<branch>`, the emails a guest gets after booking, the manager's screen with the preview, the test booking, Selling online in the Setup check and new web bookings in the inbox, and the page of all a business's branches at `/book/<business>`, the button for the hotel's own website and link previews. Step 8 hardened it: a threat model and review ([booking-page-security.md](booking-page-security.md)), tests that one business never sees another's data, a load test, each visitor's own address behind proxies, and the browser test in the automatic checks. Step 9 added the staff guide under Help, in English and Urdu, the pilot's figures on the manager's screen, and the pilot's steps ([booking-page-pilot.md](booking-page-pilot.md)). On 28 December 2026 the owner decided the review's three questions; two are built: a share of rooms for web bookings with nothing paid, set by the manager, and the page on an address of its own (see "The owner's decisions of 28 December 2026" after step 9). Each hotel may also have its own name, such as `book.creekhotel.pk`, set by its owner on the booking page screen (see "Each hotel's own address"); it is off on a server until `HOTEL_ADDRESSES=on`. The page is OFF for every branch until a manager turns it on, so nothing is public yet: the pilot at Creek starts with the Urdu review.**
 
 This is the "microsite" for each branch. It is one page per branch that shows the branch and takes bookings. There is also one page for all branches. It is Phase 1 of the roadmap (tasks P1-07 to P1-14 in [K §K.4](channel-manager/K-roadmap.md); P1-06 is not part of it). The requirements are written already, and this plan does not repeat them:
 
@@ -49,7 +49,7 @@ This plan says how to build them on the code as it is now, in which order, and w
 |---|---|---|
 | B-1 | Build the booking page now, before the channel engine (N-03)? | **Yes.** Built and tried on the test system. Nothing reaches the live system without your release code. |
 | B-2 | How guests pay at launch (N-05) | **Pay at hotel, or bank transfer by a deadline.** Online payment after PayFast's testing is finished. |
-| B-3 | Web address | ~~`stay360.sunsetbb.com/book/<business>/<branch>` at first. A hotel's own address (such as `book.sunsetbb.com`) later.~~ **Changed by the owner on 28 December 2026: an address of its own, such as `book.sunsetbb.com/book/<business>/<branch>`, before the pilot**, apart from the staff app and its sign-ins (booking-page-security.md, T8). Old `/book/` links at `stay360.sunsetbb.com` go on to it. A hotel's own name (`book.<hotel>`) is still later. |
+| B-3 | Web address | ~~`stay360.sunsetbb.com/book/<business>/<branch>` at first. A hotel's own address (such as `book.sunsetbb.com`) later.~~ **Changed by the owner on 28 December 2026: an address of its own, such as `book.sunsetbb.com/book/<business>/<branch>`, before the pilot**, apart from the staff app and its sign-ins (booking-page-security.md, T8). Old `/book/` links at `stay360.sunsetbb.com` go on to it. **A hotel's own name (`book.<hotel>`), chosen the same day, is built too** (see "Each hotel's own address"). |
 | B-4 | Price on the page (N-13) | **The same price as everywhere else.** Each branch may add one line about a benefit for booking direct (late check-out, pick-up). |
 | B-5 | Which prices are shown | **The branch's public prices** (for everyone, sold direct, not tied to a company). A manager can leave any of them off the page. |
 | B-6 | What the guest must give | **Full name, mobile, email, nationality.** No ID number online: pre-check-in asks for it before arrival. |
@@ -468,7 +468,7 @@ Each step is a pull request of its own. The page stays **off** for every branch 
   - **Found and fixed:** step 8 forgot a visitor's address hash a day after their hold ended only at a business where some other hold was
     running out; at a quiet branch it could stay. The 30-second job now visits those businesses too.
   - **The Urdu for review:** `scripts/export-booking-page-urdu.ts` writes `docs/urdu-review-booking-page.csv`, every text a guest or staff
-    reads for the booking page, 371 of them, the emails each in full (376 since the owner's decisions of 28 December 2026).
+    reads for the booking page, 371 of them, the emails each in full (376 since the owner's decisions of 28 December 2026, 405 with hotels' own addresses).
   - **Tests:** `booking-pilot` (5: visitors once a day and phones behind one address apart, the figures with each way a hold ends and each
     state of a transfer, the period, what is kept of visitors, breakfast taxed on the page as on the bill); in the web app, the day's name and
     the figures' dates; in the browser test, the figures card with more than one visitor from one address.
@@ -521,6 +521,44 @@ The security review ([booking-page-security.md](booking-page-security.md)) left 
 - **Words:** the new setting and its help, the refusal a guest sees past the share, and the guide's lines on it, in English and Urdu; the
   Urdu review sheet has them (376 texts), a first draft like the rest.
 
+### Each hotel's own address (28 December 2026)
+
+Next, the owner chose that each business may give its page a name under its own domain, such as `book.creekhotel.pk`. The choices:
+
+- **Who sets it:** the owner, on the booking page screen (*Your own address*). The screen shows the two DNS records to add, checks them, and
+  turns the address on. A branch manager sees it and may check the records; only the owner (`tenant.manage`, with a fresh second factor)
+  types or removes the name, as it changes every branch's links.
+- **Short addresses:** `book.creekhotel.pk/` is the page of all the business's branches (or goes straight to the only one open);
+  `book.creekhotel.pk/creek` is one branch; `/stop-offers` the link in emails. The page learns its business from the name: the API writes
+  it into the page (`<meta name="hos-business">`), and the page's code reads its addresses from it (`book/flow.ts`, `pageAt`).
+- **Only a sub-name, by CNAME:** never a bare domain. The CNAME points to the page's own address (`BOOK_ADDRESS`), or the staff app's name
+  where there is none; a TXT record at `_stay360.<name>` holds a proof made for this business when the name was typed.
+- **What was built:**
+  - **Table** `booking_domain` (migration `0148_booking_domain.sql`): one per business, the name unique across businesses, PENDING or
+    LIVE, what the last check did not find, and a lookup by name before the business is known (as for a business's slug).
+  - **API** (`booking-page/hotel-address.ts`): `GET`, `PUT`, `DELETE /v1/booking-page-address` and `POST …/check`; the check asks DNS for
+    both records (a LIVE address whose records went missing stays LIVE and says so); audited. `GET /v1/public-domains/allowed?domain=` for
+    the web server. Off until `HOTEL_ADDRESSES=on`.
+  - **Serving** (`page-html.ts`): on a LIVE name, `/`, `/<branch>` and `/stop-offers` are that business's pages; a `/book/…` address there
+    goes on to the short one, and an old `/book/<business>/…` link anywhere goes on to the hotel's name (308, with what it carried), except a
+    manager's preview. Link previews, the emails' *book again* and *stop offers* links, and the manager's screen (address, QR card, website
+    button) use the hotel's name once it is LIVE.
+  - **Guard** (`authz/permission.guard.ts`): on a hotel's name only the page's routes (`@HotelPage`) and only that business; its origin may
+    book there. Threat model: T17.
+  - **Web server** (`deploy/Caddyfile`): a site for hotels' names that gets each certificate when first asked, only for a LIVE name
+    (`on_demand_tls`), and serves only the page there; `HOTEL_SITE` and `HOTEL_TLS` follow from `HOTEL_ADDRESSES` in `deploy/docker-compose.yml`.
+    Not behind another proxy (`docker-compose.shared.yml`), which would have to get the certificates.
+- **Tests:** `booking-hotel-address` (14: off by default; only a sub-name, as it may be typed, with its two records; the owner's to name,
+  a branch manager's to see and check; nothing on the internet until checked; each missing record named, then LIVE and audited; a
+  certificate for that name alone; its short addresses, and `/book/` there and elsewhere going on to them; no staff route, sign-in or other
+  business there; the manager's links and the emails' links; not taken by another business; stops when the business closes; named afresh
+  and removed; without HTTPS for the browser test). The page's unit tests read and write the short addresses. The browser test names
+  `book.creek.test` behind the real web server config, books there on a phone, and checks old links, what the name does not serve, and the
+  manager's screen.
+- **Words:** the card *Your own address*, its refusals and a line in the guide, in English and Urdu; the Urdu review sheet has them (405 texts).
+- To know: the server must face the internet (it does on AWS), and `HOTEL_ADDRESSES=on` is to be added to staging's and the live system's
+  settings in `clickysoft-platform` (docs/hosting.md, "Each hotel's own address").
+
 ---
 
 ## Rules that always hold
@@ -558,6 +596,7 @@ With K's recommended team, this is about 8 to 10 weeks of building, then two wee
 
 - **The test system first.** A release reaches the live system only with your code (#235).
 - **The page's own address first:** one DNS record for staging and one for the live system, and `BOOK_ADDRESS` in each one's settings (docs/hosting.md, "The booking page's own address"). Check that an old `/book/` link moves to it.
+- **Hotels' own addresses when wanted:** `HOTEL_ADDRESSES=on` in each one's settings, staging first, then a hotel's name tried there before the live system (docs/hosting.md, "Each hotel's own address").
 - **Creek first.** TEST, then ON for two weeks, then Boulevard and Ramna.
 - **Way back:** set the page to OFF. Bookings already made stay as they are.
 
@@ -566,7 +605,6 @@ With K's recommended team, this is about 8 to 10 weeks of building, then two wee
 - **Online payment on the page,** once PayFast's testing is finished, and on the test system first. The booking waits as an OPTION for a short time while the guest pays; the existing online payment on the booking link takes over. Before it goes live:
   - Money that arrives after the booking lapsed must take the room again if it is free. If not, the refund is queued and the guest is told (CHM-BE-004). PayFast has no refund interface: finance refunds in its portal, as today.
   - A *Website* user is needed for payment records.
-- **A hotel's own web address** (`book.<hotel>`). The system's own name for the page (`book.sunsetbb.com`) is done (28 December 2026).
 - **Promo codes, extras and packages** (Phase 4, CHM-BE-008).
 - **Publishable keys and a public API** for hotels with their own developers.
 - **The guest app** booking through the same addresses.

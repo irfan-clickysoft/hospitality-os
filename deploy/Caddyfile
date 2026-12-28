@@ -7,6 +7,13 @@
 # name). On that name there is only the page, its code and pictures, and the public routes it calls. BOOK_ORIGIN is its origin
 # (https://book.sunsetbb.com): the button for the hotel's website, tried on the manager's screen, sends its form there. With all three unset,
 # nothing changes: the page stays at /book/ here. deploy/docker-compose*.yml set all three from BOOK_ADDRESS.
+#
+# Each hotel's own address, such as book.creekhotel.pk (the owner's choice of 28 December 2026; docs/hosting.md, "Each hotel's own address"):
+# HOTEL_SITE adds `https://` when Caddy faces the internet and own addresses are on (HOTEL_ADDRESSES=on in deploy/docker-compose.yml), and
+# HOTEL_TLS is `-on-demand`: a name is served, and its certificate got, only once the API says it is a hotel's address in use (on_demand_tls
+# below). On such a name there is only that hotel's page: / (all its branches), /<branch>, /stop-offers, the page's code and pictures, and the
+# public routes it calls. Off, the site below has only a name no visitor can reach (HOTEL_OFF_ADDRESS: the browser test puts it on its own
+# port, as an ordinary user cannot listen on port 80). HOTEL_SITE and HOTEL_TLS may be empty: compose passes them empty when off.
 
 # Each visitor's own address. Behind another proxy (a shared server, a load balancer, a CDN), the visitor's address is the one that proxy puts in
 # X-Forwarded-For, believed only from TRUSTED_PROXIES: by default the private networks (the proxy on this machine reaches this container from
@@ -17,6 +24,19 @@
 	servers {
 		trusted_proxies static {$TRUSTED_PROXIES:private_ranges}
 		trusted_proxies_strict
+	}
+	# Before getting a certificate for a name a visitor asked for: only a hotel's own address in use (apps/api/src/booking-page/hotel-address.ts).
+	on_demand_tls {
+		ask http://api:3000/v1/public-domains/allowed
+	}
+}
+
+(hotel-tls) {
+}
+
+(hotel-tls-on-demand) {
+	tls {
+		on_demand
 	}
 }
 
@@ -40,29 +60,35 @@
 	import api
 }
 
+# What a name that is only the booking page serves besides its pages: the public routes the page calls, /book/ (the API sends a hotel's own name
+# on to its short addresses), and the page's code and pictures.
+(bookonly) {
+	@public path /v1/public/* /v1/public-business/* /v1/public-offers/* /v1/media/* /v1/health/address /healthz
+	handle @public {
+		import api
+	}
+	handle /book/* {
+		import bookpage
+	}
+	@files path /assets/* /icon.svg
+	handle @files {
+		root * /srv
+		header {
+			Strict-Transport-Security "max-age=31536000"
+			X-Content-Type-Options nosniff
+		}
+		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+}
+
 {$SITE_ADDRESS:localhost} {$BOOK_SITE} {
 	encode zstd gzip
 
 	# The booking page's own name, BOOK_HOST. An address the page does not use is not found here: no staff app, no staff routes.
 	@bookhost expression `{http.request.host} == "{$BOOK_HOST}"`
 	handle @bookhost {
-		@public path /v1/public/* /v1/public-business/* /v1/public-offers/* /v1/media/* /v1/health/address /healthz
-		handle @public {
-			import api
-		}
-		handle /book/* {
-			import bookpage
-		}
-		@files path /assets/* /icon.svg
-		handle @files {
-			root * /srv
-			header {
-				Strict-Transport-Security "max-age=31536000"
-				X-Content-Type-Options nosniff
-			}
-			header /assets/* Cache-Control "public, max-age=31536000, immutable"
-			file_server
-		}
+		import bookonly
 		handle {
 			header Strict-Transport-Security "max-age=31536000"
 			respond "Not found" 404
@@ -71,6 +97,11 @@
 
 	# The staff app and the API. With BOOK_HOST set, the API sends a link to /book/ here on to that name (apps/api/src/booking-page/page-html.ts).
 	handle {
+		# asked by this web server alone, from inside, before it gets a hotel's certificate (on_demand_tls above)
+		handle /v1/public-domains/* {
+			header Strict-Transport-Security "max-age=31536000"
+			respond "Not found" 404
+		}
 		handle /v1/* {
 			import api
 		}
@@ -92,7 +123,7 @@
 		handle {
 			root * /srv
 			# form-action: a guest who pays a deposit online leaves for PayFast by posting a form. Browsers hold the redirects after it to this rule too, so all of PayFast's addresses are named, and nothing else
-		# but the booking page's own address, where the button for the hotel's website sends its search.
+			# but the booking page's own address, where the button for the hotel's website sends its search.
 			header {
 				Strict-Transport-Security "max-age=31536000"
 				X-Content-Type-Options nosniff
@@ -117,5 +148,21 @@
 			try_files {path} /index.html
 			file_server
 		}
+	}
+}
+
+# A hotel's own address: its page alone. Which hotel a name is, the API answers; a name that is no hotel's address in use is not found there.
+{$HOTEL_OFF_ADDRESS:http://hotel-addresses.invalid} {$HOTEL_SITE} {
+	import hotel-tls{$HOTEL_TLS}
+	encode zstd gzip
+	import bookonly
+	# the page of all the hotel's branches /, a branch's page /<branch>, and the link in booking emails that stops offers /stop-offers
+	@pages path_regexp ^/([A-Za-z0-9_-]{1,20}/?)?$
+	handle @pages {
+		import bookpage
+	}
+	handle {
+		header Strict-Transport-Security "max-age=31536000"
+		respond "Not found" 404
 	}
 }

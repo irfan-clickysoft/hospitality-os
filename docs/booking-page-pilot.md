@@ -36,6 +36,8 @@ for their work, and the help link at the top of the booking page and Call-backs 
 5. **The page's own address.** The owner adds one DNS record for the live system (`book.sunsetbb.com`) and one for staging (for example
    `book-s.sunsetbb.com`), and the name goes into each one's settings as `BOOK_ADDRESS` ([hosting](hosting.md#the-booking-pages-own-address)).
    Do it before Stage 1, so the address, the QR card and the website button are printed and shared only once.
+   If Creek wants its own name instead (such as `book.creekhotel.pk`), decide it now for the same reason: `HOTEL_ADDRESSES=on` on staging and
+   the live system, and the owner sets the name on the booking page screen ([hosting](hosting.md#each-hotels-own-address)).
 
 Not part of the pilot: paying online by card. Guests at Creek pay at the hotel or by bank transfer. PayFast stays on the test system until its
 own testing is finished.
