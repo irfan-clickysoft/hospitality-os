@@ -10,7 +10,7 @@ import { chromium, devices } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
-import { session, addDays, BASE, PASSWORD } from './lib.mjs';
+import { session, addDays, BASE, BOOK, PASSWORD } from './lib.mjs';
 
 const AXE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 const shots = process.argv[2] ?? process.env.SHOTS ?? '.';
@@ -45,8 +45,8 @@ for (const type of (await owner.get(`/v1/properties/${pid}/room-types`)).items) 
   const fd = new FormData(); fd.append('file', new Blob([PNG], { type: 'image/png' }), 'room.png');
   photos.push(`/v1/properties/${pid}/room-types/${type.id}/media/${(await owner.upload(`/v1/properties/${pid}/room-types/${type.id}/media`, fd)).id}`);
 }
-const URL = `${BASE}/book/sunset/creek`;
-const first = (await (await fetch(`${BASE}/v1/public/sunset/creek`)).json()).booking.firstDate;
+const URL = `${BOOK}/book/sunset/creek`;
+const first = (await (await fetch(`${BOOK}/v1/public/sunset/creek`)).json()).booking.firstDate;
 const latest = () => psql('SELECT status FROM booking_hold ORDER BY created_at DESC LIMIT 1');
 // behind deploy/Caddyfile the page runs under the real Content-Security-Policy: anything it refuses is a fault
 const refused = []; const watch = (page) => page.on('console', (m) => { if (/Content Security Policy/i.test(m.text())) refused.push(m.text().slice(0, 200)); });
@@ -205,9 +205,9 @@ async function toDetails(page, { arrival, nights = 2, lang = 'en' }) {
   await page.getByRole('button', { name: 'Search again' }).click();
   await page.getByRole('heading', { name: /^Rooms for/ }).waitFor();
   check('one press searches again with the same dates', await page.getByLabel('Check-in date').inputValue() === addDays(first, 40));
-  await page.goto(`${BASE}/book/sunset/ramna`); await page.getByText(/There is no booking page at this address/).waitFor();
+  await page.goto(`${BOOK}/book/sunset/ramna`); await page.getByText(/There is no booking page at this address/).waitFor();
   check('a branch whose page is OFF looks like no page at all', true);
-  await page.goto(`${BASE}/book/nobody/nowhere`); await page.getByText(/There is no booking page at this address/).waitFor();
+  await page.goto(`${BOOK}/book/nobody/nowhere`); await page.getByText(/There is no booking page at this address/).waitFor();
   check('an unknown address says the same', true);
   await audit(page, 'English · no page');
   await ctx.close();
@@ -232,7 +232,8 @@ if (process.env.MAIL_DEV_OUTBOX) {
   check('the Urdu guest, who said yes to offers, has a link to stop them', !!link, ur?.text.slice(-400));
   if (link) {
     const u = new globalThis.URL(link);
-    await page.goto(`${BASE}${u.pathname}${u.search}`); await page.getByRole('heading', { name: 'Stop offers' }).waitFor({ timeout: 30_000 });
+    check('…on the page’s own address', link.startsWith(`${BOOK}/book/stop-offers?t=`), link.slice(0, 60));
+    await page.goto(link); await page.getByRole('heading', { name: 'Stop offers' }).waitFor({ timeout: 30_000 });
     // the yes is kept where the desk keeps consent: offers and news by WhatsApp, SMS and email
     const yes = () => psql("SELECT count(*) FROM guest_consent c JOIN guest g ON g.id = c.guest_id WHERE g.email = 'bilal.web@example.com' AND c.purpose = 'MARKETING' AND c.granted");
     check('opening the link stops nothing by itself (a mail program may open links)', yes() === '3');
@@ -251,7 +252,7 @@ if (process.env.MAIL_DEV_OUTBOX) {
 {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } }); const page = await ctx.newPage(); watch(page);
   await managerScreen(page);
-  check('the manager sees the page’s address in full', (await page.getByRole('link', { name: `${BASE}/book/sunset/creek` }).count()) === 1);
+  check('the manager sees the page’s address in full', (await page.getByRole('link', { name: `${BOOK}/book/sunset/creek` }).count()) === 1);
   const qr = page.getByRole('img', { name: /^QR code for/ }); await qr.waitFor({ timeout: 15_000 });
   check('…and its QR code, drawn', ((await qr.locator('path').getAttribute('d')) ?? '').length > 500);
   check('what selling online needs is listed, with the state of each', (await page.getByText('A picture of every room type').count()) === 1 && (await page.getByText('A tax rate in force, so prices show their tax').count()) === 1);
@@ -290,10 +291,21 @@ if (process.env.MAIL_DEV_OUTBOX) {
   await page.frameLocator('iframe[title="Preview of the booking page on a Computer"]').getByRole('heading', { level: 1 }).waitFor({ timeout: 60_000 });
   check('the computer preview is the page at a computer’s width, scaled to fit', (await pc.getAttribute('width')) === '1280' && (await pc.boundingBox()).width < 1280);
   await page.locator('.bp-frame-box').screenshot({ path: `${shots}/booking-page-9-preview-computer.png` });
-  const outside = await fetch(`${BASE}/book/sunset/creek`); const inside = await fetch(`${BASE}/today`);
+  const outside = await fetch(`${BOOK}/book/sunset/creek`); const inside = await fetch(`${BASE}/today`);
   check('the server lets only this site frame the booking page, and nothing frame the staff app',
     outside.headers.get('x-frame-options') === 'SAMEORIGIN' && /frame-ancestors 'self'/.test(outside.headers.get('content-security-policy') ?? '') && inside.headers.get('x-frame-options') === 'DENY' && /frame-ancestors 'none'/.test(inside.headers.get('content-security-policy') ?? ''),
     `${outside.headers.get('x-frame-options')} / ${inside.headers.get('x-frame-options')}`);
+
+  // the page's own address (the owner's decision of 28 December 2026): only the page there, and the staff's sign-in never sent there
+  if (BOOK !== BASE) {
+    const moved = await fetch(`${BASE}/book/sunset/creek?lang=ur`, { redirect: 'manual' });
+    check('an old link to the page at the staff app’s address goes to its own address, with what it carried', moved.status === 308 && moved.headers.get('location') === `${BOOK}/book/sunset/creek?lang=ur`, `${moved.status} ${moved.headers.get('location')}`);
+    const there = await Promise.all(['/', '/index.html', '/today', '/v1/me', `/v1/properties/${pid}/booking-page`].map((p) => fetch(`${BOOK}${p}`).then((r) => r.status)));
+    const login = await fetch(`${BOOK}/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BOOK }, body: '{}' });
+    check('…where there is no staff app and no staff route', there.every((x) => x === 404) && login.status === 404, `${there} ${login.status}`);
+    const jar = async (at) => (await page.context().cookies(at)).map((c) => c.name);
+    check('…and the staff’s sign-in is never sent there', (await jar(BASE)).some((c) => /hos_session/.test(c)) && !(await jar(BOOK)).some((c) => /hos_/.test(c)), `${await jar(BASE)} / ${await jar(BOOK)}`);
+  }
 
   // the test booking: every step, then nothing kept
   const traces = () => psql("SELECT (SELECT count(*) FROM reservation) || '/' || (SELECT count(*) FROM booking_hold) || '/' || (SELECT count(*) FROM outbox_event) || '/' || (SELECT count(*) FROM guest) || '/' || (SELECT count(*) FROM audit_log)");
@@ -352,20 +364,20 @@ if (process.env.MAIL_DEV_OUTBOX) {
     meta('og:title') === 'Sunset BnB Creek' && (meta('og:description') ?? '').length > 20 && /\/v1\/media\//.test(meta('og:image') ?? '') && html.includes('<title>Sunset BnB Creek · Book direct</title>'), `${meta('og:title')} / ${meta('og:image')}`);
   check('…the picture opens for anyone', (await fetch(meta('og:image'))).ok);
   check('…and search engines may list the page, with its facts as a hotel', !/name="robots"/.test(html) && html.includes('"@type":"Hotel"') && /<link rel="canonical" href="[^"]*\/book\/sunset\/creek" \/>/.test(html));
-  const off = await fetch(`${BASE}/book/sunset/ramna`); const stop = await fetch(`${BASE}/book/stop-offers?t=x`);
+  const off = await fetch(`${BOOK}/book/sunset/ramna`); const stop = await fetch(`${BOOK}/book/stop-offers?t=x`);
   check('a page that is off, and the link that stops offers, stay out of search engines', off.status === 404 && off.headers.get('x-robots-tag') === 'noindex' && stop.status === 200 && stop.headers.get('x-robots-tag') === 'noindex',
     `${off.status} ${off.headers.get('x-robots-tag')} / ${stop.status} ${stop.headers.get('x-robots-tag')}`);
   check('…and every address under /book/ keeps the booking page’s security headers', off.headers.get('x-frame-options') === 'SAMEORIGIN' && /frame-ancestors 'self'/.test(off.headers.get('content-security-policy') ?? ''));
 
   const ctx = await browser.newContext({ ...devices['Pixel 7'] }); const page = await ctx.newPage(); watch(page);
-  await page.goto(`${BASE}/book/sunset`); await page.waitForURL(/\/book\/sunset\/creek$/, { timeout: 60_000 });
+  await page.goto(`${BOOK}/book/sunset`); await page.waitForURL(/\/book\/sunset\/creek$/, { timeout: 60_000 });
   check('with one branch open, the page of all branches opens that branch’s page', true);
 
   // Ramna's page on as well: the page of all branches has two
   const r1 = await owner.get(`/v1/properties/${ramna}/booking-page`); await owner.put(`/v1/properties/${ramna}/booking-page`, { state: 'ON', version: r1.version });
-  const all = await (await fetch(`${BASE}/book/sunset`)).text();
+  const all = await (await fetch(`${BOOK}/book/sunset`)).text();
   check('the page of all branches, shared, shows the business and its open branches', /<meta property="og:description" content="Book direct with [^"]*Sunset BnB Creek[^"]*Sunset BnB Ramna/.test(all));
-  await page.goto(`${BASE}/book/sunset`); await page.getByRole('heading', { name: 'Our hotels' }).waitFor({ timeout: 60_000 });
+  await page.goto(`${BOOK}/book/sunset`); await page.getByRole('heading', { name: 'Our hotels' }).waitFor({ timeout: 60_000 });
   check('it lists each branch whose page is on, with a link to its own page', (await page.locator('.bp-hotel').count()) === 2 && (await page.getByRole('link', { name: /^More about Sunset BnB/ }).count()) === 2);
   await audit(page, 'English · the page of all branches');
   await page.screenshot({ path: `${shots}/booking-page-15-all-branches.png`, fullPage: true });
@@ -403,9 +415,9 @@ if (process.env.MAIL_DEV_OUTBOX) {
   await managerScreen(mp);
   await mp.getByRole('heading', { name: 'Button for your website' }).waitFor({ timeout: 30_000 });
   const code = await mp.getByLabel('Button HTML').inputValue();
-  check('the website button is plain HTML: a form to the page, nothing that runs', code.includes(`<form action="${BASE}/book/sunset/creek" method="get" target="_top"`) && !/<script|<iframe/i.test(code));
+  check('the website button is plain HTML: a form to the page, nothing that runs', code.includes(`<form action="${BOOK}/book/sunset/creek" method="get" target="_top"`) && !/<script|<iframe/i.test(code));
   await mp.getByLabel('The page of all branches').check();
-  check('…for this branch, or for all branches', (await mp.getByLabel('Button HTML').inputValue()).includes(`<form action="${BASE}/book/sunset" method="get"`));
+  check('…for this branch, or for all branches', (await mp.getByLabel('Button HTML').inputValue()).includes(`<form action="${BOOK}/book/sunset" method="get"`));
   await mp.getByLabel('This branch’s page').check();
   check('the manager sees the address of the page of all branches, with how many are open', (await mp.getByText(/Page of all branches whose page is on: 2 now/).count()) === 1);
   const btn = mp.frameLocator('iframe.bp-button-preview');

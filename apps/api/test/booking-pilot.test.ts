@@ -81,7 +81,7 @@ describe('the pilot figures', () => {
     await hold('198.51.100.32');                                                     // left the page: runs out
     expect((await book('198.51.100.33', 'AT_HOTEL')).confirmationNo).toBeTruthy();
     const paid = await book('198.51.100.34', 'TRANSFER');
-    const r = await adminDb.selectFrom('reservation').select('id').where('confirmation_no', '=', paid.confirmationNo).executeTakeFirstOrThrow();
+    const r = await adminDb.selectFrom('reservation').select('id').where('tenant_id', '=', T.tenantId).where('confirmation_no', '=', paid.confirmationNo).executeTakeFirstOrThrow();
     const pay = await H.ok(app.inject({ method: 'POST', url: H.u(`reservations/${r.id}/payments`), headers: { ...H.O, 'idempotency-key': `bk9-pay-${++n}` },
       payload: { method: 'BANK_TRANSFER', kind: 'DEPOSIT', amount: '10000', reference: 'MEZN-9101', counterparty: 'Ayesha Khan', paymentAccountId: accountId } }), 201);
     const acc = await addUser(T.tenantId, `acc${++n}@bk9.test`); await assignRole(T.tenantId, acc, 'accountant', 'TENANT', null);
@@ -113,7 +113,7 @@ describe('the pilot figures', () => {
   it('counts a bank transfer cancelled before it was paid as never confirmed, and one cancelled after it was paid as paid', async () => {
     at('2026-11-03', '10:00');
     const verify = async (no: string) => {
-      const r = await adminDb.selectFrom('reservation').select('id').where('confirmation_no', '=', no).executeTakeFirstOrThrow();
+      const r = await adminDb.selectFrom('reservation').select('id').where('tenant_id', '=', T.tenantId).where('confirmation_no', '=', no).executeTakeFirstOrThrow();
       const pay = await H.ok(app.inject({ method: 'POST', url: H.u(`reservations/${r.id}/payments`), headers: { ...H.O, 'idempotency-key': `bk9-pay-${++n}` },
         payload: { method: 'BANK_TRANSFER', kind: 'DEPOSIT', amount: '10000', reference: `MEZN-92${n}`, counterparty: 'Ayesha Khan', paymentAccountId: accountId } }), 201);
       const acc = await addUser(T.tenantId, `acc${++n}@bk9.test`); await assignRole(T.tenantId, acc, 'accountant', 'TENANT', null);
@@ -123,7 +123,7 @@ describe('the pilot figures', () => {
     const cancel = async (id: string) => H.ok(H.call('POST', H.u(`reservations/${id}/cancel`), { reason: 'Guest changed plans' }, H.OM));
     const unpaid = await book('198.51.100.51', 'TRANSFER');
     expect(unpaid.status).toBe('AWAITING_TRANSFER');
-    await cancel((await adminDb.selectFrom('reservation').select('id').where('confirmation_no', '=', unpaid.confirmationNo).executeTakeFirstOrThrow()).id);
+    await cancel((await adminDb.selectFrom('reservation').select('id').where('tenant_id', '=', T.tenantId).where('confirmation_no', '=', unpaid.confirmationNo).executeTakeFirstOrThrow()).id);
     const paid = await verify((await book('198.51.100.52', 'TRANSFER')).confirmationNo);
     expect(await H.status(paid)).toBe('CONFIRMED');
     await cancel(paid);

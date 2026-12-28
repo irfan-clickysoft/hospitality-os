@@ -1,5 +1,7 @@
 // Shared by the browser tests: sign in through the API (so a scenario can be prepared without clicking), and a few helpers.
 export const BASE = process.env.STAFF_URL ?? 'http://localhost:3001';
+/** The guests' booking page: its own address when the system has one (BOOK_BASE_URL), else the staff app's. */
+export const BOOK = process.env.BOOK_URL ?? BASE;
 export const PASSWORD = process.env.E2E_PASSWORD ?? 'sunset-demo-passphrase';
 
 export async function session(email, { tenant = 'sunset', password = PASSWORD } = {}) {

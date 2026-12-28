@@ -14,6 +14,32 @@ export function businessOf(pathname: string): string | null {
   return b && b !== 'stop-offers' ? b : null;
 }
 
+/**
+ * On a hotel's own address, such as book.creekhotel.pk, the server names its business in <meta name="hos-business"> (page-html.ts):
+ * its pages there are / (all branches), /<branch> and /stop-offers. Elsewhere they are under /book/.
+ */
+export const hotelOf = (doc: Pick<Document, 'querySelector'> = document): string | null => {
+  const b = doc.querySelector('meta[name="hos-business"]')?.getAttribute('content') ?? '';
+  return /^[a-z0-9][a-z0-9-]{1,62}$/.test(b) ? b : null;
+};
+
+/** Which page an address is: a branch's, all branches', the one that stops offers, or none. */
+export type PageAt = { kind: 'branch'; business: string; branch: string } | { kind: 'business'; business: string } | { kind: 'stop' } | { kind: 'none' };
+export function pageAt(pathname: string, hotel: string | null): PageAt {
+  const path = pathname.replace(/\/+$/, '') || '/';
+  if (path === (hotel ? '/stop-offers' : '/book/stop-offers')) return { kind: 'stop' };
+  if (hotel) {
+    if (path === '/') return { kind: 'business', business: hotel };
+    const m = /^\/([A-Za-z0-9_-]{1,20})$/.exec(path);
+    return m ? { kind: 'branch', business: hotel, branch: m[1]!.toLowerCase() } : { kind: 'none' };
+  }
+  const a = addressOf(pathname); if (a) return { kind: 'branch', ...a };
+  const b = businessOf(pathname); return b ? { kind: 'business', business: b } : { kind: 'none' };
+}
+/** A branch's page, and the page of all branches, as links on the page: short on a hotel's own address. */
+export const branchHref = (business: string, code: string, hotel: string | null = null) => (hotel ? `/${code.toLowerCase()}` : `/book/${business}/${code.toLowerCase()}`);
+export const businessHref = (business: string, hotel: string | null = null) => (hotel ? '/' : `/book/${business}`);
+
 /** What a link may carry for the first search: the hotel's website button sends the dates and guests the guest chose there. */
 const SEARCH_KEYS = ['arrival', 'departure', 'adults', 'children', 'abroad'] as const;
 const isDay = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d);
@@ -90,7 +116,8 @@ export function phoneOk(raw: string): boolean {
 export const emailOk = (raw: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw.trim());
 
 /** Where the guest's own booking page is, from the answer's link (#/b/<token>): the staff app's page, at the site's root. */
-export const guestPageHref = (link: string): string => `/${link.startsWith('#') ? link : `#${link}`}`;
+/** The guest's own booking page, in the staff app: the API gives it in full once the booking page has an address of its own (site.ts there). */
+export const guestPageHref = (link: string): string => (/^https?:\/\//.test(link) ? link : `/${link.startsWith('#') ? link : `#${link}`}`);
 
 /**
  * What the page keeps in this browser tab, so a reload or a slip of the thumb does not lose the hold or the booking:
