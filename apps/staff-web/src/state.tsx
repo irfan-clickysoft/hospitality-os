@@ -5,7 +5,9 @@ import { LocaleProvider, type Locale } from './i18n/index.js';
 
 export interface Grant { permission: string; scopeType: string; scopeId: string | null }
 export interface Me { user: { id: string; email: string; fullName: string; locale: Locale; mfaEnabled?: boolean }; session: { state: string }; csrfToken: string | null; grants: Grant[] }
-export interface Property { id: string; code: string; name: string; defaultLocale?: Locale; businessDate: string; timezone: string; status: string; city?: string | null; mapsUrl?: string | null; checkInTime?: string; checkOutTime?: string }
+export interface Property { id: string; code: string; name: string; defaultLocale?: Locale; businessDate: string; timezone: string; status: string; city?: string | null; mapsUrl?: string | null; checkInTime?: string; checkOutTime?: string; letterhead?: Letterhead }
+/** The branch's look on paper (D7, 26.07): the colour, logo, address and phone its receipts carry, also at the head of a printed report. */
+export interface Letterhead { color: string; logoUrl: string | null; address: string | null; phone: string | null }
 type Status = 'loading' | 'out' | 'mfa' | 'in';
 
 interface Auth {

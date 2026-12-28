@@ -44,7 +44,9 @@ export function DataTable({ columns, rows, totals, currency, storageKey, caption
         <table className="ins-table">
           <caption className="sr-only">{caption}</caption>
           <thead><tr>{cols.map((c) => <th key={c.key} scope="col" className={c.type === 'money' || c.type === 'int' || c.type === 'pct' ? 'num' : ''} aria-sort={sort?.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
-            <button type="button" className="link" onClick={() => setSort(sort?.key === c.key ? (sort.dir === 1 ? { key: c.key, dir: -1 } : null) : { key: c.key, dir: 1 })}>{c.label}{sort?.key === c.key ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}</button></th>)}{drill && <th scope="col" className="no-print"><span className="sr-only">{t('ins.source')}</span></th>}</tr></thead>
+            <button type="button" className="link no-print" onClick={() => setSort(sort?.key === c.key ? (sort.dir === 1 ? { key: c.key, dir: -1 } : null) : { key: c.key, dir: 1 })}>{c.label}{sort?.key === c.key ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}</button>
+            {/* on paper the heading is plain text: the print window leaves a button's text out where it repeats the headings on a new page */}
+            <span className="print-only" aria-hidden="true">{c.label}</span></th>)}{drill && <th scope="col" className="no-print"><span className="sr-only">{t('ins.source')}</span></th>}</tr></thead>
           <tbody>{view.map((r, i) => (
             <tr key={i}>{cols.map((c) => { const text = fmt(c, r[c.key] ?? null, r, currency, locale); const neg = c.type === 'money' && String(r[c.key] ?? '').startsWith('-');
               return <td key={c.key} data-label={c.label} className={`${c.type === 'money' || c.type === 'int' || c.type === 'pct' ? 'num' : ''}${neg ? ' neg' : ''}`}>{c.type === 'badge' && text ? <span className="st st-neutral">{text}</span> : text}</td>; })}

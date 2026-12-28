@@ -28,6 +28,8 @@ export const d7En = {
   'bc.f.countPackageUse': 'Count package use',
   'err.COPY_TO_ITSELF': 'A branch is copied to or from another branch, not itself.',
   'lang.label': 'Language', 'lang.default': 'Default language', 'lang.defaultHelp': 'The guest page opens in this language for a guest who has not chosen one, and new staff here start in it. Everyone can still choose their own.',
+  // slice 3: printed reports (26.07): every report prints on A4 in the branch's look; the print window also saves it as a PDF
+  'prn.button': 'Print or save as PDF', 'prn.printed': 'Printed {when} by {who}', 'prn.allBranches': 'All branches',
 } as const;
 
 export const d7Ur: Record<keyof typeof d7En, string> = {
@@ -59,4 +61,6 @@ export const d7Ur: Record<keyof typeof d7En, string> = {
   'bc.f.countPackageUse': 'پیکیج کا استعمال گنیں',
   'err.COPY_TO_ITSELF': 'نقل کسی دوسری شاخ میں یا اس سے ہوتی ہے، اسی شاخ میں نہیں۔',
   'lang.label': 'زبان', 'lang.default': 'بنیادی زبان', 'lang.defaultHelp': 'جس مہمان نے زبان نہیں چنی اس کے لیے مہمان صفحہ اسی زبان میں کھلتا ہے، اور یہاں نیا عملہ اسی سے شروع کرتا ہے۔ ہر کوئی پھر بھی اپنی زبان چن سکتا ہے۔',
+  // slice 3: printed reports
+  'prn.button': 'پرنٹ کریں یا PDF میں محفوظ کریں', 'prn.printed': '{who} نے {when} کو پرنٹ کیا', 'prn.allBranches': 'تمام برانچیں',
 };

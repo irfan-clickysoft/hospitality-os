@@ -1,0 +1,86 @@
+/* ─────────────────────────────────────────────────────────────────
+   Printed reports (Phase 2 D7, 26.07). A screen wrapped in <Printable> (ui/Printable.tsx) prints on A4 in the branch's look:
+   only the report goes on paper, under the branch's letterhead; every page's foot names the branch and the report and numbers the page;
+   a table's headings repeat at the top of each page and no row is cut in two; a wide table turns the paper sideways.
+   The print window saves the same pages as a PDF. Paper is always light, whatever the screen's theme.
+   ───────────────────────────────────────────────────────────────── */
+.prn-head { display: none; }
+@page {
+  size: A4; margin: 12mm 12mm 15mm;
+  @bottom-left { font: 8pt system-ui, sans-serif; color: #566171; }
+  @bottom-right { font: 8pt system-ui, sans-serif; color: #566171; }
+}
+@page wide { size: A4 landscape; }
+
+@media print {
+  :root {
+    --bg: #fff !important; --bg2: #f3f5f8 !important; --card: #fff !important; --ink: #11161d !important; --muted: #566171 !important;
+    --line: #d9dee5 !important; --line-soft: #e8ebef !important; --line-strong: #8591a1 !important; --surface: #fff !important; --border: #d6dde0 !important;
+    color-scheme: light;
+  }
+  html, body { background: #fff !important; color: #11161d !important; }
+
+  /* only the report: whatever neither holds it nor is part of it stays off the paper, and what holds it lays it out plainly across the page */
+  body:has(.prn-area) *:not(:has(.prn-area)):not(.prn-area):not(.prn-area *) { display: none !important; }
+  body:has(.prn-area) *:has(.prn-area) {
+    display: block !important; position: static !important; inset: auto !important; margin: 0 !important; padding: 0 !important; border: 0 !important;
+    width: auto !important; max-width: none !important; height: auto !important; min-height: 0 !important; max-height: none !important;
+    overflow: visible !important; box-shadow: none !important; background: none !important; transform: none !important;
+  }
+  .prn-area { display: flex; flex-direction: column; gap: 8px; margin: 0 !important; padding: 0 !important; font-size: 9.5pt; color: #11161d; }
+  .prn-area.prn-wide { page: wide; }
+  .prn-area .no-print, .prn-area .noprint { display: none !important; }
+
+  /* the letterhead */
+  .prn-head {
+    display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; padding-bottom: 8px; margin-bottom: 4px;
+    border-bottom: 3px solid var(--prn-brand, #1d4e5f); color: #566171; font-size: 8.5pt;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .prn-id { display: flex; gap: 12px; align-items: center; }
+  .prn-id img { max-height: 46px; max-width: 120px; object-fit: contain; }
+  .prn-id strong { font-size: 13pt; color: #11161d; }
+  .prn-when { text-align: end; }
+  .prn-area h2 { margin: 0; font-size: 15pt; color: var(--prn-brand, #1d4e5f); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .prn-area h3 { margin: 6px 0 2px; font-size: 11pt; }
+  .prn-area h2, .prn-area h3, .prn-area header { break-after: avoid; }
+  .prn-area a { color: inherit; text-decoration: none; }
+  .prn-area .card, .prn-area .card.inner { box-shadow: none !important; border: 1px solid #d9dee5 !important; background: #fff !important; padding: 8px 10px !important; break-inside: avoid; }
+  .prn-area .warnbox { border: 1px solid #b26a00; padding: 4px 8px; }
+
+  /* key figures */
+  .prn-area .ins-meta { grid-template-columns: repeat(3, 1fr); gap: 2px 16px; font-size: 8.5pt; }
+  .prn-area .ins-kpis { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .prn-area.prn-wide .ins-kpis { grid-template-columns: repeat(6, 1fr); }
+  .prn-area .ins-kpi { padding: 5px 8px; border-radius: 6px; break-inside: avoid; }
+  .prn-area .ins-kpi details { display: none; }
+  .prn-area .ins-kpi .big { font-size: 12.5pt; }
+  .prn-area .kpis { display: grid !important; grid-template-columns: repeat(7, 1fr) !important; gap: 6px; }
+  .prn-area .kpi strong { font-size: 14pt !important; line-height: 1.2; } .prn-area .kpi span { font-size: 8pt; }
+  .prn-area .kpi { padding: 5px 6px !important; min-height: 0 !important; box-shadow: none !important; border: 1px solid #d9dee5; break-inside: avoid; }
+  .prn-area .grid2 { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 12px; }
+
+  /* tables: headings on every page, the totals once at the end, no row cut in two, text wraps instead of running off the paper */
+  .prn-area .ins-tablewrap { overflow: visible !important; max-height: none !important; border: 0 !important; border-radius: 0 !important; }
+  .prn-area .ins-table { display: table !important; font-size: 8.5pt; }
+  .prn-area .ins-table thead { display: table-header-group !important; }
+  .prn-area .ins-table tbody { display: table-row-group !important; }
+  .prn-area .ins-table tfoot { display: table-row-group !important; }
+  .prn-area .ins-table tr { display: table-row !important; break-inside: avoid; border: 0 !important; margin: 0 !important; padding: 0 !important; }
+  .prn-area .ins-table th, .prn-area .ins-table td { display: table-cell !important; white-space: normal; padding: 3px 6px; width: auto !important; }
+  .prn-area .ins-table td::before { content: none !important; }
+  .prn-area .ins-table thead th, .prn-area .ins-table tfoot td { position: static !important; }
+  .prn-area .ins-table thead th { font-size: 7.5pt; color: #566171; border-bottom: 1.5px solid var(--prn-brand, #8591a1); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .prn-area .ins-table thead th .print-only { display: inline !important; }
+  .prn-area .ins-table .st { background: none !important; color: inherit !important; border: 1px solid #8591a1; padding: 0 5px; font-size: 7.5pt; }
+  .prn-area .ins-chart svg { max-height: 130px; }
+  .prn-area .ins-chart { break-inside: avoid; margin: 0; }
+  .prn-area .ins-table tfoot td { border-top: 1.5px solid #11161d; }
+  .prn-area li, .prn-area svg, .prn-area figure { break-inside: avoid; }
+  .prn-area ul.rows li { padding: 2px 0; border-bottom: 1px solid #e8ebef; }
+
+  /* definitions print open, as the last thing on the report */
+  .prn-area details::details-content { display: block; content-visibility: visible; }
+  .prn-area details > summary { list-style: none; font-weight: 600; }
+  .prn-area details > summary::-webkit-details-marker { display: none; }
+}

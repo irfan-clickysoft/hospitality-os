@@ -6,6 +6,7 @@ import { navigate } from '../shell/router.js';
 import { ErrorLine, Spinner, problemOf } from '../ui/kit.js';
 import { stamp } from '../desk/CaseBits.js';
 import { ReportBody } from './ReportBody.js';
+import { PrintButton, Printable, wideTable } from '../ui/Printable.js';
 import type { Envelope } from './types.js';
 
 /** A report delivered by schedule: the copy as it was generated, so it matches the email and the export. It is checked against the viewer's access every time it is opened. */
@@ -18,6 +19,7 @@ export function DeliveryView({ id }: { id: string }) {
   if (!d) return <Spinner />;
   const m = d.envelope.meta;
   return (
+    <Printable title={m.name} wide={wideTable(d.envelope.columns.filter((c) => !c.hidden).length)}>
     <article className="stack ins-report">
       {back}
       <header className="stack"><h2>{d.delivery.schedule}</h2><p className="muted">{m.name} — {m.purpose}</p>
@@ -28,8 +30,9 @@ export function DeliveryView({ id }: { id: string }) {
         </dl></header>
       <p className="muted small" role="status">{t('sch.snapshotNote')}</p>
       {d.delivery.note && <p className="warnbox" role="status">{d.delivery.note}</p>}
-      <div className="row wrap no-print"><a className="button" href={`/v1/properties/${pid}/insights/deliveries/${id}/csv`} download>{t('ins.csv')}</a><button type="button" onClick={() => window.print()}>{t('ins.print')}</button></div>
+      <div className="row wrap no-print"><a className="button" href={`/v1/properties/${pid}/insights/deliveries/${id}/csv`} download>{t('ins.csv')}</a><PrintButton /></div>
       <ReportBody data={d.envelope} name={m.name} storageKey={`${pid}.delivery.${m.id}`} />
     </article>
+    </Printable>
   );
 }

@@ -6,6 +6,7 @@ import { useAuth } from '../state.js';
 import { navigate, useRoute, useSetQuery } from '../shell/router.js';
 import { ErrorLine, Spinner, problemOf } from '../ui/kit.js';
 import { ReportBody } from './ReportBody.js';
+import { PrintButton, Printable, wideTable } from '../ui/Printable.js';
 import type { CatalogItem, Envelope } from './types.js';
 
 type Saved = { name: string; q: string };
@@ -34,6 +35,7 @@ export function ReportView({ item }: { item: CatalogItem }) {
   const asOf = m ? new Date(m.asOf).toLocaleString(intlTag(locale), { dateStyle: 'medium', timeStyle: 'short', timeZone: m.timezone }) : '';
   const dateLabel = item.basis.find((b) => b.id === basis)?.label ?? item.basis[0]!.label;
   return (
+    <Printable title={item.name} scope={item.portfolio ? t('prn.allBranches') : undefined} wide={wideTable(data?.columns.filter((c) => !c.hidden).length ?? 0)}>
     <article className="stack ins-report" aria-busy={loading}>
       <div className="row between wrap no-print"><button type="button" className="link" onClick={() => navigate('/reports/center')}>← {t('ins.back')}</button></div>
       <header className="stack">
@@ -57,7 +59,7 @@ export function ReportView({ item }: { item: CatalogItem }) {
         <p className="muted small">{t('ins.active')}: {[dateLabel, m?.from ? `${m.from} → ${m.to}` : null, ...Object.entries(m?.params ?? {}).map(([k, v]) => `${item.params.find((p) => p.key === k)?.label ?? k}: ${item.params.find((p) => p.key === k)?.options.find((o) => o.value === v)?.label ?? v}`)].filter(Boolean).join(' · ')}</p>
         <div className="row wrap">
           <a className="button" href={csvHref} download>{t('ins.csv')}</a>
-          <button type="button" onClick={() => window.print()}>{t('ins.print')}</button>
+          <PrintButton />
           <button type="button" onClick={() => { void navigator.clipboard?.writeText(window.location.href); }}>{t('ins.copyLink')}</button>
           <button type="button" onClick={saveView}>{t('ins.saveView')}</button>
           {can('report.schedule') && !item.portfolio && <button type="button" onClick={() => navigate(`/reports?tab=schedules&new=${item.id}`)}>{t('sch.scheduleThis')}</button>}
@@ -69,5 +71,6 @@ export function ReportView({ item }: { item: CatalogItem }) {
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       {data && <ReportBody data={data} name={item.name} storageKey={`${pid}.${item.id}`} />}
     </article>
+    </Printable>
   );
 }
