@@ -1,0 +1,15 @@
+/* Payslips: paper, so always dark on white, two to an A4 page */
+.slip { background: #fff; color: #111; border: 1px solid #bbb; border-radius: 8px; padding: 18px 22px; max-inline-size: 190mm; inline-size: 100%; margin-inline: auto; box-sizing: border-box; font-size: 14px; line-height: 1.5; }
+.slip header, .slip-title, .slip footer { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; }
+.slip header { border-block-end: 2px solid #111; padding-block-end: 8px; align-items: flex-start; }
+.slip header strong { display: block; font-size: 16px; } .slip-no { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.slip-title h3 { margin: 10px 0 2px; font-size: 16px; color: #111; } .slip-who { margin: 0 0 8px; font-size: 15px; }
+.slip .ur { font-family: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Noto Naskh Arabic", "Segoe UI", Tahoma, sans-serif; letter-spacing: 0; }
+.slip table { inline-size: 100%; border-collapse: collapse; table-layout: fixed; } .slip th, .slip td { padding: 5px 4px; border-block-end: 1px solid #ddd; font-weight: 400; text-align: start; vertical-align: baseline; color: #111; background: none; text-transform: none; letter-spacing: 0; font-size: 14px; position: static; }
+.slip td:nth-child(2) { inline-size: 26%; text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; } .slip td.ur { padding-inline-start: 4px; }
+.slip .light > * { color: #555; } .slip .sum > * { font-weight: 600; } .slip .net > * { font-weight: 700; font-size: 16px; border-block-start: 2px solid #111; border-block-end: 2px solid #111; }
+.slip footer { margin-block-start: 30px; align-items: flex-end; } .slip footer .line { flex: 1; border-block-end: 1px solid #111; }
+@media (max-width: 560px) { .slip { padding: 14px 12px; } .slip-title { flex-direction: column; gap: 0; } .slip-title h3.ur { align-self: flex-end; } .slip th, .slip td { font-size: 13px; } .slip td:nth-child(2) { inline-size: 32%; } }
+/* The payroll report has many columns: headings wrap */
+.pr-report, .pr-report .tablewrap { min-inline-size: 0; max-inline-size: 100%; } .pr-report .tablewrap { overflow-x: auto; } .pr-report .books-table thead th { white-space: normal; } .pr-report .books-table tbody th[dir="ltr"] { white-space: nowrap; }
+@media print { main:has(.slips) .page-head { display: none !important; } @page { size: A4; margin: 10mm; } .pr-report .tablewrap { overflow: visible; } .slips { display: block; } .slip { break-inside: avoid; border: 1px solid #999; margin-block-end: 8mm; max-inline-size: none; } main:has(.slips, .pr-report) :is([role="tablist"], .page-head a) { display: none; } }

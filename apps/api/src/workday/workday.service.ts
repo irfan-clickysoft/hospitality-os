@@ -343,6 +343,20 @@ export class WorkdayService {
         else if (r.reporter_id === userId && r.status === 'NEEDS_INFO') items.push({ id: `FEEDBACK_NEEDS_INFO:${r.id}`, kind: 'FEEDBACK_NEEDS_INFO', level: 'ACTION', at: r.created_at.toISOString(), title: `${no} ${r.title}` });
         else if (r.reporter_id === userId && r.status === 'FIXED') items.push({ id: `FEEDBACK_FIXED:${r.id}`, kind: 'FEEDBACK_FIXED', level: 'INFO', at: r.created_at.toISOString(), title: `${no} ${r.title}` });
       }
+      // payroll: pay runs waiting for someone who had no hand in them, and the ones sent back to whoever prepared them. No amounts here.
+      {
+        const [ap, pre] = await Promise.all([this.authz.allowedBranches(userId, 'payroll.approve'), this.authz.allowedBranches(userId, 'payroll.prepare')]);
+        const covers = (sc: typeof ap, b: string | null) => sc.all || (b !== null && sc.ids.includes(b));
+        const runs = ap.all || ap.ids.length || pre.all || pre.ids.length ? (await sql<{ id: string; seq: number; month: string; title: string | null; status: string; property_id: string | null; branch: string | null; mine: boolean; prepared: boolean; at: Date; note: string | null }>`
+          SELECT r.id, r.seq, to_char(r.month, 'YYYY-MM') AS month, r.title, r.status, r.property_id, p.name AS branch, coalesce(r.decided_at, r.submitted_at, r.created_at) AS at, r.decision_note AS note, r.created_by = ${userId} AS prepared,
+            (r.created_by = ${userId} OR coalesce(r.submitted_by = ${userId}, false) OR EXISTS (SELECT 1 FROM payroll_line l WHERE l.tenant_id = r.tenant_id AND l.run_id = r.id AND l.updated_by = ${userId})) AS mine
+          FROM payroll_run r LEFT JOIN property p ON p.tenant_id = r.tenant_id AND p.id = r.property_id WHERE r.tenant_id = ${t} AND (r.status = 'SUBMITTED' OR (r.status = 'DRAFT' AND r.decision_note IS NOT NULL)) ORDER BY r.seq`.execute(trx)).rows : [];
+        for (const r of runs) {
+          const what = `PR-${String(r.seq).padStart(4, '0')} · ${r.title ? `${r.title}, ` : ''}${r.month}${r.branch ? ` · ${r.branch}` : ''}`;
+          if (r.status === 'SUBMITTED' && !r.mine && covers(ap, r.property_id)) items.push({ id: `PAYROLL_TO_APPROVE:${r.id}`, kind: 'PAYROLL_TO_APPROVE', level: 'ACTION', at: r.at.toISOString(), title: what });
+          else if (r.status === 'DRAFT' && r.prepared && covers(pre, r.property_id)) items.push({ id: `PAYROLL_RETURNED:${r.id}`, kind: 'PAYROLL_RETURNED', level: 'ACTION', at: r.at.toISOString(), title: `${what}: ${(r.note ?? '').slice(0, 160)}` });
+        }
+      }
       // petty cash: the summaries waiting for approval (from every branch the approver covers), and at this branch what its keeper and finance must do next
       {
         const claims = await sql<{ id: string; seq: number; property_id: string; branch: string; submitted_at: Date; submitted_by: string; spent: string; currency: string }>`

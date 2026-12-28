@@ -317,6 +317,26 @@ export class BooksService {
     });
   }
 
+  private async fromPayroll(trx: Trx, id: string) {
+    return !!(await trx.selectFrom('payroll_payment').select('id').where('book_entry_id', '=', id).executeTakeFirst()) || !!(await trx.selectFrom('payroll_advance').select('id').where('book_entry_id', '=', id).executeTakeFirst());
+  }
+  /** An entry another part of the system makes inside its own change (payroll), for a branch. The caller has checked who may, and records it in the audit trail. */
+  async enter(trx: Trx, userId: string, i: { book: Book; accountId?: string; branchId: string; kind: 'EXPENSE' | 'RECEIPT'; date: string; minor: bigint; currency: string; party: string; category: string; purpose: string; reference: string | null; gl: string | null }) {
+    const s = await this.side(trx, { book: i.book, accountId: i.accountId, branchId: i.branchId });
+    if (s.currency.trim() !== i.currency.trim()) throw err(400, 'CURRENCY_MISMATCH', `Choose an account kept in ${i.currency}`);
+    await this.checkDate(trx, i.date, s.startsOn); const seq = await this.nextSeq(trx, s.book);
+    const r = await trx.insertInto('book_entry').values({
+      tenant_id: currentTenant().tenantId, seq, book: s.book, payment_account_id: s.accountId, property_id: i.branchId, direction: i.kind === 'EXPENSE' ? 'OUT' : 'IN', kind: i.kind,
+      entry_date: i.date, amount_minor: i.minor.toString(), currency: s.currency, party: i.party, category: i.category, purpose: i.purpose.slice(0, 300), reference: i.reference, gl_account_id: i.gl, created_by: userId,
+    } as never).returning('id').executeTakeFirstOrThrow();
+    await this.posting.onEntry(trx, r.id); return { id: r.id, number: number(s.book, seq) };
+  }
+  /** Voids an entry made with `enter`, in the book and the ledger. */
+  async voidEntry(trx: Trx, userId: string, e: { id: string; property_id: string }, reason: string) {
+    await trx.updateTable('book_entry').set({ voided_by: userId, voided_at: sql`now()`, void_reason: reason } as never).where('id', '=', e.id).where('voided_at', 'is', null).execute();
+    await this.posting.onVoid(trx, { ...e, transfer_id: null }, reason);
+  }
+
   /** Money moved between books: cash deposited in the bank, cash drawn from it, or between two accounts. Both halves are entered at once. */
   async transfer(userId: string, i: z.infer<typeof TransferIn>) {
     const key = (x: z.infer<typeof Side>) => `${x.book}:${x.headOffice ? 'HO' : x.accountId ?? x.branchId ?? ''}`;
@@ -355,6 +375,7 @@ export class BooksService {
       if (e.book === 'PETTY') throw err(409, 'WRONG_BOOK', 'Petty cash entries are voided from the petty cash screen');
       if (e.voided_at) throw err(409, 'ALREADY_VOIDED', 'This entry is already voided');
       if (all.some((x) => x.book === 'PETTY')) throw err(409, 'PETTY_ISSUE', 'This money went into petty cash. Undo the issue from Petty Cash, so the branch’s petty cash is corrected too');
+      if (await this.fromPayroll(trx, id)) throw err(409, 'PAYROLL_PAYMENT', 'This entry comes from Payroll. Undo it there, on its pay run or under Advances, so the staff record is corrected too');
       await this.scope.assert('books.record', all.map((x) => x.property_id));
       await trx.updateTable('book_entry').set({ voided_by: userId, voided_at: sql`now()`, void_reason: i.reason } as never).where('id', 'in', all.map((x) => x.id)).where('voided_at', 'is', null).execute();
       await this.posting.onVoid(trx, e, i.reason);
@@ -370,6 +391,7 @@ export class BooksService {
       if (e.voided_at) throw err(409, 'ALREADY_VOIDED', 'This entry is voided');
       if (e.kind === 'TRANSFER') throw err(409, 'NOT_FOR_TRANSFER', 'A move between books has no expense head: it goes from one money account to the other');
       await this.scope.assert('books.record', [e.property_id]);
+      if (await this.fromPayroll(trx, id)) throw err(409, 'PAYROLL_PAYMENT', 'This entry comes from Payroll, which sets its account');
       const to = await this.posting.check(trx, i.accountId);      // the entry is locked: two changes at once take turns, so the second moves the amount from where the first put it
       if (e.gl_account_id === to.id) return { id, account: { code: to.code, name: to.name } };
       const was = e.gl_account_id ? await trx.selectFrom('gl_account').select(['code', 'name']).where('id', '=', e.gl_account_id).executeTakeFirst() : undefined;
