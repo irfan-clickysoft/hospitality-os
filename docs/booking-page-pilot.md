@@ -14,7 +14,7 @@ the Urdu review.
 | The owner | Says yes to each stage. Decided the threat model's three questions on 28 December 2026 ([the decisions](booking-page-security.md#the-owners-decisions-28-december-2026)), and adds the DNS records for the page's own address. |
 | Creek's manager | Sets the page, makes the test bookings, looks at the figures each morning, pauses the page if something is wrong. |
 | The front desk at Creek | Web bookings in the Inbox, guests' transfer slips, call-back requests. |
-| Accounts | Approves each bank transfer against the statement (Finance, Transfers). |
+| Accounts | Approves each bank transfer against the statement (Finance, Transfers to approve). |
 | A native Urdu speaker | Checks every Urdu text before guests see one. |
 
 The staff guide is in the app, under **Help**, in English and Urdu: *Bookings from the website*, *Web bookings paid by bank transfer*,
