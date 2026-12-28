@@ -15,7 +15,10 @@ import { visitorAddress } from './visitor.js';
 type Trx = Transaction<DB>;
 /** At most this many open holds per visitor (F §F.3.5). */
 export const HOLDS_PER_VISITOR = 3;
-/** Web holds never take more than this share of a room type's rooms on a night, and always at least one room, so a script cannot empty the hotel. */
+/**
+ * Web holds never take more than this share of a room type's rooms on a night, and always at least one room, so a script cannot empty the hotel.
+ * One hold alone may take every room the search offered it: the share limits holds made beside other guests' holds, not a guest booking several rooms.
+ */
 export const WEB_SHARE_PCT = 20;
 /**
  * In one day, one visitor (one address, or one IPv6 /64) may hold rooms at one business this many times, and book this many times. Well above
@@ -95,20 +98,25 @@ export class BookingHoldService {
     try {
       for (const c of claims) await this.inv.hold(trx, { propertyId, roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, rooms: 1, ref: { type: 'booking_hold', id: hold.id } });
     } catch (e) { if (e instanceof AvailabilityError || e instanceof HorizonError) throw TAKEN(); throw e; }
-    await this.withinShare(trx, propertyId, types, first.arrival, first.departure);
+    await this.withinShare(trx, propertyId, hold.id, types, first.arrival, first.departure);
     return { token, ...(await this.view(trx, { id: hold.id, property_id: propertyId, status: 'ACTIVE', expires_at: expiresAt, currency: p.currency, reservation_id: null, callback_id: null, ended_at: null, ...NO_GUEST })) };
   }
 
-  /** After the hold: on no night may open web holds take more than their share of the room type's rooms. The nights are locked, so this holds across servers. */
-  private async withinShare(trx: Trx, propertyId: string, types: string[], from: string, to: string) {
+  /**
+   * After the hold: on no night may open web holds take more than their share of the room type's rooms, unless this hold is the only one there
+   * (a guest's several rooms are not held against each other). So a hold is refused only when other guests' holds are there too. The nights
+   * are locked, so this holds across servers.
+   */
+  private async withinShare(trx: Trx, propertyId: string, holdId: string, types: string[], from: string, to: string) {
     const over = await sql<{ d: string }>`
       WITH web AS (
-        SELECT l.room_type_id, l.arrival + g AS d, count(*)::int AS n FROM booking_hold_line l JOIN booking_hold h ON h.tenant_id = l.tenant_id AND h.id = l.hold_id
+        SELECT l.room_type_id, l.arrival + g AS d, count(*)::int AS n, (count(*) FILTER (WHERE h.id = ${holdId}))::int AS mine
+        FROM booking_hold_line l JOIN booking_hold h ON h.tenant_id = l.tenant_id AND h.id = l.hold_id
           CROSS JOIN LATERAL generate_series(0, l.departure - l.arrival - 1) g
         WHERE h.tenant_id = ${currentTenant().tenantId} AND h.property_id = ${propertyId} AND h.status = 'ACTIVE' AND l.room_type_id IN (${sql.join(types)}) AND l.arrival < ${to}::date AND l.departure > ${from}::date
         GROUP BY 1, 2)
       SELECT w.d::text AS d FROM web w JOIN inventory_day i ON i.tenant_id = ${currentTenant().tenantId} AND i.property_id = ${propertyId} AND i.room_type_id = w.room_type_id AND i.business_date = w.d
-      WHERE w.d >= ${from}::date AND w.d < ${to}::date AND w.n > greatest(1, ceil((i.physical - i.out_of_order - i.out_of_service) * ${WEB_SHARE_PCT} / 100.0))::int LIMIT 1`.execute(trx);
+      WHERE w.d >= ${from}::date AND w.d < ${to}::date AND w.n > greatest(1, w.mine, ceil((i.physical - i.out_of_order - i.out_of_service) * ${WEB_SHARE_PCT} / 100.0)::int) LIMIT 1`.execute(trx);
     if (over.rows.length) throw fail(409, 'ROOMS_BUSY', 'Other guests are booking these rooms right now. Try again in a few minutes, or call us.');
   }
 

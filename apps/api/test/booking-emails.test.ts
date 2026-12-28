@@ -27,11 +27,11 @@ const inject = (method: 'GET' | 'POST' | 'PATCH', url: string, payload?: unknown
 const ok = async (r: Promise<Res>, status = 200) => { const x = await r; expect(x.statusCode, x.body).toBe(status); return x.json(); };
 const me = (o: Record<string, unknown> = {}) => ({ fullName: 'Ayesha Khan', phone: `0300 ${String(3000000 + ++n).slice(-7)}`, email: `guest${n}@example.com`, nationality: 'PK', ...o });
 /** A guest books on the page, the way the page does it. */
-const book = async (o: { pay?: 'AT_HOTEL' | 'TRANSFER'; language?: 'en' | 'ur'; offers?: boolean } = {}) => {
+const book = async (o: { pay?: 'AT_HOTEL' | 'TRANSFER'; language?: 'en' | 'ur'; offers?: boolean; guest?: Record<string, unknown> } = {}) => {
   const r = await ok(inject('GET', `${page}/offers?arrival=2026-11-10&departure=2026-11-12&adults=2`));
   const offer = (r.offers as Array<{ roomType: { name: string }; price: { name: string }; priceToken: string; total: string }>).find((f) => f.roomType.name === 'STD' && f.price.name === 'BAR')!;
   const h = await ok(inject('POST', `${page}/holds`, { rooms: [{ priceToken: offer.priceToken }] }), 201) as { token: string };
-  const guest = me({ offers: o.offers ?? false });
+  const guest = me({ offers: o.offers ?? false, ...o.guest });
   await ok(inject('PATCH', `${page}/holds/${h.token}/guest`, guest));
   const x = await ok(inject('POST', `${page}/holds/${h.token}/confirm`, { pay: o.pay ?? 'AT_HOTEL', total: offer.total, ...(o.language ? { language: o.language } : {}) }));
   const res = await adminDb.selectFrom('reservation').select(['id', 'guest_id']).where('confirmation_no', '=', x.confirmationNo).executeTakeFirstOrThrow();
@@ -196,6 +196,23 @@ describe('the way out of offers', () => {
     expect((await inject('POST', '/v1/public-offers/stop', { token: forged })).statusCode).toBe(404);
     expect((await inject('POST', '/v1/public-offers/stop', { token: 'not-a-token-at-all' })).statusCode).toBe(404);
     expect((await consent(other.guestId)).every((c) => c.granted)).toBe(true);
+  });
+
+  it('stops the yes the same person gave on their other bookings too: each web booking has its own guest record', async () => {
+    const first = await book({ offers: true });
+    const again = await book({ offers: true, guest: { email: first.email.toUpperCase() } });                       // the same email, typed in capitals
+    const phone = (await adminDb.selectFrom('guest').select('phone').where('id', '=', first.guestId).executeTakeFirstOrThrow()).phone!;
+    const byPhone = await book({ offers: true, guest: { phone: phone.replace(/\s/g, '') } });                      // the same mobile number, another email
+    const stranger = await book({ offers: true });
+    expect(new Set([first.guestId, again.guestId, byPhone.guestId]).size).toBe(3);
+    const yes = async (g: string) => (await adminDb.selectFrom('guest_consent').select('granted').where('guest_id', '=', g).where('purpose', '=', 'MARKETING').execute()).map((c) => c.granted);
+    expect(await ok(inject('POST', '/v1/public-offers/stop', { token: stopToken(T.tenantId, first.guestId) }))).toMatchObject({ stopped: true });   // the link in the first booking's email
+    for (const g of [first, again, byPhone]) expect(await yes(g.guestId)).toEqual([false, false, false]);
+    expect(await yes(stranger.guestId)).toEqual([true, true, true]);
+    const notes = await adminDb.selectFrom('audit_log').select(['resource_id', 'note']).where('action', '=', 'guest.consent').where('resource_id', 'in', [first.guestId, again.guestId, byPhone.guestId]).execute();
+    expect(notes.map((x) => x.resource_id).sort()).toEqual([first.guestId, again.guestId, byPhone.guestId].sort());
+    expect(notes.find((x) => x.resource_id === first.guestId)!.note).toBe('The guest stopped offers from the link in an email');
+    expect(notes.find((x) => x.resource_id === again.guestId)!.note).toMatch(/another of their bookings/);
   });
 });
 

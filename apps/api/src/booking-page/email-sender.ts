@@ -213,16 +213,31 @@ export class BookingEmails implements OnModuleInit {
     };
   }
 
-  /** The guest follows the link in an email: every yes to offers they gave this business, by any way and wherever given, is taken back. Asking twice answers the same. */
+  /**
+   * The guest follows the link in an email: every yes to offers they gave this business, by any way and wherever given, is taken back. Each
+   * booking on the page makes its own guest record, so that is the yes on every record of this business with the link's email or mobile
+   * number, not only the one the link names: stopping more than one person's offers is the safe way to err. Asking twice answers the same.
+   */
   async stopOffers(token: string, ip?: string) {
     const who = readStopToken(token);
     if (!who) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid. To stop offers, tell the hotel.' });
     return runWithTenant({ tenantId: who.tenantId, ip }, () => this.tdb.tx(async (trx) => {
       const t = await trx.selectFrom('tenant').select('name').where('id', '=', who.tenantId).executeTakeFirst();
       if (!t) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid. To stop offers, tell the hotel.' });
+      const g = await trx.selectFrom('guest').select(['id', 'email', 'phone_norm']).where('id', '=', who.guestId).executeTakeFirst();
+      const email = g?.email?.trim().toLowerCase() || null;
+      const same = await trx.selectFrom('guest').select('id').where((eb) => eb.or([
+        eb('id', '=', who.guestId),
+        ...(email ? [eb(sql<string>`lower(trim(email))`, '=', email)] : []),
+        ...(g?.phone_norm ? [eb('phone_norm', '=', g.phone_norm)] : []),
+      ])).execute();
+      const ids = [...new Set([who.guestId, ...same.map((x) => x.id)])];
       const r = await trx.updateTable('guest_consent').set({ granted: false, source: 'EMAIL_LINK', recorded_by: null, recorded_at: new Date(this.clock.now()), words: null, reservation_id: null })
-        .where('guest_id', '=', who.guestId).where('purpose', '=', 'MARKETING').where('granted', '=', true).returning('channel').execute();
-      if (r.length) await this.audit.record(trx, { action: 'guest.consent', resourceType: 'guest', resourceId: who.guestId, before: { purpose: 'MARKETING', granted: r.map((x) => x.channel).sort() }, after: { purpose: 'MARKETING', granted: [] }, note: 'The guest stopped offers from the link in an email' });
+        .where('guest_id', 'in', ids).where('purpose', '=', 'MARKETING').where('granted', '=', true).returning(['guest_id', 'channel']).execute();
+      for (const id of [...new Set(r.map((x) => x.guest_id))].sort()) {
+        await this.audit.record(trx, { action: 'guest.consent', resourceType: 'guest', resourceId: id, before: { purpose: 'MARKETING', granted: r.filter((x) => x.guest_id === id).map((x) => x.channel).sort() }, after: { purpose: 'MARKETING', granted: [] },
+          note: id === who.guestId ? 'The guest stopped offers from the link in an email' : 'The guest stopped offers from the link in an email about another of their bookings (same email or mobile number)' });
+      }
       return { stopped: true, business: t.name };
     }));
   }

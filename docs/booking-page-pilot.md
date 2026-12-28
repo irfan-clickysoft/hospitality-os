@@ -83,7 +83,7 @@ All of them are on the manager's screen. The page counts them as they happen; st
 | Figure | How it is worked out | What it tells |
 |---|---|---|
 | Visitors who searched | Each phone or computer once a day, by a random name it gives itself; one that gives none, by its address | How many people looked for dates |
-| Conversion (I §I.7) | Confirmed bookings ÷ visitors who searched. Confirmed: paid at the hotel, or the transfer paid | Whether the page turns lookers into guests |
+| Conversion (I §I.7) | Confirmed bookings ÷ visitors who searched. Confirmed: paid at the hotel, or the transfer paid (also when cancelled later); not a transfer that lapsed, still waits, or was cancelled before it was paid | Whether the page turns lookers into guests |
 | Holds that ran out (I §I.7, hold abandonment) | Holds that ran out ÷ holds made | Whether guests give up at their details or the price |
 | Bank transfers lapsed | Bookings whose transfer did not come in time, and how many were paid or still wait | Whether transfer is the right way to pay here |
 | Call-back requests | Bookings the page handed to the desk, and how many still wait for a call | Work for the desk, and guests waiting |
