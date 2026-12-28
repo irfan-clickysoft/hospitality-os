@@ -4,11 +4,13 @@
 // (the demo's own stays have not ended on a closed day, and this check does not close the demo's days); the owner's "Run now" moves them up to Silver.
 // The member's card shows what they stayed and spent and what is left for Gold; the history names the rules and the figures the move was decided on.
 // The desk sees the same on the profile, the guest's booking page lists how points are earned (also in Arabic), and the owner's screen reads in Urdu
-// on a phone. At the end the demo is put back: as it had no programme before, everything of the programme is removed and the booking is cancelled.
+// on a phone. At the end the demo is put back: as it had no programme before, everything of the programme is removed and the booking is cancelled
+// with no fee.
 import { chromium } from 'playwright';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { session, addDays, setLang, BASE, PASSWORD } from './lib.mjs';
 
 const AXE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
@@ -22,6 +24,8 @@ const audit = async (page, name) => {
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth); check(`no sideways scrolling: ${name}`, wide <= 1, `${wide}px`);
 };
 const psql = (q) => execFileSync('psql', [process.env.DATABASE_URL_ADMIN, '-Atc', q], { encoding: 'utf8' }).trim();
+const b32 = (x) => { const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits = ''; for (const c of x.replace(/=+$/, '')) bits += A.indexOf(c).toString(2).padStart(5, '0'); const out = []; for (let i = 0; i + 8 <= bits.length; i += 8) out.push(parseInt(bits.slice(i, i + 8), 2)); return Buffer.from(out); };
+const totp = (secret, step) => { const m = Buffer.alloc(8); m.writeBigUInt64BE(BigInt(step)); const h = createHmac('sha1', b32(secret)).update(m).digest(); const o = h[h.length - 1] & 15; return String((((h[o] & 127) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3]) % 1_000_000).padStart(6, '0'); };
 
 const OWNER = 'owner@sunset.local';
 const tenant = psql(`SELECT tenant_id FROM staff_user WHERE email = '${OWNER}' LIMIT 1`);
@@ -29,7 +33,9 @@ if (psql(`SELECT count(*) FROM loyalty_programme WHERE tenant_id = '${tenant}'`)
 process.on('exit', () => {                                                                     // whatever happens: the programme goes, as the demo had none
   psql(`DELETE FROM loyalty_points WHERE tenant_id = '${tenant}'; DELETE FROM loyalty_stay WHERE tenant_id = '${tenant}'; DELETE FROM loyalty_tier_change WHERE tenant_id = '${tenant}';
     DELETE FROM loyalty_member WHERE tenant_id = '${tenant}'; DELETE FROM loyalty_earn_rule WHERE tenant_id = '${tenant}'; DELETE FROM loyalty_tier WHERE tenant_id = '${tenant}';
-    DELETE FROM loyalty_programme WHERE tenant_id = '${tenant}'`);
+    DELETE FROM loyalty_programme WHERE tenant_id = '${tenant}';
+    DELETE FROM user_recovery_code WHERE user_id IN (SELECT id FROM staff_user WHERE email = '${OWNER}'); DELETE FROM user_mfa_totp WHERE user_id IN (SELECT id FROM staff_user WHERE email = '${OWNER}');
+    UPDATE staff_user SET mfa_enabled = false WHERE email = '${OWNER}'`);
 });
 const own = await session(OWNER);
 await own.post('/v1/auth/locale', { locale: 'en' });
@@ -178,7 +184,9 @@ try {
   await setLang(o, 'en');
 } finally {
   await own.post('/v1/auth/locale', { locale: 'en' }).catch(() => {});
-  await mgr.post(`${P}/reservations/${A.id}/cancel`, { reason: 'Browser test done' }).catch(() => {});
+  // cancelled with no fee, as it was a test: waiving one needs a fresh second factor, so the owner turns one on for this alone (it goes again on exit)
+  await own.post('/v1/auth/mfa/enroll').then(({ secret }) => own.post('/v1/auth/mfa/confirm', { code: totp(secret, Math.floor(Date.now() / 30_000)) })).catch((e) => console.log('mfa', e.code));
+  await own.post(`${P}/reservations/${A.id}/cancel`, { reason: 'Browser test done', waiveFee: true }).catch((e) => console.log('cancel', e.code));
   await browser.close();
 }
 console.log(fail.length ? `FAILED: ${fail.length}\n- ${fail.join('\n- ')}` : 'ALL PASSED');

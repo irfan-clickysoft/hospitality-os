@@ -173,7 +173,7 @@ export class GuestChangesService {
         const days = avail.find((a) => a.roomTypeId === t.id)?.nights ?? [];
         if (days.length !== nights || days.some((n) => n.available < 1)) continue;
         for (const planId of plans) {
-          const { quote } = await this.rates.priceOne(trx, r.property_id, planId, { roomTypeId: t.id, arrival, departure, adults: q.adults, children: q.children, extraBeds: 0, channel: r.channel, residency: r.residency, companyId: null });
+          const { quote } = await this.rates.priceOne(trx, r.property_id, planId, { roomTypeId: t.id, arrival, departure, adults: q.adults, children: q.children, extraBeds: 0, channel: r.channel, residency: r.residency, companyId: null, guestId: r.guest_id });
           if (!quote.sellable) continue;
           let total = 0n;
           for (const n of quote.nights) { const nt = { roomMinor: n.roomMinor, extrasMinor: n.totalMinor - n.roomMinor, discountMinor: 0n };

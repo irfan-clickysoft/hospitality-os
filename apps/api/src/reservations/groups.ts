@@ -224,7 +224,7 @@ export class GroupsService {
       // the group's negotiated rate (08.09, 19.07): each night is priced at the rate of the block it comes out of; the quote is signed again at that price
       const rates = new Map((await trx.selectFrom('group_block').select(['id', 'rate_minor']).where('id', 'in', [...new Set(took.map((t) => t.block))]).execute()).map((b) => [b.id, b.rate_minor]));
       if (took.some((t) => rates.get(t.block))) {
-        const { quote } = await this.rates.priceOne(trx, propertyId, c.planId, { roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, adults: c.adults, children: c.children, extraBeds: c.extraBeds, channel: c.channel, residency: c.residency as 'RESIDENT' | 'NON_RESIDENT', companyId: c.companyId });
+        const { quote } = await this.rates.priceOne(trx, propertyId, c.planId, { roomTypeId: c.roomTypeId, arrival: c.arrival, departure: c.departure, adults: c.adults, children: c.children, extraBeds: c.extraBeds, channel: c.channel, residency: c.residency as 'RESIDENT' | 'NON_RESIDENT', companyId: c.companyId, guestId: i.guestId ?? null });
         const cuts = quote.nights.map((n, k) => { const r = rates.get(took[k]!.block); if (!r) return 0n; const cut = n.roomMinor - BigInt(r); return cut < 0n ? 0n : cut > n.totalMinor ? n.totalMinor : cut; });
         const off = cuts.reduce((a, b) => a + b, 0n);
         if (off > 0n) {

@@ -75,4 +75,5 @@ export interface Loyalty {
   name: string; nameUr: string | null; terms: string | null; termsUr: string | null; canJoin: boolean;
   member: { memberNo: string; points: number; tier: { name: string; nameUr: string | null; benefits: Array<{ en: string; ur: string | null }> } } | null;
   earn?: Array<{ name: string; nameUr: string | null }>;                                         // how points are earned at this branch (D9 slice 2)
+  rewards?: Array<{ name: string; nameUr: string | null; description: string | null; descriptionUr: string | null; points: number }>;   // what points can be spent on at this branch (D9 slice 3)
 }

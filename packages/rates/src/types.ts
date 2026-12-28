@@ -10,7 +10,7 @@ export interface DepositRule { type: 'NIGHTS' | 'PERCENT' | 'FIXED'; value: numb
 export interface RatePlanDef {
   id: string; code: string; name: string; kind: 'BASE' | 'DERIVED';
   derive?: { type: 'PERCENT' | 'FIXED'; value: bigint; roundToMinor: bigint };   // PERCENT: basis points; FIXED: minor units
-  mealPlan: MealPlan; audience: 'PUBLIC' | 'CORPORATE' | 'AGENT'; residency: Residency; channels: Channel[]; companyIds: string[];
+  mealPlan: MealPlan; audience: 'PUBLIC' | 'CORPORATE' | 'AGENT' | 'MEMBER'; residency: Residency; channels: Channel[]; companyIds: string[];
   minLos: number; maxLos: number | null; minAdvanceDays: number; maxAdvanceDays: number | null;
   extraBedMinor: bigint; extraAdultMealMinor: bigint; extraChildMealMinor: bigint;
   cancellationRule: CancellationRule | null; noShowRule: NoShowRule | null; depositRule: DepositRule | null;
@@ -45,6 +45,8 @@ export interface StayRequest {
   channel: Channel; residency: 'RESIDENT' | 'NON_RESIDENT'; companyId?: string | null;
   /** The travel agent the booking comes through (D5): a contracted agent rate lists the agent, as a corporate rate lists the company. */
   agentId?: string | null;
+  /** The guest is a member of the loyalty programme, and the programme is on (D9): rates sold to members only open to them. */
+  member?: boolean;
   /** The share of the hotel's rooms sold on each night, in basis points (D6 occupancy rules). A night not listed counts as empty. */
   occupancyBp?: Record<string, number>;
   /** Hotel business date "today" (property time zone) — used for advance-purchase windows. */
@@ -52,7 +54,7 @@ export interface StayRequest {
 }
 
 export type ReasonCode =
-  | 'PLAN_INACTIVE' | 'OUTSIDE_VALIDITY' | 'CHANNEL_NOT_ALLOWED' | 'RESIDENCY_MISMATCH' | 'COMPANY_REQUIRED' | 'OCCUPANCY_EXCEEDED'
+  | 'PLAN_INACTIVE' | 'OUTSIDE_VALIDITY' | 'CHANNEL_NOT_ALLOWED' | 'RESIDENCY_MISMATCH' | 'COMPANY_REQUIRED' | 'MEMBERS_ONLY' | 'OCCUPANCY_EXCEEDED'
   | 'NO_PRICE' | 'MIN_LOS' | 'MAX_LOS' | 'CLOSED_TO_ARRIVAL' | 'CLOSED_TO_DEPARTURE' | 'STOP_SELL' | 'BOOK_TOO_LATE' | 'BOOK_TOO_EARLY';
 export interface Reason { code: ReasonCode; message: string }
 

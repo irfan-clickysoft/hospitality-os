@@ -12,7 +12,7 @@ const deposit = z.object({ type: z.enum(['NIGHTS', 'PERCENT', 'FIXED']), value: 
 const planBase = z.object({
   code: z.string().regex(/^[A-Za-z0-9_-]{2,24}$/), name: z.string().min(2).max(80), description: z.string().max(1000).nullish(),
   mealPlan: z.enum(['ROOM_ONLY', 'BREAKFAST', 'HALF_BOARD', 'FULL_BOARD']).default('ROOM_ONLY'),
-  audience: z.enum(['PUBLIC', 'CORPORATE', 'AGENT']).default('PUBLIC'), residency: z.enum(['ANY', 'RESIDENT', 'NON_RESIDENT']).default('ANY'),
+  audience: z.enum(['PUBLIC', 'CORPORATE', 'AGENT', 'MEMBER']).default('PUBLIC'), residency: z.enum(['ANY', 'RESIDENT', 'NON_RESIDENT']).default('ANY'),
   channels: z.array(channel).min(1).default(['DIRECT', 'PHONE', 'WALKIN', 'OTA', 'CORPORATE', 'AGENT']), companyIds: z.array(uuid).max(500).default([]),
   minLos: z.number().int().min(1).max(365).default(1), maxLos: z.number().int().min(1).max(365).nullish(),
   minAdvanceDays: z.number().int().min(0).max(730).default(0), maxAdvanceDays: z.number().int().min(0).max(730).nullish(),
@@ -34,6 +34,7 @@ const planBase = z.object({
 });
 export const CreatePlan = planBase.refine((v) => !v.maxLos || v.maxLos >= v.minLos, 'maxLos must be ≥ minLos')
   .refine((v) => !v.validFrom || !v.validTo || v.validTo >= v.validFrom, 'validTo must be on/after validFrom')
+  .refine((v) => v.audience !== 'MEMBER' || v.companyIds.length === 0, 'A rate for loyalty members is not tied to companies or agents')
   ;
 export const UpdatePlan = patchOf(planBase).extend({ status: z.enum(['ACTIVE', 'INACTIVE']).optional(), version: z.number().int() });
 
@@ -59,6 +60,8 @@ export const QuoteRequest = z.object({
   channel: channel.default('DIRECT'), residency: z.enum(['RESIDENT', 'NON_RESIDENT']).default('RESIDENT'), companyId: uuid.nullish(),
   /** The travel agent the booking comes through (D5). Its contracted agent rates open to it. */
   agentId: uuid.nullish(),
+  /** The member number of the guest (D9): rates sold to members only open to an open membership. The booking is then made for that member. */
+  memberNo: z.string().trim().toUpperCase().regex(/^[A-Z]{1,4}[0-9]{7}$/, 'A member number like SB0000018').optional(),
   /** Show the prices in the guest's currency too, at today's rate (D6). The bill stays in the branch's currency. */
   currency: z.string().regex(/^[A-Z]{3}$/, 'a currency code such as USD').optional(),
   roomTypeId: uuid.nullish(), discountPct: z.number().min(0).max(100).default(0),

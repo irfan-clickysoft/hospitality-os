@@ -182,8 +182,8 @@ export class ReservationsService {
       if (claims.propertyId !== propertyId) throw new UnprocessableEntityException({ code: 'QUOTE_INVALID', message: 'This quote belongs to another property' });
       if (claims.discountPct > 0 && !claims.discountApproved) throw new ForbiddenException({ code: 'APPROVAL_REQUIRED', message: 'This discount needs approval before it can be booked' });
       const { quote } = await this.rates.priceOne(trx, propertyId, claims.planId, { roomTypeId: claims.roomTypeId, arrival: claims.arrival, departure: claims.departure, adults: claims.adults,
-        children: claims.children, extraBeds: claims.extraBeds, channel: claims.channel, residency: claims.residency as 'RESIDENT' | 'NON_RESIDENT', companyId: claims.companyId, agentId: claims.agentId ?? null });
-      if (!quote.sellable) throw new HttpException({ code: 'NOT_SELLABLE', message: 'This rate is no longer available for these dates', reasons: quote.reasons }, 409);
+        children: claims.children, extraBeds: claims.extraBeds, channel: claims.channel, residency: claims.residency as 'RESIDENT' | 'NON_RESIDENT', companyId: claims.companyId, agentId: claims.agentId ?? null, guestId: i.guestId ?? null });   // a rate for members only: the booking's guest must be one (D9)
+      if (!quote.sellable) throw new HttpException({ code: 'NOT_SELLABLE', message: quote.reasons.some((x) => x.code === 'MEMBERS_ONLY') ? 'This rate is for members of the loyalty programme: book it for the member' : 'This rate is no longer available for these dates', reasons: quote.reasons }, 409);
       const exact = claims.nightCutsMinor && claims.nightCutsMinor.length === quote.nights.length ? claims.nightCutsMinor.map((c, k) => (BigInt(c) > quote.nights[k]!.totalMinor ? quote.nights[k]!.totalMinor : BigInt(c))) : null;
       const nightCuts = exact ?? (claims.nightBp && claims.nightBp.length === quote.nights.length ? perNightDiscounts(quote.nights.map((n) => n.totalMinor), claims.nightBp) : null);
       const fixedCut = claims.discountAmountMinor ? (BigInt(claims.discountAmountMinor) > quote.subtotalMinor ? quote.subtotalMinor : BigInt(claims.discountAmountMinor)) : 0n;
@@ -415,7 +415,7 @@ export class ReservationsService {
         if (accrued) throw new HttpException({ code: 'AGENT_LOCKED', message: 'Commission has already been worked out for this stay, so its travel agent can no longer be changed' }, 409);
         if (i.agentId) await this.rates.companies.assertAgent(trx, i.agentId);
         const tied = await sql<{ name: string; ids: string[] }>`SELECT DISTINCT p.name, p.company_ids AS ids FROM reservation_room l JOIN rate_plan p ON p.tenant_id = l.tenant_id AND p.id = l.rate_plan_id
-          WHERE l.tenant_id = ${currentTenant().tenantId} AND l.reservation_id = ${id} AND l.status NOT IN ('CANCELLED', 'NO_SHOW') AND p.audience <> 'PUBLIC'`.execute(trx);
+          WHERE l.tenant_id = ${currentTenant().tenantId} AND l.reservation_id = ${id} AND l.status NOT IN ('CANCELLED', 'NO_SHOW') AND p.audience IN ('CORPORATE', 'AGENT')`.execute(trx);
         const lost = tied.rows.filter((r) => ![res.company_id, i.agentId].some((x) => x && r.ids.includes(x)));   // a room on a rate contracted with the agent keeps the agent
         if (lost.length) throw new HttpException({ code: 'RATE_NEEDS_AGENT', message: `A room is on ${lost[0]!.name}, a rate for its contracted agent or company only: change the rate first`, plans: lost.map((r) => r.name) }, 409);
         m.agent_id = i.agentId ?? null;
@@ -605,7 +605,7 @@ export class ReservationsService {
       await this.inv.lockNights(trx, propertyId, [line.room_type_id, next.roomTypeId], from, to);
 
       const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: next.roomTypeId, arrival: next.arrival, departure: next.departure, adults: next.adults, children: next.children, extraBeds: next.extraBeds,
-        channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: res.agent_id, exceptLineId: line.id });
+        channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: res.agent_id, guestId: res.guest_id, exceptLineId: line.id });
       if (!quote.sellable) throw new HttpException({ code: 'NOT_SELLABLE', message: 'The new dates or room cannot be sold on this rate', reasons: quote.reasons }, 409);
 
       // kept nights keep their original price unless the room type / occupancy changed (or the rate is explicitly kept)
@@ -685,7 +685,7 @@ export class ReservationsService {
     const arrival = live.map((l) => l.arrival).sort()[0]!, departure = live.map((l) => l.departure).sort().slice(-1)[0]!, status = live[0]!.status;
     let found: { planId: string; quote: Awaited<ReturnType<RatesService['priceOne']>>['quote'] } | null = null; let why: unknown[] = [];
     for (const planId of [...new Set(live.map((l) => l.rate_plan_id))]) {
-      const { quote } = await this.rates.priceOne(trx, propertyId, planId, { roomTypeId: i.roomTypeId, arrival, departure, adults: i.adults, children: i.children, extraBeds: 0, channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: res.agent_id });
+      const { quote } = await this.rates.priceOne(trx, propertyId, planId, { roomTypeId: i.roomTypeId, arrival, departure, adults: i.adults, children: i.children, extraBeds: 0, channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: res.agent_id, guestId: res.guest_id });
       if (quote.sellable) { found = { planId, quote }; break; }
       why = quote.reasons;
     }

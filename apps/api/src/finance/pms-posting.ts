@@ -22,7 +22,7 @@ export const DEFAULT_MAP: Record<string, { code: string; label: string }> = {
   CASH: { code: '1010', label: 'Cash received' }, PETTY: { code: '1040', label: 'Petty cash' }, SHORTOVER: { code: '5210', label: 'Cash shortages and excesses' }, CARD: { code: '2130', label: 'Card payments (until the bank settles)' }, WALLET: { code: '2130', label: 'Wallet payments (until settled)' }, BANK_TRANSFER: { code: '1800', label: 'Bank transfers to an account not yet mapped' },
   COMMISSION_EXPENSE: { code: '5120', label: 'Commission to online travel agents and agents (expense)' }, COMMISSION_PAYABLE: { code: '2020', label: 'Commission owed to online travel agents and agents' },
   DUE_FROM: { code: '1700', label: 'Owed to this branch by another branch (a booking moved here with its deposit)' }, DUE_TO: { code: '2200', label: 'Owed by this branch to another branch (a booking moved away with its deposit)' },
-  SECURITY_DEPOSIT: { code: '2110', label: 'Security deposits held for guests (to be handed back)' }, CARD_FEE: { code: '5130', label: 'Fees the bank or gateway keeps when it pays out card and wallet money' },
+  SECURITY_DEPOSIT: { code: '2110', label: 'Security deposits held for guests (to be handed back)' }, LOYALTY: { code: '5230', label: 'Loyalty points used to pay guest bills (what the programme costs)' }, CARD_FEE: { code: '5130', label: 'Fees the bank or gateway keeps when it pays out card and wallet money' },
   AR: { code: '1200', label: 'Billed to a company (receivable)' }, BAD_DEBT: { code: '5220', label: 'Company bills written off (bad debts)' }, CREDIT_NOTE: { code: '4110', label: 'Credit notes given to companies (less revenue)' }, OTA: { code: '1210', label: 'Billed to an online travel agent (receivable)' }, TAX: { code: '2140', label: 'Tax charged to guests' }, WHT: { code: '1310', label: 'Tax withheld by a company paying us' },
   'REV:ROOM': { code: '4010', label: 'Room charges' }, 'REV:ROOM_EXTRAS': { code: '4030', label: 'Extra person, bed, meals' }, 'REV:FNB': { code: '4060', label: 'Food and beverage' }, 'REV:FNB_DIGITAL': { code: '4060', label: 'Food and beverage (paid digitally)' },
   'REV:LAUNDRY': { code: '4040', label: 'Laundry' }, 'REV:TRANSPORT_OWNED': { code: '4070', label: 'Transport (our vehicle)' }, 'REV:TRANSPORT_THIRDPARTY': { code: '4070', label: 'Transport (hired)' }, 'REV:MINIBAR': { code: '4080', label: 'Minibar' },
@@ -30,9 +30,9 @@ export const DEFAULT_MAP: Record<string, { code: string; label: string }> = {
 };
 /** Accounts the standard chart does not have, made the first time a posting needs them (a credit note account counts against revenue). */
 const MADE_ON_USE: Record<string, { name: string; type: 'EXPENSE' | 'REVENUE'; parent: string }> = {
-  BAD_DEBT: { name: 'Bad Debts Written Off', type: 'EXPENSE', parent: '5000' }, CREDIT_NOTE: { name: 'Credit Notes and Allowances', type: 'REVENUE', parent: '4000' },
+  BAD_DEBT: { name: 'Bad Debts Written Off', type: 'EXPENSE', parent: '5000' }, LOYALTY: { name: 'Loyalty Points Redeemed', type: 'EXPENSE', parent: '5000' }, CREDIT_NOTE: { name: 'Credit Notes and Allowances', type: 'REVENUE', parent: '4000' },
 };
-const KEY = /^(GUEST_LEDGER|ADVANCE|DUE_FROM|DUE_TO|SECURITY_DEPOSIT|COMMISSION_EXPENSE|COMMISSION_PAYABLE|CARD_FEE|CASH|PETTY|SHORTOVER|CARD|WALLET|BANK_TRANSFER|AR|BAD_DEBT|CREDIT_NOTE|OTA|TAX|WHT|REV:[A-Z_]+|PAYACC:[0-9a-f-]{36})$/;
+const KEY = /^(GUEST_LEDGER|ADVANCE|DUE_FROM|DUE_TO|SECURITY_DEPOSIT|LOYALTY|COMMISSION_EXPENSE|COMMISSION_PAYABLE|CARD_FEE|CASH|PETTY|SHORTOVER|CARD|WALLET|BANK_TRANSFER|AR|BAD_DEBT|CREDIT_NOTE|OTA|TAX|WHT|REV:[A-Z_]+|PAYACC:[0-9a-f-]{36})$/;
 const Enable = z.object({ from: date }).strict();
 const MapIn = z.object({ account: z.string().regex(/^[0-9]{4,8}$/).nullable() }).strict();
 const RangeQ = z.object({ from: date, to: date });
@@ -117,7 +117,7 @@ export class PmsPostingService {
     if (type === 'TAX') counter = 'TAX';
     else if (txn === 'BRANCH_TRANSFER_OUT' || txn === 'BRANCH_TRANSFER_IN') counter = txn === 'BRANCH_TRANSFER_OUT' ? 'DUE_TO' : 'DUE_FROM';   // a booking moved between branches with its deposit: one branch now owes the other
     else if (txn.startsWith('GROUP_TRANSFER')) counter = 'GUEST_LEDGER';            // a guest's bill moved onto the group bill (or back): it stays inside the guest ledger
-    else if (type === 'PAYMENT' || type === 'DEPOSIT_RECEIVED' || type === 'REFUND') counter = txn === 'AR_TRANSFER' ? 'AR' : txn === 'OTA_TRANSFER' ? 'OTA' : txn === 'DEPOSIT_APPLIED' ? 'SECURITY_DEPOSIT' : await this.moneyKey(trx, paymentId);
+    else if (type === 'PAYMENT' || type === 'DEPOSIT_RECEIVED' || type === 'REFUND') counter = txn === 'AR_TRANSFER' ? 'AR' : txn === 'OTA_TRANSFER' ? 'OTA' : txn === 'DEPOSIT_APPLIED' ? 'SECURITY_DEPOSIT' : txn === 'PAY_POINTS' ? 'LOYALTY' : await this.moneyKey(trx, paymentId);   // points a member used on the bill (D9) are the programme's cost, not money in
     else counter = await this.revenueKey(trx, txn, parentId);
     const want: Array<[string, bigint]> = [['GUEST_LEDGER', d1250], ['ADVANCE', -d2100], [counter, -a]];   // debit-positive
     const lines: Array<{ accountId: string; propertyId: string | null; debit: bigint; credit: bigint; description: string | null; reference: string | null }> = [];

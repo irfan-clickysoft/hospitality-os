@@ -13,7 +13,8 @@ import { Waiting } from '../ui/Waiting.js';
 /**
  * Phase 2 D9 (docs/opera-gap-analysis/03-phase-2-plan.md#d9): the loyalty programme. One programme for the business, set up and switched on
  * here by someone over every branch; members are recognised at every branch, on their profile and their booking. While it is off, nothing of it shows
- * anywhere else. Slice 2: the rules members earn points by, what it takes to reach each tier, and the nightly run that does both.
+ * anywhere else. Slice 2: the rules members earn points by, what it takes to reach each tier, and the nightly run that does both. Slice 3: what a
+ * point is worth on a bill, the rewards members spend points on, and points given back.
  */
 interface Money { amount: string; currency: string }
 interface Qualify { nights: number | null; stays: number | null; spend: Money | null }
@@ -23,14 +24,16 @@ interface Progress { months: number; from: string; stays: number; nights: number
 interface Benefit { en: string; ur: string | null }
 export interface Tier { id: string; code: string; name: string; nameUr: string | null; rank: number; benefits: Benefit[]; active: boolean; version: number; members?: number; qualify: Qualify | null }
 interface Programme { name: string; nameUr: string | null; active: boolean; numberPrefix: string; guestPageJoin: boolean; terms: string | null; termsUr: string | null; version: number; updatedAt: string; updatedBy: string | null;
-  qualifyMonths: number; earnFrom: string | null; lastRun: (RunResult & { at: string }) | null; currency: string }
+  qualifyMonths: number; earnFrom: string | null; lastRun: (RunResult & { at: string }) | null; currency: string; pointValue: Money | null }
+interface Reward { id: string; name: string; nameUr: string | null; description: string | null; descriptionUr: string | null; points: number; propertyId: string | null; branch: string | null; active: boolean; version: number }
 interface Setup { programme: Programme | null; tiers: Tier[]; members: { active: number; closed: number } }
-export interface Member { id: string; guestId: string; memberNo: string; status: 'ACTIVE' | 'CLOSED'; tier: Tier; tierSince: string; points: number; joinedAt: string; joinedVia: 'DESK' | 'GUEST_PAGE'; joinedBranch: string; closedReason: string | null; version: number; progress: Progress | null }
+export interface Member { id: string; guestId: string; memberNo: string; status: 'ACTIVE' | 'CLOSED'; tier: Tier; tierSince: string; points: number; joinedAt: string; joinedVia: 'DESK' | 'GUEST_PAGE'; joinedBranch: string; closedReason: string | null; version: number; progress: Progress | null; worth?: Money | null }
 interface Card { programme: { name: string; nameUr: string | null; active: boolean } | null; member: Member | null }
 interface Row { id: string; guestId: string; memberNo: string; guestName: string; phone: string | null; status: string; tier: { id: string; name: string; nameUr: string | null; rank: number }; points: number; joinedAt: string; joinedVia: string; branch: string }
 interface History {
   member: Member;
-  points: Array<{ id: string; at: string; kind: string; points: number; balance: number; note: string | null; branch: string | null; booking: { id: string; confirmationNo: string } | null; by: string | null; otherMember: string | null; rule: { name: string; nameUr: string | null } | null }>;
+  points: Array<{ id: string; at: string; kind: string; points: number; balance: number; note: string | null; branch: string | null; booking: { id: string; confirmationNo: string } | null; by: string | null; otherMember: string | null; rule: { name: string; nameUr: string | null } | null;
+    reward?: { name: string; nameUr: string | null } | null; bill?: { folioNo: string; amount: Money } | null; branchId?: string | null; givesBack?: string | null; givenBack?: boolean }>;
   tiers: Array<{ id: string; at: string; source: string; reason: string | null; basis: { nights: number; stays: number; spend: Money; months: number } | null; from: { name: string; nameUr: string | null } | null; to: { name: string; nameUr: string | null }; by: string | null }>;
 }
 
@@ -62,6 +65,7 @@ export function LoyaltyAdmin() {
       {!editable && <p className="muted small">{t('loy.readOnly')}</p>}
       <ProgrammeForm setup={s.data} editable={editable} onSaved={s.reload} />
       {s.data.programme && <Earning programme={s.data.programme} editable={editable} onChanged={s.reload} />}
+      {s.data.programme && <Rewards editable={editable} />}
       {s.data.programme && <Tiers tiers={s.data.tiers} editable={editable} months={s.data.programme.qualifyMonths} onChanged={s.reload} />}
       {s.data.programme && <Members tiers={s.data.tiers} onOpen={setOpen} />}
       {open && <MemberPanel id={open} tiers={s.data.tiers} onClose={() => setOpen(null)} onChanged={s.reload} />}
@@ -72,13 +76,14 @@ export function LoyaltyAdmin() {
 function ProgrammeForm({ setup, editable, onSaved }: { setup: Setup; editable: boolean; onSaved: () => void }) {
   const { t, locale } = useT();
   const p = setup.programme;
-  const init = () => ({ name: p?.name ?? '', nameUr: p?.nameUr ?? '', active: p?.active ?? false, numberPrefix: p?.numberPrefix ?? 'M', guestPageJoin: p?.guestPageJoin ?? false, terms: p?.terms ?? '', termsUr: p?.termsUr ?? '', qualifyMonths: p?.qualifyMonths ?? 12 });
+  const init = () => ({ name: p?.name ?? '', nameUr: p?.nameUr ?? '', active: p?.active ?? false, numberPrefix: p?.numberPrefix ?? 'M', guestPageJoin: p?.guestPageJoin ?? false, terms: p?.terms ?? '', termsUr: p?.termsUr ?? '', qualifyMonths: p?.qualifyMonths ?? 12,
+    pointValue: p?.pointValue ? p.pointValue.amount.replace(/\.00$/, '') : '' });
   const [f, setF] = useState(init);
   useEffect(() => setF(init()), [p?.version]);                                                  // eslint-disable-line react-hooks/exhaustive-deps
   const a = useAction(); const [saved, setSaved] = useState(false);
   const save = async () => {
     setSaved(false);
-    const out = await a.run(() => api('PUT', '/v1/loyalty', { name: f.name.trim(), nameUr: f.nameUr.trim() || null, active: f.active, numberPrefix: f.numberPrefix.trim(), guestPageJoin: f.guestPageJoin, terms: f.terms.trim() || null, termsUr: f.termsUr.trim() || null, qualifyMonths: f.qualifyMonths, ...(p ? { version: p.version } : {}) }));
+    const out = await a.run(() => api('PUT', '/v1/loyalty', { name: f.name.trim(), nameUr: f.nameUr.trim() || null, active: f.active, numberPrefix: f.numberPrefix.trim(), guestPageJoin: f.guestPageJoin, terms: f.terms.trim() || null, termsUr: f.termsUr.trim() || null, qualifyMonths: f.qualifyMonths, pointValue: f.pointValue.trim() || null, ...(p ? { version: p.version } : {}) }));
     if (out) { setSaved(true); onSaved(); }
   };
   return (
@@ -99,12 +104,14 @@ function ProgrammeForm({ setup, editable, onSaved }: { setup: Setup; editable: b
       <label>{t('loy.qualifyMonths')}<select value={f.qualifyMonths} disabled={!editable} aria-describedby="loy-months-help" onChange={(e) => setF({ ...f, qualifyMonths: Number(e.target.value) })}>
         {[3, 6, 12, 18, 24, 36].map((n) => <option key={n} value={n}>{t('loy.monthsN', { n })}</option>)}</select></label>
       <p className="muted small" id="loy-months-help">{t('loy.qualifyMonthsHelp')}</p>
+      <label>{t('loy.pointValue', { currency: p?.currency ?? 'PKR' })} ({t('common.optional')})<input inputMode="decimal" dir="ltr" size={8} value={f.pointValue} disabled={!editable} aria-describedby="loy-value-help" onChange={(e) => setF({ ...f, pointValue: e.target.value.replace(/[^0-9.]/g, '') })} /></label>
+      <p className="muted small" id="loy-value-help">{t('loy.pointValueHelp')}</p>
       <label className="row"><input type="checkbox" checked={f.active} disabled={!editable} onChange={(e) => setF({ ...f, active: e.target.checked })} /><strong>{t('loy.switch')}</strong></label>
       <p className="muted small">{t('loy.switchHelp')}</p>
       {p?.active && p.earnFrom && <p className="small" data-earn-from={p.earnFrom}>{t('loy.earnFrom', { date: day(p.earnFrom, locale) })}</p>}
       <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
       {saved && <p className="muted small" role="status">{t('loy.saved')}</p>}
-      {editable && <div className="actions"><button className="primary" disabled={a.busy || f.name.trim().length < 2 || !f.numberPrefix} onClick={() => void save()}>{p ? t('common.save') : t('loy.create')}</button></div>}
+      {editable && <div className="actions"><button className="primary" disabled={a.busy || f.name.trim().length < 2 || !f.numberPrefix || (!!f.pointValue.trim() && !(/^\d{1,4}(\.\d{1,2})?$/.test(f.pointValue.trim()) && Number(f.pointValue) >= 0.01))} onClick={() => void save()}>{p ? t('common.save') : t('loy.create')}</button></div>}
     </fieldset>
   );
 }
@@ -175,6 +182,88 @@ function Earning({ programme, editable, onChanged }: { programme: Programme; edi
       <ErrorLine code={r.problem?.code} detail={r.problem?.detail} />
       {ran && <p className="small" role="status" data-run-done>{t('loy.runDone')} {runText(ran, t, locale)}</p>}
       {editable && programme.active && <div><button disabled={r.busy} onClick={() => void runNow()}>{t('loy.runNow')}</button></div>}
+    </fieldset>
+  );
+}
+
+const rewardName = (r: { name: string; nameUr: string | null }, locale: Locale) => (locale === 'ur' && r.nameUr ? r.nameUr : r.name);
+const costText = (n: number, t: ReturnType<typeof useT>['t'], locale: Locale) => (n === 1 ? t('loy.rewardCost1') : t('loy.rewardCost', { n: num(n, locale) }));
+
+/** The catalogue of rewards members spend points on, handed over at the desk: for every branch, or one. */
+function Rewards({ editable }: { editable: boolean }) {
+  const { t, locale } = useT();
+  const { properties } = useAuth();
+  const list = useLive<{ items: Reward[] }>('/v1/loyalty/rewards', 120_000);
+  const a = useAction();
+  const blank = { name: '', nameUr: '', description: '', descriptionUr: '', points: '', propertyId: '' };
+  const [draft, setDraft] = useState<typeof blank | null>(null);
+  const pts = Number(draft?.points);
+  const ok = !!draft && draft.name.trim().length >= 2 && Number.isInteger(pts) && pts >= 1 && pts <= 10_000_000;
+  const add = async () => {
+    if (!draft) return;
+    const body = { name: draft.name.trim(), nameUr: draft.nameUr.trim() || null, description: draft.description.trim() || null, descriptionUr: draft.descriptionUr.trim() || null, points: pts, propertyId: draft.propertyId || null };
+    if (await a.run(() => api('POST', '/v1/loyalty/rewards', body))) { setDraft(null); list.reload(); }
+  };
+  const toggle = async (x: Reward) => { if (await a.run(() => api('PATCH', `/v1/loyalty/rewards/${x.id}`, { active: !x.active, version: x.version }))) list.reload(); };
+  return (
+    <fieldset className="card inner stack" data-rewards>
+      <legend>{t('loy.rewards')}</legend>
+      <p className="muted small">{t('loy.rewardsHelp')}</p>
+      <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
+      {!list.data ? <Waiting on={list} rows={2} /> : list.data.items.length === 0 ? <p className="muted small">{t('loy.noRewards')}</p> : (
+        <ul className="plain stack">{list.data.items.map((x) => (
+          <li key={x.id} className={`row between wrap${x.active ? '' : ' struck'}`} data-reward={x.name}>
+            <span><strong>{rewardName(x, locale)}</strong> · {costText(x.points, t, locale)} <span className="muted small">· {x.branch ?? t('loy.ruleAllBranches')}{x.active ? '' : ` · ${t('loy.ruleOff')}`}</span>
+              {x.description && <span className="muted small"><br />{locale === 'ur' && x.descriptionUr ? x.descriptionUr : x.description}</span>}</span>
+            {editable && <button className="small" disabled={a.busy} aria-label={`${x.active ? t('loy.tierSwitchOff') : t('loy.tierSwitchOn')}: ${rewardName(x, locale)}`} onClick={() => void toggle(x)}>{x.active ? t('loy.tierSwitchOff') : t('loy.tierSwitchOn')}</button>}
+          </li>))}</ul>)}
+      {editable && (draft ? (
+        <div className="card inner stack" role="group" aria-label={t('loy.rewardAdd')}>
+          <div className="grid2">
+            <label>{t('loy.rewardName')}<input value={draft.name} maxLength={60} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
+            <label>{t('loy.rewardNameUr')} ({t('common.optional')})<input value={draft.nameUr} maxLength={60} dir="rtl" lang="ur" onChange={(e) => setDraft({ ...draft, nameUr: e.target.value })} /></label>
+          </div>
+          <div className="grid2">
+            <label>{t('loy.rewardDesc')} ({t('common.optional')})<input value={draft.description} maxLength={300} onChange={(e) => setDraft({ ...draft, description: e.target.value })} /></label>
+            <label>{t('loy.rewardDescUr')} ({t('common.optional')})<input value={draft.descriptionUr} maxLength={300} dir="rtl" lang="ur" onChange={(e) => setDraft({ ...draft, descriptionUr: e.target.value })} /></label>
+          </div>
+          <div className="grid2">
+            <label>{t('loy.rewardPoints')}<input inputMode="numeric" dir="ltr" value={draft.points} onChange={(e) => setDraft({ ...draft, points: e.target.value.replace(/\D/g, '') })} /></label>
+            <label>{t('loy.ruleBranch')}<select value={draft.propertyId} onChange={(e) => setDraft({ ...draft, propertyId: e.target.value })}>
+              <option value="">{t('loy.ruleAllBranches')}</option>{properties.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+          </div>
+          <div className="actions"><button onClick={() => setDraft(null)}>{t('common.cancel')}</button><button className="primary" disabled={a.busy || !ok} onClick={() => void add()}>{t('loy.rewardAdd')}</button></div>
+        </div>
+      ) : <div><button onClick={() => setDraft(blank)}>{t('loy.rewardAdd')}</button></div>)}
+    </fieldset>
+  );
+}
+
+/** At the desk: a member spends points on a reward offered at this branch. */
+function GiveReward({ memberId, points, onDone }: { memberId: string; points: number; onDone: () => void }) {
+  const { t, locale } = useT();
+  const { property } = useAuth();
+  const list = useLive<{ items: Reward[] }>('/v1/loyalty/rewards', 120_000);
+  const a = useAction();
+  const [rewardId, setRewardId] = useState(''); const [note, setNote] = useState(''); const [given, setGiven] = useState(false);
+  const here = (list.data?.items ?? []).filter((x) => x.active && (!x.propertyId || x.propertyId === property?.id));
+  const pick = here.find((x) => x.id === rewardId);
+  const give = async () => {
+    setGiven(false);
+    if (property && await a.run(() => api('POST', `/v1/properties/${property.id}/loyalty/members/${memberId}/rewards`, { rewardId, ...(note.trim() ? { note: note.trim() } : {}) }))) { setRewardId(''); setNote(''); setGiven(true); onDone(); }
+  };
+  if (!list.data) return null;
+  return (
+    <fieldset className="card inner stack" data-give-reward><legend>{t('loy.give')}</legend>
+      {here.length === 0 ? <p className="muted small">{t('loy.giveNone')}</p> : (<>
+        <label>{t('loy.reward')}<select value={rewardId} onChange={(e) => { setRewardId(e.target.value); setGiven(false); }}><option value="">—</option>
+          {here.map((x) => <option key={x.id} value={x.id} disabled={x.points > points}>{rewardName(x, locale)} · {costText(x.points, t, locale)}</option>)}</select></label>
+        <label>{t('common.note')} ({t('common.optional')})<input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} /></label>
+        <p className="muted small">{t('loy.giveHelp')}</p>
+        <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
+        {given && <p className="muted small" role="status">{t('loy.given')}</p>}
+        <div className="actions"><button className="primary" disabled={a.busy || !pick || pick.points > points} onClick={() => void give()}>{t('loy.giveSave')}</button></div>
+      </>)}
     </fieldset>
   );
 }
@@ -304,11 +393,19 @@ function Members({ tiers, onOpen }: { tiers: Tier[]; onOpen: (id: string) => voi
 const KIND: Record<string, Key> = { EARN: 'loy.kind.EARN', REDEEM: 'loy.kind.REDEEM', ADJUST: 'loy.kind.ADJUST', MERGE: 'loy.kind.MERGE', REVERSAL: 'loy.kind.REVERSAL', EXPIRE: 'loy.kind.EXPIRE' };
 
 /** A member's points history, newest first with the balance after each line, and the changes of their tier. */
-export function MemberHistory({ id, data }: { id: string; data?: History }) {
+export function MemberHistory({ id, data, onChanged }: { id: string; data?: History; onChanged?: () => void }) {
   const { t, locale } = useT();
+  const { property, can } = useAuth();
   const h = useLive<History>(data ? null : `/v1/loyalty/members/${id}`, 60_000);
+  const a = useAction(); const withStepUp = useStepUp();
+  const [giving, setGiving] = useState<string | null>(null); const [reason, setReason] = useState('');
   const d = data ?? h.data;
   if (!d) return <Waiting on={h} rows={2} />;
+  // points spent at this branch go back with the right to cancel payments, once and with a reason; on a bill, only while it is open
+  const canBack = (x: History['points'][number]) => x.kind === 'REDEEM' && !x.givenBack && !!property && x.branchId === property.id && can('payment.void');
+  const giveBack = async (lineId: string) => {
+    if (property && await a.run(() => withStepUp(() => api('POST', `/v1/properties/${property.id}/loyalty/points/${lineId}/give-back`, { reason: reason.trim() })))) { setGiving(null); setReason(''); h.reload(); onChanged?.(); }
+  };
   return (
     <div className="stack" data-history>
       <h4>{t('loy.pointsHistory')}</h4>
@@ -317,8 +414,17 @@ export function MemberHistory({ id, data }: { id: string; data?: History }) {
           <li key={x.id} data-points-line={x.kind}>
             <strong dir="ltr">{x.points > 0 ? '+' : '−'}{num(Math.abs(x.points), locale)}</strong> {t(KIND[x.kind] ?? 'loy.kind.ADJUST')}
             <span className="muted"> · {t('loy.balanceAfter', { n: num(x.balance, locale) })} · {day(x.at, locale)}{x.branch ? ` · ${x.branch}` : ''}{x.by ? ` · ${x.by}` : ''}</span>
-            {(x.note || x.booking || x.rule) && <div className="muted">{[x.rule ? ruleName(x.rule, locale) : null, x.note, x.booking ? x.booking.confirmationNo : null].filter(Boolean).join(' · ')}</div>}
+            {x.givenBack && <span className="muted"> · {t('loy.givenBack')}</span>}
+            {(x.note || x.booking || x.rule || x.reward || x.bill) && <div className="muted">{[x.rule ? ruleName(x.rule, locale) : null, x.reward ? rewardName(x.reward, locale) : null, x.bill ? t('loy.billLine', { folio: x.bill.folioNo, amount: money(x.bill.amount) }) : null, x.note, x.booking ? x.booking.confirmationNo : null].filter(Boolean).join(' · ')}</div>}
+            {canBack(x) && (giving === x.id ? (
+              <div className="row wrap">
+                <label>{t('loy.giveBackReason')}<input value={reason} maxLength={300} autoFocus onChange={(e) => setReason(e.target.value)} /></label>
+                <button className="small" disabled={a.busy || reason.trim().length < 3} onClick={() => void giveBack(x.id)}>{t('loy.giveBack')}</button>
+                <button className="small" onClick={() => { setGiving(null); setReason(''); }}>{t('common.cancel')}</button>
+              </div>
+            ) : <div><button className="small" aria-label={t('loy.giveBackOf', { n: num(Math.abs(x.points), locale) })} onClick={() => { setGiving(x.id); setReason(''); }}>{t('loy.giveBack')}</button></div>)}
           </li>))}</ul>)}
+      <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
       <h4>{t('loy.tierHistory')}</h4>
       <ul className="plain small">{d.tiers.map((c) => (
         <li key={c.id}>{c.from ? t('loy.tierMoved', { from: tierName(c.from, locale), to: tierName(c.to, locale) }) : t('loy.tierJoined', { to: tierName(c.to, locale) })}
@@ -333,6 +439,7 @@ function MemberPanel({ id, tiers, onClose, onChanged }: { id: string; tiers: Tie
   const { t, locale } = useT();
   const h = useLive<History>(`/v1/loyalty/members/${id}`, 60_000);
   const canAdjust = useBusinessWide('loyalty.adjust'); const canManage = useBusinessWide('loyalty.manage');
+  const { can } = useAuth();
   const a = useAction(); const withStepUp = useStepUp();
   const [pts, setPts] = useState({ points: '', note: '' });
   const [chg, setChg] = useState({ tierId: '', reason: '' });
@@ -346,6 +453,7 @@ function MemberPanel({ id, tiers, onClose, onChanged }: { id: string; tiers: Tie
       {!m || !h.data ? <Waiting on={h} rows={4} /> : (<div className="stack" data-member-panel>
         <MemberCard m={m} />
         <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
+        {m.status === 'ACTIVE' && can('payment.take') && <GiveReward memberId={m.id} points={m.points} onDone={done} />}
         {canAdjust && m.status === 'ACTIVE' && (
           <fieldset className="card inner stack"><legend>{t('loy.adjust')}</legend>
             <label>{t('loy.adjustPoints')}<input inputMode="numeric" dir="ltr" value={pts.points} onChange={(e) => setPts({ ...pts, points: e.target.value.replace(/[^0-9-]/g, '') })} /></label>
@@ -362,7 +470,7 @@ function MemberPanel({ id, tiers, onClose, onChanged }: { id: string; tiers: Tie
               <button disabled={a.busy || chg.reason.trim().length < 3} onClick={() => void change({ status: m.status === 'ACTIVE' ? 'CLOSED' : 'ACTIVE' })}>{m.status === 'ACTIVE' ? t('loy.close') : t('loy.reopen')}</button>
             </div>
           </fieldset>)}
-        <MemberHistory id={id} data={h.data} />
+        <MemberHistory id={id} data={h.data} onChanged={done} />
       </div>)}
     </SidePanel>
   );
@@ -377,7 +485,7 @@ export function MemberCard({ m, programme }: { m: Member; programme?: string }) 
         <span dir="ltr"><strong>{m.memberNo}</strong></span>
         {programme && <span className="muted small">{programme}</span>}
       </p>
-      <p className="small">{t('loy.pointsN', { n: num(m.points, locale) })} · <span className="muted">{t('loy.since', { date: day(m.joinedAt, locale), branch: m.joinedBranch })}{m.joinedVia === 'GUEST_PAGE' ? ` · ${t('loy.viaPage')}` : ''}</span></p>
+      <p className="small">{t('loy.pointsN', { n: num(m.points, locale) })}{m.worth ? <span data-worth> ({t('loy.worth', { amount: money(m.worth) })})</span> : null} · <span className="muted">{t('loy.since', { date: day(m.joinedAt, locale), branch: m.joinedBranch })}{m.joinedVia === 'GUEST_PAGE' ? ` · ${t('loy.viaPage')}` : ''}</span></p>
       {m.status === 'CLOSED' && <p className="muted small">{t('loy.closedBecause', { reason: m.closedReason ?? '' })}</p>}
       {m.status === 'ACTIVE' && m.tier.benefits.length > 0 && <ul className="small" aria-label={t('loy.benefitsOf', { tier: tierName(m.tier, locale) })}>{m.tier.benefits.map((b, i) => <li key={i}>{benefitText(b, locale)}</li>)}</ul>}
       {m.progress && <ProgressLine p={m.progress} tier={tierName(m.tier, locale)} />}
@@ -414,7 +522,7 @@ export function GuestLoyalty({ guestId, editable }: { guestId: string; editable:
       {m ? (<>
         <MemberCard m={m} />
         <div><button className="small" aria-expanded={hist} onClick={() => setHist(!hist)}>{hist ? t('loy.hideHistory') : t('loy.showHistory')}</button></div>
-        {hist && <MemberHistory id={m.id} />}
+        {hist && <MemberHistory id={m.id} onChanged={c.reload} />}
       </>) : (<>
         <p className="muted small">{t('loy.notMember')}</p>
         <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />

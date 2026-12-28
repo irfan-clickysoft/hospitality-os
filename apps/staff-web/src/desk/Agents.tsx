@@ -86,9 +86,10 @@ export function BookingAgent({ r, onChanged }: { r: { id: string; version: numbe
 export function PlanSoldTo({ base, plan, onSaved }: { base: string; plan: { id: string }; onSaved: () => void }) {
   const { t } = useT();
   const { can } = useAuth();
-  const detail = useLive<{ id: string; audience: 'PUBLIC' | 'CORPORATE' | 'AGENT'; companyIds: string[]; version: number; commissionable?: boolean; commissionPct?: number | null }>(`${base}/rate-plans/${plan.id}`, 120_000);
+  const detail = useLive<{ id: string; audience: 'PUBLIC' | 'CORPORATE' | 'AGENT' | 'MEMBER'; companyIds: string[]; version: number; commissionable?: boolean; commissionPct?: number | null }>(`${base}/rate-plans/${plan.id}`, 120_000);
   const all = useLive<{ items: WithKind[] }>(can('company.view') ? '/v1/companies' : null, 300_000);
-  const [draft, setDraft] = useState<{ audience: 'PUBLIC' | 'CORPORATE' | 'AGENT'; ids: string[] } | null>(null);
+  const [draft, setDraft] = useState<{ audience: 'PUBLIC' | 'CORPORATE' | 'AGENT' | 'MEMBER'; ids: string[] } | null>(null);
+  const open = (x: string) => x === 'PUBLIC' || x === 'MEMBER';                       // sold to everyone, or to every loyalty member (D9): no companies to choose
   const a = useAction();
   if (!detail.data) return null;
   const d = detail.data; const edit = can('rate.manage');
@@ -96,7 +97,7 @@ export function PlanSoldTo({ base, plan, onSaved }: { base: string; plan: { id: 
   const pool = (all.data?.items ?? []).filter((c) => (cur.audience === 'AGENT' ? isAgent(c) : !isAgent(c)) && (c.status !== 'ARCHIVED' || cur.ids.includes(c.id)));
   const names = (all.data?.items ?? []).filter((c) => d.companyIds.includes(c.id)).map((c) => c.name);
   const save = async () => {
-    const ids = cur.audience === 'PUBLIC' ? [] : cur.ids.filter((id) => pool.some((c) => c.id === id));
+    const ids = open(cur.audience) ? [] : cur.ids.filter((id) => pool.some((c) => c.id === id));
     if (await a.run(() => api('PATCH', `${base}/rate-plans/${d.id}`, { audience: cur.audience, companyIds: ids, version: d.version }))) { setDraft(null); detail.reload(); onSaved(); }
   };
   return (<>
@@ -104,14 +105,15 @@ export function PlanSoldTo({ base, plan, onSaved }: { base: string; plan: { id: 
       <h3>{t('ag.soldTo')}</h3>
       {!edit ? <p className="small">{t(`ag.a.${d.audience}` as Key)}{names.length ? `: ${names.join(', ')}` : ''}</p> : <>
         <label>{t('ag.soldTo')}<select value={cur.audience} onChange={(e) => setDraft({ audience: e.target.value as typeof cur.audience, ids: e.target.value === d.audience ? d.companyIds : [] })}>
-          {(['PUBLIC', 'CORPORATE', 'AGENT'] as const).map((x) => <option key={x} value={x}>{t(`ag.a.${x}` as Key)}</option>)}</select></label>
-        {cur.audience !== 'PUBLIC' && (pool.length === 0 ? <p className="muted small">{t(cur.audience === 'AGENT' ? 'ag.noAgents' : 'ag.noCompanies')}</p> : (
+          {(['PUBLIC', 'CORPORATE', 'AGENT', 'MEMBER'] as const).map((x) => <option key={x} value={x}>{t(`ag.a.${x}` as Key)}</option>)}</select></label>
+        {cur.audience === 'MEMBER' && <p className="muted small" data-member-rate>{t('ag.memberHelp')}</p>}
+        {!open(cur.audience) && (pool.length === 0 ? <p className="muted small">{t(cur.audience === 'AGENT' ? 'ag.noAgents' : 'ag.noCompanies')}</p> : (
           <fieldset className="stack"><legend>{t(cur.audience === 'AGENT' ? 'ag.whichAgents' : 'ag.whichCompanies')}</legend>
             {pool.map((c) => <label key={c.id} className="check"><input type="checkbox" checked={cur.ids.includes(c.id)} onChange={(e) => setDraft({ ...cur, ids: e.target.checked ? [...cur.ids, c.id] : cur.ids.filter((x) => x !== c.id) })} /> {c.name}{c.iataCode ? ` · IATA ${c.iataCode}` : ''}</label>)}
           </fieldset>))}
         <span className="muted small">{t('ag.soldToHelp')}</span>
         <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
-        {draft && <div className="actions"><button className="primary" disabled={a.busy || (cur.audience !== 'PUBLIC' && cur.ids.length === 0)} onClick={save}>{t('common.save')}</button><button onClick={() => setDraft(null)}>{t('common.cancel')}</button></div>}
+        {draft && <div className="actions"><button className="primary" disabled={a.busy || (!open(cur.audience) && cur.ids.length === 0)} onClick={save}>{t('common.save')}</button><button onClick={() => setDraft(null)}>{t('common.cancel')}</button></div>}
       </>}
     </section>
     <PlanCommission base={base} d={d} edit={edit} onSaved={() => { detail.reload(); onSaved(); }} />

@@ -135,6 +135,10 @@ describe('eligibility', () => {
     expect(codes(price({ plan: agent, req: { companyId: 'co-1' } }))).toEqual(['COMPANY_REQUIRED']);
     expect(codes(price({ plan: agent, req: { agentId: 'ag-2' } }))).toEqual(['COMPANY_REQUIRED']);
     expect(price({ plan: agent, req: { companyId: 'co-1', agentId: 'ag-1' } }).sellable).toBe(true);
+    const members = basePlan({ audience: 'MEMBER' });                                        // a rate for members of the loyalty programme (D9): no company names it
+    expect(codes(price({ plan: members }))).toEqual(['MEMBERS_ONLY']);
+    expect(codes(price({ plan: members, req: { member: false, companyId: 'co-1' } }))).toEqual(['MEMBERS_ONLY']);
+    expect(price({ plan: members, req: { member: true } }).sellable).toBe(true);
     expect(codes(price({ plan: basePlan({ status: 'INACTIVE' }) }))).toEqual(['PLAN_INACTIVE']);
     expect(codes(price({ plan: basePlan({ validTo: '2026-10-18' }), req: { arrival: '2026-10-18', departure: '2026-10-20' } }))).toEqual(['OUTSIDE_VALIDITY']); // night of the 19th is outside
     expect(price({ plan: basePlan({ validTo: '2026-10-18' }), req: { arrival: '2026-10-17', departure: '2026-10-19' } }).sellable).toBe(true);                // last night = 18th (inclusive)

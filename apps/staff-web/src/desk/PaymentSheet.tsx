@@ -11,6 +11,7 @@ import { AttachSlip, DocButtons } from './Documents.js';
 import { ErrorLine, Sheet } from '../ui/kit.js';
 import { SidePanel } from '../ui/ds.js';
 import type { Amount } from './types.js';
+import { PointsPay, useBillPoints } from './PointsPay.js';
 
 const METHODS = ['CASH', 'CARD_SLIP', 'WALLET', 'BANK_TRANSFER'] as const;
 
@@ -21,7 +22,7 @@ export function PaymentSheet({ reservationId, folioId, balance, defaultKind = 'P
   const { property } = useAuth();
   const key = useMemo(newKey, []);
   const owes = balance && !balance.amount.startsWith('-') && balance.amount !== '0.00' ? balance.amount : '';
-  const [method, setMethod] = useState<(typeof METHODS)[number]>('CASH'); const [kind, setKind] = useState(defaultKind); const [amount, setAmount] = useState(defaultKind === 'PAYMENT' ? owes : '');
+  const [method, setMethod] = useState<(typeof METHODS)[number] | 'POINTS'>('CASH'); const [kind, setKind] = useState(defaultKind); const [amount, setAmount] = useState(defaultKind === 'PAYMENT' ? owes : '');
   const [reference, setReference] = useState(''); const [approval, setApproval] = useState(''); const [last4, setLast4] = useState(''); const [counterparty, setCounterparty] = useState(''); const [note, setNote] = useState('');
   const { busy, problem, run } = useAction();
   const [pending, setPending] = useState<string | null>(null); const [paid, setPaid] = useState<{ id: string; receiptNo: string | null } | null>(null); const [account, setAccount] = useState('');
@@ -29,6 +30,10 @@ export function PaymentSheet({ reservationId, folioId, balance, defaultKind = 'P
   const fx = useLive<{ base: string; items: Array<{ currency: string; status: string; today: { id: string; rate: string } | null }> }>(`/v1/properties/${property!.id}/currencies`, 300_000);
   const usable = (fx.data?.items ?? []).filter((c) => c.status === 'ACTIVE' && c.today);
   const [paidIn, setPaidIn] = useState(''); const [fAmount, setFAmount] = useState(''); const [change, setChange] = useState('');
+  // a member's loyalty points pay part of the bill (D9); offered only when the guest is a member or points were used on it
+  const pointsPath = `/v1/properties/${property!.id}/${folioId ? `folios/${folioId}` : `reservations/${reservationId}`}/points`;
+  const pts = useBillPoints(pointsPath);
+  const methods = pts.offered ? [...METHODS, 'POINTS' as const] : METHODS;
   const fcur = method === 'CASH' ? usable.find((c) => c.currency === paidIn) ?? null : null;
   const base = fx.data?.base ?? balance?.currency ?? 'PKR';
   const value = fcur && /^\d{1,9}(\.\d{1,3})?$/.test(fAmount.trim()) ? Math.round(Number(fAmount) * Number(fcur.today!.rate) * 100) / 100 : null;
@@ -57,7 +62,8 @@ export function PaymentSheet({ reservationId, folioId, balance, defaultKind = 'P
         <DocButtons kind="payment" refId={paid.id} />
         <div className="actions"><button className="primary" onClick={onClose}>{t('common.close')}</button></div>
       </>) : pending ? (<><p className="ok" role="status">{t('pay.pendingNote')}</p><AttachSlip paymentId={pending} /><DocButtons kind="payment" refId={pending} /><div className="actions"><button className="primary" onClick={() => { onDone(); onClose(); }}>{t('common.close')}</button></div></>) : (<>
-        <div className="chips" role="group">{METHODS.map((m) => <button key={m} type="button" className={`chip${m === method ? ' on' : ''}`} aria-pressed={m === method} onClick={() => setMethod(m)}>{t(`pay.m.${m}` as Key)}</button>)}</div>
+        <div className="chips" role="group">{methods.map((m) => <button key={m} type="button" className={`chip${m === method ? ' on' : ''}`} aria-pressed={m === method} onClick={() => setMethod(m)}>{t(`pay.m.${m}` as Key)}</button>)}</div>
+        {method === 'POINTS' && pts.data ? <PointsPay path={pointsPath} data={pts.data} onDone={() => { pts.reload(); onDone(); }} onPaid={() => { onDone(); onClose(); }} /> : (<>
         <div className="chips" role="group">{(['PAYMENT', 'DEPOSIT'] as const).map((k) => <button key={k} type="button" className={`chip${k === kind ? ' on' : ''}`} aria-pressed={k === kind} onClick={() => setKind(k)}>{t(`pay.k.${k}` as Key)}</button>)}</div>
         {method === 'CASH' && usable.length > 0 && <label>{t('fc.paidIn')}<select value={paidIn} onChange={(e) => setPaidIn(e.target.value)}>
           <option value="">{base}</option>{usable.map((c) => <option key={c.currency} value={c.currency}>{c.currency}</option>)}</select></label>}
@@ -76,6 +82,7 @@ export function PaymentSheet({ reservationId, folioId, balance, defaultKind = 'P
         <label>{t('common.note')} ({t('common.optional')})<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         <div className="actions"><button className="primary" disabled={busy || (fcur ? !(net !== null && net > 0) : !amount.trim())} onClick={submit}>{t('pay.take')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
+        </>)}
       </>)}
     </Wrap>
   );

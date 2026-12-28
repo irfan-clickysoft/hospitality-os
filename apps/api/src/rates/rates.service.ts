@@ -25,6 +25,7 @@ import { netNights } from './inclusive.js';
 import type { TaxVersionRule } from '../tax/engine.js';
 import { nightBpFor, perNightDiscounts } from './night-discount.js';
 import type * as S from './schemas.js';
+import { isMember, memberByNumber } from '../loyalty/redemption.js';
 
 type Trx = Transaction<DB>;
 const stale = () => new HttpException({ code: 'VERSION_CONFLICT', message: 'This rate plan was changed by someone else. Reload and try again.' }, 412);
@@ -119,6 +120,10 @@ export class RatesService {
       for (const [k, col] of Object.entries(direct)) if ((i as Record<string, unknown>)[k] !== undefined) m[col] = (i as Record<string, unknown>)[k];
       if (i.channels !== undefined) m.channels = i.channels;
       if (i.companyIds !== undefined) m.company_ids = i.companyIds;
+      if ((i.audience ?? before.audience) === 'MEMBER') {                             // a rate for loyalty members (D9) is open to every member, never tied to companies
+        if (i.companyIds?.length) throw new UnprocessableEntityException({ code: 'VALIDATION_FAILED', message: 'A rate for loyalty members is not tied to companies or agents' });
+        if (i.audience === 'MEMBER' && i.companyIds === undefined) m.company_ids = [];
+      }
       if (i.extraBed !== undefined) m.extra_bed_minor = minor(i.extraBed, cur).toString();
       if (i.extraAdultMeal !== undefined) m.extra_adult_meal_minor = minor(i.extraAdultMeal, cur).toString();
       if (i.extraChildMeal !== undefined) m.extra_child_meal_minor = minor(i.extraChildMeal, cur).toString();
@@ -309,6 +314,8 @@ export class RatesService {
   /** Prices one stay on one plan with the CURRENT rates. Used by reservations to re-verify a quote at booking/modification time. */
   async priceOne(trx: Trx, propertyId: string, planId: string, r: { roomTypeId: string; arrival: string; departure: string; adults: number; children: number; extraBeds: number;
     channel: string; residency: 'RESIDENT' | 'NON_RESIDENT'; companyId: string | null; agentId?: string | null;
+    /** The guest the stay is for: a rate sold to members only (D9) is priced for them only while they are a member. */
+    guestId?: string | null;
     /** A booking line priced again (its dates or room changed): its own nights are not counted in the occupancy its pricing rules read (D6). */
     exceptLineId?: string | null }) {
     const p = await this.prop(trx, propertyId);
@@ -323,7 +330,7 @@ export class RatesService {
     const quote = this.beforeTax(priceStay({ plan: this.toDef(row, p.currency), book: books.get(baseId)!, restrictions: restr.get(planId) ?? [], rules,
       limits: { maxAdults: rt.max_adults, maxChildren: rt.max_children, maxOccupancy: rt.max_occupancy, baseOccupancy: rt.base_occupancy },
       req: { roomTypeId: r.roomTypeId, arrival: r.arrival, departure: r.departure, adults: r.adults, children: r.children, extraBeds: r.extraBeds, channel: r.channel as never, residency: r.residency,
-        companyId: r.companyId, agentId: r.agentId ?? null, occupancyBp: occ, today: p.business_date, weekendDays: p.weekend_days } }),
+        companyId: r.companyId, agentId: r.agentId ?? null, member: row.audience === 'MEMBER' && (await isMember(trx, r.guestId)), occupancyBp: occ, today: p.business_date, weekendDays: p.weekend_days } }),
       incl ? await this.tax.rulesFor(trx, propertyId) : null, { adults: r.adults, children: r.children, arrival: r.arrival, residency: r.residency },
       incl ? (await planPackageSnaps(trx, [planId], p.business_date)).get(planId) : null);
     const limit = (await this.sales.limitReasons(trx, propertyId, [planId], r.channel, r.arrival, r.departure, true)).get(planId);       // a sell limit reached since the quote (A7)
@@ -401,6 +408,7 @@ export class RatesService {
       nightsOf(i.arrival, i.departure, 90);
       if (i.companyId) await this.companies.assertBookable(trx, i.companyId);
       if (i.agentId) await this.companies.assertAgent(trx, i.agentId);
+      const member = i.memberNo ? await memberByNumber(trx, i.memberNo) : null;                     // rates sold to members only open to them (D9)
       const promo = i.promoCode ? await this.sales.resolvePromo(trx, propertyId, i.promoCode, p.business_date, i.arrival, i.departure) : null;     // a promotion code opens its plans, with its discount (A7)
       if (promo && (topPct > 0 || i.discountAmount || i.agreedTotal || nightPrices.length > 0 || i.approvalId)) throw new UnprocessableEntityException({ code: 'PROMO_WITH_DISCOUNT', message: 'A promotion code cannot be combined with another discount' });
       const planRows = await trx.selectFrom('rate_plan').selectAll().where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').orderBy('sort_order').orderBy('code').execute();
@@ -436,7 +444,7 @@ export class RatesService {
           if (pr.promo_only && !promoHere) continue;                                    // a plan only a promotion code opens
           const baseId = pr.kind === 'DERIVED' ? pr.parent_rate_plan_id! : pr.id;
           const q = this.beforeTax(priceStay({ plan: this.toDef(pr, cur), book: books.get(baseId)!, restrictions: restr.get(pr.id) ?? [], limits, rules: rulesFor(ruleRows, pr),
-            req: { roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: i.extraBeds, channel: i.channel, residency: i.residency, companyId: i.companyId ?? null, agentId: i.agentId ?? null, occupancyBp: occ, today: p.business_date, weekendDays: p.weekend_days } }),
+            req: { roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: i.extraBeds, channel: i.channel, residency: i.residency, companyId: i.companyId ?? null, agentId: i.agentId ?? null, member: !!member, occupancyBp: occ, today: p.business_date, weekendDays: p.weekend_days } }),
             inclusive.has(baseId) ? rules : null, { adults: i.adults, children: i.children, arrival: i.arrival, residency: i.residency }, snaps.get(pr.id));
           const reasons: Array<{ code: string; message: string }> = [...q.reasons, ...(limited.get(pr.id) ?? [])];
           const eligible = reasons.length === 0;
@@ -486,7 +494,7 @@ export class RatesService {
         }
       }
       options.sort((a, b) => a.roomOrder - b.roomOrder || (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));          // room types in house order, cheapest rate first
-      return { arrival: i.arrival, departure: i.departure, nights: nightsOf(i.arrival, i.departure).length, currency: cur, businessDate: p.business_date, fx: fx ? { id: fx.id, currency: fx.currency, rate: fx.rate, date: fx.date, source: fx.source } : null, promo: promo ? { code: promo.code, name: promo.name, discountPct: promo.bp / 100 } : null,
+      return { arrival: i.arrival, departure: i.departure, nights: nightsOf(i.arrival, i.departure).length, currency: cur, businessDate: p.business_date, member, fx: fx ? { id: fx.id, currency: fx.currency, rate: fx.rate, date: fx.date, source: fx.source } : null, promo: promo ? { code: promo.code, name: promo.name, discountPct: promo.bp / 100 } : null,
         options: options.map(({ sortKey: _k, roomOrder: _o, ...rest }) => rest) };
     });
   }

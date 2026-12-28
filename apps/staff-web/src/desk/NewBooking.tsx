@@ -25,6 +25,8 @@ interface Option {
 }
 /** Several rooms can go on one booking; a booking holds at most this many. */
 const MAX_ROOMS = 10;
+/** The member a quote was made for (D9): rates sold to members only open to them, and the booking is made for them. */
+interface QuotedMember { id: string; memberNo: string; guestId: string; name: string; residency: 'RESIDENT' | 'NON_RESIDENT'; tier: { name: string; nameUr: string | null } }
 interface GuestHit { id: string; fullName: string; phone: string | null; email: string | null; nationality: string | null; residency: 'RESIDENT' | 'NON_RESIDENT'; vip: boolean; stays?: number; matchedById?: boolean }
 const SOURCES = ['PHONE', 'WHATSAPP', 'WEBSITE', 'CORPORATE', 'TRAVEL_AGENT', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'OTHER'] as const;
 const CHANNEL: Record<string, string> = { PHONE: 'PHONE', WHATSAPP: 'DIRECT', WEBSITE: 'DIRECT', CORPORATE: 'CORPORATE', TRAVEL_AGENT: 'AGENT', OTA_BOOKING_COM: 'OTA', OTA_AIRBNB: 'OTA', OTA_AGODA: 'OTA', OTA_OTHER: 'OTA', OTHER: 'DIRECT' };
@@ -55,6 +57,9 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
   const [neg, setNeg] = useState<Negotiation>(noNegotiation); const [nightPct, setNightPct] = useState<Record<string, string>>({});
   const [why, setWhy] = useState<DiscountWhy>(noWhy); const [discApproval, setDiscApproval] = useState<Approval | null>(null);
   const key = useMemo(newKey, []);
+  const loyalty = useLive<{ programme: { active: boolean } | null }>(can('guest.view') ? '/v1/loyalty' : null, 300_000);
+  const [memberNo, setMemberNo] = useState(''); const [member, setMember] = useState<QuotedMember | null>(null);
+  const memberOk = /^[A-Za-z]{1,4}[0-9]{7}$/.test(memberNo.trim());
   const [promo, setPromo] = useState(''); const [holds, setHolds] = useState<Array<{ id: string; expiresAt: string }>>([]); const [waiting, setWaiting] = useState(false); const [waitDone, setWaitDone] = useState(false);
   const { busy, problem, run, clear } = useAction();
   const withStepUp = useStepUp();
@@ -71,7 +76,7 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
 
   const pct = (v: string) => Math.min(100, Math.max(0, Number(v) || 0));
   const quoteCore = () => ({ arrival, departure, adults, children, channel: CHANNEL[source], residency: foreign ? 'NON_RESIDENT' : 'RESIDENT', ...(companyId ? { companyId } : {}), ...(agentId ? { agentId } : {}), ...(showIn ? { currency: showIn } : {}), ...(initial.roomTypeId ? { roomTypeId: initial.roomTypeId } : {}), ...(groupId ? { groupId } : {}),
-    ...(promo.trim() ? { promoCode: promo.trim().toUpperCase() } : {}), ...agreedBody() });
+    ...(promo.trim() ? { promoCode: promo.trim().toUpperCase() } : {}), ...(memberOk && !groupId ? { memberNo: memberNo.trim().toUpperCase() } : {}), ...agreedBody() });
   const quoteBody = () => ({ ...quoteCore(), ...(discApproval?.status === 'APPROVED' ? { approvalId: discApproval.id } : {}) });
   const negActive = Object.keys(negotiationParams(neg, arrival)).length > 0;
   const discountOn = rooms.some((r) => !r.o.promo && Number(r.o.discount ? (r.o.discount as { amount?: string }).amount ?? 0 : 0) > 0);     // a promotion code brings its own reason
@@ -83,9 +88,9 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
   };
   const search = async () => {
     setPicks({});
-    const r = await run(() => api<{ options: Option[] }>('POST', `${base}/quotes`, quoteBody()));
+    const r = await run(() => api<{ options: Option[]; member?: QuotedMember | null }>('POST', `${base}/quotes`, quoteBody()));
     if (r) {
-      setOptions(r.options); setStep('options');
+      setOptions(r.options); setMember(r.member ?? null); setStep('options');
       if (copyOf) {                                     // a copy starts with the same rooms picked, where they are still free: same type and plan, else the same type
         const want: Record<string, number> = {};
         for (const l of copyOf.lines.slice(0, MAX_ROOMS)) {
@@ -160,12 +165,15 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
           {fxList.data.items.filter((c) => c.status === 'ACTIVE').map((c) => <option key={c.currency} value={c.currency} disabled={!c.today}>{c.today ? c.currency : t('fx.noRate', { cur: c.currency })}</option>)}</select>
           {showIn && <span className="muted small">{t('fx.billNote', { base: fxList.data.base, cur: showIn })}</span>}</label>}
         {!groupId && <label>{t('pc.enter')} ({t('common.optional')})<input value={promo} maxLength={24} dir="ltr" onChange={(e) => setPromo(e.target.value.toUpperCase())} /></label>}
+        {!groupId && loyalty.data?.programme?.active && <label>{t('nb.memberNo')} ({t('common.optional')})<input value={memberNo} maxLength={11} dir="ltr" aria-describedby="nb-member-help" onChange={(e) => setMemberNo(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
+          <span className="muted small" id="nb-member-help">{t('nb.memberHelp')}</span></label>}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         <div className="actions"><button className="primary" disabled={busy} onClick={search}>{t('bk.search')}</button></div>
       </>)}
 
       {step === 'options' && (<>
         <p className="muted small">{shortDate(arrival, locale)} → {shortDate(departure, locale)} · {t('d.nights', { n: nights })} · {adults} {t('d.adults')} · {t('bk.exTaxNote')}</p>
+        {member && <p className="okbox small" role="status" data-quoted-member={member.memberNo}>{t('nb.memberFor', { name: member.name, no: member.memberNo, tier: locale === 'ur' && member.tier.nameUr ? member.tier.nameUr : member.tier.name })}</p>}
         <fieldset className="guestcard"><legend>{t('bk.discounts')}</legend>
           <p className="muted small">{t('bk.discountsHint')}</p>
           <NegotiateBox value={neg} onChange={(n) => { setNeg(n); }} />
@@ -212,6 +220,8 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
       {step === 'guest' && roomCount > 0 && (<>
         <p className="muted small">{roomsLabel} · {money(totalMoney)}</p>
         {heldNote}
+        {member && <div className="actions"><button className="primary" disabled={(member.residency === 'NON_RESIDENT') !== foreign} title={(member.residency === 'NON_RESIDENT') !== foreign ? t('bk.residencyMismatch') : undefined}
+          onClick={() => { setGuest({ id: member.guestId, fullName: member.name, phone: null, email: null, nationality: null, residency: member.residency, vip: false }); setStep('confirm'); clear(); }}>{t('nb.bookMember', { name: member.name, no: member.memberNo })}</button></div>}
         {copyOf && (copyOf.guest.residency === 'NON_RESIDENT') === foreign && <div className="actions"><button className="primary" onClick={() => { setGuest(copyOf.guest); setStep('confirm'); clear(); }}>{t('cp.sameGuest', { name: copyOf.guest.fullName })}</button></div>}
         {copyOf && <h3>{t('cp.otherGuest')}</h3>}
         <label>{t('bk.findGuest')}<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('bk.findGuestHint')} autoFocus={!copyOf} /></label>

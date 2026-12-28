@@ -17,8 +17,8 @@ import { Money } from '@hos/domain-types';
  * and staff and guests see nothing of it.
  *
  * Points move only by lines added to the member's history (loyalty_points), never by changing one: the balance is their sum and may not go below
- * zero. Here points move by hand (a manager, with a reason) and when two profiles of the same person are merged; earning and spending them come with
- * the later slices.
+ * zero. Here points move by hand (a manager, with a reason) and when two profiles of the same person are merged; they are earned in earning.ts and
+ * spent, on rewards or on the bill, in redemption.ts.
  */
 
 type Trx = Transaction<DB>;
@@ -44,6 +44,8 @@ export const SaveProgramme = z.object({
   name: text(2, 60), nameUr: optUr(60), active: z.boolean(), numberPrefix: z.string().trim().toUpperCase().regex(/^[A-Z]{1,4}$/, 'One to four letters'),
   guestPageJoin: z.boolean(), terms: z.string().trim().max(2000).nullish().transform((x) => x || null), termsUr: z.string().trim().max(2000).nullish().transform((x) => x || null),
   qualifyMonths: z.number().int().min(1).max(36).optional(), version: z.number().int().positive().optional(),
+  /** What one point is worth when it pays a bill (slice 3); none: points do not pay bills. */
+  pointValue: z.string().trim().regex(/^\d{1,4}(\.\d{1,2})?$/, 'An amount like 1 or 0.50').refine((x) => Number(x) >= 0.01, 'At least 0.01').nullish(),
 }).strict();
 const amount = z.string().trim().regex(/^\d{1,9}(\.\d{1,2})?$/, 'An amount like 50000 or 50000.50').refine((x) => Number(x) >= 1, 'At least 1');
 /** What it takes to reach a tier over the look-back: any one of these. None: the tier is given by hand only. */
@@ -149,7 +151,8 @@ export class LoyaltyService {
       const counts = await trx.selectFrom('loyalty_member').select(['tier_id', 'status', sql<string>`count(*)`.as('n')]).groupBy(['tier_id', 'status']).execute();
       return {
         programme: p ? { name: p.name, nameUr: p.name_ur, active: p.active, numberPrefix: p.number_prefix, guestPageJoin: p.guest_page_join, terms: p.terms, termsUr: p.terms_ur, version: p.version, updatedAt: p.updated_at, updatedBy: by?.full_name ?? null,
-          qualifyMonths: p.qualify_months, earnFrom: p.earn_from, lastRun: p.last_run_at ? { at: p.last_run_at, ...(p.last_run as object) } : null, currency: cur } : null,
+          qualifyMonths: p.qualify_months, earnFrom: p.earn_from, lastRun: p.last_run_at ? { at: p.last_run_at, ...(p.last_run as object) } : null, currency: cur,
+          pointValue: p.point_value_minor ? money(p.point_value_minor, cur) : null } : null,
         tiers: tiers.map((t) => ({ ...t, members: counts.filter((c) => c.tier_id === t.id && c.status === 'ACTIVE').reduce((a, c) => a + Number(c.n), 0) })),
         members: { active: counts.filter((c) => c.status === 'ACTIVE').reduce((a, c) => a + Number(c.n), 0), closed: counts.filter((c) => c.status === 'CLOSED').reduce((a, c) => a + Number(c.n), 0) },
       };
@@ -163,6 +166,7 @@ export class LoyaltyService {
       const before = await trx.selectFrom('loyalty_programme').selectAll().forUpdate().executeTakeFirst();
       const values: Record<string, unknown> = { name: i.name, name_ur: i.nameUr, active: i.active, number_prefix: i.numberPrefix, guest_page_join: i.guestPageJoin, terms: i.terms, terms_ur: i.termsUr, updated_by: me()!, updated_at: new Date() };
       if (i.qualifyMonths !== undefined) values.qualify_months = i.qualifyMonths;
+      if (i.pointValue !== undefined) values.point_value_minor = i.pointValue === null ? null : Money.parse(i.pointValue, await programmeCurrency(trx)).minor.toString();
       if (i.active && !before?.active) values.earn_from = await programmeToday(trx, this.clock.now());   // stays that end from today earn
       if (!before) {
         await trx.insertInto('loyalty_programme').values({ tenant_id: tenant, ...values } as never).execute();
@@ -176,7 +180,7 @@ export class LoyaltyService {
       }
       await this.audit.record(trx, { action: before ? (before.active !== i.active ? (i.active ? 'loyalty.programme.switch_on' : 'loyalty.programme.switch_off') : 'loyalty.programme.update') : 'loyalty.programme.create',
         resourceType: 'loyalty_programme', before: before ? { name: before.name, active: before.active, numberPrefix: before.number_prefix, guestPageJoin: before.guest_page_join } : undefined,
-        after: { name: i.name, active: i.active, numberPrefix: i.numberPrefix, guestPageJoin: i.guestPageJoin, qualifyMonths: i.qualifyMonths ?? before?.qualify_months ?? 12 } });
+        after: { name: i.name, active: i.active, numberPrefix: i.numberPrefix, guestPageJoin: i.guestPageJoin, qualifyMonths: i.qualifyMonths ?? before?.qualify_months ?? 12, pointValue: i.pointValue === undefined ? before?.point_value_minor ?? null : i.pointValue } });
     });
     return this.programme();
   }
@@ -225,12 +229,13 @@ export class LoyaltyService {
 
   // ───────────── members ─────────────
   private async memberView(trx: Trx, m: Selectable<DB['loyalty_member']>) {
-    const [tier, branch, points, cur] = await Promise.all([
+    const [tier, branch, points, cur, p] = await Promise.all([
       trx.selectFrom('loyalty_tier').selectAll().where('id', '=', m.tier_id).executeTakeFirstOrThrow(),
       trx.selectFrom('property').select('name').where('id', '=', m.joined_property_id).executeTakeFirstOrThrow(),
-      balanceOf(trx, m.id), programmeCurrency(trx),
+      balanceOf(trx, m.id), programmeCurrency(trx), this.programmeRow(trx),
     ]);
-    return { id: m.id, guestId: m.guest_id, memberNo: m.member_no, status: m.status, tier: tierView(tier, cur), tierSince: String(m.tier_since), points, joinedAt: m.joined_at, joinedOn: m.joined_on, joinedVia: m.joined_via, joinedBranch: branch.name,
+    return { id: m.id, guestId: m.guest_id, memberNo: m.member_no, status: m.status, tier: tierView(tier, cur), tierSince: String(m.tier_since), points,
+      worth: p?.point_value_minor && points > 0 ? money(BigInt(p.point_value_minor) * BigInt(points), cur) : null, joinedAt: m.joined_at, joinedOn: m.joined_on, joinedVia: m.joined_via, joinedBranch: branch.name,
       closedReason: m.closed_reason, version: m.version, progress: m.status === 'ACTIVE' ? await this.progress(trx, m, tier, cur) : null };
   }
 
@@ -325,10 +330,14 @@ export class LoyaltyService {
       const m = await this.member(trx, id);
       const pts = await trx.selectFrom('loyalty_points as x').leftJoin('property as p', 'p.id', 'x.property_id').leftJoin('reservation as r', 'r.id', 'x.reservation_id').leftJoin('staff_user as s', 's.id', 'x.created_by')
         .leftJoin('loyalty_member as o', 'o.id', 'x.from_member_id').leftJoin('loyalty_earn_rule as e', 'e.id', 'x.rule_id')
-        .select(['x.id', 'x.kind', 'x.points', 'x.note', 'x.created_at', 'p.name as branch', 'r.id as reservation_id', 'r.confirmation_no', 's.full_name as by', 'o.member_no as other', 'e.name as rule_name', 'e.name_ur as rule_ur'])
+        .leftJoin('loyalty_reward as w', 'w.id', 'x.reward_id').leftJoin('folio_posting as fp', 'fp.id', 'x.posting_id').leftJoin('folio as f', 'f.id', 'fp.folio_id').leftJoin('loyalty_points as back', 'back.reverses_id', 'x.id')
+        .select(['x.id', 'x.kind', 'x.points', 'x.note', 'x.created_at', 'x.property_id', 'x.reverses_id', 'p.name as branch', 'r.id as reservation_id', 'r.confirmation_no', 's.full_name as by', 'o.member_no as other', 'e.name as rule_name', 'e.name_ur as rule_ur',
+          'w.name as reward_name', 'w.name_ur as reward_ur', 'f.folio_no', 'fp.amount_minor as bill_minor', 'fp.currency as bill_cur', 'back.id as back_id'])
         .where('x.member_id', '=', id).orderBy('x.created_at').orderBy('x.id').execute();
       let run = 0;
-      const points = pts.map((x) => { run += x.points; return { id: x.id, at: x.created_at, kind: x.kind, points: x.points, balance: run, note: x.note, branch: x.branch, booking: x.reservation_id ? { id: x.reservation_id, confirmationNo: x.confirmation_no } : null, by: x.by, otherMember: x.other, rule: x.rule_name ? { name: x.rule_name, nameUr: x.rule_ur } : null }; }).reverse();
+      const points = pts.map((x) => { run += x.points; return { id: x.id, at: x.created_at, kind: x.kind, points: x.points, balance: run, note: x.note, branch: x.branch, booking: x.reservation_id ? { id: x.reservation_id, confirmationNo: x.confirmation_no } : null, by: x.by, otherMember: x.other, rule: x.rule_name ? { name: x.rule_name, nameUr: x.rule_ur } : null,
+        reward: x.reward_name ? { name: x.reward_name, nameUr: x.reward_ur } : null, bill: x.folio_no ? { folioNo: x.folio_no, amount: money(BigInt(x.bill_minor!) < 0n ? -BigInt(x.bill_minor!) : BigInt(x.bill_minor!), x.bill_cur!) } : null,
+        branchId: x.property_id, givesBack: x.reverses_id, givenBack: !!x.back_id }; }).reverse();
       const tiers = await trx.selectFrom('loyalty_tier_change as c').leftJoin('loyalty_tier as f', 'f.id', 'c.from_tier_id').innerJoin('loyalty_tier as t', 't.id', 'c.to_tier_id').leftJoin('staff_user as s', 's.id', 'c.changed_by')
         .select(['c.id', 'c.source', 'c.reason', 'c.basis', 'c.changed_at', 'f.name as from_name', 'f.name_ur as from_ur', 't.name as to_name', 't.name_ur as to_ur', 's.full_name as by'])
         .where('c.member_id', '=', id).orderBy('c.changed_at', 'desc').orderBy('c.id').execute();
@@ -393,6 +402,8 @@ export class LoyaltyService {
       canJoin: !m && p.guest_page_join && open, terms: p.terms, termsUr: p.terms_ur,
       earn: (await trx.selectFrom('loyalty_earn_rule').select(['name', 'name_ur']).where('active', '=', true).where((e) => e.or([e('property_id', 'is', null), e('property_id', '=', r.property_id)])).orderBy('created_at').execute())
         .map((x) => ({ name: x.name, nameUr: x.name_ur })),                                     // how points are earned at this branch
+      rewards: (await trx.selectFrom('loyalty_reward').select(['name', 'name_ur', 'description', 'description_ur', 'points']).where('active', '=', true).where((e) => e.or([e('property_id', 'is', null), e('property_id', '=', r.property_id)])).orderBy('points').orderBy('name').execute())
+        .map((x) => ({ name: x.name, nameUr: x.name_ur, description: x.description, descriptionUr: x.description_ur, points: x.points })),   // what points can be spent on here
     };
   }
 
