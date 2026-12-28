@@ -61,3 +61,8 @@ export async function openRefundTotal(trx: Trx, folioId: string): Promise<bigint
   const r = await sql<{ s: string }>`SELECT coalesce(sum(amount_minor), 0)::text AS s FROM refund_request WHERE tenant_id = ${currentTenant().tenantId} AND folio_id = ${folioId} AND kind = 'REFUND' AND status IN ('REQUESTED','APPROVED')`.execute(trx);
   return BigInt(r.rows[0]!.s);
 }
+
+/** Cash in this drawer the cashier asked finance to cancel, and nobody has answered yet: why a count may come out short. */
+export const waitingVoids = async (trx: Trx, sessionId: string) =>
+  (await loadRefundRequests(trx, sql`AND q.kind = 'VOID' AND q.status = 'REQUESTED' AND p.method = 'CASH' AND p.cashier_session_id = ${sessionId}`, null, 50))
+    .map((q) => ({ no: q.no, guest: q.guest, confirmationNo: q.confirmationNo, amount: q.amount }));

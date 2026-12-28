@@ -187,7 +187,7 @@ stateDiagram-v2
 ```
 - **Rules:** one open session per user per register; any **cash** posting requires `cashier_session_id` of an OPEN session (DB check via posting rule); **blind close** (expected amount hidden until count submitted); cash drops recorded with two-person confirmation above threshold; handover shift-to-shift possible; non-cash tenders (card slips, transfers) also summarised per session for reconciliation with terminal batch/bank.
 - **Expected cash** = opening float + cash receipts − cash refunds − drops ± adjustments. **Variance** = counted − expected; auto-flag over thresholds; repeated variance per user analytics.
-- Night Audit **blocks** while any session is OPEN (or force-close by manager with reason).
+- Night Audit **blocks** while any session is OPEN. A session its cashier left open is counted and closed for them by a manager or whoever runs the audit, with a reason. Whoever counted it can neither review it nor cancel cash that was in it.
 - Reports: session report, shift summary by tender, variance by cashier/date, drops.
 
 ---
