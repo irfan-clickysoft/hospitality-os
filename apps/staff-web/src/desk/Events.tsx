@@ -7,6 +7,7 @@ import { money } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, Chip, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { Waiting } from '../ui/Waiting.js';
+import { CateringCatalogue, EventCatering, type Estimate, type EventPkg, type FnbLine } from './Catering.js';
 import { NewGroupSheet } from './Groups.js';
 import { PaymentSheet } from './PaymentSheet.js';
 import { CompanySelect } from './Sales.js';
@@ -14,12 +15,12 @@ import { SETUP_STYLES, type Space } from './Spaces.js';
 import type { Amount } from './types.js';
 
 // Phase 2 F1 (docs/opera-gap-analysis/03-phase-2-plan.md#f1): an event (a wedding, a conference) as one record: its functions in the halls,
-// its agenda, its guests' rooms as a group, and one bill (21.01, 21.02, 21.04, 21.08, 21.09).
+// its agenda, its guests' rooms as a group, and one bill (21.01, 21.02, 21.04, 21.08, 21.09); sold on a package, with its food and drink (21.10–21.12).
 
 const KINDS = ['WEDDING', 'CONFERENCE', 'MEETING', 'PARTY', 'OTHER'] as const;
 type Status = 'TENTATIVE' | 'DEFINITE' | 'CANCELLED';
 interface EventRow { id: string; number: string; name: string; kind: string; status: Status; firstDate: string; lastDate: string; contactName: string; company: string | null; expectedGuests: number | null; functions: number; group: string | null; balance: Amount }
-interface Fn { id: string; number: string; space: string; spaceUr: string | null; eventName: string; attendees: number | null; date: string; startTime: string; endTime: string; pricing: string; hours: number; amount: Amount; status: 'BOOKED' | 'COMPLETED' | 'CANCELLED'; setupStyle: string | null; cancelReason: string | null; version: number }
+interface Fn { id: string; number: string; space: string; spaceUr: string | null; eventName: string; attendees: number | null; date: string; startTime: string; endTime: string; pricing: string; hours: number; amount: Amount; status: 'BOOKED' | 'COMPLETED' | 'CANCELLED'; setupStyle: string | null; cancelReason: string | null; inPackage: boolean; version: number }
 interface EventView {
   id: string; number: string; name: string; kind: string; status: Status; contactName: string; contactPhone: string | null; contactEmail: string | null; company: { id: string; name: string } | null;
   firstDate: string; lastDate: string; expectedGuests: number | null; note: string | null; cancelReason: string | null; version: number;
@@ -27,6 +28,7 @@ interface EventView {
   group: { id: string; code: string; name: string; status: string; stage: string | null; holdsRooms: boolean; cutoffDate: string; roomNights: number; pickedUp: number; bookings: number } | null;
   functions: Fn[]; agenda: Array<{ id: string; date: string; startTime: string; endTime: string | null; title: string; functionId: string | null; note: string | null; function: string | null }>;
   invoices: Array<{ id: string; number: string; docType: string; total: Amount }>;
+  fnb: FnbLine[]; package: EventPkg | null; estimate: Estimate;
 }
 type Fit = Space & { takes: number | null; offered: boolean; bigEnough: boolean; free: boolean; clash: { number: string; eventName: string } | null };
 const tone = (s: Status) => (s === 'DEFINITE' ? 'inspected' : s === 'CANCELLED' ? 'neutral' : 'warn') as 'inspected' | 'neutral' | 'warn';
@@ -39,14 +41,14 @@ export function Events() {
   const { t } = useT();
   const { property, can } = useAuth();
   const base = `/v1/properties/${property!.id}`;
-  const [past, setPast] = useState(false); const [adding, setAdding] = useState(false); const [open, setOpen] = useState<string | null>(null);
+  const [past, setPast] = useState(false); const [adding, setAdding] = useState(false); const [open, setOpen] = useState<string | null>(null); const [catalogue, setCatalogue] = useState(false);
   const list = useLive<{ items: EventRow[] }>(`${base}/events?past=${past}`, 30_000);
   return (
     <section className="stack">
       <h2>{t('ev.nav')}</h2>
       <p className="muted small">{t('ev.intro')}</p>
       <div className="chips">{[false, true].map((p) => <Chip key={String(p)} active={past === p} onClick={() => setPast(p)}>{t(p ? 'ev.past' : 'ev.coming')}</Chip>)}</div>
-      {can('space.book') && <div className="actions"><button className="primary" onClick={() => setAdding(true)}>{t('ev.new')}</button></div>}
+      <div className="actions">{can('space.book') && <button className="primary" onClick={() => setAdding(true)}>{t('ev.new')}</button>}<button onClick={() => setCatalogue(true)}>{t('cat.title')}</button></div>
       {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('ev.none')} /> : (
         <ul className="plain">{list.data.items.map((e) => (
           <li key={e.id} className="card stack small">
@@ -57,6 +59,7 @@ export function Events() {
           </li>))}</ul>)}
       {adding && <NewEvent base={base} onClose={() => setAdding(false)} onDone={(id) => { setAdding(false); list.reload(); setOpen(id); }} />}
       {open && <EventSheet base={base} id={open} onChanged={list.reload} onClose={() => setOpen(null)} />}
+      {catalogue && <CateringCatalogue base={base} onClose={() => setCatalogue(false)} />}
     </section>
   );
 }
@@ -127,7 +130,7 @@ function EventSheet({ base, id, onChanged, onClose }: { base: string; id: string
         {e.functions.length === 0 ? <p className="muted small">{t('ev.noFunctions')}</p> : <ul className="plain">{e.functions.map((f) => (
           <li key={f.id} className="card inner stack small">
             <div className="row between"><strong><span dir="ltr">{f.date} {f.startTime}–{f.endTime}</span> · {f.eventName}</strong><Badge tone={fnTone(f.status)}>{t(`sp.s.${f.status}` as Key)}</Badge></div>
-            <span className="muted">{locale === 'ur' && f.spaceUr ? f.spaceUr : f.space}{f.setupStyle ? ` · ${t(`ev.style.${f.setupStyle}` as Key)}` : ''}{f.attendees ? ` · ${t('sp.people', { n: f.attendees })}` : ''} · {money(f.amount)} ({t(`sp.p.${f.pricing}` as Key)}{f.pricing === 'HOURLY' ? ` × ${f.hours}` : ''})</span>
+            <span className="muted">{locale === 'ur' && f.spaceUr ? f.spaceUr : f.space}{f.setupStyle ? ` · ${t(`ev.style.${f.setupStyle}` as Key)}` : ''}{f.attendees ? ` · ${t('sp.people', { n: f.attendees })}` : ''} · {f.inPackage ? t('cat.fnInPackage') : <>{money(f.amount)} ({t(`sp.p.${f.pricing}` as Key)}{f.pricing === 'HOURLY' ? ` × ${f.hours}` : ''})</>}</span>
             {f.cancelReason && <span className="muted">{f.cancelReason}</span>}
             {book && f.status === 'BOOKED' && <div className="row">
               <button disabled={busy} onClick={() => post(`spaces/bookings/${f.id}/complete`)}>{t('sp.complete')}</button>
@@ -136,6 +139,8 @@ function EventSheet({ base, id, onChanged, onClose }: { base: string; id: string
         {e.functions.length > 0 && <span className="muted small">{t('ev.hallTotal')}: {money(e.hallTotal)} · {t('sp.beforeTax')}</span>}
         {book && live && (panel === 'function' ? <AddFunction base={base} ev={e} onDone={() => { setPanel(''); done(); }} onClose={() => setPanel('')} />
           : <div className="actions"><button className="primary" onClick={() => setPanel('function')}>{t('ev.addFunction')}</button></div>)}
+
+        <EventCatering base={base} ev={e} onChanged={done} />
 
         <h3>{t('ev.agenda')}</h3>
         {e.agenda.length === 0 ? <p className="muted small">{t('ev.noAgenda')}</p> : <ul className="plain">{e.agenda.map((a) => (
@@ -195,7 +200,7 @@ function EditEvent({ base, ev, onDone, onClose }: { base: string; ev: EventView;
 /** A function: when, for how many and how it is set up; then the halls, those that fit and are free first, the smallest first (21.08). */
 function AddFunction({ base, ev, onDone, onClose }: { base: string; ev: EventView; onDone: () => void; onClose: () => void }) {
   const { t, locale } = useT();
-  const [f, setF] = useState({ title: '', date: ev.firstDate, startTime: '19:00', endTime: '23:00', attendees: ev.expectedGuests ? String(ev.expectedGuests) : '', setupStyle: '', spaceId: '', pricing: 'HALF_DAY', note: '' });
+  const [f, setF] = useState({ title: '', date: ev.firstDate, startTime: '19:00', endTime: '23:00', attendees: ev.expectedGuests ? String(ev.expectedGuests) : '', setupStyle: '', spaceId: '', pricing: 'HALF_DAY', note: '', inPackage: !!ev.package?.includesHall });
   const q = new URLSearchParams({ date: f.date, startTime: f.startTime, endTime: f.endTime, ...(f.attendees ? { attendees: f.attendees } : {}), ...(f.setupStyle ? { setupStyle: f.setupStyle } : {}) });
   const fits = useLive<{ items: Fit[] }>(f.date && f.startTime < f.endTime ? `${base}/spaces/fits?${q}` : null, 60_000);
   const { busy, problem, run } = useAction();
@@ -205,7 +210,7 @@ function AddFunction({ base, ev, onDone, onClose }: { base: string; ev: EventVie
   const pricing = prices.includes(f.pricing as never) ? f.pricing : prices[0];
   const ok = f.title.trim().length >= 2 && !!hall && hall.free && hall.bigEnough && !!pricing;
   const go = async () => { if (await run(() => api('POST', `${base}/events/${ev.id}/functions`, { spaceId: f.spaceId, title: f.title.trim(), date: f.date, startTime: f.startTime, endTime: f.endTime, pricing,
-    ...(f.setupStyle ? { setupStyle: f.setupStyle } : {}), ...(f.attendees ? { attendees: Number(f.attendees) } : {}), ...(f.note.trim() ? { note: f.note.trim() } : {}) }))) onDone(); };
+    ...(f.setupStyle ? { setupStyle: f.setupStyle } : {}), ...(f.attendees ? { attendees: Number(f.attendees) } : {}), ...(f.note.trim() ? { note: f.note.trim() } : {}), inPackage: f.inPackage }))) onDone(); };
   return (
     <div className="card inner stack">
       <label>{t('ev.fnTitle')}<input value={f.title} placeholder={t('ev.fnTitleHint')} onChange={(e) => setF({ ...f, title: e.target.value })} maxLength={160} /></label>
@@ -223,7 +228,8 @@ function AddFunction({ base, ev, onDone, onClose }: { base: string; ev: EventVie
       </fieldset>
       {hall && <div className="chips" role="group">{prices.map((p) => <button key={p} type="button" className={`chip${p === pricing ? ' on' : ''}`} aria-pressed={p === pricing} onClick={() => setF({ ...f, pricing: p })}>{t(`sp.p.${p}` as Key)} · {price(p)}</button>)}</div>}
       <label>{t('ev.note')}<input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} maxLength={300} /></label>
-      <p className="muted small">{t('ev.fnBillNote')}</p>
+      {ev.package?.includesHall && <label className="row"><input type="checkbox" checked={f.inPackage} onChange={(e) => setF({ ...f, inPackage: e.target.checked })} />{t('cat.fnPackageBox', { name: ev.package.name })}</label>}
+      <p className="muted small">{t(f.inPackage ? 'cat.fnPackageNote' : 'ev.fnBillNote')}</p>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       <div className="actions"><button className="primary" disabled={busy || !ok} onClick={go}>{t('ev.addFunction')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
     </div>

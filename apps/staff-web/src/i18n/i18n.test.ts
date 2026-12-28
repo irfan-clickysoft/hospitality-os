@@ -25,6 +25,7 @@ import { d8En, d8Ur } from './d8.js';
 import { d9En, d9Ur } from './d9.js';
 import { d10En, d10Ur } from './d10.js';
 import { f1En, f1Ur } from './f1.js';
+import { f1cEn, f1cUr } from './f1c.js';
 
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
@@ -42,8 +43,8 @@ describe('translations', () => {
   });
   it('no text key is written twice with two different meanings (the later file would silently replace the earlier screen\'s text)', () => {
     // e.g. 'pc.title' was both "Petty Cash" and "Promotion codes", so the Petty Cash page showed the wrong title
-    const parts = { uxEn, rvpEn, p1En, a2En, a4En, a3En, a5En, a6En, a7En, a8En, d1En, d2En, d3En, d4En, d5En, d6En, d7En, d8En, d9En, d10En, f1En };
-    const urParts = { uxUr, rvpUr, p1Ur, a2Ur, a4Ur, a3Ur, a5Ur, a6Ur, a7Ur, a8Ur, d1Ur, d2Ur, d3Ur, d4Ur, d5Ur, d6Ur, d7Ur, d8Ur, d9Ur, d10Ur, f1Ur };
+    const parts = { uxEn, rvpEn, p1En, a2En, a4En, a3En, a5En, a6En, a7En, a8En, d1En, d2En, d3En, d4En, d5En, d6En, d7En, d8En, d9En, d10En, f1En, f1cEn };
+    const urParts = { uxUr, rvpUr, p1Ur, a2Ur, a4Ur, a3Ur, a5Ur, a6Ur, a7Ur, a8Ur, d1Ur, d2Ur, d3Ur, d4Ur, d5Ur, d6Ur, d7Ur, d8Ur, d9Ur, d10Ur, f1Ur, f1cUr };
     for (const set of [parts, urParts]) {
       const seen = new Map<string, [string, string]>();
       for (const [name, part] of Object.entries(set)) for (const [k, v] of Object.entries(part as Record<string, string>)) {

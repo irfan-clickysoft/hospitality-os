@@ -9,6 +9,7 @@ import { TenantDb } from '../db/tenant-db.js';
 import { FolioService } from '../folio/folio.service.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { serveFnb } from './catering.js';
 import type * as S from './schemas.js';
 
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
@@ -18,7 +19,7 @@ type BookingRow = Awaited<ReturnType<SpacesService['row']>>;
 type Setup = { style: string; capacity: number };
 /** A hire to book: from the hire screen (on a stay or on a bill of its own), or one of an event's functions (on the event's bill). */
 export type BookInput = Omit<z.infer<typeof S.CreateBooking>, 'billTo'> & { billTo: 'STAY' | 'SEPARATE' | 'EVENT' };
-export type EventRef = { id: string; folioId: string; companyId: string | null; firstDate: string; lastDate: string };
+export type EventRef = { id: string; folioId: string; companyId: string | null; firstDate: string; lastDate: string; inPackage?: boolean };     // inPackage: the event's package pays for the hall
 
 /** The conference room (and any other space sold by the hour or the day): prices, a calendar that cannot be double-booked, and the charge — onto a staying guest's bill, or onto a bill of its own. */
 @Injectable()
@@ -151,7 +152,7 @@ export class SpacesService {
     const invoices = b.folio_id ? await trx.selectFrom('invoice').select(['id', 'number', 'doc_type', 'credits_invoice_id']).where('folio_id', '=', b.folio_id).orderBy('issued_at').orderBy('number').execute() : [];
     const company = b.company_id ? await trx.selectFrom('company').select('name').where('id', '=', b.company_id).executeTakeFirst() : undefined;
     const ev = b.event_id ? await trx.selectFrom('event').select(['number', 'name']).where('id', '=', b.event_id).executeTakeFirst() : undefined;
-    return { id: b.id, number: b.number, setupStyle: b.setup_style, event: ev ? { id: b.event_id, number: ev.number, name: ev.name } : null, spaceId: b.space_id, space: space?.name ?? '', spaceUr: space?.name_ur ?? null, eventName: b.event_name, hostName: b.host_name, hostPhone: b.host_phone, attendees: b.attendees, note: b.note,
+    return { id: b.id, number: b.number, setupStyle: b.setup_style, event: ev ? { id: b.event_id, number: ev.number, name: ev.name } : null, spaceId: b.space_id, space: space?.name ?? '', spaceUr: space?.name_ur ?? null, eventName: b.event_name, hostName: b.host_name, hostPhone: b.host_phone, attendees: b.attendees, note: b.note, inPackage: b.in_package,
       date: s.date, startTime: s.time, endTime: e.time, startsAt: b.starts_at, endsAt: b.ends_at, pricing: b.pricing, hours: b.hours, amount: fmt(b.amount_minor, b.currency), status: b.status, billTo: b.bill_to,
       stay: res ? { reservationId: b.reservation_id, confirmationNo: res.confirmation_no, guest: res.guest } : null,
       bill: folio ? { folioId: b.folio_id, folioNo: folio.folio_no, balance: fmt(folio.balance_minor, b.currency), status: folio.status } : null, company: company ? { id: b.company_id, name: company.name } : null,
@@ -195,7 +196,7 @@ export class SpacesService {
       if (ev && (i.date < ev.firstDate || i.date > ev.lastDate)) throw fail(422, 'OUTSIDE_EVENT_DATES', `The event runs from ${ev.firstDate} to ${ev.lastDate}`);
       const q = this.priced(space, p, i);
       await this.checkFit(trx, space, i.setupStyle, i.attendees);
-      const { startMs, endMs, hours, amount } = q;
+      const { startMs, endMs, hours } = q; const amount = ev?.inPackage ? 0n : q.amount;
       let folioId: string | null = null;
       if (ev) folioId = ev.folioId;
       else if (i.billTo === 'STAY') {
@@ -214,7 +215,7 @@ export class SpacesService {
         b = await trx.insertInto('space_booking').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, space_id: space.id, number: `${p.code}-CF${seq.padStart(5, '0')}`, event_name: i.eventName, host_name: i.hostName, host_phone: i.hostPhone ?? null,
           attendees: i.attendees ?? null, starts_at: new Date(startMs), ends_at: new Date(endMs), blocked_until: new Date(endMs + space.buffer_minutes * 60_000), pricing: i.pricing, hours, amount_minor: amount.toString(), currency: p.currency,
           bill_to: ev ? 'EVENT' : i.billTo, reservation_id: ev ? null : (i.reservationId ?? null), company_id: ev ? ev.companyId : i.billTo === 'SEPARATE' ? (i.companyId ?? null) : null, folio_id: folioId, note: i.note ?? null, created_by: userId,
-          event_id: ev?.id ?? null, setup_style: i.setupStyle ?? null } as never).returningAll().executeTakeFirstOrThrow();
+          event_id: ev?.id ?? null, setup_style: i.setupStyle ?? null, in_package: !!ev?.inPackage } as never).returningAll().executeTakeFirstOrThrow();
       } catch (e) {
         if ((e as { code?: string }).code === '23P01') throw fail(409, 'SPACE_TAKEN', `"${space.name}" is already booked at that time${space.buffer_minutes ? ` (${space.buffer_minutes} minutes are kept free between hires)` : ''}`);
         throw e;
@@ -240,12 +241,13 @@ export class SpacesService {
         const ev = await trx.selectFrom('event').select(['first_date', 'last_date']).where('id', '=', b.event_id).executeTakeFirstOrThrow();
         const f = String(ev.first_date).slice(0, 10), l = String(ev.last_date).slice(0, 10);
         if (next.date < f || next.date > l) throw fail(422, 'OUTSIDE_EVENT_DATES', `The event runs from ${f} to ${l}`);
+        await trx.updateTable('event_fnb').set({ on_date: next.date, version: sql`version + 1` } as never).where('space_booking_id', '=', id).where('status', '=', 'PLANNED').execute();   // its food moves with it
       }
       const style = i.setupStyle !== undefined ? i.setupStyle : b.setup_style, people = i.attendees !== undefined ? i.attendees : b.attendees;
       if (i.setupStyle !== undefined || i.attendees !== undefined) { await this.checkFit(trx, space, style, people); set.setup_style = style ?? null; }
       if (next.date !== cur.date || next.startTime !== cur.startTime || next.endTime !== cur.endTime || next.pricing !== b.pricing) {
         const q = this.priced(space, p, next);
-        Object.assign(set, { starts_at: new Date(q.startMs), ends_at: new Date(q.endMs), blocked_until: new Date(q.endMs + space.buffer_minutes * 60_000), pricing: next.pricing, hours: q.hours, amount_minor: q.amount.toString() });
+        Object.assign(set, { starts_at: new Date(q.startMs), ends_at: new Date(q.endMs), blocked_until: new Date(q.endMs + space.buffer_minutes * 60_000), pricing: next.pricing, hours: q.hours, amount_minor: b.in_package ? '0' : q.amount.toString() });
       }
       if (i.eventName !== undefined) set.event_name = i.eventName; if (i.hostName !== undefined) set.host_name = i.hostName; if (i.hostPhone !== undefined) set.host_phone = i.hostPhone; if (i.attendees !== undefined) set.attendees = i.attendees; if (i.note !== undefined) set.note = i.note;
       try {
@@ -274,6 +276,10 @@ export class SpacesService {
       const amount = BigInt(b.amount_minor);
       const postingId = amount === 0n ? null : await this.folios.post(trx, { folioId: f.id, propertyId, currency: b.currency, type: 'CHARGE', txnCode: 'HALL', amount, businessDate: p.business_date, sourceType: 'SPACE_BOOKING', sourceRef: b.id,
         description: `${b.number} · ${space.name} · ${b.event_name}`, idempotencyKey: `space:${b.id}`, userId });
+      if (b.event_id) {                                                            // the food and drink served at the function goes on the event's bill with it
+        const ev = await trx.selectFrom('event').select(['id', 'number', 'folio_id']).where('id', '=', b.event_id).executeTakeFirstOrThrow();
+        await serveFnb(trx, this.folios, { propertyId, event: ev, functionId: b.id, businessDate: p.business_date, userId });
+      }
       const u = await trx.updateTable('space_booking').set({ status: 'COMPLETED', completed_at: new Date(this.clock.now()), completed_by: userId, folio_id: f.id, posting_id: postingId, version: sql`version + 1` } as never).where('id', '=', id).returningAll().executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'space.complete', resourceType: 'space_booking', resourceId: id, propertyId, after: { number: b.number, amount: b.amount_minor, folioId: f.id } });
       await this.outbox.publish(trx, { aggregateType: 'space_booking', aggregateId: id, eventType: 'SpaceHireCompleted', propertyId, businessDate: p.business_date, payload: { bookingId: id, number: b.number, folioId: f.id, amountMinor: b.amount_minor, currency: b.currency } });
@@ -293,6 +299,7 @@ export class SpacesService {
         if (posted) throw fail(409, 'BILL_HAS_PAYMENTS', 'Money has been taken on this hire’s bill. Refund it first, then cancel.');
         await trx.updateTable('folio').set({ status: 'VOID', closed_at: new Date(this.clock.now()) } as never).where('id', '=', f.id).execute();
       }
+      if (b.event_id) await trx.updateTable('event_fnb').set({ status: 'CANCELLED', version: sql`version + 1` } as never).where('space_booking_id', '=', id).where('status', '=', 'PLANNED').execute();   // its food is not wanted either
       const u = await trx.updateTable('space_booking').set({ status: 'CANCELLED', cancel_reason: reason, cancelled_by: userId, version: sql`version + 1` } as never).where('id', '=', id).returningAll().executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'space.cancel', resourceType: 'space_booking', resourceId: id, propertyId, before: { status: b.status }, after: { status: 'CANCELLED' }, note: reason });
       await this.outbox.publish(trx, { aggregateType: 'space_booking', aggregateId: id, eventType: 'SpaceHireCancelled', propertyId, businessDate: p.business_date, payload: { bookingId: id, number: b.number } });

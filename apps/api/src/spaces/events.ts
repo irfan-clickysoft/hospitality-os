@@ -12,6 +12,7 @@ import * as IS from '../invoices/schemas.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { uuid as uuidS } from '../property-setup/schemas.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { cateringView } from './catering.js';
 import { setupStyle } from './schemas.js';
 import { SpacesService, type EventRef } from './spaces.service.js';
 
@@ -35,13 +36,15 @@ export const UpdateEvent = z.object({ name: Fields.name.optional(), kind: Fields
 export const SetEventStatus = z.object({ status: z.enum(['TENTATIVE', 'DEFINITE']) });
 export const CancelEvent = z.object({ reason: z.string().trim().min(3).max(300) });
 export const AddFunction = z.object({ spaceId: uuidS, title: z.string().trim().min(2).max(160), date, startTime: time, endTime: time, pricing: z.enum(['HOURLY', 'HALF_DAY', 'FULL_DAY']),
-  setupStyle: setupStyle.nullish(), attendees: z.number().int().min(1).max(2000).nullish(), note: z.string().trim().max(300).nullish() });
+  setupStyle: setupStyle.nullish(), attendees: z.number().int().min(1).max(2000).nullish(), note: z.string().trim().max(300).nullish(),
+  inPackage: z.boolean().optional() });     // the package pays for the hall; by default, when the event's package includes the hall
 export const AddAgenda = z.object({ date, startTime: time, endTime: time.nullish(), title: z.string().trim().min(2).max(160), functionId: uuidS.nullish(), note: z.string().trim().max(300).nullish() })
   .refine((v) => !v.endTime || v.endTime > v.startTime, { message: 'It ends after it starts', path: ['endTime'] });
 export const LinkGroup = z.object({ groupId: uuidS });
 export const EventsQuery = z.object({ past: z.enum(['true', 'false']).default('false').transform((v) => v === 'true') });
 type EventRow = { id: string; property_id: string; number: string; name: string; kind: string; status: string; contact_name: string; contact_phone: string | null; contact_email: string | null; company_id: string | null; group_id: string | null;
-  folio_id: string; first_date: string; last_date: string; expected_guests: number | null; note: string | null; cancel_reason: string | null; status_changed_at: Date | null; created_at: Date; version: number };
+  folio_id: string; first_date: string; last_date: string; expected_guests: number | null; note: string | null; cancel_reason: string | null; status_changed_at: Date | null; created_at: Date; version: number;
+  package_id: string | null; package_name: string | null; package_guests: number | null; package_billed_guests: number | null; package_charged_at: Date | null };
 
 /** Events: a wedding, a conference, any occasion as one record. Its functions are hall hires on the event's one bill; its guests' rooms are a
  *  group whose bill is that same bill; its agenda says what happens when. */
@@ -109,12 +112,13 @@ export class EventsService {
       group = { id: g.id, code: `GRP-${String(g.seq).padStart(4, '0')}`, name: g.name, status: g.status, stage: g.stage, holdsRooms: g.holds_rooms, cutoffDate: d10(g.cutoff_date), roomNights: Number(n.asked), pickedUp: Number(n.picked), bookings: Number(n.bookings) };
     }
     const live = fns.filter((b) => b.status !== 'CANCELLED');
+    const catering = await cateringView(trx, e, p.currency, functions);
     return { id: e.id, number: e.number, name: e.name, kind: e.kind, status: e.status, contactName: e.contact_name, contactPhone: e.contact_phone, contactEmail: e.contact_email,
       company: e.company_id ? { id: e.company_id, name: company?.name ?? '' } : null, firstDate: e.first_date, lastDate: e.last_date, expectedGuests: e.expected_guests, note: e.note, cancelReason: e.cancel_reason,
       statusChangedAt: e.status_changed_at, version: e.version,
       bill: { folioId: e.folio_id, folioNo: bill.folio_no, balance: fmt(bill.balance_minor, p.currency), status: bill.status, withGroup: !!bill.group_id },
       hallTotal: fmt(live.reduce((a, b) => a + BigInt(b.amount_minor), 0n).toString(), p.currency),
-      group, functions,
+      group, functions, ...catering,
       agenda: agenda.map((a) => ({ id: a.id, date: d10(a.on_date), startTime: String(a.starts_at).slice(0, 5), endTime: a.ends_at ? String(a.ends_at).slice(0, 5) : null, title: a.title, functionId: a.space_booking_id, note: a.note,
         function: a.space_booking_id ? (functions.find((f) => f.id === a.space_booking_id)?.eventName ?? null) : null })),
       invoices: invoices.map((x) => ({ id: x.id, number: x.number, docType: x.doc_type, total: fmt(x.total_minor, x.currency) })) };
@@ -171,8 +175,9 @@ export class EventsService {
           .map((b) => ({ ...b, day: new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(b.starts_at) })).filter((b) => b.day < first || b.day > last);
         const lines = await trx.selectFrom('event_agenda_item').select(['title', 'on_date']).where('event_id', '=', id).execute();
         const outLines = lines.filter((a) => d10(a.on_date) < first || d10(a.on_date) > last);
-        if (out.length || outLines.length) throw fail(409, 'OUTSIDE_EVENT_DATES', 'Some functions or agenda lines fall outside the new dates. Move or cancel them first.',
-          { functions: out.map((b) => ({ number: b.number, title: b.event_name, date: b.day })), agenda: outLines.map((a) => ({ title: a.title, date: d10(a.on_date) })) });
+        const outFood = (await trx.selectFrom('event_fnb').select(['name', 'on_date']).where('event_id', '=', id).where('status', '=', 'PLANNED').execute()).filter((x) => d10(x.on_date) < first || d10(x.on_date) > last);
+        if (out.length || outLines.length || outFood.length) throw fail(409, 'OUTSIDE_EVENT_DATES', 'Some functions, agenda lines or food fall outside the new dates. Move or cancel them first.',
+          { functions: out.map((b) => ({ number: b.number, title: b.event_name, date: b.day })), agenda: outLines.map((a) => ({ title: a.title, date: d10(a.on_date) })), fnb: outFood.map((x) => ({ name: x.name, date: d10(x.on_date) })) });
       }
       if (i.companyId !== undefined && i.companyId !== e.company_id) await this.company(trx, i.companyId);
       const m: Record<string, unknown> = {};
@@ -202,6 +207,8 @@ export class EventsService {
       const e = await this.row(trx, propertyId, id, true); this.live(e);
       const done = await trx.selectFrom('space_booking').select('number').where('event_id', '=', id).where('status', '=', 'COMPLETED').execute();
       if (done.length) throw fail(409, 'EVENT_HAS_CHARGES', `${done.map((b) => b.number).join(', ')} already on the bill. Reverse the charge on the bill first.`);
+      const served = await trx.selectFrom('event_fnb').select('name').where('event_id', '=', id).where('posting_id', 'is not', null).execute();
+      if (served.length || e.package_charged_at) throw fail(409, 'EVENT_HAS_CHARGES', `${[...(e.package_charged_at ? [e.package_name!] : []), ...served.map((x) => x.name)].join(', ')} already on the bill. Reverse the charge on the bill first.`);
       const f = await this.folios.folioRow(trx, propertyId, e.folio_id, true);
       const own = !f.group_id;
       const posted = await trx.selectFrom('folio_posting').select('id').where('folio_id', '=', f.id).limit(1).executeTakeFirst();
@@ -211,6 +218,7 @@ export class EventsService {
         await trx.updateTable('space_booking').set({ status: 'CANCELLED', cancel_reason: `Event cancelled: ${reason}`.slice(0, 300), cancelled_by: userId, version: sql`version + 1` } as never).where('id', '=', b.id).execute();
         await this.audit.record(trx, { action: 'space.cancel', resourceType: 'space_booking', resourceId: b.id, propertyId, before: { status: 'BOOKED' }, after: { status: 'CANCELLED' }, note: `Event ${e.number} cancelled` });
       }
+      await trx.updateTable('event_fnb').set({ status: 'CANCELLED', version: sql`version + 1` } as never).where('event_id', '=', id).where('status', '=', 'PLANNED').execute();
       if (own) await trx.updateTable('folio').set({ status: 'VOID', closed_at: new Date() } as never).where('id', '=', f.id).execute();   // a group's bill stays the group's
       await trx.updateTable('event').set({ status: 'CANCELLED', cancel_reason: reason, status_changed_at: new Date(), status_changed_by: userId, version: sql`version + 1` } as never).where('id', '=', id).execute();
       await this.audit.record(trx, { action: 'event.cancel', resourceType: 'event', resourceId: id, propertyId, before: { status: e.status }, after: { status: 'CANCELLED', functionsCancelled: fns.map((b) => b.number) }, note: reason });
@@ -246,10 +254,12 @@ export class EventsService {
       const e = await this.row(trx, propertyId, id, true); this.live(e);
       const bill = await trx.selectFrom('folio').select('status').where('id', '=', e.folio_id).executeTakeFirstOrThrow();
       if (bill.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'The event’s bill is closed');
-      const ev: EventRef = { id, folioId: e.folio_id, companyId: e.company_id, firstDate: e.first_date, lastDate: e.last_date };
+      const hallInPackage = !!e.package_id && !!(await trx.selectFrom('event_package_line').select('id').where('event_id', '=', id).where('kind', '=', 'HALL').executeTakeFirst());
+      if (i.inPackage && !hallInPackage) throw fail(422, 'NO_HALL_IN_PACKAGE', 'The event’s package does not include the hall');
+      const ev: EventRef = { id, folioId: e.folio_id, companyId: e.company_id, firstDate: e.first_date, lastDate: e.last_date, inPackage: i.inPackage ?? hallInPackage };
       const f = await this.spaces.bookIn(trx, propertyId, userId, { spaceId: i.spaceId, eventName: i.title, hostName: e.contact_name, hostPhone: e.contact_phone, attendees: i.attendees ?? null, date: i.date,
         startTime: i.startTime, endTime: i.endTime, pricing: i.pricing, billTo: 'EVENT', setupStyle: i.setupStyle ?? null, note: i.note ?? null }, ev);
-      await this.audit.record(trx, { action: 'event.function', resourceType: 'event', resourceId: id, propertyId, after: { function: f.number, title: i.title, date: i.date } });
+      await this.audit.record(trx, { action: 'event.function', resourceType: 'event', resourceId: id, propertyId, after: { function: f.number, title: i.title, date: i.date, inPackage: ev.inPackage } });
       return f;
     });
   }

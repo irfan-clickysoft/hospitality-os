@@ -18,6 +18,7 @@ import { d8En } from './d8.js';
 import { d9En } from './d9.js';
 import { d10En } from './d10.js';
 import { f1En } from './f1.js';
+import { f1cEn } from './f1c.js';
 import { a8En } from './a8.js';
 /** English strings. Urdu (ur.ts) must define exactly the same keys — the compiler and a test enforce it. */
 export const en = {
@@ -606,5 +607,6 @@ export const en = {
   ...d9En,
   ...d10En,
   ...f1En,
+  ...f1cEn,
 } as const;
 export type Key = keyof typeof en;
