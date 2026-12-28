@@ -1,6 +1,6 @@
 # Booking page: each branch's own page where guests book
 
-**Status, 27 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Steps 1 to 9 are built: the server, the page a guest books on at `/book/<business>/<branch>`, the emails a guest gets after booking, the manager's screen with the preview, the test booking, Selling online in the Setup check and new web bookings in the inbox, and the page of all a business's branches at `/book/<business>`, the button for the hotel's own website and link previews. Step 8 hardened it: a threat model and review ([booking-page-security.md](booking-page-security.md)), tests that one business never sees another's data, a load test, each visitor's own address behind proxies, and the browser test in the automatic checks. Step 9 added the staff guide under Help, in English and Urdu, the pilot's figures on the manager's screen, and the pilot's steps ([booking-page-pilot.md](booking-page-pilot.md)). The page is OFF for every branch until a manager turns it on, so nothing is public yet: the pilot at Creek starts with the Urdu review.**
+**Status, 27 December 2026: plan approved. The founder accepted the defaults of B-1 to B-11 on 26 December 2026. Steps 1 to 9 are built: the server, the page a guest books on at `/book/<business>/<branch>`, the emails a guest gets after booking, the manager's screen with the preview, the test booking, Selling online in the Setup check and new web bookings in the inbox, and the page of all a business's branches at `/book/<business>`, the button for the hotel's own website and link previews. Step 8 hardened it: a threat model and review ([booking-page-security.md](booking-page-security.md)), tests that one business never sees another's data, a load test, each visitor's own address behind proxies, and the browser test in the automatic checks. Step 9 added the staff guide under Help, in English and Urdu, the pilot's figures on the manager's screen, and the pilot's steps ([booking-page-pilot.md](booking-page-pilot.md)). On 28 December 2026 the owner decided the review's three questions; two are built: a share of rooms for web bookings with nothing paid, set by the manager, and the page on an address of its own (see "The owner's decisions of 28 December 2026" after step 9). The page is OFF for every branch until a manager turns it on, so nothing is public yet: the pilot at Creek starts with the Urdu review.**
 
 This is the "microsite" for each branch. It is one page per branch that shows the branch and takes bookings. There is also one page for all branches. It is Phase 1 of the roadmap (tasks P1-07 to P1-14 in [K §K.4](channel-manager/K-roadmap.md); P1-06 is not part of it). The requirements are written already, and this plan does not repeat them:
 
@@ -49,7 +49,7 @@ This plan says how to build them on the code as it is now, in which order, and w
 |---|---|---|
 | B-1 | Build the booking page now, before the channel engine (N-03)? | **Yes.** Built and tried on the test system. Nothing reaches the live system without your release code. |
 | B-2 | How guests pay at launch (N-05) | **Pay at hotel, or bank transfer by a deadline.** Online payment after PayFast's testing is finished. |
-| B-3 | Web address | **`stay360.sunsetbb.com/book/<business>/<branch>`** at first. A hotel's own address (such as `book.sunsetbb.com`) later. |
+| B-3 | Web address | ~~`stay360.sunsetbb.com/book/<business>/<branch>` at first. A hotel's own address (such as `book.sunsetbb.com`) later.~~ **Changed by the owner on 28 December 2026: an address of its own, such as `book.sunsetbb.com/book/<business>/<branch>`, before the pilot**, apart from the staff app and its sign-ins (booking-page-security.md, T8). Old `/book/` links at `stay360.sunsetbb.com` go on to it. A hotel's own name (`book.<hotel>`) is still later. |
 | B-4 | Price on the page (N-13) | **The same price as everywhere else.** Each branch may add one line about a benefit for booking direct (late check-out, pick-up). |
 | B-5 | Which prices are shown | **The branch's public prices** (for everyone, sold direct, not tied to a company). A manager can leave any of them off the page. |
 | B-6 | What the guest must give | **Full name, mobile, email, nationality.** No ID number online: pre-check-in asks for it before arrival. |
@@ -468,13 +468,58 @@ Each step is a pull request of its own. The page stays **off** for every branch 
   - **Found and fixed:** step 8 forgot a visitor's address hash a day after their hold ended only at a business where some other hold was
     running out; at a quiet branch it could stay. The 30-second job now visits those businesses too.
   - **The Urdu for review:** `scripts/export-booking-page-urdu.ts` writes `docs/urdu-review-booking-page.csv`, every text a guest or staff
-    reads for the booking page, 371 of them, the emails each in full.
+    reads for the booking page, 371 of them, the emails each in full (376 since the owner's decisions of 28 December 2026).
   - **Tests:** `booking-pilot` (5: visitors once a day and phones behind one address apart, the figures with each way a hold ends and each
     state of a transfer, the period, what is kept of visitors, breakfast taxed on the page as on the bill); in the web app, the day's name and
     the figures' dates; in the browser test, the figures card with more than one visitor from one address.
   - To know:
     - Nothing of the pilot has started: it begins with the Urdu review and a pull request to `main`.
     - The guide's and figures' Urdu is a first draft, with the rest.
+
+### The owner's decisions of 28 December 2026
+
+The security review ([booking-page-security.md](booking-page-security.md)) left three questions for the owner. The answers, and what was built:
+
+- **1. No code by SMS or email before booking, for now.** Nothing to build: the limits per visitor (10 bookings and 40 holds a day), the
+  desk's inbox, transfers that lapse and Pause stay. To be looked at again if the pilot shows fake bookings. The guest app's sign-in codes
+  (email, 6 digits, 10 minutes, 5 tries) show how one would work; the system has no SMS provider yet.
+- **2. A share of each room type for bookings with nothing paid, set by the manager.**
+  - **What counts:** the page's own bookings that have paid nothing yet (to pay at the hotel, or a bank transfer still awaited), and its
+    holds still open, room by room and night by night. A booking stops counting once anything is paid on it (`deposit_paid_minor`), when it is
+    cancelled or lapses, and at check-in. Bookings the desk or a channel makes never count.
+  - **The share:** 50% of a room type's rooms that can be sold that night (rooms less those out of order or out of service), rounded up, and
+    always at least one room. The manager sets it from 1% to 100% on the booking page screen, under *Booking rules*, in English and Urdu
+    (`unpaidSharePct`; `booking_page.unpaid_share_pct`, migration `0145_booking_page_unpaid_share.sql`).
+  - **Past it:** the search leaves that room out, so a stay with a full night in it shows as full, with the hotel's phone when nothing is
+    left. The share is counted for every search, also for one kept for 30 seconds, so it shows at once; *few left* still counts the hotel's
+    own rooms, so the share never makes a room look scarce. A hold made from an earlier search is refused with `FULL_ONLINE`, in the guest's
+    words, and the page searches again. The hold counts itself while its nights are locked, so two servers cannot both take the last place.
+    Unlike the share for holds (20%, where one hold alone may take every room the search offered it), a guest's own several rooms count
+    here too, and the search offers no more than the share leaves: at 50%, one deluxe room of two.
+  - **Code:** `apps/api/src/booking-page/unpaid.ts`, used by the search (`booking-page.service.ts`) and the hold (`holds.ts`).
+  - **Tests:** `booking-unpaid` (5: the setting and its audit; full on the page and a refused hold while the desk still sells; a deposit or a
+    cancellation frees a place; a transfer awaited and an open hold count and the desk's bookings do not; 1% is still one room, 100% every
+    room). The search test now expects 2 of 3 rooms.
+- **3. The page on its own address, before the pilot.**
+  - **Settings:** `BOOK_ADDRESS`, the name, such as `book.sunsetbb.com`, for the API, its worker and the web server; `deploy/docker-compose*.yml`
+    pass it on, and the web server's three values follow from it (`BOOK_SITE`, `BOOK_HOST`, `BOOK_ORIGIN`). A machine with no HTTPS names it
+    in full with `BOOK_BASE_URL` (the browser test: `http://127.0.0.1:3001`). Unset, nothing changes.
+  - **The web server** (`deploy/Caddyfile`): on that name only the page (`/book/…`), its code and icon, pictures (`/v1/media/…`), the public
+    routes (`/v1/public/…`, `/v1/public-business/…`, `/v1/public-offers/…`) and the visitor's address check; anything else is not found there.
+    The staff app's rule for forms names the page's address, so the website button can be tried on the manager's screen.
+  - **The API:** a link to `/book/…` at the staff app's address goes on to the page's own (308, with what it carried), except a manager's
+    preview, which stays inside the staff app with the staff's sign-in. Link previews, the emails' *book again* and *stop offers* links, and the
+    manager's screen (address, QR card, website button, page of all branches) use the page's address. The guest's own booking page stays in
+    the staff app, so the link to it is given in full. The page's origin may send to the public routes only (`booking-page/site.ts`,
+    `authz/permission.guard.ts`).
+  - **Tests:** `booking-site` (6: nothing changes with no address; the manager's screen; the page and its link preview there; old links sent
+    on, previews not; bookings from the page's origin, and neither another origin nor a staff route; the emails' links). The browser test
+    now runs the staff app and the page on two names of one machine, and checks that an old link moves, that the page's name has no staff app
+    and no staff route, and that the staff's sign-in is never sent there.
+  - To know: the DNS records and the name in the live system's and staging's settings are the owner's to add (docs/hosting.md, "The booking
+    page's own address"; docs/booking-page-pilot.md). Until then the page stays at `stay360.sunsetbb.com/book/…`.
+- **Words:** the new setting and its help, the refusal a guest sees past the share, and the guide's lines on it, in English and Urdu; the
+  Urdu review sheet has them (376 texts), a first draft like the rest.
 
 ---
 
@@ -512,6 +557,7 @@ With K's recommended team, this is about 8 to 10 weeks of building, then two wee
 ## Going live
 
 - **The test system first.** A release reaches the live system only with your code (#235).
+- **The page's own address first:** one DNS record for staging and one for the live system, and `BOOK_ADDRESS` in each one's settings (docs/hosting.md, "The booking page's own address"). Check that an old `/book/` link moves to it.
 - **Creek first.** TEST, then ON for two weeks, then Boulevard and Ramna.
 - **Way back:** set the page to OFF. Bookings already made stay as they are.
 
@@ -520,7 +566,7 @@ With K's recommended team, this is about 8 to 10 weeks of building, then two wee
 - **Online payment on the page,** once PayFast's testing is finished, and on the test system first. The booking waits as an OPTION for a short time while the guest pays; the existing online payment on the booking link takes over. Before it goes live:
   - Money that arrives after the booking lapsed must take the room again if it is free. If not, the refund is queued and the guest is told (CHM-BE-004). PayFast has no refund interface: finance refunds in its portal, as today.
   - A *Website* user is needed for payment records.
-- **A hotel's own web address** (`book.<hotel>`).
+- **A hotel's own web address** (`book.<hotel>`). The system's own name for the page (`book.sunsetbb.com`) is done (28 December 2026).
 - **Promo codes, extras and packages** (Phase 4, CHM-BE-008).
 - **Publishable keys and a public API** for hotels with their own developers.
 - **The guest app** booking through the same addresses.
@@ -529,5 +575,6 @@ With K's recommended team, this is about 8 to 10 weeks of building, then two wee
 ## Open points
 
 - **Where guest data is stored** (N-15). The page brings guest data from the public. That is no different from bookings typed by staff, but it makes the decision more urgent.
+- **A code before booking** (the owner's decision 1, 28 December 2026): not now; look again if the pilot shows fake bookings.
 - **Limits per visitor are kept in each server's memory.** That is enough for one or two servers. The hold limits are kept in the database and do not depend on it.
 - **Transfers wait for two staff to verify them.** At weekends that can take longer than the deadline, which is why a slip the guest sent keeps the hold (change 5).

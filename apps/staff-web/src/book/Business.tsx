@@ -72,7 +72,7 @@ export function AllBranches({ business }: { business: string }) {
       window.location.assign(`${branchHref(business, code)}?lang=${locale}`);   // busy until the branch's page opens, so the room is not chosen twice
     } catch (e) {
       const x = troubleOf(e); setBusy(false);
-      if (['QUOTE_INVALID', 'NOT_AVAILABLE', 'ROOMS_BUSY'].includes(x.code)) void find(search, trouble(x)); else setNotice(trouble(x));
+      if (['QUOTE_INVALID', 'NOT_AVAILABLE', 'ROOMS_BUSY', 'FULL_ONLINE'].includes(x.code)) void find(search, trouble(x)); else setNotice(trouble(x));
     }
   };
 

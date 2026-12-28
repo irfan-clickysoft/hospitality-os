@@ -20,8 +20,8 @@ interface OnlineCheck { code: string; done: boolean; count?: number; detail?: st
 /** What GET /booking-page answers (apps/api/src/booking-page/booking-page.service.ts, `settings`). */
 interface Settings {
   state: PageState; hiddenPlanIds: string[]; holdMinutes: number; payAtHotel: boolean; bankTransfer: boolean; transferHours: number; transferMinDays: number;
-  sameDayUntil: string | null; maxRooms: number; maxNights: number; welcome: string | null; welcomeUr: string | null; directBenefit: string | null; directBenefitUr: string | null;
-  version: number; address: string; branchLive: boolean; transferAccount: { id: string; bank: string; title: string; last4: string } | null;
+  sameDayUntil: string | null; maxRooms: number; maxNights: number; unpaidSharePct: number; welcome: string | null; welcomeUr: string | null; directBenefit: string | null; directBenefitUr: string | null;
+  version: number; site: string | null; address: string; branchLive: boolean; transferAccount: { id: string; bank: string; title: string; last4: string } | null;
   prices: Array<{ id: string; name: string; meals: string; residency: string; shown: boolean }>; checks: OnlineCheck[];
   emailOn: boolean; unsent: Unsent[];
   /** For the button on the hotel's website: the branch's colour, the most guests a room takes, and the page of all branches with how many are open on it. */
@@ -40,11 +40,14 @@ interface Trial {
   booked?: { confirmationNo: string; status: 'CONFIRMED' | 'AWAITING_TRANSFER'; pay: 'AT_HOTEL' | 'TRANSFER'; advance: { amount: string; payBy: string | null; transferTo: boolean } | null };
 }
 
+/** Where guests open the page: its own address, once the system has one (the owner's decision of 28 December 2026), or this app's. */
+const siteOf = (s: Pick<Settings, 'site'>) => s.site ?? window.location.origin;
+
 /** What the form edits: the settings as text, as the fields hold them. */
 const draftOf = (s: Settings) => ({
   state: s.state, shown: s.prices.filter((p) => p.shown).map((p) => p.id), payAtHotel: s.payAtHotel, bankTransfer: s.bankTransfer,
   transferHours: String(s.transferHours), transferMinDays: String(s.transferMinDays), holdMinutes: String(s.holdMinutes), sameDayUntil: s.sameDayUntil ?? '',
-  maxRooms: String(s.maxRooms), maxNights: String(s.maxNights), welcome: s.welcome ?? '', welcomeUr: s.welcomeUr ?? '', directBenefit: s.directBenefit ?? '', directBenefitUr: s.directBenefitUr ?? '',
+  maxRooms: String(s.maxRooms), maxNights: String(s.maxNights), unpaidSharePct: String(s.unpaidSharePct), welcome: s.welcome ?? '', welcomeUr: s.welcomeUr ?? '', directBenefit: s.directBenefit ?? '', directBenefitUr: s.directBenefitUr ?? '',
 });
 type Draft = ReturnType<typeof draftOf>;
 /** Only what changed is sent, so a price that stopped being public since it was left off never blocks a save. */
@@ -55,7 +58,7 @@ function patchOf(d: Draft, s: Settings): Record<string, unknown> {
   if ([...d.shown].sort().join() !== [...was.shown].sort().join()) out.hiddenPlanIds = s.prices.filter((p) => !d.shown.includes(p.id)).map((p) => p.id);
   if (d.payAtHotel !== was.payAtHotel) out.payAtHotel = d.payAtHotel;
   if (d.bankTransfer !== was.bankTransfer) out.bankTransfer = d.bankTransfer;
-  for (const k of ['transferHours', 'transferMinDays', 'holdMinutes', 'maxRooms', 'maxNights'] as const) if (d[k] !== was[k]) out[k] = Number(d[k]);
+  for (const k of ['transferHours', 'transferMinDays', 'holdMinutes', 'maxRooms', 'maxNights', 'unpaidSharePct'] as const) if (d[k] !== was[k]) out[k] = Number(d[k]);
   if (d.sameDayUntil !== was.sameDayUntil) out.sameDayUntil = d.sameDayUntil || null;
   for (const k of ['welcome', 'welcomeUr', 'directBenefit', 'directBenefitUr'] as const) if (d[k].trim() !== was[k].trim()) out[k] = text(d[k]);
   return out;
@@ -83,7 +86,8 @@ function Screen({ pid, data, reload }: { pid: string; data: Settings; reload: ()
     const done = await run(async () => { await api('PUT', `/v1/properties/${pid}/booking-page`, { ...patch, version: data.version }); return true; });
     if (done) { setSaved(true); setBase(-1); reload(); }
   };
-  const url = `${window.location.origin}${data.address}`;
+  const site = siteOf(data);
+  const url = `${site}${data.address}`;
   const todo = data.checks.filter((c) => !c.done).length;
   return (
     <section className="stack" aria-labelledby="h-bp">
@@ -95,7 +99,7 @@ function Screen({ pid, data, reload }: { pid: string; data: Settings; reload: ()
         <h3>{t('bp.address')}</h3>
         <p dir="ltr"><a href={url} target="_blank" rel="noopener">{url}</a></p>
         <div className="actions"><CopyButton text={url} /><a className="button" href={`${data.address}?preview=${pid}`} target="_blank" rel="noopener">{t('bp.open')}</a></div>
-        <p className="small">{t('bp.allAddress', { n: data.all.open })}: <a dir="ltr" href={`${window.location.origin}${data.all.address}`} target="_blank" rel="noopener">{`${window.location.origin}${data.all.address}`}</a></p>
+        <p className="small">{t('bp.allAddress', { n: data.all.open })}: <a dir="ltr" href={`${site}${data.all.address}`} target="_blank" rel="noopener">{`${site}${data.all.address}`}</a></p>
         <ReceptionCard url={url} name={property!.name} />
       </div>
 
@@ -153,6 +157,7 @@ function Screen({ pid, data, reload }: { pid: string; data: Settings; reload: ()
           <label>{t('bp.sameDay')}<input type="time" dir="ltr" value={d.sameDayUntil} onChange={(e) => edit({ sameDayUntil: e.target.value })} /><span className="muted small">{t('bp.sameDayHelp')}</span></label>
           <label>{t('bp.maxRooms')}<input type="number" min={1} max={10} dir="ltr" value={d.maxRooms} onChange={(e) => edit({ maxRooms: e.target.value })} /></label>
           <label>{t('bp.maxNights')}<input type="number" min={1} max={60} dir="ltr" value={d.maxNights} onChange={(e) => edit({ maxNights: e.target.value })} /></label>
+          <label>{t('bp.unpaidShare')}<input type="number" min={1} max={100} dir="ltr" value={d.unpaidSharePct} onChange={(e) => edit({ unpaidSharePct: e.target.value })} /><span className="muted small">{t('bp.unpaidShareHelp')}</span></label>
         </div>
       </fieldset>
 
@@ -193,7 +198,7 @@ function CopyButton({ text, label = 'bp.copy', done: said = 'bp.copied' }: { tex
  */
 function WebsiteButton({ data, name }: { data: Settings; name: string }) {
   const { t } = useT(); const [all, setAll] = useState(false); const [lang, setLang] = useState<'en' | 'ur'>('en');
-  const html = websiteButton({ url: `${window.location.origin}${all ? data.all.address : data.address}`, name: all ? `all branches (${data.all.address})` : name, lang, adults: data.guests.adults, children: data.guests.children, color: data.color });
+  const html = websiteButton({ url: `${siteOf(data)}${all ? data.all.address : data.address}`, name: all ? `all branches (${data.all.address})` : name, lang, adults: data.guests.adults, children: data.guests.children, color: data.color });
   const preview = `<!doctype html><meta charset="utf-8"><body style="margin:0;padding:12px;background:#fff;color:#1d2a30">${html.replace('target="_top"', 'target="_blank"')}`;
   return (
     <div className="card stack">

@@ -1,5 +1,12 @@
 # One origin for the staff app and the API. Set SITE_ADDRESS to your domain (Caddy gets and renews the HTTPS certificate by itself)
 # or to :80 behind another proxy that already terminates HTTPS. The session cookie is __Host- and Secure: plain http will not work.
+#
+# The guests' booking page may have a name of its own, apart from the staff app and its sign-ins (the owner's decision of 28 December 2026;
+# docs/hosting.md, "The booking page's own address"): BOOK_HOST is that name, as the browser sends it (book.sunsetbb.com), and BOOK_SITE the
+# address Caddy serves it on when Caddy faces the internet itself (the same name; empty behind another proxy, where :80 already takes every
+# name). On that name there is only the page, its code and pictures, and the public routes it calls. BOOK_ORIGIN is its origin
+# (https://book.sunsetbb.com): the button for the hotel's website, tried on the manager's screen, sends its form there. With all three unset,
+# nothing changes: the page stays at /book/ here. deploy/docker-compose*.yml set all three from BOOK_ADDRESS.
 
 # Each visitor's own address. Behind another proxy (a shared server, a load balancer, a CDN), the visitor's address is the one that proxy puts in
 # X-Forwarded-For, believed only from TRUSTED_PROXIES: by default the private networks (the proxy on this machine reaches this container from
@@ -22,59 +29,93 @@
 	}
 }
 
-{$SITE_ADDRESS:localhost} {
+(bookpage) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options SAMEORIGIN
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'self'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+	}
+	import api
+}
+
+{$SITE_ADDRESS:localhost} {$BOOK_SITE} {
 	encode zstd gzip
 
-	handle /v1/* {
-		import api
-	}
-	handle /healthz {
-		import api
-	}
-	# discovery for apps that connect by login to the MCP server (the voice agent)
-	handle /.well-known/oauth-* {
-		import api
-	}
-
-	# The booking page's addresses: a branch's page /book/<business>/<branch>, the page of all a business's branches /book/<business>, and the link
-	# in booking emails that stops offers. The API sends the page with what a shared link shows written in: WhatsApp, Facebook and search engines
-	# do not run the page's code (docs/booking-page.md, step 7). The page's code and pictures come from here as before.
-	handle /book/* {
-		header {
-			Strict-Transport-Security "max-age=31536000"
-			X-Content-Type-Options nosniff
-			Referrer-Policy no-referrer
-			X-Frame-Options SAMEORIGIN
-			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'self'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+	# The booking page's own name, BOOK_HOST. An address the page does not use is not found here: no staff app, no staff routes.
+	@bookhost expression `{http.request.host} == "{$BOOK_HOST}"`
+	handle @bookhost {
+		@public path /v1/public/* /v1/public-business/* /v1/public-offers/* /v1/media/* /v1/health/address /healthz
+		handle @public {
+			import api
 		}
-		import api
+		handle /book/* {
+			import bookpage
+		}
+		@files path /assets/* /icon.svg
+		handle @files {
+			root * /srv
+			header {
+				Strict-Transport-Security "max-age=31536000"
+				X-Content-Type-Options nosniff
+			}
+			header /assets/* Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+		handle {
+			header Strict-Transport-Security "max-age=31536000"
+			respond "Not found" 404
+		}
 	}
 
+	# The staff app and the API. With BOOK_HOST set, the API sends a link to /book/ here on to that name (apps/api/src/booking-page/page-html.ts).
 	handle {
-		root * /srv
-		# form-action: a guest who pays a deposit online leaves for PayFast by posting a form. Browsers hold the redirects after it to this rule too, so all of PayFast's addresses are named, and nothing else.
-		header {
-			Strict-Transport-Security "max-age=31536000"
-			X-Content-Type-Options nosniff
-			Referrer-Policy no-referrer
+		handle /v1/* {
+			import api
 		}
-		# No page of this site may be shown inside another site. The booking page alone may be shown inside this one: its managers preview it on a phone
-		# and a computer in the staff app (docs/booking-page.md, step 6), which may therefore frame this site. Its addresses are above; this is the file.
-		@book path /book.html
-		@notbook not path /book.html
-		header @notbook {
-			X-Frame-Options DENY
-			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self' https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+		handle /healthz {
+			import api
 		}
-		header @book {
-			X-Frame-Options SAMEORIGIN
-			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'self'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+		# discovery for apps that connect by login to the MCP server (the voice agent)
+		handle /.well-known/oauth-* {
+			import api
 		}
-		@shell path / /index.html /book.html /sw.js /manifest.webmanifest
-		header @shell Cache-Control "no-cache"
-		@assets path /assets/*
-		header @assets Cache-Control "public, max-age=31536000, immutable"
-		try_files {path} /index.html
-		file_server
+
+		# The booking page's addresses: a branch's page /book/<business>/<branch>, the page of all a business's branches /book/<business>, and the link
+		# in booking emails that stops offers. The API sends the page with what a shared link shows written in: WhatsApp, Facebook and search engines
+		# do not run the page's code (docs/booking-page.md, step 7). The page's code and pictures come from here as before.
+		handle /book/* {
+			import bookpage
+		}
+
+		handle {
+			root * /srv
+			# form-action: a guest who pays a deposit online leaves for PayFast by posting a form. Browsers hold the redirects after it to this rule too, so all of PayFast's addresses are named, and nothing else
+		# but the booking page's own address, where the button for the hotel's website sends its search.
+			header {
+				Strict-Transport-Security "max-age=31536000"
+				X-Content-Type-Options nosniff
+				Referrer-Policy no-referrer
+			}
+			# No page of this site may be shown inside another site. The booking page alone may be shown inside this one: its managers preview it on a phone
+			# and a computer in the staff app (docs/booking-page.md, step 6), which may therefore frame this site. Its addresses are above; this is the file.
+			@book path /book.html
+			@notbook not path /book.html
+			header @notbook {
+				X-Frame-Options DENY
+				Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self' https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' {$BOOK_ORIGIN} https://*.apps.net.pk"
+			}
+			header @book {
+				X-Frame-Options SAMEORIGIN
+				Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'self'; base-uri 'none'; form-action 'self' https://*.apps.net.pk"
+			}
+			@shell path / /index.html /book.html /sw.js /manifest.webmanifest
+			header @shell Cache-Control "no-cache"
+			@assets path /assets/*
+			header @assets Cache-Control "public, max-age=31536000, immutable"
+			try_files {path} /index.html
+			file_server
+		}
 	}
 }

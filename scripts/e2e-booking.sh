@@ -5,6 +5,8 @@
 #
 # Needs: Postgres with the databases of scripts/bootstrap-db.sh, a .env (from .env.example), the packages built (pnpm build), Chromium for
 # Playwright, and a Caddy binary in $CADDY (the job takes the one in the caddy:2-alpine image the live system runs). Ports 3000 and 3001 free.
+# The staff app is at http://localhost:3001 and the booking page at its own address, http://127.0.0.1:3001 (docs/hosting.md, "The booking
+# page's own address"): two names of one machine, so the browser keeps them apart as it keeps stay360.sunsetbb.com and book.sunsetbb.com.
 # WIPES the local hos_dev database (scripts/reset-dev.sh). Screenshots and the servers' logs go to $SHOTS (default ./e2e-shots).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -18,11 +20,11 @@ trap stop EXIT
 bash scripts/reset-dev.sh --yes > "$SHOTS/reset.log" 2>&1
 set -a; . ./.env; set +a
 # booking emails are written to a file instead of sent, for the test to read
-export MAIL_DEV_OUTBOX="$WORK/mail.jsonl" MAIL_FROM=bookings@sunset.local PUBLIC_BASE_URL=http://localhost:3001
+export MAIL_DEV_OUTBOX="$WORK/mail.jsonl" MAIL_FROM=bookings@sunset.local PUBLIC_BASE_URL=http://localhost:3001 BOOK_BASE_URL=http://127.0.0.1:3001
 
 # the live system's web server config, pointed at this machine's API and built pages
 sed -e "s#root \* /srv#root * $PWD/apps/staff-web/dist#" -e 's#reverse_proxy api:3000#reverse_proxy localhost:3000#' deploy/Caddyfile > "$WORK/Caddyfile"
-SITE_ADDRESS=:3001 "$CADDY" run --config "$WORK/Caddyfile" --adapter caddyfile > "$SHOTS/caddy.log" 2>&1 & pids+=($!)
+SITE_ADDRESS=:3001 BOOK_HOST=127.0.0.1 BOOK_ORIGIN=http://127.0.0.1:3001 "$CADDY" run --config "$WORK/Caddyfile" --adapter caddyfile > "$SHOTS/caddy.log" 2>&1 & pids+=($!)
 (cd apps/api && exec ../../node_modules/.bin/tsx src/main.ts) > "$SHOTS/api.log" 2>&1 & pids+=($!)
 for _ in $(seq 1 90); do curl -fs http://localhost:3001/healthz > /dev/null 2>&1 && break; sleep 1; done
 curl -fs http://localhost:3001/healthz > /dev/null || { echo "the API did not start behind the web server; see $SHOTS/api.log and caddy.log" >&2; exit 1; }
@@ -32,5 +34,5 @@ seen="$(curl -fs -H 'X-Forwarded-For: 198.51.100.7' http://localhost:3001/v1/hea
 [ "$seen" = '{"address":"198.51.100.7"}' ] || { echo "the API records $seen for a visitor at 198.51.100.7" >&2; exit 1; }
 
 cd apps/staff-web
-STAFF_URL=http://localhost:3001 node e2e/bookingpage.mjs "$SHOTS"
-STAFF_URL=http://localhost:3001 node e2e/booking-load.mjs "${LOAD_SECONDS:-10}" "${LOAD_AT_ONCE:-20}" "$SHOTS/load.json"
+STAFF_URL=http://localhost:3001 BOOK_URL=http://127.0.0.1:3001 node e2e/bookingpage.mjs "$SHOTS"
+STAFF_URL=http://localhost:3001 BOOK_URL=http://127.0.0.1:3001 node e2e/booking-load.mjs "${LOAD_SECONDS:-10}" "${LOAD_AT_ONCE:-20}" "$SHOTS/load.json"

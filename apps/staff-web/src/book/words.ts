@@ -78,6 +78,7 @@ export const en = {
   // refusals
   'e.NOT_AVAILABLE': 'Someone has just taken this room. Search again for what is free.',
   'e.ROOMS_BUSY': 'Other guests are booking these rooms right now. Try again in a few minutes, or call us.',
+  'e.FULL_ONLINE': 'These rooms cannot be booked online for these dates any more. Call us: we may still have a room.',
   'e.TOO_MANY_HOLDS': 'You are already holding rooms in another window. Finish or cancel that booking first, or wait a few minutes.',
   'e.TOO_MANY_ROOMS': 'For more rooms than this, please call us.',
   'e.HOLDS_TODAY': 'You have held rooms here many times today. Call us to book, or try again tomorrow.',
@@ -180,6 +181,7 @@ export const ur: Record<Key, string> = {
   'callAlso': 'آپ ہمیں خود بھی فون کر سکتے ہیں۔', 'callRef': 'حوالہ: {ref}',
   'e.NOT_AVAILABLE': 'یہ کمرہ ابھی کسی اور نے لے لیا۔ دستیاب کمروں کے لیے دوبارہ تلاش کریں۔',
   'e.ROOMS_BUSY': 'اس وقت دوسرے مہمان یہ کمرے بُک کر رہے ہیں۔ چند منٹ بعد کوشش کریں، یا ہمیں فون کریں۔',
+  'e.FULL_ONLINE': 'ان تاریخوں کے لیے یہ کمرے اب آن لائن بُک نہیں ہو سکتے۔ ہمیں فون کریں: ہو سکتا ہے ہمارے پاس کمرہ ہو۔',
   'e.TOO_MANY_HOLDS': 'آپ پہلے ہی کسی اور ونڈو میں کمرے روکے ہوئے ہیں۔ پہلے وہ بُکنگ مکمل یا منسوخ کریں، یا چند منٹ انتظار کریں۔',
   'e.TOO_MANY_ROOMS': 'اس سے زیادہ کمروں کے لیے ہمیں فون کریں۔',
   'e.HOLDS_TODAY': 'آپ آج یہاں کئی بار کمرے روک چکے ہیں۔ بُکنگ کے لیے ہمیں فون کریں، یا کل دوبارہ کوشش کریں۔',

@@ -52,11 +52,16 @@ takes real rooms, and a bank-transfer booking holds them for up to the transfer 
 - each visitor may book **10 times a day** at one business, and hold rooms **40 times a day** (`BOOKINGS_PER_VISITOR_PER_DAY`,
   `HOLDS_PER_VISITOR_PER_DAY`), on top of the 10-minute limits below; a visitor is one address, or one IPv6 /64, so rotating addresses inside
   one home or phone does not help;
-- each booking appears in the desk's inbox as it is made (step 6), and a bank-transfer booking not paid in time lapses by itself.
+- each booking appears in the desk's inbox as it is made (step 6), and a bank-transfer booking not paid in time lapses by itself;
+- **bookings with nothing paid have a share of each room type** (the owner's decision 2, below): the page's bookings that have paid nothing
+  yet (to pay at the hotel, or a bank transfer still awaited), with its open holds, take at most the manager's share of a room type on any
+  night, 50% to start and always at least one room (`booking_page.unpaid_share_pct`, migration 0145; `booking-page/unpaid.ts`). Past it, the
+  page shows those nights as full and gives the hotel's phone; a hold from an earlier search is refused (`FULL_ONLINE`). The nights are locked
+  while it is checked, as for the web's share of holds, so it holds across servers. A booking stops counting once anything is paid on it, when
+  it is cancelled or lapses, and at check-in. The desk and the channels still sell those rooms. Tests: `apps/api/test/booking-unpaid.test.ts`.
 
-*Left:* someone with many addresses can still make many bookings. Two ways to close it are for the owner to choose (see "Decisions"):
-a code sent to the guest's mobile or email before booking, or counting bookings with nothing paid inside the web's share of the rooms.
-A limit per mobile number or email was considered and left out: a script gives a new one each time, and a family booking more rooms than one
+*Left:* someone with many addresses can still make bookings, up to that share, until the desk cancels them. A code sent to the guest's mobile
+or email before booking would close it; the owner chose not to, for now (decision 1). A limit per mobile number or email was considered and left out: a script gives a new one each time, and a family booking more rooms than one
 booking allows would be refused.
 
 **T3. Holding the web's share so real guests cannot book online** (M1). Open web holds never take more than 20% of a room type on a night (at
@@ -96,8 +101,13 @@ A shared limiter (Redis) is planned with them.
 **T8. Script or markup in the page** (L1, L2). Everything a hotel types is escaped where it is written; the page allows only its own scripts
 (`script-src 'self'`, no inline script); map links must be `https:`; pictures are checked by their bytes and served with `nosniff`. The review
 found that a hotel name holding `` $` `` would have copied the page's head into its title (JavaScript's replacement patterns); names are now
-written in by a function, tested. *Left:* the booking page shares its address with the staff app, so a future mistake in escaping would run
-next to staff sessions. A separate address for `/book` would remove that; worth doing when custom domains come.
+written in by a function, tested. **The page has its own address** (the owner's decision 3, below): with `BOOK_ADDRESS` set, guests open it
+at a name of its own, such as `book.sunsetbb.com`, and a future mistake in its escaping could not run next to staff sessions: the staff's
+sign-in cookies are `__Host-`, so a browser never sends them to another name; that name serves only the page, its code and pictures, and the
+public routes the page calls, never the staff app or a staff route (`deploy/Caddyfile`); and the API takes what the page sends from that
+origin on the public routes only (`authz/permission.guard.ts`). Old links to `/book/` at the staff app's address are sent on there (308).
+A manager's preview stays inside the staff app, which shows it with the staff's own sign-in, as before. *Left:* until `BOOK_ADDRESS` is set on
+staging and the live system, the page still shares the staff app's address.
 
 **T9. Leaks in errors and logs** (L3). Errors from making the booking now reach the guest as their code and words only, never the details the
 booking code adds for staff. Server errors are logged with the route, not the address, so hold and guest tokens stay out of logs.
@@ -110,7 +120,8 @@ guest's yes to offers is kept with the words they read, in their language. *Left
 and browser, as every audit row does; kept as long as the audit trail.
 
 **T11. Using the hotel's email to write to anyone** (L5). A booking sends its confirmation to the address the guest typed, unchecked. Bounded by
-the limits of T2. A code sent before booking (T2's decision) would close it.
+the limits of T2, and by the share of rooms for bookings with nothing paid. A code sent before booking would close it; the owner chose not to,
+for now (decision 1).
 
 **T12. Finding which businesses exist** (L6). The booking page answers an unknown business, a business with no page, and a page that is off,
 the same way. The guest app's sign-in names any business that is not closed: it needs to, and it says nothing of branches.
@@ -164,10 +175,13 @@ hold was left open. The automatic checks run a shorter version on every pull req
 - **The edge of the live system:** WAF rate rules, and its proxies' addresses in `TRUSTED_PROXIES` if a CDN is put in front.
 - **The check of each visitor's address on the live system** and on staging (T4).
 
-## Decisions for the owner
+## The owner's decisions (28 December 2026)
 
-1. **A code by SMS or email before booking** (T2, T11). It closes fake bookings and mail to strangers, adds a step for every guest, and SMS
-   costs money per guest.
-2. **Bookings with nothing paid inside the web's share** (T2). It caps what fake bookings can take, and also how many real pay-at-hotel
-   bookings the page can take on a busy night.
-3. **A separate address for the booking page** (T8).
+1. **A code by SMS or email before booking** (T2, T11): **not now.** It would close fake bookings and mail to strangers, but adds a step for
+   every guest, and SMS costs money per guest (the system has no SMS provider yet). The limits of T2, the desk's inbox, transfers that lapse,
+   and Pause stay. To be looked at again if the pilot shows fake bookings.
+2. **Bookings with nothing paid inside a share the manager sets** (T2): **built.** 50% of each room type a night to start, always at least one
+   room, set on the booking page screen. It caps what fake bookings can take, and also how many real pay-at-hotel bookings the page takes on a
+   busy night: past it, the page gives the hotel's phone.
+3. **The booking page on its own address, before the pilot** (T8): **built.** `BOOK_ADDRESS` names it; one DNS record for the live system and
+   one for staging, added by the owner, and the name in each one's settings (docs/hosting.md, "The booking page's own address").

@@ -7,6 +7,7 @@ import { Public } from '../authz/decorators.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
 import { mediaUrl } from '../media/media.service.js';
 import { BookingPageService, type Place, type Trx } from './booking-page.service.js';
+import { bookHost, bookSite } from './site.js';
 import { visitorAddress } from './visitor.js';
 
 /**
@@ -144,6 +145,9 @@ export function bookAddress(url: string): { business: string; branch?: string } 
  * branches /book/<business>, and /book/stop-offers. The page is the same for everyone at an address: the visitor's searches and bookings go to
  * /v1/public/… from the page's code, as before. An address with no page still gets the page, which says so, with a 404 and "noindex".
  */
+/** A manager's preview, `?preview=<branch id>` (apps/staff-web/src/book/api.ts, previewOf): the page asks the staff's own routes for it. */
+const isPreview = (v: unknown) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+
 @Controller('book')
 export class BookPagesController {
   private readonly log = new Logger('BookPages');
@@ -153,6 +157,12 @@ export class BookPagesController {
   page(@Query() q: Record<string, unknown>, @Req() req: FastifyRequest, @Res() reply: FastifyReply) { return this.serve(bookAddress(req.url), q, req, reply); }
 
   private async serve(params: { business: string; branch?: string } | null, q: Record<string, unknown>, req: FastifyRequest, reply: FastifyReply) {
+    // The page's own address (the owner's decision of 28 December 2026): a link to it at this system's address, in an email or on a poster from
+    // before, goes there with what it carried. A manager's preview stays here: the staff app shows it, with the staff's own sign-in.
+    const own = bookSite(), host = bookHost();
+    if (own && host && host !== String(req.headers.host ?? '').toLowerCase() && !isPreview(q.preview)) {
+      return reply.header('Cache-Control', 'no-cache').header('Referrer-Policy', 'no-referrer').redirect(`${own}${req.url}`, 308);
+    }
     let shell: string;
     try { shell = await readFile(shellPath(), 'utf8'); }
     catch (e) {
@@ -172,7 +182,7 @@ export class BookPagesController {
     // so many views from one address: the page still opens, without what a shared link shows (many phones share one address on a mobile network)
     if (!this.limiter.allow(`bookpage:html:${visitorAddress(req.ip)}`, 300, 600_000)) return send(200, null, '', 'index');
     // the live system's own address; the address a request names is used only on a developer's machine, where it cannot be set wrong by a visitor
-    const base = (process.env.PUBLIC_BASE_URL || (process.env.NODE_ENV === 'production' ? '' : `${req.protocol}://${req.host}`)).replace(/\/$/, '');
+    const base = (bookSite() || process.env.PUBLIC_BASE_URL || (process.env.NODE_ENV === 'production' ? '' : `${req.protocol}://${req.host}`)).replace(/\/$/, '');
     try {
       const share = a.data.branch
         ? await this.svc.open(a.data.business, a.data.branch, req.ip, (trx, at) => this.pages.branch(trx, at, base, lang))

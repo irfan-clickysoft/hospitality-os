@@ -53,6 +53,7 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://${SITE_ADDRESS}}
+      BOOK_ADDRESS: ${BOOK_ADDRESS:-}                # the booking page's own name, e.g. book.sunsetbb.com (see deploy/.env.example)
       RUN_MIGRATIONS: "1"
       HOS_TEST_COPY: ${HOS_TEST_COPY:-0}
       ONLINE_PAYMENT_LIVE: ${ONLINE_PAYMENT_LIVE:-0}
@@ -82,6 +83,9 @@ services:
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-private_ranges}          # who may tell the visitor's own address (deploy/Caddyfile)
+      BOOK_SITE: ${BOOK_ADDRESS:-}                                 # the booking page's own name: Caddy gets its certificate too (deploy/Caddyfile)
+      BOOK_HOST: ${BOOK_ADDRESS:-}
+      BOOK_ORIGIN: ${BOOK_ADDRESS:+https://${BOOK_ADDRESS}}
     volumes: ["caddy_data:/data", "caddy_config:/config"]
 
 volumes:

@@ -125,7 +125,7 @@ function Loaded({ business, branch, preview = null }: { business: string; branch
   const choose = async (o: Offer, rooms: number) => {
     setBusy(true); setNotice(null);
     try { const h = await a.hold(holdTokens(o, rooms)); store({ hold: h.token, search: search ?? undefined }); setStep({ k: 'details', token: h.token, hold: h }); }
-    catch (e) { const x = troubleOf(e); if (search && ['QUOTE_INVALID', 'NOT_AVAILABLE', 'ROOMS_BUSY'].includes(x.code)) void find(search, trouble(x)); else setNotice(trouble(x)); }
+    catch (e) { const x = troubleOf(e); if (search && ['QUOTE_INVALID', 'NOT_AVAILABLE', 'ROOMS_BUSY', 'FULL_ONLINE'].includes(x.code)) void find(search, trouble(x)); else setNotice(trouble(x)); }
     finally { setBusy(false); }
   };
   const sendDetails = async (g: Guest) => {

@@ -15,6 +15,7 @@ import type { CreateReservation } from '../reservations/schemas.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { closedFor, transferAccountOf, transferDeadline, transferOk, type Place } from './booking-page.service.js';
 import { BookingHoldService, NO_GUEST, OFFERS_BY, OFFERS_WORDS, OFFERS_WORDS_UR, type HoldRow } from './holds.js';
+import { guestPageLink } from './site.js';
 
 type Trx = Transaction<DB>;
 type Residency = 'RESIDENT' | 'NON_RESIDENT';
@@ -261,7 +262,7 @@ export class BookingConfirmService {
       // how to pay what is asked in advance: the amount, by when, and the account in full with the booking number to quote
       advance: due > 0n ? { amount: dec(due), payBy: (waiting ? r.option_expires_at : r.guarantee_deadline)?.toISOString() ?? null, confirmsBooking: waiting,
         transferTo: account ? { bank: account.bank, branch: account.branch, title: account.title, accountNumber: account.accountNumber, iban: account.iban, reference: r.confirmation_no } : null } : null,
-      guestPage: token ? `#/b/${token}` : null,
+      guestPage: token ? guestPageLink(token) : null,     // in the staff app: in full once the page has an address of its own
     };
   }
 

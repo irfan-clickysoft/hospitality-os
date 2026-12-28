@@ -7,7 +7,7 @@
 // It turns Creek's page ON for the run and puts it back as it was. It fails if any answer is a server error, if any room is sold twice, if the
 // room counts disagree with the bookings and holds afterwards, or if a hold is left open.
 import { writeFileSync } from 'node:fs';
-import { BASE, addDays, session } from './lib.mjs';
+import { BOOK, addDays, session } from './lib.mjs';
 
 const SECONDS = Number(process.argv[2] ?? 30), AT_ONCE = Number(process.argv[3] ?? 40), OUT = process.argv[4];
 let fails = 0;
@@ -19,7 +19,7 @@ const address = () => { n++; return `198.18.${Math.floor(n / 250) % 256}.${(n % 
 const timed = {};
 const call = async (what, method, path, body, ip = address()) => {
   const t = performance.now();
-  const res = await fetch(`${BASE}${path}`, { method, headers: { accept: 'application/json', 'x-forwarded-for': ip, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const res = await fetch(`${BOOK}${path}`, { method, headers: { accept: 'application/json', 'x-forwarded-for': ip, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const text = await res.text();
   const ms = performance.now() - t;
   (timed[what] ??= { ms: [], status: {} }).ms.push(ms);

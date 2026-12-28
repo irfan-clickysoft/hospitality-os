@@ -7,6 +7,7 @@ import { safeEqual } from '../identity/tokens.js';
 import { tryCurrentTenant } from '../tenancy/tenant-context.js';
 import { AuthorizationService } from './authorization.service.js';
 import { ALLOW_PENDING_MFA, AUTHENTICATED_ONLY, OWN_ORIGIN_CHECK, PUBLIC_ROUTE, REQUIRE_PERMISSION, type RequirePermissionMeta } from './decorators.js';
+import { bookOrigin } from '../booking-page/site.js';
 
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -24,12 +25,15 @@ export class PermissionGuard implements CanActivate {
     const unsafe = !SAFE.has(String(req.method).toUpperCase());
     const origin = req.headers?.origin as string | undefined;
     const targets = [ctx.getHandler(), ctx.getClass()];
-    const ownCheck = this.reflector.getAllAndOverride<boolean>(OWN_ORIGIN_CHECK, targets) && this.reflector.getAllAndOverride<boolean>(PUBLIC_ROUTE, targets);
-    if (unsafe && origin && !ownCheck && this.cfg.allowedOrigins.length > 0 && !this.cfg.allowedOrigins.includes(origin)) {
+    const open = !!this.reflector.getAllAndOverride<boolean>(PUBLIC_ROUTE, targets);
+    const ownCheck = this.reflector.getAllAndOverride<boolean>(OWN_ORIGIN_CHECK, targets) && open;
+    // the booking page's own address (booking-page/site.ts) may send what the page sends, to the public routes only: never to a staff route
+    const bookPage = open && origin !== undefined && origin === bookOrigin();
+    if (unsafe && origin && !ownCheck && !bookPage && this.cfg.allowedOrigins.length > 0 && !this.cfg.allowedOrigins.includes(origin)) {
       throw new ForbiddenException({ code: 'ORIGIN_NOT_ALLOWED', message: 'Request origin is not allowed' });
     }
 
-    if (this.reflector.getAllAndOverride<boolean>(PUBLIC_ROUTE, targets)) return true;
+    if (open) return true;
 
     const authenticatedOnly = this.reflector.getAllAndOverride<boolean>(AUTHENTICATED_ONLY, targets);
     const meta = this.reflector.getAllAndOverride<RequirePermissionMeta | undefined>(REQUIRE_PERMISSION, targets);

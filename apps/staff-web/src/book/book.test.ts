@@ -128,6 +128,7 @@ describe('the booking page’s rules', () => {
   });
   it('sends the guest to their own booking page at the site’s root', () => {
     expect(guestPageHref('#/b/abc')).toBe('/#/b/abc');
+    expect(guestPageHref('https://stay360.sunsetbb.com/#/b/abc')).toBe('https://stay360.sunsetbb.com/#/b/abc');   // from the page's own address
   });
 });
 

@@ -18,6 +18,8 @@ import { endOfDateIn } from '../reservations/reservations.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { WHY } from './emails.js';
 import type { ChangeSettingsT, OfferSearchT } from './schemas.js';
+import { bookSite } from './site.js';
+import { unpaidRoomsLeft } from './unpaid.js';
 import { visitorAddress } from './visitor.js';
 
 export type Trx = Transaction<DB>;
@@ -36,21 +38,22 @@ const pct = (a: number, b: number) => (b > 0 ? Math.round((a * 1000) / b) / 10 :
 export const NO_PAGE = () => new NotFoundException({ code: 'NOT_FOUND', message: 'There is no booking page at this address.' });
 const CLOSED_BUSINESS = ['CANCELLED', 'ARCHIVED', 'SUSPENDED'];
 const CACHE_MS = 30_000, CACHE_MAX = 2_000, BOOK_AHEAD_DAYS = 365;
+const SOLD_OUT = { code: 'SOLD_OUT', message: 'Nothing is free for these dates and guests. Try other dates, or call us.' };
 
 export interface Settings {
   state: 'OFF' | 'TEST' | 'ON' | 'PAUSED'; hidden_plan_ids: string[]; hold_minutes: number; pay_at_hotel: boolean; bank_transfer: boolean; transfer_hours: number; transfer_min_days: number;
-  same_day_until: string | null; max_rooms: number; max_nights: number; welcome: string | null; welcome_ur: string | null; direct_benefit: string | null; direct_benefit_ur: string | null; version: number;
+  same_day_until: string | null; max_rooms: number; max_nights: number; unpaid_share_pct: number; welcome: string | null; welcome_ur: string | null; direct_benefit: string | null; direct_benefit_ur: string | null; version: number;
   /** Not a setting: whether Finance has chosen a bank account this branch's guests can pay into by transfer (change 6). Without one, transfer is not offered. */
   transfer_account: boolean;
 }
 /** The settings of a branch that has never saved any: the founder's defaults of 26 December 2026 (B-2, B-7, B-8, B-9). */
 const DEFAULTS: Settings = { state: 'OFF', hidden_plan_ids: [], hold_minutes: 15, pay_at_hotel: true, bank_transfer: true, transfer_hours: 24, transfer_min_days: 2, same_day_until: '18:00',
-  max_rooms: 3, max_nights: 30, welcome: null, welcome_ur: null, direct_benefit: null, direct_benefit_ur: null, version: 0, transfer_account: false };
+  max_rooms: 3, max_nights: 30, unpaid_share_pct: 50, welcome: null, welcome_ur: null, direct_benefit: null, direct_benefit_ur: null, version: 0, transfer_account: false };
 
 const hhmm = (t: string | null) => (t ? String(t).slice(0, 5) : null);
 const dec = (m: bigint, cur: string) => Money.ofMinor(m, cur).toDecimalString();
 const plain = (s: Settings) => ({ state: s.state, hiddenPlanIds: s.hidden_plan_ids, holdMinutes: s.hold_minutes, payAtHotel: s.pay_at_hotel, bankTransfer: s.bank_transfer, transferHours: s.transfer_hours,
-  transferMinDays: s.transfer_min_days, sameDayUntil: hhmm(s.same_day_until), maxRooms: s.max_rooms, maxNights: s.max_nights, welcome: s.welcome, welcomeUr: s.welcome_ur,
+  transferMinDays: s.transfer_min_days, sameDayUntil: hhmm(s.same_day_until), maxRooms: s.max_rooms, maxNights: s.max_nights, unpaidSharePct: s.unpaid_share_pct, welcome: s.welcome, welcomeUr: s.welcome_ur,
   directBenefit: s.direct_benefit, directBenefitUr: s.direct_benefit_ur, version: s.version });
 
 /**
@@ -150,7 +153,8 @@ export class BookingPageService {
         .where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').executeTakeFirst();
       let open = 0;
       for (const x of await trx.selectFrom('property').select('id').where('status', '=', 'LIVE').execute()) if ((await this.settingsOf(trx, x.id)).state === 'ON') open++;
-      return { ...plain(s), address: `/book/${slug}/${p.code.toLowerCase()}`, branchLive: p.status === 'LIVE',
+      // site: the page's own address, if it has one (site.ts); the staff app adds its own otherwise
+      return { ...plain(s), site: bookSite(), address: `/book/${slug}/${p.code.toLowerCase()}`, branchLive: p.status === 'LIVE',
         color: (await trx.selectFrom('property').select('brand_color').where('id', '=', propertyId).executeTakeFirstOrThrow()).brand_color,
         all: { address: `/book/${slug}`, open }, guests: { adults: Math.max(1, Number(g?.adults ?? 2)), children: Math.max(0, Number(g?.children ?? 0)) },
         transferAccount: acct ? { id: acct.id, bank: acct.bank, title: acct.title, last4: (acct.accountNumber ?? acct.iban ?? '').slice(-4) } : null,
@@ -224,7 +228,7 @@ export class BookingPageService {
         ...(i.state !== undefined && { state: i.state }), ...(i.hiddenPlanIds !== undefined && { hidden_plan_ids: [...new Set(i.hiddenPlanIds)] }), ...(i.holdMinutes !== undefined && { hold_minutes: i.holdMinutes }),
         ...(i.payAtHotel !== undefined && { pay_at_hotel: i.payAtHotel }), ...(i.bankTransfer !== undefined && { bank_transfer: i.bankTransfer }), ...(i.transferHours !== undefined && { transfer_hours: i.transferHours }),
         ...(i.transferMinDays !== undefined && { transfer_min_days: i.transferMinDays }), ...(i.sameDayUntil !== undefined && { same_day_until: i.sameDayUntil }),
-        ...(i.maxRooms !== undefined && { max_rooms: i.maxRooms }), ...(i.maxNights !== undefined && { max_nights: i.maxNights }),
+        ...(i.maxRooms !== undefined && { max_rooms: i.maxRooms }), ...(i.maxNights !== undefined && { max_nights: i.maxNights }), ...(i.unpaidSharePct !== undefined && { unpaid_share_pct: i.unpaidSharePct }),
         ...(i.welcome !== undefined && { welcome: i.welcome }), ...(i.welcomeUr !== undefined && { welcome_ur: i.welcomeUr }),
         ...(i.directBenefit !== undefined && { direct_benefit: i.directBenefit }), ...(i.directBenefitUr !== undefined && { direct_benefit_ur: i.directBenefitUr }) };
       if (!next.pay_at_hotel && !next.bank_transfer) throw new ConflictException({ code: 'NO_WAY_TO_PAY', message: 'Leave at least one way to pay: at the hotel or by bank transfer.' });
@@ -238,7 +242,7 @@ export class BookingPageService {
         if (!plans.some((x) => !next.hidden_plan_ids.includes(x.id))) throw new ConflictException({ code: 'NO_PUBLIC_PRICE', message: 'The page has no public price to offer. Add one, sold direct, or show one that is left off.' });
       }
       const values = { state: next.state, hidden_plan_ids: next.hidden_plan_ids, hold_minutes: next.hold_minutes, pay_at_hotel: next.pay_at_hotel, bank_transfer: next.bank_transfer, transfer_hours: next.transfer_hours,
-        transfer_min_days: next.transfer_min_days, same_day_until: next.same_day_until, max_rooms: next.max_rooms, max_nights: next.max_nights, welcome: next.welcome, welcome_ur: next.welcome_ur,
+        transfer_min_days: next.transfer_min_days, same_day_until: next.same_day_until, max_rooms: next.max_rooms, max_nights: next.max_nights, unpaid_share_pct: next.unpaid_share_pct, welcome: next.welcome, welcome_ur: next.welcome_ur,
         direct_benefit: next.direct_benefit, direct_benefit_ur: next.direct_benefit_ur, version: before.version + 1, updated_by: currentTenant().actorId ?? null, updated_at: new Date(this.clock.now()) };
       if (row) await trx.updateTable('booking_page').set(values).where('property_id', '=', propertyId).execute();
       else await trx.insertInto('booking_page').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, ...values }).execute();
@@ -408,6 +412,7 @@ export class BookingPageService {
         if (this.cache.size >= CACHE_MAX) this.cache.delete(this.cache.keys().next().value!);
         this.cache.set(key, { at: now, value: answer });
       }
+      answer = await this.unpaidShare(trx, propertyId, s, i, answer);
     }
     if (count) {
       // a keyed hash of who searched, new each day: it cannot be turned back into an address or a name, nor matched across days
@@ -440,7 +445,19 @@ export class BookingPageService {
         priceToken: o.quoteToken, sort: total,
       };
     }).sort((a, b) => (a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0)).map(({ sort: _sort, ...o }) => o);
-    return { ...base, offers, unavailable: offers.length ? null : { code: 'SOLD_OUT', message: 'Nothing is free for these dates and guests. Try other dates, or call us.' } };
+    return { ...base, offers, unavailable: offers.length ? null : SOLD_OUT };
+  }
+
+  /**
+   * Bookings with nothing paid, and open holds, have their share of each room type (T2): past it, a room is full on the page and only the hotel
+   * sells it. Applied to every search, kept or new, so a room shows as full at once; "few left" still counts the hotel's own rooms only.
+   */
+  private async unpaidShare<A extends { offers: unknown[]; unavailable?: unknown }>(trx: Trx, propertyId: string, s: Settings, i: OfferSearchT, answer: A): Promise<A> {
+    const offers = answer.offers as Array<{ roomType: { id: string }; roomsLeft: number }>;
+    if (!offers.length) return answer;
+    const left = await unpaidRoomsLeft(trx, propertyId, [...new Set(offers.map((o) => o.roomType.id))], i.arrival, i.departure, s.unpaid_share_pct);
+    const kept = offers.filter((o) => (left.get(o.roomType.id) ?? 0) > 0).map((o) => ({ ...o, roomsLeft: Math.min(o.roomsLeft, left.get(o.roomType.id)!) }));
+    return { ...answer, offers: kept, unavailable: kept.length ? answer.unavailable : SOLD_OUT };
   }
 
   /** A change to the page's settings shows at once, not after the 30 seconds an answer is kept. */

@@ -100,6 +100,18 @@ The booking page limits what one visitor can do (searches, holds, tries), so the
 - **How it works:** the web part (`deploy/Caddyfile`) believes the `X-Forwarded-For` header only from the proxies in `TRUSTED_PROXIES` (in `deploy/.env`), reads it from the right so a visitor cannot write their own, and gives the API just the one address. The API believes that header only from private networks, where the web part is (`TRUST_PROXY`, set only for an unusual layout).
 - **`TRUSTED_PROXIES`:** the default, the private networks, fits the setup in this guide: Caddy straight on the internet, or a proxy on the same server (it reaches the container from a Docker network). Behind a load balancer or CDN on its own public addresses, set its addresses or ranges, separated by spaces, and check again. The proxy in front must set `X-Forwarded-For` (the nginx and Caddy blocks above do).
 
+## The booking page's own address
+
+Guests book on a name of the page's own, such as `book.sunsetbb.com`, apart from the staff app (the owner's decision of 28 December 2026; docs/booking-page-security.md, T8). The staff's sign-in is never sent to that name, and that name has no staff app and no staff routes: only the page, its code and pictures, and the public routes it calls. Until it is set, the page stays at `/book/` on the staff app's address, as before.
+
+1. **A DNS record** for the new name, pointing where the staff app's name points: on the live system `book.sunsetbb.com` beside `stay360.sunsetbb.com`, on staging a name of its own beside `pms-s.sunsetbb.com` (for example `book-s.sunsetbb.com`). The same kind of record as the staff app's (an `A` record to the server's address, or a `CNAME` to the same name).
+2. **`BOOK_ADDRESS=<that name>`** in `deploy/.env` (no `https://`), then start the system again with your usual `C=` line and `up -d`. The API, its worker and the web part all take it: Caddy gets the name's HTTPS certificate by itself, as for `SITE_ADDRESS`.
+   - *On a shared server* (`docker-compose.shared.yml`): add the name to the existing proxy's block too, the same way as the staff app's (`pms-s.sunsetbb.com, book-s.sunsetbb.com { reverse_proxy 127.0.0.1:8081 }`, or a second `server_name` and `certbot -d`), keeping the `Host` header as it is.
+   - *On AWS* (`clickysoft-platform`): `BOOK_ADDRESS` goes into staging's and production's settings there, for the API, the worker and the web part, and the name wherever the staff app's name is set up there (its DNS and HTTPS certificate). It takes effect with the next release.
+3. **Check:** open `https://<that name>/book/<business>/<branch>`: the page opens. Open the old address `https://<staff app>/book/<business>/<branch>`: it moves to the new one. Open `https://<that name>/`: *Not found*. On the manager's booking page screen the address, the QR card and the website button now show the new name: print the QR card again.
+
+Old links (emails already sent, posters, the hotel's website button) keep working: the system sends them on to the new name, with what they carried. The guest's own booking page (the link in their email) stays on the staff app's address. Way back: empty `BOOK_ADDRESS` and start again; links to the new name then stop working, so keep the DNS record and name while any are out.
+
 ## Turning on email (Amazon SES)
 
 Guest messages and company statements can be sent by email from the staff app. It stays off until the server has these settings in `deploy/.env`:

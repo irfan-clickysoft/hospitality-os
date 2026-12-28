@@ -90,7 +90,8 @@ export function phoneOk(raw: string): boolean {
 export const emailOk = (raw: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw.trim());
 
 /** Where the guest's own booking page is, from the answer's link (#/b/<token>): the staff app's page, at the site's root. */
-export const guestPageHref = (link: string): string => `/${link.startsWith('#') ? link : `#${link}`}`;
+/** The guest's own booking page, in the staff app: the API gives it in full once the booking page has an address of its own (site.ts there). */
+export const guestPageHref = (link: string): string => (/^https?:\/\//.test(link) ? link : `/${link.startsWith('#') ? link : `#${link}`}`);
 
 /**
  * What the page keeps in this browser tab, so a reload or a slip of the thumb does not lose the hold or the booking:
