@@ -9,7 +9,7 @@ import { idSearchHashes } from '../front-desk/id-documents.js';
 import { normalizePhone } from './phone.js';
 import { residencyOf, type CreateGuest, type UpdateGuest } from './schemas.js';
 
-const dto = (g: any) => ({ id: g.id, fullName: g.full_name, phone: g.phone, email: g.email, nationality: g.nationality, residency: g.residency, vip: g.vip, doNotRent: g.do_not_rent, notes: g.notes, version: g.version, vipLevelId: g.vip_level_id ?? null, mergedInto: g.merged_into ?? null });
+const dto = (g: any) => ({ id: g.id, fullName: g.full_name, phone: g.phone, email: g.email, nationality: g.nationality, residency: g.residency, vip: g.vip, doNotRent: g.do_not_rent, notes: g.notes, version: g.version, vipLevelId: g.vip_level_id ?? null, mergedInto: g.merged_into ?? null, companyId: g.company_id ?? null, designation: g.designation ?? null });
 
 @Injectable()
 export class GuestsService {
@@ -77,6 +77,14 @@ export class GuestsService {
       if (i.vip !== undefined) m.vip = i.vip;
       if (i.doNotRent !== undefined) m.do_not_rent = i.doNotRent;
       if (i.notes !== undefined) m.notes = i.notes;
+      if (i.designation !== undefined) m.designation = i.designation;
+      if (i.companyId !== undefined) {
+        if (i.companyId && i.companyId !== before.company_id) {
+          const c = await trx.selectFrom('company').select('status').where('id', '=', i.companyId).executeTakeFirst();
+          if (!c || c.status === 'ARCHIVED') throw new HttpException({ code: 'COMPANY_UNKNOWN', message: 'Choose a company that is in use' }, 422);
+        }
+        m.company_id = i.companyId;
+      }
       const after = await trx.updateTable('guest').set(m as never).where('id', '=', id).where('version', '=', i.version).returningAll().executeTakeFirst();
       if (!after) throw new HttpException({ code: 'VERSION_CONFLICT', message: 'This guest was changed by someone else. Reload and try again.' }, 412);
       await this.audit.record(trx, { action: 'guest.update', resourceType: 'guest', resourceId: id, before: dto(before), after: dto(after) });

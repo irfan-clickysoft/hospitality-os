@@ -110,6 +110,7 @@ export const SECTIONS: Section[] = [
     { id: 'suppliers', label: 'fin.suppliers', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinSuppliers') },
     { id: 'payables', label: 'fin.payables', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinPayables') },
     { id: 'commissions', label: 'cm.nav', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinCommissions') },
+    { id: 'agents', label: 'ag.nav', show: any('finance.view'), Page: L(() => import('../finance/Agents.js'), 'FinAgents') },
     { id: 'requests', label: 'fin.requests', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinRequests') },
     { id: 'recurring', label: 'fin.recurring', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinRecurring') },
     { id: 'assets', label: 'fin.assets', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinAssets') },

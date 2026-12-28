@@ -8,6 +8,7 @@ import { a5En } from './a5.js';
 import { a6En } from './a6.js';
 import { a7En } from './a7.js';
 import { d1En } from './d1.js';
+import { agEn } from './ag.js';
 import { a8En } from './a8.js';
 import { bpEn } from './bp.js';
 /** English strings. Urdu (ur.ts) must define exactly the same keys — the compiler and a test enforce it. */
@@ -241,6 +242,17 @@ export const en = {
   'rack.l.CHECKED_IN': 'In house',
   'rack.l.DEPARTED': 'Left',
   'cash.none': 'You have no open cashier session.',
+  'cash.closeFor': 'Count and close for {name}', 'cash.cashier': 'Cashier', 'cash.openSince': 'open since {at}',
+  'cash.closeForHelp': '{name} left this session open, and the night audit cannot run until it is closed. Count the cash in the drawer and enter what you count.',
+  'cash.closeForReview': '{name} is told that you closed it. Someone else reviews it, because you counted it.',
+  'cash.closeForWhy': 'Why are you closing it?', 'cash.closeForWhyPh': 'Went home without closing it',
+  'cash.closeForLocked': 'If you cannot open the drawer, call {name}, enter the amount they tell you, and write that as the reason.',
+  'cash.closeNoteOther': 'Why they closed it', 'cash.closedBy': 'Closed by {by}, not by the cashier',
+  'cash.closedForYou': '{by} counted and closed your last session ({register}) on {at}. Cash counted: {counted}.',
+  'cash.youCounted': 'You counted this drawer, so someone else has to review it.',
+  'err.CLOSE_NOTE_REQUIRED': 'Write why you are closing someone else’s session.', 'err.NOT_YOUR_SESSION': 'Only the cashier, a manager, or whoever runs the night audit can close this session.',
+  'err.SELF_REVIEW': 'Someone else must review this session: you were its cashier, or you counted it.', 'err.SESSION_NOT_OPEN': 'This session is already closed.',
+  'au.closeYours': 'Count and close your session', 'au.openBooking': 'Open booking',
   'cash.open': 'Open cashier session',
   'cash.open.badge': 'Open',
   'cash.since': 'since',
@@ -588,5 +600,6 @@ export const en = {
   ...a8En,
   ...bpEn,
   ...d1En,
+  ...agEn,
 } as const;
 export type Key = keyof typeof en;

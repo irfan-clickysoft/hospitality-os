@@ -22,6 +22,7 @@ import { InventoryService } from '../inventory/inventory.service.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { holdHasMoney } from './hold-money.js';
 import { AlertsService } from './alerts.js';
+import { AgentsService } from './agents.js';
 import { SegmentsService } from './segments.js';
 import { QuoteSigner } from '../rates/quote-signer.js';
 import { RatesService } from '../rates/rates.service.js';
@@ -32,7 +33,7 @@ import { HoldsService } from './holds.js';
 import { TermsService } from '../revenue-protect/terms.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { resolveHolds } from '../night-audit/late-arrivals.js';
-import { matchRoom, prepareVip, roomFactsAt, roomWantsOf } from '../guests/profile.js';
+import { followVipArrival, matchRoom, prepareVip, roomFactsAt, roomWantsOf } from '../guests/profile.js';
 import type * as S from './schemas.js';
 import { allowedActions, deriveStatus, holdsInventory, isActive, nextStatus, type ResAction } from './state-machine.js';
 
@@ -82,6 +83,7 @@ export class ReservationsService {
     @Inject(CLOCK) private readonly clock: ClockLike,
     @Inject(TermsService) private readonly terms: TermsService,
     @Inject(SegmentsService) private readonly segments: SegmentsService,
+    @Inject(AgentsService) private readonly agents: AgentsService,
     @Inject(AlertsService) private readonly alerts: AlertsService,
   ) {}
 
@@ -246,6 +248,7 @@ export class ReservationsService {
       special_requests: i.specialRequests ?? null, expected_arrival: i.expectedArrival ?? null, created_by: userId, promo_code_id: promo?.id ?? null,
     } as never).returningAll().executeTakeFirstOrThrow();
 
+    if (i.agentId) await this.agents.setOn(trx, { propertyId, reservationId: res.id, source: i.source, currency: p.currency }, i.agentId, userId);
     await this.terms.record(trx, { propertyId, reservationId: res.id, reason: 'BOOKED', terms, requirement, userId });
     let lineNo = 0;
     for (const [k, v] of verified.entries()) {
@@ -278,7 +281,7 @@ export class ReservationsService {
     }
     // the amenity for housekeeping and the alert for the desk. A booking with no staff member is the booking page's, made for a new guest record, never a VIP
     const vip = userId ? await prepareVip(trx, propertyId, res.id, guest!.id, verified.map((v) => v.claims.arrival).sort()[0]!, userId) : null;
-    await this.audit.record(trx, { action: 'reservation.create', resourceType: 'reservation', resourceId: res.id, propertyId, after: { confirmationNo, status, source: i.source, lines: verified.length, vip, guestId: guest!.id, ...(copiedFrom ? { copiedFrom: copiedFrom.confirmation_no } : {}) } });
+    await this.audit.record(trx, { action: 'reservation.create', resourceType: 'reservation', resourceId: res.id, propertyId, after: { confirmationNo, status, source: i.source, lines: verified.length, vip, guestId: guest!.id, ...(i.agentId ? { agentId: i.agentId } : {}), ...(copiedFrom ? { copiedFrom: copiedFrom.confirmation_no } : {}) } });
     await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationCreated', propertyId, businessDate: p.business_date, payload: {
       reservationId: res.id, confirmationNo, status, channel: first.channel, source: i.source, guestId: guest!.id, atRisk: needsGuarantee, depositRequiredMinor: res.deposit_required_minor, guaranteeDeadline: res.guarantee_deadline, currency: p.currency } });
     if (status === 'CONFIRMED') await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationConfirmed', propertyId, payload: { reservationId: res.id, confirmationNo } });
@@ -321,6 +324,7 @@ export class ReservationsService {
     return {
       group: group ? { id: group.id, code: `GRP-${String(group.seq).padStart(4, '0')}`, name: group.name } : null,
       id: res.id, confirmationNo: res.confirmation_no, status: res.status, source: res.source, channel: res.channel, marketSegment: res.market_segment, segment: await this.segments.nameIn(trx, res.market_segment), externalRef: res.external_ref, companyId: res.company_id,
+      agent: await this.agents.onBooking(trx, id),
       alerts: await this.alerts.openIn(trx, id),
       residency: res.residency, guest: { id: guest.id, fullName: guest.full_name, phone: guest.phone, email: guest.email, nationality: guest.nationality, vip: guest.vip },
       guarantee: { type: res.guarantee_type, atRisk: res.at_risk, deadline: res.guarantee_deadline, depositRequired: fmt(res.deposit_required_minor, cur), depositPaid: fmt(res.deposit_paid_minor, cur), reconfirmedAt: res.reconfirmed_at },
@@ -395,6 +399,9 @@ export class ReservationsService {
         if (used.rows[0]!.n > 0) throw new HttpException({ code: 'SOURCE_LOCKED', message: 'Commission has already been worked out for this stay, or an OTA fee has been claimed, so its source can no longer be changed' }, 409);
         m.source = i.source;
       }
+      const agentBefore = await this.agents.onBooking(trx, id);
+      if (i.agentId !== undefined) await this.agents.setOn(trx, { propertyId, reservationId: id, source: i.source ?? res.source, currency: res.currency }, i.agentId, currentTenant().actorId ?? null);
+      if (m.source && (i.agentId === undefined ? agentBefore : i.agentId)) this.agents.checkSource(i.source!);
       const ref = i.externalRef === undefined ? res.external_ref : i.externalRef, source = i.source ?? res.source;
       if (source !== res.source || (ref ?? '').trim().toLowerCase() !== (res.external_ref ?? '').trim().toLowerCase()) {
         if (res.status !== 'CANCELLED') await this.otaReferenceFree(trx, propertyId, source, ref, id);
@@ -403,7 +410,7 @@ export class ReservationsService {
       const after = await trx.updateTable('reservation').set(m as never).where('id', '=', id).where('version', '=', i.version).returning('id').executeTakeFirst();
       if (!after) throw stale();
       await this.history(trx, propertyId, id, { action: 'UPDATE_DETAILS', details: { fields: Object.keys(i).filter((k) => k !== 'version') } });
-      await this.audit.record(trx, { action: 'reservation.update', resourceType: 'reservation', resourceId: id, propertyId, before: { notesInternal: res.notes_internal, externalRef: res.external_ref, source: res.source, marketSegment: res.market_segment }, after: i });
+      await this.audit.record(trx, { action: 'reservation.update', resourceType: 'reservation', resourceId: id, propertyId, before: { notesInternal: res.notes_internal, externalRef: res.external_ref, source: res.source, marketSegment: res.market_segment, agentId: agentBefore?.id ?? null }, after: i });
       return this.detail(trx, propertyId, id);
     });
   }
@@ -629,6 +636,7 @@ export class ReservationsService {
         subtotal_minor: subtotal.toString(), discount_pct: discountPct, discount_minor: discount.toString(), total_minor: (subtotal - discount).toString(), deposit_due_minor: depositDue.toString(), version: sql`version + 1` as never } as never)
         .where('id', '=', lineId).execute();
       await this.insertNights(trx, propertyId, lineId, nights, discount, cuts);
+      if (next.arrival !== line.arrival) await followVipArrival(trx, id);
       await this.terms.afterChange(trx, propertyId, id, userId);                       // terms from a payment policy follow the booking's new rooms and dates
       await this.syncDeposit(trx, res);
       await trx.updateTable('reservation').set({ version: sql`version + 1` as never }).where('id', '=', id).execute();
