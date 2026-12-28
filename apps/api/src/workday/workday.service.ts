@@ -11,6 +11,7 @@ import { otherSales } from '../folio/other-sales.js';
 import { requestNeeded } from '../guest-portal/request-needed.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { notReady } from '../housekeeping/status.js';
+import { incomeAuditWaiting } from '../night-audit/income-audit.js';
 
 export type Level = 'BLOCKER' | 'ACTION' | 'INFO';
 export interface Blocker { code: string; level: Level; amount?: { amount: string; currency: string } }
@@ -185,16 +186,23 @@ export class WorkdayService {
 
   /** What is waiting on someone, drawn from the records themselves and limited to what this user may act on. Most urgent first. */
   async inbox(propertyId: string, userId: string) {
-    const [seeRes, seeFolio, verify, take, compliance, maint, rateApprove, takeBookings, hkLead, blocks, runAudit, manage, kitchen, seeCases, manageCases, seeRestricted, setPrices] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'payment.take', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block', 'nightaudit.run', 'management.view', 'fnb.order', 'case.view', 'case.manage', 'case.restricted', 'menu.manage'].map((x) => this.can(userId, x, propertyId)));
+    const [seeRes, seeFolio, verify, take, compliance, maint, rateApprove, takeBookings, hkLead, blocks, runAudit, manage, kitchen, seeCases, manageCases, seeRestricted, setPrices, incomeAudit] = await Promise.all(['reservation.view', 'folio.view', 'payment.verify', 'payment.take', 'compliance.view', 'maintenance.view', 'rate.approve', 'reservation.create', 'housekeeping.assign', 'inventory.block', 'nightaudit.run', 'management.view', 'fnb.order', 'case.view', 'case.manage', 'case.restricted', 'menu.manage', 'income_audit.review'].map((x) => this.can(userId, x, propertyId)));
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const items: InboxItem[] = [];
       // closing the day: a night audit that stopped, a night that was never closed (everything since is recorded on the old date), or tonight's audit now due
       if (runAudit || manage) {
         const c = await this.closing(trx, propertyId, bd);
+        // D4 slice 5: the automatic audit tried and is waiting for something to be sorted out (or its manager can no longer run it)
+        const auto = !c.stopped && !c.running ? await trx.selectFrom('night_audit_auto_try').select(['outcome', 'reasons']).where('property_id', '=', propertyId).where('business_date', '=', bd).where('outcome', 'in', ['WAITING', 'NO_RIGHT']).executeTakeFirst() : undefined;
         if (c.stopped && runAudit) items.push({ id: `AUDIT_STOPPED:${bd}`, kind: 'AUDIT_STOPPED', level: 'BLOCKER', at: null, title: bd });
+        else if (auto) items.push({ id: `AUDIT_AUTO_WAITING:${bd}`, kind: auto.outcome === 'NO_RIGHT' ? 'AUDIT_AUTO_NO_RIGHT' : 'AUDIT_AUTO_WAITING', level: 'BLOCKER', at: null, count: (auto.reasons as unknown[]).length, title: bd });
         else if (c.daysBehind > 0 && !c.running) items.push({ id: `AUDIT_MISSED:${bd}`, kind: 'AUDIT_MISSED', level: 'BLOCKER', at: null, count: c.daysBehind, title: bd });
         else if (c.due && runAudit) items.push({ id: `AUDIT_DUE:${bd}`, kind: 'AUDIT_DUE', level: 'ACTION', at: null, title: bd });
+      }
+      if (incomeAudit) {                                                                           // D4 slice 5: yesterday's close is waiting for its income audit
+        const day = await incomeAuditWaiting(trx, propertyId, this.clock.now());
+        if (day) items.push({ id: `INCOME_AUDIT_DUE:${day}`, kind: 'INCOME_AUDIT_DUE', level: 'ACTION', at: null, title: day });
       }
       if (seeRes) {
         const today = await this.today(propertyId);

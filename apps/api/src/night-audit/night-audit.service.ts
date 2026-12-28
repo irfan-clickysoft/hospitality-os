@@ -180,20 +180,34 @@ export class NightAuditService {
     return this.execute(propertyId, runId, userId);
   }
 
-  private async createRun(propertyId: string, userId: string, bd: string, overrides: Array<{ kind: string; reason: string }>): Promise<string> {
+  /**
+   * D4 slice 5 (18.17): the automatic run. It starts only when nothing would stop a person — every blocking exception makes it wait, as do the warnings if
+   * the branch asked for that — and it never overrides anything. It runs in the name of the person who turned it on (the caller checks they still may).
+   * A day that already has a run (going, stopped or done) is left to the people.
+   */
+  async startAutomatic(propertyId: string, userId: string, waitOnWarnings: boolean): Promise<{ outcome: 'WAITING'; businessDate: string; reasons: Array<{ kind: string; severity: string; count: number; message: string }> } | { outcome: 'STARTED'; businessDate: string; runId: string }> {
+    const pre = await this.precheck(propertyId);
+    const reasons = pre.exceptions.filter((e) => e.severity === 'BLOCKING' || waitOnWarnings).map((e) => ({ kind: e.kind, severity: e.severity, count: e.count, message: e.message }));
+    if (reasons.length) return { outcome: 'WAITING', businessDate: pre.businessDate, reasons };
+    const runId = await this.createRun(propertyId, userId, pre.businessDate, [], 'AUTO');
+    await this.execute(propertyId, runId, userId).catch((e: unknown) => { if (!(e instanceof HttpException)) throw e; });   // a step that fails stops the run (FAILED): the desk resumes it
+    return { outcome: 'STARTED', businessDate: pre.businessDate, runId };
+  }
+
+  private async createRun(propertyId: string, userId: string, bd: string, overrides: Array<{ kind: string; reason: string }>, mode: 'MANUAL' | 'AUTO' = 'MANUAL'): Promise<string> {
     return this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId, true);
       if (p.business_date !== bd) throw fail(409, 'STALE_BUSINESS_DATE', 'The business date changed while you were checking. Look again.');
       if (p.status !== 'LIVE') throw fail(422, 'PROPERTY_NOT_LIVE', 'This property is not live yet.');
       let run;
       try {
-        run = await trx.insertInto('night_audit_run').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, business_date: bd, status: 'RUNNING', started_by: userId, overrides: JSON.stringify(overrides) } as never).returning('id').executeTakeFirstOrThrow();
+        run = await trx.insertInto('night_audit_run').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, business_date: bd, status: 'RUNNING', mode, started_by: userId, overrides: JSON.stringify(overrides) } as never).returning('id').executeTakeFirstOrThrow();
       } catch (e) {
         if ((e as { code?: string }).code === '23505') throw fail(409, 'AUDIT_RUNNING', 'A night audit already exists for this day.');
         throw e;
       }
       await trx.insertInto('night_audit_step').values(STEPS.map((k, n) => ({ tenant_id: currentTenant().tenantId, run_id: run.id, step_key: k, seq: n + 1 }))  as never).execute();
-      await this.audit.record(trx, { action: 'night_audit.start', resourceType: 'night_audit_run', resourceId: run.id, propertyId, after: { businessDate: bd, overrides }, reasonCode: overrides.length ? 'AUDIT_OVERRIDE' : undefined, note: overrides.map((o) => `${o.kind}: ${o.reason}`).join('; ') || undefined });
+      await this.audit.record(trx, { action: 'night_audit.start', resourceType: 'night_audit_run', resourceId: run.id, propertyId, after: { businessDate: bd, overrides, mode }, reasonCode: overrides.length ? 'AUDIT_OVERRIDE' : undefined, note: (mode === 'AUTO' ? 'started by itself at the set time' : overrides.map((o) => `${o.kind}: ${o.reason}`).join('; ')) || undefined });
       return run.id;
     });
   }
@@ -487,7 +501,7 @@ export class NightAuditService {
       const run = await trx.selectFrom('night_audit_run').selectAll().where('id', '=', runId).where('property_id', '=', propertyId).executeTakeFirst();
       if (!run) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Night audit run not found' });
       const steps = await trx.selectFrom('night_audit_step').selectAll().where('run_id', '=', runId).orderBy('seq').execute();
-      return { id: run.id, businessDate: run.business_date, status: run.status, startedBy: run.started_by, startedAt: run.started_at, completedAt: run.completed_at, resumedCount: run.resumed_count, overrides: run.overrides, error: run.error, summary: run.summary,
+      return { id: run.id, businessDate: run.business_date, status: run.status, mode: run.mode, startedBy: run.started_by, startedAt: run.started_at, completedAt: run.completed_at, resumedCount: run.resumed_count, overrides: run.overrides, error: run.error, summary: run.summary,
         reopened: run.reopened_at ? { at: run.reopened_at, by: run.reopened_by, reason: run.reopen_reason, result: run.reopen_result } : null,
         steps: steps.map((s) => ({ key: s.step_key, status: s.status, attempts: s.attempts, startedAt: s.started_at, finishedAt: s.finished_at, result: s.result, error: s.error })) };
     });

@@ -69,7 +69,7 @@ export const SECTIONS: Section[] = [
     { id: 'kitchen', label: 'nav.kitchen', show: any('fnb.order'), Page: L(() => import('../desk/Kitchen.js'), 'Kitchen') },
     { id: 'traces', label: 'tr.nav', show: any('fnb.order', 'maintenance.view', 'folio.view'), Page: L(() => import('../desk/DeskServices.js'), 'TracesTab') },
   ] },
-  { id: 'reports', path: '/reports', label: 'nav.reports', icon: 'reports', show: any('report.center', 'nightaudit.run', 'audit.view', 'books.view'), tabs: [
+  { id: 'reports', path: '/reports', label: 'nav.reports', icon: 'reports', show: any('report.center', 'nightaudit.run', 'audit.view', 'books.view', 'income_audit.review'), tabs: [
     { id: 'day', label: 'dy.nav', show: any('management.view'), Page: L(() => import('../insights/DayReview.js'), 'DayReview') },
     { id: 'center', label: 'ins.nav', show: any('report.center'), Page: L(() => import('../insights/ReportingCenter.js'), 'ReportingCenter') },
     { id: 'schedules', label: 'sch.nav', show: any('report.center'), Page: L(() => import('../insights/Scheduled.js'), 'Scheduled') },
@@ -77,6 +77,7 @@ export const SECTIONS: Section[] = [
     { id: 'budgets', label: 'bg.nav', show: any('rate.manage', 'management.view', 'report.view'), Page: L(() => import('../insights/Budgets.js'), 'Budgets') },
     { id: 'downloads', label: 'nav.downloads', show: any('report.view'), Page: L(() => import('../desk/Reports.js'), 'Reports') },
     { id: 'nightaudit', label: 'nav.audit', show: any('nightaudit.run'), Page: L(() => import('../desk/NightAudit.js'), 'NightAudit') },
+    { id: 'incomeaudit', label: 'ia.title', show: any('income_audit.review'), Page: L(() => import('../desk/IncomeAudit.js'), 'IncomeAudit') },
     { id: 'trail', label: 'nav.audit2', show: any('audit.view'), Page: L(() => import('../desk/AuditLog.js'), 'AuditLog') },
     { id: 'bankbook', label: 'bk.bankBook', show: any('books.view'), Page: L(() => import('../finance/Books.js'), 'BankBook') },
     { id: 'cashbook', label: 'bk.cashBook', show: any('books.view'), Page: L(() => import('../finance/Books.js'), 'CashBook') },

@@ -11,6 +11,7 @@ import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import type { Amount } from './types.js';
 import { Waiting } from '../ui/Waiting.js';
 import { ContactSheet } from '../protect/Work.js';
+import { AutoAudit } from './AutoAudit.js';
 
 /** What stops a reopen, in words: "1 payment", not "1 payments" (the counted kinds have their own text for one). */
 const blockerKey = (kind: string, n: number): Key => (n === 1 && `reo.b1.${kind}` in en ? `reo.b1.${kind}` : `reo.b.${kind}`) as Key;
@@ -108,6 +109,7 @@ export function NightAudit() {
       {days.data && days.data.items.length > 0 && (<>
         <h3>{t('au.reports')}</h3>
         <ul className="plain rows">{days.data.items.map((d) => <li key={d.businessDate}><button className="row-card" onClick={() => setReport(d.businessDate)}><span className="rc-main"><strong>{d.businessDate}</strong><span className="muted small">{d.roomsSold} {t('au.sold')} · {d.occupancyPct}%</span></span><span className="rc-side"><strong>{money(d.roomRevenue)}</strong></span></button></li>)}</ul></>)}
+      <AutoAudit base={base} />
       {can('nightaudit.reopen') && (s.lastCompleted || s.reopened) && <ReopenDay base={base} onDone={() => { st.reload(); days.reload(); setRun(null); businessDayChanged(); }} />}
       {report && <ReportSheet date={report} onClose={() => setReport(null)} />}
       {late && <ContactSheet base={`/v1/properties/${property!.id}/revenue-protect`} id={late} outcome="LATE_ARRIVAL" onDone={() => { setLate(null); st.reload(); }} onClose={() => setLate(null)} />}
