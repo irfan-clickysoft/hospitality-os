@@ -51,7 +51,8 @@ export class MaintenanceService {
   private async event(trx: Trx, id: string, action: string, userId: string, e: { from?: string | null; to?: string | null; note?: string | null; amount?: bigint } = {}) {
     await trx.insertInto('work_order_event').values({ tenant_id: currentTenant().tenantId, work_order_id: id, action, from_status: e.from ?? null, to_status: e.to ?? null, note: e.note ?? null, amount_minor: e.amount?.toString() ?? null, actor_id: userId } as never).execute();
   }
-  private async view(trx: Trx, r: Row, bd?: string) {
+  private async view(trx: Trx, r: Row, p: { currency: string; business_date: string }) {
+    const bd = p.business_date, cur = p.currency;
     const names = new Map<string, string>();
     const ids = [r.assigned_to, r.reported_by, r.done_by, r.verified_by, r.approved_by].filter((x): x is string => !!x);
     if (ids.length) for (const u of await trx.selectFrom('staff_user').select(['id', 'full_name']).where('id', 'in', ids).execute()) names.set(u.id, u.full_name);
@@ -59,11 +60,11 @@ export class MaintenanceService {
     const fromCase = r.case_id ? await trx.selectFrom('case_record').select(['ref']).where('id', '=', r.case_id).executeTakeFirst() : undefined;
     const vendor = r.vendor_id ? await trx.selectFrom('maintenance_vendor').select(['name', 'phone', 'sla_response_hours', 'sla_fix_hours']).where('id', '=', r.vendor_id).executeTakeFirst() : undefined;
     const sla = vendor && r.assigned_at ? this.slaOf(vendor, r) : null;
-    const overdue = !!bd && !!r.due_date && ACTIVE.includes(r.status) && r.due_date < bd;
+    const overdue = !!r.due_date && ACTIVE.includes(r.status) && r.due_date < bd;
     return { id: r.id, number: r.number, propertyId: r.property_id, title: r.title, description: r.description, category: r.category, priority: r.priority, status: r.status, roomId: r.room_id, room: room?.number ?? null, area: r.area,
       assignedTo: r.assigned_to, assignee: r.assigned_to ? names.get(r.assigned_to) ?? null : null, reporter: names.get(r.reported_by) ?? null, issueId: r.issue_id, caseId: r.case_id, caseRef: fromCase?.ref ?? null, blockId: r.block_id, dueDate: r.due_date, overdue,
-      cost: fmt(r.cost_minor), vendor: r.vendor, createdAt: r.created_at, startedAt: r.started_at, doneAt: r.done_at, doneNote: r.done_note, doneBy: r.done_by ? names.get(r.done_by) ?? null : null, verifiedBy: r.verified_by ? names.get(r.verified_by) ?? null : null, version: r.version,
-      kind: r.kind, estimatedCost: r.estimated_cost_minor === null ? null : fmt(r.estimated_cost_minor), vendorId: r.vendor_id, contractor: vendor?.name ?? null, contractorPhone: vendor?.phone ?? null,
+      cost: fmt(r.cost_minor, cur), vendor: r.vendor, createdAt: r.created_at, startedAt: r.started_at, doneAt: r.done_at, doneNote: r.done_note, doneBy: r.done_by ? names.get(r.done_by) ?? null : null, verifiedBy: r.verified_by ? names.get(r.verified_by) ?? null : null, version: r.version,
+      kind: r.kind, estimatedCost: r.estimated_cost_minor === null ? null : fmt(r.estimated_cost_minor, cur), vendorId: r.vendor_id, contractor: vendor?.name ?? null, contractorPhone: vendor?.phone ?? null,
       approvedBy: r.approved_by ? names.get(r.approved_by) ?? null : null, approvedAt: r.approved_at, rejectedReason: r.rejected_reason, assignedAt: r.assigned_at, sla };
   }
   private async set(trx: Trx, r: Row, to: string, patch: Record<string, unknown> = {}) {
@@ -128,7 +129,7 @@ export class MaintenanceService {
       let r: Row;
       try {
         r = await trx.insertInto('work_order').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, number: `${p.code}-WO${seq.padStart(5, '0')}`, room_id: roomId, area: i.area ?? null, case_id: i.caseId ?? null, category: i.category, title: i.title,
-          description: i.description ?? null, priority: i.priority, kind: i.kind, estimated_cost_minor: i.estimatedCost ? Money.parse(i.estimatedCost, 'PKR').minor.toString() : null, status: startStatus, assigned_to: i.assignedTo ?? null, vendor_id: i.vendorId ?? null, assigned_at: assigned ? new Date(this.clock.now()) : null, approved_by: approver ? userId : null, approved_at: approver ? new Date(this.clock.now()) : null, issue_id: i.issueId ?? null, block_id: blockId, due_date: i.dueDate ?? null, reported_by: userId } as never).returningAll().executeTakeFirstOrThrow();
+          description: i.description ?? null, priority: i.priority, kind: i.kind, estimated_cost_minor: i.estimatedCost ? Money.parse(i.estimatedCost, p.currency).minor.toString() : null, status: startStatus, assigned_to: i.assignedTo ?? null, vendor_id: i.vendorId ?? null, assigned_at: assigned ? new Date(this.clock.now()) : null, approved_by: approver ? userId : null, approved_at: approver ? new Date(this.clock.now()) : null, issue_id: i.issueId ?? null, block_id: blockId, due_date: i.dueDate ?? null, reported_by: userId } as never).returningAll().executeTakeFirstOrThrow();
       } catch (e) {
         if ((e as { code?: string }).code === '23505') throw (e as { constraint?: string }).constraint === 'work_order_one_live_per_case' ? fail(409, 'CASE_HAS_JOB', 'This complaint already has a repair job under way') : fail(409, 'ISSUE_HAS_ORDER', 'A work order already exists for that issue');
         throw e;
@@ -141,7 +142,7 @@ export class MaintenanceService {
       if (!approver) await this.outbox.publish(trx, { aggregateType: 'work_order', aggregateId: r.id, eventType: 'WorkOrderRequested', propertyId, businessDate: p.business_date, payload: { workOrderId: r.id, number: r.number, kind: i.kind, priority: i.priority } });
       await this.audit.record(trx, { action: 'maintenance.create', resourceType: 'work_order', resourceId: r.id, propertyId, after: { number: r.number, category: i.category, priority: i.priority, roomId, blockId, caseId: i.caseId ?? null } });
       await this.outbox.publish(trx, { aggregateType: 'work_order', aggregateId: r.id, eventType: 'WorkOrderCreated', propertyId, businessDate: p.business_date, payload: { workOrderId: r.id, number: r.number, roomId, priority: i.priority, outOfOrder: !!blockId } });
-      return this.view(trx, r, p.business_date);
+      return this.view(trx, r, p);
     });
   }
   private async assertTechnician(assigneeId: string, propertyId: string) {
@@ -149,7 +150,7 @@ export class MaintenanceService {
   }
 
   // ───────────── the job ─────────────
-  private async step(propertyId: string, id: string, userId: string, action: string, fn: (trx: Trx, r: Row, bd: string, isManager: boolean) => Promise<{ to: string; patch?: Record<string, unknown>; note?: string | null; amount?: bigint }>, who: 'manager' | 'assignee' | 'approver' | 'manager-or-requester') {
+  private async step(propertyId: string, id: string, userId: string, action: string, fn: (trx: Trx, r: Row, bd: string, isManager: boolean, currency: string) => Promise<{ to: string; patch?: Record<string, unknown>; note?: string | null; amount?: bigint }>, who: 'manager' | 'assignee' | 'approver' | 'manager-or-requester') {
     const manager = await this.can(userId, 'maintenance.manage', propertyId);
     return this.tdb.tx(async (trx) => {
       const r = await this.row(trx, propertyId, id, true);
@@ -158,13 +159,13 @@ export class MaintenanceService {
       if (who === 'manager-or-requester' && !manager && !(r.status === 'REQUESTED' && r.reported_by === userId)) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Only a manager, or the person who asked while it is still waiting, can cancel this' });
       if (who === 'manager' && !manager) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'This action needs the "maintenance.manage" permission' });
       if (who === 'assignee' && !manager && (r.assigned_to !== userId || !(await this.can(userId, 'maintenance.work', propertyId)))) throw fail(403, 'NOT_YOUR_JOB', 'This work order is assigned to someone else');
-      const out = await fn(trx, r, p.business_date, manager);
+      const out = await fn(trx, r, p.business_date, manager, p.currency);
       const u = await this.set(trx, r, out.to, out.patch);
       await this.event(trx, id, action, userId, { from: r.status, to: out.to, note: out.note, amount: out.amount });
       if (TO_CASE.has(action)) await this.toCase(trx, u, `WORK_${action}`, userId, out.note ?? null);
       await this.audit.record(trx, { action: `maintenance.${action.toLowerCase()}`, resourceType: 'work_order', resourceId: id, propertyId, before: { status: r.status }, after: { status: out.to }, note: out.note ?? undefined });
       await this.outbox.publish(trx, { aggregateType: 'work_order', aggregateId: id, eventType: 'WorkOrderChanged', propertyId, businessDate: p.business_date, payload: { workOrderId: id, number: r.number, from: r.status, to: out.to, action } });
-      return this.view(trx, u, p.business_date);
+      return this.view(trx, u, p);
     });
   }
   /** A step of a job raised from a complaint, written into the complaint's history (without the note when the complaint is restricted). */
@@ -177,24 +178,24 @@ export class MaintenanceService {
   private bad(r: Row, allowed: string[]) { if (!allowed.includes(r.status)) throw fail(409, 'WRONG_STATE', `A work order that is ${r.status.toLowerCase().replace('_', ' ')} cannot be changed this way`); }
 
   assign(propertyId: string, id: string, userId: string, i: z.infer<typeof S.Assign>) {
-    return this.step(propertyId, id, userId, 'ASSIGN', async (trx, r) => {
+    return this.step(propertyId, id, userId, 'ASSIGN', async (trx, r, _bd, _mgr, cur) => {
       this.bad(r, ['OPEN', 'ASSIGNED', 'WAITING']);
       if (i.assignedTo) await this.assertTechnician(i.assignedTo, propertyId); else await this.assertVendor(trx, i.vendorId!);
       const who = i.vendorId ? (await trx.selectFrom('maintenance_vendor').select('name').where('id', '=', i.vendorId).executeTakeFirstOrThrow()).name : undefined;
       return { to: r.status === 'WAITING' ? 'WAITING' : 'ASSIGNED', patch: { assigned_to: i.assignedTo ?? null, vendor_id: i.vendorId ?? null, assigned_at: new Date(this.clock.now()), ...(i.dueDate ? { due_date: i.dueDate } : {}),
-        ...(i.estimatedCost ? { estimated_cost_minor: Money.parse(i.estimatedCost, 'PKR').minor.toString() } : {}) }, note: [who ? `contractor ${who}` : null, i.dueDate ? `due ${i.dueDate}` : null].filter(Boolean).join(', ') || null };
+        ...(i.estimatedCost ? { estimated_cost_minor: Money.parse(i.estimatedCost, cur).minor.toString() } : {}) }, note: [who ? `contractor ${who}` : null, i.dueDate ? `due ${i.dueDate}` : null].filter(Boolean).join(', ') || null };
     }, 'manager');
   }
   /** A manager, admin or owner says yes (optionally giving the job to someone and setting the estimate in the same step). */
   approve(propertyId: string, id: string, userId: string, i: z.infer<typeof S.Approve>) {
-    return this.step(propertyId, id, userId, 'APPROVE', async (trx, r) => {
+    return this.step(propertyId, id, userId, 'APPROVE', async (trx, r, _bd, _mgr, cur) => {
       this.bad(r, ['REQUESTED']);
       if (i.assignedTo) await this.assertTechnician(i.assignedTo, propertyId);
       if (i.vendorId) await this.assertVendor(trx, i.vendorId);
       const blockId = i.outOfOrder ? await this.takeOut(trx, propertyId, userId, r.room_id, i.outOfOrder, r.title, r.number) : null;
       const assigned = !!(i.assignedTo || i.vendorId);
       return { to: assigned ? 'ASSIGNED' : 'OPEN', note: i.note ?? null, patch: { approved_by: userId, approved_at: new Date(this.clock.now()), ...(blockId ? { block_id: blockId } : {}), ...(i.priority ? { priority: i.priority } : {}), ...(i.dueDate ? { due_date: i.dueDate } : {}),
-        ...(i.estimatedCost ? { estimated_cost_minor: Money.parse(i.estimatedCost, 'PKR').minor.toString() } : {}), ...(assigned ? { assigned_to: i.assignedTo ?? null, vendor_id: i.vendorId ?? null, assigned_at: new Date(this.clock.now()) } : {}) } };
+        ...(i.estimatedCost ? { estimated_cost_minor: Money.parse(i.estimatedCost, cur).minor.toString() } : {}), ...(assigned ? { assigned_to: i.assignedTo ?? null, vendor_id: i.vendorId ?? null, assigned_at: new Date(this.clock.now()) } : {}) } };
     }, 'approver');
   }
   reject(propertyId: string, id: string, userId: string, i: z.infer<typeof S.Reject>) {
@@ -209,8 +210,8 @@ export class MaintenanceService {
     return this.step(propertyId, id, userId, 'WAIT', async (_t, r) => { this.bad(r, ['IN_PROGRESS', 'ASSIGNED']); return { to: 'WAITING', note: i.reason }; }, 'assignee');
   }
   done(propertyId: string, id: string, userId: string, i: z.infer<typeof S.Done>) {
-    return this.step(propertyId, id, userId, 'DONE', async (_t, r) => { this.bad(r, ['IN_PROGRESS', 'ASSIGNED']);
-      const cost = i.cost ? Money.parse(i.cost, 'PKR').minor : 0n;
+    return this.step(propertyId, id, userId, 'DONE', async (_t, r, _bd, _mgr, cur) => { this.bad(r, ['IN_PROGRESS', 'ASSIGNED']);
+      const cost = i.cost ? Money.parse(i.cost, cur).minor : 0n;
       return { to: 'DONE', patch: { done_at: new Date(this.clock.now()), done_by: userId, done_note: i.note, cost_minor: cost.toString(), vendor: i.vendor ?? null }, note: i.note, amount: cost }; }, 'assignee');
   }
   /** Someone other than the person who did the work checks it. The room comes back, and the housekeeping report it came from is closed. */
@@ -234,7 +235,7 @@ export class MaintenanceService {
       const r = await this.row(trx, propertyId, id, true); const p = await this.prop(trx, propertyId);
       if (!(await this.can(userId, 'maintenance.manage', propertyId)) && r.assigned_to !== userId) throw fail(403, 'NOT_YOUR_JOB', 'This work order is assigned to someone else');
       await this.event(trx, id, 'NOTE', userId, { note: i.note });
-      return this.view(trx, r, p.business_date);
+      return this.view(trx, r, p);
     });
   }
   /** Gives the room back: the out-of-order block ends (today on, if it had begun) and the room is marked dirty so housekeeping makes it ready. */
@@ -260,7 +261,7 @@ export class MaintenanceService {
       if (q.assignedTo) qb = qb.where('assigned_to', '=', q.assignedTo);
       if (q.category) qb = qb.where('category', '=', q.category);
       const rows = await qb.execute();
-      const items = []; for (const r of rows) items.push(await this.view(trx, r, p.business_date));
+      const items = []; for (const r of rows) items.push(await this.view(trx, r, p));
       const counts = await sql<{ status: string; n: number }>`SELECT status, count(*)::int AS n FROM work_order WHERE tenant_id = ${currentTenant().tenantId} AND property_id = ${propertyId} GROUP BY status`.execute(trx);
       return { items, counts: Object.fromEntries(counts.rows.map((c) => [c.status, c.n])) };
     });
@@ -269,7 +270,7 @@ export class MaintenanceService {
     return this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId); const r = await this.row(trx, propertyId, id);
       const ev = await trx.selectFrom('work_order_event as e').leftJoin('staff_user as u', 'u.id', 'e.actor_id').select(['e.action', 'e.from_status', 'e.to_status', 'e.note', 'e.amount_minor', 'e.at', 'u.full_name']).where('e.work_order_id', '=', id).orderBy('e.at').execute();
-      return { ...(await this.view(trx, r, p.business_date)), media: await this.extras.mediaOf(trx, id), bills: await this.extras.billsOf(trx, propertyId, id, userId, p.currency, r.estimated_cost_minor), scheduleId: r.schedule_id ?? null, events: ev.map((e) => ({ action: e.action, from: e.from_status, to: e.to_status, note: e.note, amount: e.amount_minor ? fmt(e.amount_minor) : null, at: e.at, by: e.full_name })) };
+      return { ...(await this.view(trx, r, p)), media: await this.extras.mediaOf(trx, id), bills: await this.extras.billsOf(trx, propertyId, id, userId, p.currency, r.estimated_cost_minor), scheduleId: r.schedule_id ?? null, events: ev.map((e) => ({ action: e.action, from: e.from_status, to: e.to_status, note: e.note, amount: e.amount_minor ? fmt(e.amount_minor, p.currency) : null, at: e.at, by: e.full_name })) };
     });
   }
   async technicians(propertyId: string) {
@@ -302,7 +303,7 @@ export class MaintenanceService {
         g.estimated += BigInt(r.estimated_cost_minor ?? '0'); g.actual += BigInt(r.cost_minor);
         groups.set(k ?? '', g);
       }
-      return { by: q.by, items: [...groups.values()].map((g) => ({ ...g, estimated: fmt(g.estimated), actual: fmt(g.actual) })).sort((a, b) => (b.open + b.active + b.requested) - (a.open + a.active + a.requested)) };
+      return { by: q.by, items: [...groups.values()].map((g) => ({ ...g, estimated: fmt(g.estimated, p.currency), actual: fmt(g.actual, p.currency) })).sort((a, b) => (b.open + b.active + b.requested) - (a.open + a.active + a.requested)) };
     });
   }
 

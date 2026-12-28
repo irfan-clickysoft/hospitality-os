@@ -12,7 +12,9 @@ import type * as S from './schemas.js';
 
 export type Trx = Transaction<DB>;
 export const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
-export const fmt = (m: bigint | string | number, cur = 'PKR') => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
+export const fmt = (m: bigint | string | number, cur: string) => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
+/** The currency of this business where no branch is named: that of its first open branch (migration 0150). */
+export const businessCurrency = async (trx: Trx): Promise<string> => (await sql<{ c: string }>`SELECT business_currency() AS c`.execute(trx)).rows[0]!.c;
 const FRESH_MFA_MS = 10 * 60 * 1000;
 
 @Injectable()
@@ -84,7 +86,7 @@ export class CompaniesService {
     let c;
     try {
       c = await trx.insertInto('company').values({ tenant_id: currentTenant().tenantId, name: i.name, ntn: i.ntn || null, strn: i.strn || null, address: i.address || null, contact_name: i.contactName || null,
-        contact_phone: i.contactPhone || null, contact_email: i.contactEmail || null, credit_limit_minor: Money.parse(i.creditLimit, 'PKR').minor.toString(), terms_days: i.termsDays, notes: i.notes || null, created_by: userId } as never).returningAll().executeTakeFirstOrThrow();
+        contact_phone: i.contactPhone || null, contact_email: i.contactEmail || null, credit_limit_minor: Money.parse(i.creditLimit, await businessCurrency(trx)).minor.toString(), terms_days: i.termsDays, notes: i.notes || null, created_by: userId } as never).returningAll().executeTakeFirstOrThrow();
     } catch (e) { if ((e as { code?: string }).code === '23505') throw fail(409, 'DUPLICATE', `A company called "${i.name}" already exists`); throw e; }
     await this.audit.record(trx, { action: 'company.create', resourceType: 'company', resourceId: c.id, after: { name: i.name, creditLimit: i.creditLimit, termsDays: i.termsDays } });
     return this.view(c, { owed: 0n, overdue: 0n });

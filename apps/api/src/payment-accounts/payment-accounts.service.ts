@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { applyBankSetup, type BankSetupInput } from '../finance/bank-setup.js';
-import { fmt, type Trx } from '../companies/companies.service.js';
+import { businessCurrency, fmt, type Trx } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
@@ -63,9 +63,11 @@ export class PaymentAccountsService {
   async create(userId: string, i: z.infer<typeof S.CreateAccount>) {
     if (i.setup) await this.mayDoBankSetup(userId);
     return this.tdb.tx(async (trx) => {
-      if (i.propertyId && !(await trx.selectFrom('property').select('id').where('id', '=', i.propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Property not found' });
+      const branch = i.propertyId ? await trx.selectFrom('property').select('currency').where('id', '=', i.propertyId).executeTakeFirst() : null;
+      if (i.propertyId && !branch) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Property not found' });
       let a;
-      try { a = await trx.insertInto('payment_account').values({ tenant_id: currentTenant().tenantId, property_id: i.propertyId ?? null, kind: i.kind, name: i.name, bank_name: i.bankName ?? null, account_title: i.accountTitle ?? null, last4: i.last4 ?? (i.accountNumber ? i.accountNumber.replace(/[^0-9A-Za-z]/g, '').slice(-4) : null), branch: i.branch ?? null, branch_code: i.branchCode ?? null, branch_address: i.branchAddress ?? null, iban: i.iban ?? null, account_number: i.accountNumber ?? null, swift_code: i.swiftCode ?? null, owner_type: i.ownerType, owner_name: i.ownerName ?? null, note: i.note ?? null, created_by: userId } as never).returningAll().executeTakeFirstOrThrow(); }
+      // a branch's account is in the branch's currency; a shared one starts in the business's (the column's default)
+      try { a = await trx.insertInto('payment_account').values({ ...(branch ? { currency: branch.currency } : {}), tenant_id: currentTenant().tenantId, property_id: i.propertyId ?? null, kind: i.kind, name: i.name, bank_name: i.bankName ?? null, account_title: i.accountTitle ?? null, last4: i.last4 ?? (i.accountNumber ? i.accountNumber.replace(/[^0-9A-Za-z]/g, '').slice(-4) : null), branch: i.branch ?? null, branch_code: i.branchCode ?? null, branch_address: i.branchAddress ?? null, iban: i.iban ?? null, account_number: i.accountNumber ?? null, swift_code: i.swiftCode ?? null, owner_type: i.ownerType, owner_name: i.ownerName ?? null, note: i.note ?? null, created_by: userId } as never).returningAll().executeTakeFirstOrThrow(); }
       catch (e) { if ((e as { code?: string }).code === '23505') throw fail(409, 'DUPLICATE', `An account called "${i.name}" already exists`); throw e; }
       await this.audit.record(trx, { action: 'payment_account.create', resourceType: 'payment_account', resourceId: a.id, after: { name: i.name, kind: i.kind, ownerType: i.ownerType, ownerName: i.ownerName ?? null }, reasonCode: i.ownerType === 'COMPANY' ? undefined : 'NON_COMPANY_ACCOUNT' });
       if (i.setup) await this.setupDone(trx, userId, a.id, i.setup);
@@ -154,12 +156,12 @@ export class PaymentAccountsService {
         e.in += BigInt(r.money_in); e.out += BigInt(r.money_out); e.n += r.n; e.sources[r.source] = (e.sources[r.source] ?? 0n) + BigInt(r.money_in); byAcc.set(r.account_id, e);
       }
       const maps = await this.setups(trx, accounts.map((a) => a.id));
-      const items = accounts.filter((a) => a.status === 'ACTIVE' || byAcc.has(a.id)).map((a) => { const e = byAcc.get(a.id); return { ...this.view(a as never), ...this.setupOf(a, maps), count: e?.n ?? 0, in: fmt(e?.in ?? 0n), out: fmt(e?.out ?? 0n), net: fmt((e?.in ?? 0n) - (e?.out ?? 0n)), bySource: Object.fromEntries(Object.entries(e?.sources ?? {}).map(([k, v]) => [k, fmt(v)])) }; });
+      const items = accounts.filter((a) => a.status === 'ACTIVE' || byAcc.has(a.id)).map((a) => { const e = byAcc.get(a.id); const c = a.currency; return { ...this.view(a as never), ...this.setupOf(a, maps), count: e?.n ?? 0, in: fmt(e?.in ?? 0n, c), out: fmt(e?.out ?? 0n, c), net: fmt((e?.in ?? 0n) - (e?.out ?? 0n), c), bySource: Object.fromEntries(Object.entries(e?.sources ?? {}).map(([k, v]) => [k, fmt(v, c)])) }; });
       const flagged = items.filter((i) => i.flagged);
-      const un = byAcc.get(null);
-      return { from: start, to: end, items, totalIn: fmt(items.reduce((s, i) => s + BigInt(i.in.amount.replace('.', '')), 0n)),
-        nonCompany: { accounts: flagged.length, in: fmt(flagged.reduce((s, i) => s + BigInt(i.in.amount.replace('.', '')), 0n)), net: fmt(flagged.reduce((s, i) => s + BigInt(i.net.amount.replace('.', '')), 0n)) },
-        unassigned: { count: un?.n ?? 0, in: fmt(un?.in ?? 0n), out: fmt(un?.out ?? 0n) } };
+      const un = byAcc.get(null); const cur = await businessCurrency(trx);
+      return { from: start, to: end, items, totalIn: fmt(items.reduce((s, i) => s + BigInt(i.in.amount.replace('.', '')), 0n), cur),
+        nonCompany: { accounts: flagged.length, in: fmt(flagged.reduce((s, i) => s + BigInt(i.in.amount.replace('.', '')), 0n), cur), net: fmt(flagged.reduce((s, i) => s + BigInt(i.net.amount.replace('.', '')), 0n), cur) },
+        unassigned: { count: un?.n ?? 0, in: fmt(un?.in ?? 0n, cur), out: fmt(un?.out ?? 0n, cur) } };
     });
   }
 }

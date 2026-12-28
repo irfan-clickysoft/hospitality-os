@@ -4,7 +4,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { addDays, money, newKey, nightsBetween, shortDate } from '../lib/format.js';
+import { addDays, money, newKey, nightsBetween, shortDate, houseCurrency } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { useStepUp } from '../lib/stepup.js';
 import { GuestMessage } from './GuestMessage.js';
@@ -63,7 +63,7 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
   const rooms = options.filter((o) => (picks[optKey(o)] ?? 0) > 0 && o.quoteToken).map((o) => ({ o, n: picks[optKey(o)]! }));
   const roomCount = rooms.reduce((s, r) => s + r.n, 0);
   const totalOf = rooms.reduce((s, r) => s + Number(r.o.totalExTax.amount) * r.n, 0);
-  const cur = rooms[0]?.o.totalExTax.currency ?? 'PKR';
+  const cur = rooms[0]?.o.totalExTax.currency ?? houseCurrency();
   const totalMoney = { amount: totalOf.toFixed(2), currency: cur } as Amount;
   const roomsLabel = rooms.map((r) => `${r.n} × ${r.o.roomType.name}`).join(', ');
   const bump = (o: Option, d: number) => setPicks((p) => { const k = optKey(o); const next = Math.max(0, Math.min(o.roomsLeft, (p[k] ?? 0) + d)); const total = Object.values({ ...p, [k]: next }).reduce((a, b) => a + b, 0); return total > MAX_ROOMS ? p : { ...p, [k]: next }; });

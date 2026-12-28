@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
+import { businessCurrency } from '../companies/companies.service.js';
 import { z } from 'zod';
 import type { DB, RoomMatch } from '@hos/db';
 import { AuditService } from '../audit/audit.service.js';
@@ -200,7 +201,7 @@ export class GuestProfileService {
       FROM folio_posting fp JOIN folio f ON f.tenant_id = fp.tenant_id AND f.id = fp.folio_id JOIN reservation r ON r.tenant_id = f.tenant_id AND r.id = f.reservation_id
       WHERE fp.tenant_id = ${currentTenant().tenantId} AND r.guest_id = ${id} AND fp.posting_type IN ('CHARGE','DISCOUNT','ADJUSTMENT','REVERSAL') AND NOT (fp.txn_code = ANY(${NOT_SPEND}::text[])) AND fp.txn_code NOT LIKE 'PAY\\_%'
       GROUP BY fp.txn_code, fp.currency`.execute(trx);
-    const by = new Map<string, bigint>(); let cur = 'PKR'; let total = 0n;
+    const by = new Map<string, bigint>(); let cur = spend.rows[0]?.currency ?? await businessCurrency(trx); let total = 0n;
     for (const s of spend.rows) { const k = SPEND[s.txn_code] ?? 'OTHER'; by.set(k, (by.get(k) ?? 0n) + BigInt(s.minor)); total += BigInt(s.minor); cur = s.currency; }
     const row = st.rows[0]!;
     return { stays: row.stays, nights: row.nights, firstStay: row.first, lastStay: row.last, spend: { total: fmt(total, cur), byType: ['ROOM', 'FOOD', 'LAUNDRY', 'TRANSPORT', 'HALL', 'OTHER'].filter((k) => by.has(k)).map((k) => ({ type: k, amount: fmt(by.get(k)!, cur) })) } };

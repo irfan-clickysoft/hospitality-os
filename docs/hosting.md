@@ -40,6 +40,8 @@ The first start takes a few minutes (it builds the images, creates the database,
 
 Sign in with company code `sunset`, one of the demo users (`manager@sunset.local`, `hira@sunset.local`, `accountant@sunset.local`, …) and the `DEMO_PASSWORD`.
 
+A second demo business, two US hotels with prices in dollars, is loaded beside it for consultants and partners: see [demo/us-hotel-demo.md](demo/us-hotel-demo.md).
+
 ### Rules for a test copy
 
 - **Test data only.** Never put real guests, real payments or real company details on it. The demo users share one password.

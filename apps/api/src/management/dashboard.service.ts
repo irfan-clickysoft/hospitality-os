@@ -5,7 +5,7 @@ import { AuthorizationService } from '../authz/authorization.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 
-const fmt = (m: bigint | string | number, cur = 'PKR') => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
+const fmt = (m: bigint | string | number, cur: string) => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
 const pct = (num: bigint | number, den: bigint | number) => (Number(den) > 0 ? Math.round((Number(num) * 10000) / Number(den)) / 100 : 0);
 const div = (a: bigint, b: bigint) => (b > 0n ? (a + b / 2n) / b : 0n);
 
