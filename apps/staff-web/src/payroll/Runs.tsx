@@ -8,6 +8,8 @@ import { useRoute, useSetQuery } from '../shell/router.js';
 import { useAuth } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { clean, money } from './Payroll.js';
+import { Payslips } from './Payslips.js';
+import { saveFile, type FileOut } from './file.js';
 
 type Status = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'CANCELLED' | 'REVERSED';
 type Kind = 'MONTHLY' | 'EID' | 'BONUS';
@@ -69,14 +71,18 @@ type Ask = { kind: 'return' | 'reverse' } | { kind: 'undo'; payment: Payment };
 function RunView({ id, onBack }: { id: string; onBack: () => void }) {
   const { t } = useT(); const { can } = useAuth(); const { busy, problem, run } = useAction(); const withStepUp = useStepUp();
   const [d, setD] = useState<Run | null>(null); const [edit, setEdit] = useState<PayLine | null>(null); const [ask, setAsk] = useState<Ask | null>(null); const [sure, setSure] = useState<'approve' | 'cancel' | null>(null);
-  const [picked, setPicked] = useState<string[]>([]); const [paying, setPaying] = useState(false);
+  const [slips, setSlips] = useState<string | null>(null); const [picked, setPicked] = useState<string[]>([]); const [paying, setPaying] = useState(false);
   const load = async () => { const r = await run(() => api<Run>('GET', `/v1/payroll/runs/${id}`)); if (r) { setD(r); setPicked([]); } };
   useEffect(() => { void load(); /* eslint-disable-line react-hooks/exhaustive-deps */ }, []);
   const act = async (what: string, body?: object) => { const go = () => api('POST', `/v1/payroll/runs/${id}/${what}`, body); if (await run(() => (what === 'decide' || what === 'reverse' ? withStepUp(go) : go()))) { setSure(null); setAsk(null); await load(); } };
   if (!d) return <section className="stack"><div><button className="link" onClick={onBack}>{t('pr.backToRuns')}</button></div>{problem ? <ErrorLine code={problem.code} detail={problem.detail} /> : <Spinner />}</section>;
+  if (slips) return <Payslips runId={id} only={slips === 'all' ? null : slips} onBack={() => setSlips(null)} />;
   const prep = can('payroll.prepare'); const draft = d.status === 'DRAFT'; const approved = d.status === 'APPROVED'; const owed = d.lines.filter((l) => !l.paid && !zero(l.net)); const pay = approved && prep && can('books.record') && owed.length > 0;
   const decide = d.status === 'SUBMITTED' && can('payroll.approve'); const paidSome = d.payments.some((p) => !p.undone); const total = owed.filter((l) => picked.includes(l.id)).reduce((s, l) => s + Math.round(Number(l.net) * 100), 0);
   const bonus = d.kind !== 'MONTHLY'; const next: Key = draft ? (bonus ? 'pr.next.BONUS' : 'pr.next.DRAFT') : d.status === 'SUBMITTED' ? 'pr.next.SUBMITTED' : approved ? (owed.length ? 'pr.next.APPROVED' : 'pr.next.PAID') : d.status === 'REVERSED' ? 'pr.next.REVERSED' : 'pr.next.CANCELLED';
+  const byBank = approved && prep && can('finance.bank_details') ? owed.filter((l) => l.payMethod === 'BANK') : []; const some = byBank.filter((l) => picked.includes(l.id));
+  // the people ticked, or everyone still to be paid by bank
+  const bankList = async () => { const r = await run(() => withStepUp(() => api<FileOut>('POST', `/v1/payroll/runs/${id}/bank-list`, some.length ? { lineIds: some.map((l) => l.id) } : {}))); if (r) saveFile(r); };
   return (
     <section className="stack">
       <div className="no-print"><button className="link" onClick={onBack}>{t('pr.backToRuns')}</button></div>
@@ -89,6 +95,8 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
       <div className="kpis">{([...(bonus ? [] : [['pr.k.salaries', d.totals.salaries]]), ['pr.k.bonus', d.totals.bonus], ['pr.k.deductions', d.totals.deductions], ['pr.toPay', d.totals.net], ...(approved ? [['pr.stillOwed', d.totals.due]] : [])] as Array<[Key, string]>).map(([k, v]) => <div key={k} className="kpi static"><strong dir="ltr">{money(v)}</strong><span>{t(k)}</span></div>)}</div>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
 
+      {approved && <div className="row wrap no-print"><button onClick={() => setSlips('all')}>{t('pr.slipsAll')}</button>{byBank.length > 0 && <button disabled={busy} onClick={() => void bankList()}>{t('pr.bankList', { n: some.length || byBank.length })}</button>}</div>}
+      {byBank.length > 0 && <p className="muted small no-print">{t('pr.bankListHelp')}</p>}
       {pay && <div className="row wrap"><button onClick={() => setPicked(owed.filter((l) => l.payMethod === 'BANK').map((l) => l.id))}>{t('pr.pickBank')}</button><button onClick={() => setPicked(owed.filter((l) => l.payMethod === 'CASH').map((l) => l.id))}>{t('pr.pickCash')}</button>
         <button className="primary" disabled={!picked.length} onClick={() => setPaying(true)}>{picked.length ? t('pr.markPaidN', { n: picked.length, a: money((total / 100).toFixed(2)) }) : t('pr.markPaid')}</button></div>}
       <div className="tablewrap"><table className="nighttable small books-table"><thead><tr>{pay && <th scope="col"><span className="sr-only">{t('pr.pick')}</span></th>}<th scope="col">{t('pr.name')}</th><th scope="col">{t('pr.branch')}</th><th scope="col">{t('pr.paidBy')}</th><th scope="col" className="num">{t('pr.salary')}</th><th scope="col">{t('pr.changes')}</th><th scope="col" className="num">{t('pr.toPay')}</th><th scope="col"><span className="sr-only">{t('fin.actions')}</span></th></tr></thead>
@@ -96,7 +104,7 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
           <tr key={l.id}>{pay && <td>{!l.paid && !zero(l.net) && <input type="checkbox" aria-label={t('pr.pickOne', { name: l.name })} checked={picked.includes(l.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, l.id] : picked.filter((x) => x !== l.id))} />}</td>}
             <th scope="row"><bdi>{l.name}</bdi><br /><span className="muted"><bdi>{l.jobTitle}</bdi></span></th><td><bdi>{l.branch}</bdi></td><td>{l.payMethod === 'CASH' ? t('pr.CASH') : <><bdi>{l.bank}</bdi> <span dir="ltr">••{l.accountLast4}</span></>}</td><td className="num" dir="ltr">{money(l.salary)}</td>
             <td>{l.outsideDays > 0 && <div>{t('pr.partMonth', { n: 30 - l.outsideDays })}</div>}{l.unpaidDays > 0 && <div>{t('pr.unpaidN', { n: l.unpaidDays })}</div>}{FIELDS.filter((k) => !zero(l[k])).map((k) => <div key={k}>{t(`pr.f.${k}`)} <span dir="ltr">{k === 'advance' || k === 'tax' ? '−' : '+'}{money(l[k])}</span></div>)}{l.note && <div className="muted"><bdi>{l.note}</bdi></div>}</td>
-            <td className="num" dir="ltr"><strong>{money(l.net)}</strong></td><td>{l.paid ? <Badge tone="clean">{t('pr.paid')}</Badge> : draft && prep && <button className="link" aria-label={t('pr.changeOf', { name: l.name })} onClick={() => setEdit(l)}>{t('pr.edit')}</button>}</td></tr>))}</tbody>
+            <td className="num" dir="ltr"><strong>{money(l.net)}</strong></td><td>{approved && !(zero(l.net) && zero(l.earned) && zero(l.bonus)) && <><button className="link" aria-label={t('pr.slipOf', { name: l.name })} onClick={() => setSlips(l.id)}>{t('pr.slip')}</button> </>}{l.paid ? <Badge tone="clean">{t('pr.paid')}</Badge> : draft && prep && <button className="link" aria-label={t('pr.changeOf', { name: l.name })} onClick={() => setEdit(l)}>{t('pr.edit')}</button>}</td></tr>))}</tbody>
         {d.byBranch.length > 1 && <tfoot>{d.byBranch.map((b) => <tr key={b.branchId}>{pay && <td />}<th scope="row" colSpan={5}><bdi>{b.branch}</bdi> ({b.people})</th><td className="num" dir="ltr">{money(b.net)}</td><td /></tr>)}</tfoot>}</table></div>
 
       {d.payments.length > 0 && <><h3>{t('pr.payments')}</h3><div className="tablewrap"><table className="nighttable small books-table"><thead><tr><th scope="col">{t('pr.entry')}</th><th scope="col">{t('pr.date')}</th><th scope="col">{t('pr.branch')}</th><th scope="col">{t('pr.paidFrom')}</th><th scope="col" className="num">{t('pr.people')}</th><th scope="col" className="num">{t('pr.amount')}</th><th scope="col"><span className="sr-only">{t('fin.actions')}</span></th></tr></thead>
