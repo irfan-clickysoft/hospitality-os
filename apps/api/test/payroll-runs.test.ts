@@ -27,6 +27,7 @@ beforeAll(async () => {
   const acc = await addUser(T.tenantId, 'acc@runs.test'); await assignRole(T.tenantId, acc, 'accountant', 'TENANT', null); ACC = as(T.tenantId, acc); ACCM = as(T.tenantId, acc, { mfa: true }); OTHER = await user('acc2', 'accountant');
   bank = (await ok(call('POST', 'payment-accounts', OM, { kind: 'BANK', name: 'Meezan', bankName: 'Meezan Bank', accountTitle: 'Hotel', accountNumber: '0101-0102345678', ownerType: 'COMPANY' }), 201)).id;
   await hire('Ali', A, '30000'); await hire('Bilal', A, '45000'); await hire('Chand', B, '60000');
+  await ok(call('POST', 'payroll/advances', ACC, { employeeId: emp.Ali, amount: '3000', date: '2026-07-01' }), 201);      // owed from before: a pay run can only take back what is owed
 });
 afterAll(async () => { await app.close(); });
 
@@ -60,7 +61,7 @@ describe('payroll: the monthly pay run', () => {
     await ok(change(id, 'Ali', { unpaidDays: 2, overtime: '1500', bonus: '1000', salesBonus: '500', advance: '3000', tax: '200', note: 'Two days off' }));
     d = await run(id); expect(line(d, 'Ali')).toMatchObject({ earned: '28000.00', net: '27800.00', unpaidDays: 2 });
     expect(d.totals).toEqual({ salaries: '149500.00', bonus: '1500.00', deductions: '3200.00', net: '147800.00', due: '147800.00' });
-    await code(change(id, 'Bilal', { advance: '45001' }), 400, 'NET_BELOW_ZERO'); await code(change(id, 'Dawood', { unpaidDays: 16 }), 400, 'TOO_MANY_DAYS');
+    await code(change(id, 'Bilal', { tax: '45001' }), 400, 'NET_BELOW_ZERO'); await code(change(id, 'Dawood', { unpaidDays: 16 }), 400, 'TOO_MANY_DAYS');
     for (const bad of [{ unpaidDays: 0.3 }, { unpaidDays: -1 }, { bonus: '-5' }, { bonus: 'x' }]) expect((await change(id, 'Bilal', bad)).statusCode, JSON.stringify(bad)).toBe(400);
   });
 

@@ -21,10 +21,11 @@ const open = async (page, h) => { await page.evaluate((x) => { window.location.h
 const api = await session('accountant@sunset.local'); const list = await api.get('/v1/books'); const [b1, b2] = list.branches; const month = b1.businessDate.slice(0, 7);
 const tag = Date.now().toString().slice(-5); const people = [[`Asma ${tag}`, b1, 'CASH', '30000'], [`Babar ${tag}`, b1, 'BANK', '45000'], [`Celia ${tag}`, b2, 'BANK', '60000']];
 for (const [fullName, b, payMethod, salary] of people) await api.post('/v1/payroll/employees', { fullName, jobTitle: 'Housekeeper', branchId: b.id, joinedOn: '2026-01-01', payMethod, salary, ...(payMethod === 'BANK' ? { bankName: 'HBL', accountNumber: '1234-5678901' } : {}) });
+const asma = (await api.get('/v1/payroll/employees')).items.find((e) => e.fullName === people[0][0]); await api.post('/v1/payroll/advances', { employeeId: asma.id, amount: '1000', date: b1.businessDate });
 const owner = await session('owner@sunset.local'); const { secret } = await owner.post('/v1/auth/mfa/enroll'); const s0 = stepNow(); await owner.post('/v1/auth/mfa/confirm', { code: totp(secret, s0) });
 
 const page = await signIn('accountant@sunset.local'); await open(page, '/payroll?tab=runs'); await page.getByRole('heading', { name: 'Pay runs' }).waitFor();
-await page.getByLabel('Month').fill(month); await page.getByRole('button', { name: 'Prepare payroll' }).click(); await page.getByRole('heading', { name: new RegExp(`Payroll for ${month}`) }).waitFor();
+await page.getByLabel('Month', { exact: true }).fill(month); await page.getByRole('button', { name: 'Prepare payroll' }).click(); await page.getByRole('heading', { name: new RegExp(`Payroll for ${month}`) }).waitFor();
 const row = (p, n) => p.getByRole('row').filter({ hasText: `${n} ${tag}` });
 check('everyone is on the list with their salary', /30,000/.test(await row(page, 'Asma').innerText()) && /60,000/.test(await row(page, 'Celia').innerText()));
 await row(page, 'Asma').getByRole('button').click(); const sheet = page.getByRole('dialog');

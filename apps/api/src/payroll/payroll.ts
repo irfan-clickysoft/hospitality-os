@@ -120,7 +120,7 @@ export class PayrollService {
       if (e.left_on && i.fromMonth > e.left_on.slice(0, 7)) throw err(409, 'EMPLOYEE_LEFT', `This person's last working day was ${e.left_on}.`);
       // a month that is already approved was paid at the old salary, so a new one there would never be paid
       const done = (await sql<{ m: string }>`SELECT to_char(max(l.month), 'YYYY-MM') AS m FROM payroll_line l JOIN payroll_run r ON r.tenant_id = l.tenant_id AND r.id = l.run_id
-        WHERE l.employee_id = ${id} AND l.live AND r.status = 'APPROVED' AND l.month >= ${`${i.fromMonth}-01`}::date
+        WHERE l.employee_id = ${id} AND l.live AND l.kind = 'MONTHLY' AND r.status = 'APPROVED' AND l.month >= ${`${i.fromMonth}-01`}::date
           AND l.month < coalesce((SELECT min(s.from_month) FROM payroll_salary s WHERE s.tenant_id = l.tenant_id AND s.employee_id = l.employee_id AND s.from_month > ${`${i.fromMonth}-01`}::date), 'infinity'::date)`.execute(trx)).rows[0]!.m;
       if (done) throw err(409, 'SALARY_MONTH_APPROVED', `Payroll for ${done} is already approved with the old salary. Enter the new salary from a later month; add what is owed for earlier months as a bonus or overtime in the next pay run.`);
       await trx.insertInto('payroll_salary').values({ tenant_id: currentTenant().tenantId, employee_id: id, from_month: `${i.fromMonth}-01`, amount_minor: value.toString(), currency: cur, reason: i.reason, created_by: userId }).execute();
