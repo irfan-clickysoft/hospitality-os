@@ -1,4 +1,4 @@
--- 0145 Who the guest is at their company, what they like to drink, their parking, and VIP preparations that follow the booking.
+-- 0146 Who the guest is at their company, what they like to drink, their parking, and VIP preparations that follow the booking.
 --   guest.company_id, guest.designation   the company the guest travels for and their job there (Owner, CEO...), beside the VIP level
 --   preference_option                     two more kinds: DRINK (the welcome drink) and PARKING
 --   trace.vip, reservation_alert.vip      made from a guest's VIP level, so they can follow a change of level or of arrival date
