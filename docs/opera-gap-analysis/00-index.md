@@ -36,7 +36,7 @@ An area's score is the average of its features' scores, each feature counting th
 
 | Features (areas 2–30) | Completed | Requires improvement | Partially completed | Missing | Requires integration |
 |---:|---:|---:|---:|---:|---:|
-| 538 | 401 | 4 | 38 | 71 | 24 |
+| 538 | 403 | 4 | 36 | 71 | 24 |
 
 ## Score by area
 
@@ -68,7 +68,7 @@ An area's score is the average of its features' scores, each feature counting th
 | 24. Guest engagement and upselling | P2 | 9 | 7 | 0 | 0 | 0 | 2 | 78% | 78% | 78% | 100% |
 | 25. Management reports | P2 | 16 | 14 | 0 | 2 | 0 | 0 | 94% | 94% | 97% | 100% |
 | 26. Reporting capabilities | P2 | 14 | 10 | 0 | 2 | 0 | 2 | 79% | 79% | 86% | 100% |
-| 27. Multi-property and chain management | P1 | 16 | 10 | 0 | 3 | 0 | 3 | 72% | 72% | 84% | 100% |
+| 27. Multi-property and chain management | P1 | 16 | 12 | 0 | 1 | 0 | 3 | 78% | 78% | 84% | 100% |
 | 28. User management and security | P1 | 16 | 15 | 0 | 1 | 0 | 0 | 97% | 97% | 100% | 100% |
 | 29. Mobile operations | P1 | 9 | 9 | 0 | 0 | 0 | 0 | 100% | 100% | 100% | 100% |
 | 30. APIs and third-party integrations | P2 | 21 | 0 | 0 | 5 | 14 | 2 | 12% | 33% | 43% | 100% |
@@ -85,7 +85,7 @@ An area's score is the average of its features' scores, each feature counting th
 | E. Sales, events and banquets | 59 | 53% | 53% | 79% | 100% |
 | F. Guest experience and loyalty | 37 | 46% | 50% | 89% | 100% |
 | G. Reporting and BI | 30 | 87% | 87% | 92% | 100% |
-| H. Enterprise and technology | 62 | 62% | 69% | 77% | 100% |
+| H. Enterprise and technology | 62 | 64% | 71% | 77% | 100% |
 
 ## Roadmap
 
