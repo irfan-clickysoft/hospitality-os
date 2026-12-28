@@ -177,7 +177,7 @@ describe('emails guests did not get, on the manager’s screen', () => {
     const ids = [];
     for (const pay of ['AT_HOTEL', 'AT_HOTEL', 'AT_HOTEL'] as const) {
       const b = await book(pay, '2026-11-20');
-      ids.push((await adminDb.selectFrom('reservation').select(['id', 'confirmation_no']).where('confirmation_no', '=', b.confirmationNo).executeTakeFirstOrThrow()));
+      ids.push((await adminDb.selectFrom('reservation').select(['id', 'confirmation_no']).where('tenant_id', '=', T.tenantId).where('confirmation_no', '=', b.confirmationNo).executeTakeFirstOrThrow()));
     }
     const row = (r: { id: string }, kind: string, status: string, reason: string | null, ago: number) => ({
       tenant_id: T.tenantId, property_id: H.pid, reservation_id: r.id, kind, language: 'en', status, reason, created_at: new Date(MORNING - ago * 3_600_000),

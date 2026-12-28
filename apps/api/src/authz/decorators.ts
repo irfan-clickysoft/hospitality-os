@@ -6,6 +6,7 @@ export const PUBLIC_ROUTE = 'hos:public-route';
 export const AUTHENTICATED_ONLY = 'hos:authenticated-only';
 export const ALLOW_PENDING_MFA = 'hos:allow-pending-mfa';
 export const OWN_ORIGIN_CHECK = 'hos:own-origin-check';
+export const HOTEL_PAGE = 'hos:hotel-page';
 
 export interface RequirePermissionMeta {
   permission: string;
@@ -30,3 +31,6 @@ export const AllowPendingMfa = () => SetMetadata(ALLOW_PENDING_MFA, true);
 
 /** A route authenticated by a bearer token (never a cookie) that checks the browser Origin against its own list (the MCP server and Vapi's dashboard). The app-wide Origin check is skipped for it; each use is reviewed. */
 export const OwnOriginCheck = () => SetMetadata(OWN_ORIGIN_CHECK, true);
+
+/** A public route of the booking page, which a hotel's own address may reach (booking-page/hotel-address.ts); no other route is reached there. */
+export const HotelPage = () => SetMetadata(HOTEL_PAGE, true);

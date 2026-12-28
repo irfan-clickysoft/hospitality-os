@@ -4,7 +4,7 @@ import { AllBranches } from './Business.js';
 import { isCallUs, pageApi, previewApi, previewOf, stopOffers, type Booked, type BranchPage, type CallUs, type Guest, type Hold, type Offer, type Offers, type Pay, type Search, type Summary } from './api.js';
 import { BookedView, CallUsView, EndedView } from './Done.js';
 import { DetailsForm, HoldBar, Review, StayCard } from './Checkout.js';
-import { ALL, addressOf, askedSearch, businessOf, firstSearch, fits, holdTokens, keep, kept, withinRooms, withoutSearch } from './flow.js';
+import { ALL, askedSearch, businessHref, firstSearch, fits, holdTokens, hotelOf, keep, kept, pageAt, withinRooms, withoutSearch } from './flow.js';
 import { useWords } from './locale.js';
 import { HotelInfo, Results, SearchForm } from './Search.js';
 import { Empty, LangButton, Note, Top, brandStyle, smallSrcSet, troubleOf, useTrouble, type Trouble } from './ui.js';
@@ -22,12 +22,12 @@ const SEARCH_AGAIN = new Set(['RESIDENCY_CHANGED', 'NOT_SELLABLE', 'QUOTE_INVALI
 
 /**
  * A branch's public booking page: /book/<business>/<branch>. The page of all a business's branches: /book/<business> (step 7). And
- * /book/stop-offers, where the link in a booking email leads.
+ * /book/stop-offers, where the link in a booking email leads. On a hotel's own address the same pages are /<branch>, / and /stop-offers.
  */
 export function BookingPage() {
-  const addr = useMemo(() => addressOf(window.location.pathname), []); const all = useMemo(() => businessOf(window.location.pathname), []);
-  if (window.location.pathname.replace(/\/+$/, '') === '/book/stop-offers') return <Guard><StopOffers /></Guard>;
-  return <Guard>{addr ? <Loaded business={addr.business} branch={addr.branch} preview={previewOf(window.location.search)} /> : all ? <AllBranches business={all} /> : <Empty kind="NOT_FOUND" />}</Guard>;
+  const at = useMemo(() => pageAt(window.location.pathname, hotelOf()), []);
+  if (at.kind === 'stop') return <Guard><StopOffers /></Guard>;
+  return <Guard>{at.kind === 'branch' ? <Loaded business={at.business} branch={at.branch} preview={previewOf(window.location.search)} /> : at.kind === 'business' ? <AllBranches business={at.business} /> : <Empty kind="NOT_FOUND" />}</Guard>;
 }
 
 /**
@@ -125,7 +125,7 @@ function Loaded({ business, branch, preview = null }: { business: string; branch
   const choose = async (o: Offer, rooms: number) => {
     setBusy(true); setNotice(null);
     try { const h = await a.hold(holdTokens(o, rooms)); store({ hold: h.token, search: search ?? undefined }); setStep({ k: 'details', token: h.token, hold: h }); }
-    catch (e) { const x = troubleOf(e); if (search && ['QUOTE_INVALID', 'NOT_AVAILABLE', 'ROOMS_BUSY'].includes(x.code)) void find(search, trouble(x)); else setNotice(trouble(x)); }
+    catch (e) { const x = troubleOf(e); if (search && ['QUOTE_INVALID', 'NOT_AVAILABLE', 'ROOMS_BUSY', 'FULL_ONLINE'].includes(x.code)) void find(search, trouble(x)); else setNotice(trouble(x)); }
     finally { setBusy(false); }
   };
   const sendDetails = async (g: Guest) => {
@@ -152,7 +152,7 @@ function Loaded({ business, branch, preview = null }: { business: string; branch
   const holding = step.k === 'details' || step.k === 'review';
   return (
     <div className="bp" style={brandStyle(page.branch.color)}>
-      <Top name={page.business.name} logoUrl={page.branch.logoUrl} back={fromAll && step.k === 'search' ? `/book/${business}` : null} />
+      <Top name={page.business.name} logoUrl={page.branch.logoUrl} back={fromAll && step.k === 'search' ? businessHref(business, hotelOf()) : null} />
       {preview && <p className="bp-preview" role="note">{t('preview.banner')}</p>}
       <main className={`bp-main bp-${step.k}`}>
         <Hero page={page} big={step.k === 'search'} />

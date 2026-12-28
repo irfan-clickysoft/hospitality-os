@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { Public, RequirePermission } from '../authz/decorators.js';
+import { HotelPage, Public, RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
@@ -13,6 +13,8 @@ import { BookingHoldService, HoldBody, HoldToken } from './holds.js';
 import { BookingTrial, TrialBody } from './trial.js';
 import { ChangeSettings, OfferSearch, PageAddress } from './schemas.js';
 import { visitorAddress } from './visitor.js';
+import { AuthorizationService } from '../authz/authorization.service.js';
+import { BookingAddresses } from './hotel-address.js';
 
 const P = { scope: (req: any) => ({ propertyId: req.params.propertyId }) };
 const uuid = () => new ParseUUIDPipe();
@@ -53,7 +55,7 @@ export class BookingPageController {
  * The public booking page of a branch: /v1/public/<business>/<branch>. No sign-in. An address whose page is not ON answers exactly as one
  * that does not exist. Each visitor may load pages and search prices only so often.
  */
-@Controller('v1/public/:business/:branch')
+@Controller('v1/public/:business/:branch') @HotelPage()
 export class PublicBookingPageController {
   constructor(@Inject(BookingPageService) private readonly svc: BookingPageService, @Inject(BookingHoldService) private readonly holds: BookingHoldService, @Inject(BookingConfirmService) private readonly book: BookingConfirmService,
     @Inject(RateLimiter) private readonly limiter: RateLimiter) {}
@@ -123,7 +125,7 @@ const BusinessAddress = z.object({ business: PageAddress.shape.business });
  * finds rooms at each of them; choosing one goes on at that branch's own page, which holds the rooms. No sign-in; a business with no branch
  * open answers exactly as an address that does not exist.
  */
-@Controller('v1/public-business/:business')
+@Controller('v1/public-business/:business') @HotelPage()
 export class PublicBusinessPageController {
   constructor(@Inject(BookingPageService) private readonly svc: BookingPageService, @Inject(RateLimiter) private readonly limiter: RateLimiter) {}
   private guard(req: FastifyRequest, reply: FastifyReply, key: string, n: number, params: unknown) {
@@ -149,9 +151,45 @@ export class PublicBusinessPageController {
   }
 }
 
+const ANY = { anyScope: true } as const;
+const AddressBody = z.object({ host: z.string().trim().min(1).max(300) }).strict();
+/**
+ * The business's own address for its booking page (hotel-address.ts): anyone who manages a branch's page sees it and may check its records;
+ * only who manages the business (its owner) names or removes it, as it changes every branch's links.
+ */
+@Controller('v1/booking-page-address')
+export class BookingAddressController {
+  constructor(@Inject(BookingAddresses) private readonly addresses: BookingAddresses, @Inject(AuthorizationService) private readonly authz: AuthorizationService) {}
+  private async canChange() { return (await this.authz.check(currentTenant().actorId!, { permission: 'tenant.manage' })).effect === 'ALLOW'; }
+  @Get() @RequirePermission('booking_page.manage', ANY)
+  async read() { return this.addresses.read(await this.canChange()); }
+  @Put() @RequirePermission('tenant.manage')
+  set(@Body() body: unknown) { return this.addresses.set(parse(AddressBody, body ?? {}).host); }
+  @Post('check') @RequirePermission('booking_page.manage', ANY) @HttpCode(200)
+  async check() { return this.addresses.check(await this.canChange()); }
+  @Delete() @RequirePermission('tenant.manage') @HttpCode(204)
+  remove() { return this.addresses.remove(); }
+}
+
+/**
+ * The web server asks here before it gets an HTTPS certificate for a name a visitor asked for (deploy/Caddyfile, on_demand_tls): yes only
+ * for a hotel's LIVE address. Only the web server asks, from inside: from the internet this address is not found (deploy/Caddyfile). No limit
+ * per caller, as all its questions come from one address; each name's answer is kept 30 seconds (hotel-address.ts), also a no.
+ */
+@Controller('v1/public-domains')
+export class PublicDomainsController {
+  constructor(@Inject(BookingAddresses) private readonly addresses: BookingAddresses) {}
+  @Public() @Get('allowed')
+  async allowed(@Query('domain') domain: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
+    reply.header('Cache-Control', 'no-store');
+    if (typeof domain !== 'string' || !(await this.addresses.allowed(domain))) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Not a hotel\'s address here.' });
+    return { allowed: true };
+  }
+}
+
 const StopBody = z.object({ token: z.string().trim().min(10).max(300) }).strict();
 /** The way out of offers in every booking email (CHM-NOT-002): the link opens /book/stop-offers, whose one button posts here. */
-@Controller('v1/public-offers')
+@Controller('v1/public-offers') @HotelPage()
 export class PublicOffersController {
   constructor(@Inject(BookingEmails) private readonly emails: BookingEmails, @Inject(RateLimiter) private readonly limiter: RateLimiter) {}
   @Public() @Post('stop') @HttpCode(200)

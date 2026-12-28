@@ -66,7 +66,7 @@ describe('one visitor in one day', () => {
     const first = await hold(ip); const t = first.r.json().token as string;
     await ok(call('PATCH', `${page}/holds/${t}/guest`, ip, guest()));
     const made = await ok(call('POST', `${page}/holds/${t}/confirm`, ip, { pay: 'AT_HOTEL', total: first.total }));
-    const row = await adminDb.selectFrom('booking_hold').selectAll().where('reservation_id', '=', made.id ?? (await adminDb.selectFrom('reservation').select('id').where('confirmation_no', '=', made.confirmationNo).executeTakeFirstOrThrow()).id).executeTakeFirstOrThrow();
+    const row = await adminDb.selectFrom('booking_hold').selectAll().where('reservation_id', '=', made.id ?? (await adminDb.selectFrom('reservation').select('id').where('tenant_id', '=', T.tenantId).where('confirmation_no', '=', made.confirmationNo).executeTakeFirstOrThrow()).id).executeTakeFirstOrThrow();
     await earlier(row, BOOKINGS_PER_VISITOR_PER_DAY - 1, 'CONVERTED');
     const before = await adminDb.selectFrom('reservation').select(({ fn }) => fn.countAll<string>().as('n')).where('property_id', '=', H.pid).executeTakeFirstOrThrow();
     const next = await hold('2001:db8:77:1::99');                          // another address of the same IPv6 home: the same visitor

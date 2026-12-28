@@ -3,7 +3,7 @@ import { HttpAdapterHost } from '@nestjs/core';
 import multipart from '@fastify/multipart';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { Public, RequirePermission } from '../authz/decorators.js';
+import { HotelPage, Public, RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { MAX_VIDEO, MediaService } from './media.service.js';
 
@@ -40,7 +40,7 @@ export class MediaController implements OnModuleInit {
   async remove(@Param('propertyId', uuid()) p: string, @Param('roomTypeId', uuid()) rt: string, @Param('mediaId', uuid()) id: string) { await this.svc.remove(p, rt, id); }
 
   /** The file itself. Public on purpose: it is what the guest's email points at. The name is unguessable and nothing here lists or searches. */
-  @Public() @Get('media/:tenantId/:file')
+  @Public() @HotelPage() @Get('media/:tenantId/:file')
   async file(@Param('tenantId') tenantId: string, @Param('file') file: string, @Headers('range') range: string | undefined, @Query('w') w: string | undefined, @Res({ passthrough: true }) reply: FastifyReply) {
     const f = await this.svc.open(tenantId, file, w);
     reply.header('Content-Type', f.type).header('Accept-Ranges', 'bytes').header('Cache-Control', 'public, max-age=86400').header('X-Content-Type-Options', 'nosniff');

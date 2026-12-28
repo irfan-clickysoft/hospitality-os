@@ -17,6 +17,7 @@ import { readGuestInfo } from '../property-setup/guest-info.js';
 import { holdHasMoney } from '../reservations/hold-money.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { transferAccountOf } from './booking-page.service.js';
+import { liveHostIn, pageLinks } from './hotel-address.js';
 import { WHY, bookingEmail, type EmailFacts, type EmailKind, type Lang } from './emails.js';
 
 type Trx = Transaction<DB>;
@@ -192,7 +193,8 @@ export class BookingEmails implements OnModuleInit {
     const owed = row.kind === 'LAPSED' ? 0n : await this.folios.bookingOwedIn(trx, r.property_id, r.id, r.residency as 'RESIDENT' | 'NON_RESIDENT');
     const account = due > 0n && row.kind !== 'LAPSED' ? await transferAccountOf(trx, r.property_id) : null;
     const token = row.kind === 'LAPSED' ? null : await guestTokenIn(trx, r.property_id, r.id);
-    const site = base();
+    const site = base();                // the guest's own page is part of the staff app's address (#/b/…)
+    const page = pageLinks(await liveHostIn(trx), String(t.slug).toLowerCase());   // the hotel's own address once LIVE, else the page's
     const pol = (shown[0]!.policy ?? {}) as { cancellationRule?: CancellationRule | null; noShowRule?: NoShowRule | null; depositRule?: DepositRule | null };
     const words = (row.language === 'ur' ? policyWordsUr : policyWords)({ cancellationRule: pol.cancellationRule ?? null, noShowRule: pol.noShowRule ?? null, depositRule: pol.depositRule ?? null }, r.currency);
     return {
@@ -206,9 +208,9 @@ export class BookingEmails implements OnModuleInit {
         advance: due > 0n ? { amountMinor: due, payBy: waiting ? r.option_expires_at : r.guarantee_deadline } : null,
         account: account ? { bank: account.bank, branch: account.branch, title: account.title, accountNumber: account.accountNumber, iban: account.iban } : null,
         guestPage: site && token ? `${site}/#/b/${token}` : null,
-        bookAgain: site ? `${site}/book/${t.slug}/${p.code.toLowerCase()}` : null,
+        bookAgain: page.branch(p.code),
         policy: { cancellation: words.cancellation, noShow: words.noShow },
-        offers: !!consent, stopOffers: consent && site ? `${site}/book/stop-offers?t=${stopToken(currentTenant().tenantId, g.id)}` : null,
+        offers: !!consent, stopOffers: consent ? page.stopOffers(stopToken(currentTenant().tenantId, g.id)) : null,
       },
     };
   }
