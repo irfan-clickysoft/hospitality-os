@@ -1,4 +1,4 @@
--- 0145 Commission agents (Phase 2, D5, first part): people or firms who bring guests for a share. One list for the whole business; each agent has their own terms:
+-- 0146 Commission agents (Phase 2, D5, first part): people or firms who bring guests for a share. One list for the whole business; each agent has their own terms:
 -- a percentage, a fixed amount per booking, or a fixed amount per room per night. A booking keeps the terms its agent had when put on it, so a later change never touches it.
 CREATE TABLE booking_agent (
   tenant_id    uuid NOT NULL REFERENCES tenant(id),
