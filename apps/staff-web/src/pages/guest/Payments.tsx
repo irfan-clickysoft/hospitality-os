@@ -134,6 +134,7 @@ function PriceTable({ pr, rooms }: { pr: Extract<Pricing, { billedTo: 'GUEST' }>
         </tbody>
         <tfoot><tr><th scope="row">{pr.taxes.length ? t('gp.totalIncTax') : t('gp.total')}</th><td className="num"><M a={pr.other ? { ...pr.total, amount: ((minor(pr.total) + minor(pr.other)) / 100).toFixed(2) } : pr.total} /></td></tr></tfoot>
       </table>
+      {pr.inCurrency && <p className="small fxline"><span dir="ltr">{t('fx.about', { amount: money({ amount: pr.inCurrency.total, currency: pr.inCurrency.currency }) })}</span> <span className="muted">{t('fx.at', { rate: pr.inCurrency.rate, base: pr.inCurrency.base, cur: pr.inCurrency.currency, date: shortDate(pr.inCurrency.date, locale) })}. {t('fx.billNote', { base: pr.inCurrency.base, cur: pr.inCurrency.currency })}</span></p>}
       <p className="muted small">{pr.taxes.length ? t('gp.priceNote') : t('gp.priceNoteNoTax')}</p>
     </details>
   );

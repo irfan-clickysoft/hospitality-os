@@ -19,6 +19,7 @@ import { QuoteSigner } from './quote-signer.js';
 import { SalesControlsService } from './sales-controls.js';
 import { planPackageSnaps } from './packages.js';
 import { liveRules, occupancyBp, rulesFor } from './pricing-rules.js';
+import { fxOut, fxToday } from './currencies.js';
 import { nightParts, nightTaxLines, type PackageSnap } from './package-split.js';
 import { netNights } from './inclusive.js';
 import type { TaxVersionRule } from '../tax/engine.js';
@@ -387,6 +388,7 @@ export class RatesService {
     if (discount.effect === 'DENY') throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'You may not create quotes for this property' });
     return this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId); const cur = p.currency;
+      const fx = i.currency && i.currency !== cur ? await fxToday(trx, propertyId, i.currency, p.business_date) : null;      // shown in the guest's currency too (D6)
       let approval = null as Awaited<ReturnType<typeof usableApproval>>;
       if (i.approvalId) {
         approval = await usableApproval(trx, i.approvalId, userId);
@@ -476,14 +478,15 @@ export class RatesService {
             taxNote: inclusive.has(baseId) && rules.length > 0 ? 'This plan’s prices include tax. Each night’s price is shown here as its amount before tax, with the tax that brings it back to the price.' : 'Amounts exclude tax. Taxes are added at the end of the quote and on the invoice.',
             taxes: [...taxByCode.values()].map((e) => ({ code: e.code, ratePercent: e.rateBp / 100, taxable: fmt(e.taxableMinor, cur), tax: fmt(e.taxMinor, cur) })), taxTotal: fmt(taxTotal, cur), totalIncTax: fmt(discounted + taxTotal, cur),
             depositDue: fmt(q.depositDueMinor, cur), policy: q.policy,
+            ...(fx ? { inCurrency: fxOut(fx, cur, { totalExTax: discounted, taxTotal, totalIncTax: discounted + taxTotal, depositDue: q.depositDueMinor }) } : {}),
             quoteToken: bookable ? this.signer.sign({ propertyId, planId: pr.id, roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: i.extraBeds,
               channel: i.channel, residency: i.residency, companyId: i.companyId ?? null, agentId: i.agentId ?? null, currency: cur, subtotalMinor: discounted.toString(), discountPct: promoHere ? pctHere : optPct ?? i.discountPct, discountApproved: optDecision.effect === 'ALLOW', ...(approvedHere ? { approvalId: approval!.id } : {}), ...(promoHere ? { promoId: promo!.id } : {}), ...(exactCuts ? { nightCutsMinor: exactCuts.map((c) => c.toString()) } : perNight ? { nightBp } : {}), ...(fixedCut > 0n ? { discountAmountMinor: fixedCut.toString() } : {}),
-              depositDueMinor: q.depositDueMinor.toString(), nightsHash }, 900, this.clock.now()) : null,
+              depositDueMinor: q.depositDueMinor.toString(), nightsHash, ...(fx ? { fxRateId: fx.id } : {}) }, 900, this.clock.now()) : null,
           });
         }
       }
       options.sort((a, b) => a.roomOrder - b.roomOrder || (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));          // room types in house order, cheapest rate first
-      return { arrival: i.arrival, departure: i.departure, nights: nightsOf(i.arrival, i.departure).length, currency: cur, businessDate: p.business_date, promo: promo ? { code: promo.code, name: promo.name, discountPct: promo.bp / 100 } : null,
+      return { arrival: i.arrival, departure: i.departure, nights: nightsOf(i.arrival, i.departure).length, currency: cur, businessDate: p.business_date, fx: fx ? { id: fx.id, currency: fx.currency, rate: fx.rate, date: fx.date, source: fx.source } : null, promo: promo ? { code: promo.code, name: promo.name, discountPct: promo.bp / 100 } : null,
         options: options.map(({ sortKey: _k, roomOrder: _o, ...rest }) => rest) };
     });
   }

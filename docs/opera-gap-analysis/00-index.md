@@ -36,7 +36,7 @@ An area's score is the average of its features' scores, each feature counting th
 
 | Features (areas 2–30) | Completed | Requires improvement | Partially completed | Missing | Requires integration |
 |---:|---:|---:|---:|---:|---:|
-| 538 | 401 | 4 | 35 | 74 | 24 |
+| 538 | 401 | 4 | 36 | 73 | 24 |
 
 ## Score by area
 
@@ -49,7 +49,7 @@ An area's score is the average of its features' scores, each feature counting th
 | 5. Room availability and inventory | P1 | 18 | 16 | 1 | 0 | 0 | 1 | 93% | 100% | 100% | 100% |
 | 6. Front desk management | P1 | 28 | 25 | 0 | 0 | 2 | 1 | 89% | 89% | 89% | 100% |
 | 7. Guest profile and CRM | P1 | 22 | 19 | 0 | 1 | 0 | 2 | 89% | 89% | 93% | 100% |
-| 8. Rate and pricing management | P1 | 27 | 24 | 0 | 0 | 1 | 2 | 89% | 89% | 100% | 100% |
+| 8. Rate and pricing management | P1 | 27 | 24 | 0 | 1 | 1 | 1 | 91% | 91% | 100% | 100% |
 | 9. Packages and additional services | P2 | 17 | 13 | 0 | 1 | 0 | 3 | 79% | 79% | 82% | 100% |
 | 10. Channel manager and distribution | P1 | 17 | 0 | 0 | 1 | 2 | 14 | 3% | 82% | 94% | 100% |
 | 11. Corporate and travel agency management | P2 | 15 | 13 | 1 | 0 | 0 | 1 | 92% | 93% | 93% | 100% |
@@ -79,7 +79,7 @@ An area's score is the average of its features' scores, each feature counting th
 | Section | Features | Today | After P1 | After P2 | After P3 |
 |---|---:|---:|---:|---:|---:|
 | A. Core PMS | 137 | 91% | 92% | 94% | 100% |
-| B. Revenue and commercial | 76 | 68% | 86% | 93% | 100% |
+| B. Revenue and commercial | 76 | 69% | 87% | 93% | 100% |
 | C. Housekeeping and operations | 54 | 100% | 100% | 100% | 100% |
 | D. Finance and accounting | 83 | 94% | 95% | 98% | 100% |
 | E. Sales, events and banquets | 59 | 53% | 53% | 79% | 100% |

@@ -1,6 +1,7 @@
 import { RegSign } from '../desk/RegExtras.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BookingAgent } from '../desk/Agents.js';
+import { BookingCurrency } from '../desk/Currencies.js';
 import { api, ApiError, NetworkError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
@@ -113,6 +114,7 @@ function ContextRail({ stay }: { stay: Stay }) {
         {srcMsg && <p className="small" role="alert">{srcMsg}</p>}
         <SegmentLine r={r} onChanged={stay.refresh} />
         <BookingAgent r={r} onChanged={stay.refresh} />
+        <BookingCurrency r={r} onChanged={stay.refresh} />
         {phone ? <p className="small"><a href={`tel:${phone}`} dir="ltr">{phone}</a>{wa && <> · <a href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer">{t('wa.open')}</a></>}</p> : <p className="small"><StatusBadge tone="warn" icon="alert">{t('ws.noPhone')}</StatusBadge></p>}
       </section>
       <section className="ctx-card" aria-labelledby="ctx-stay"><h2 id="ctx-stay">{t('ws.stay')}</h2>

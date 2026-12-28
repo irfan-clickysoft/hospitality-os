@@ -7,6 +7,7 @@ import { FolioService } from '../folio/folio.service.js';
 import { openRejections } from '../folio/open-rejections.js';
 import { TaxService } from '../tax/tax.service.js';
 import { nightParts, nightTaxLines, readSnap } from '../rates/package-split.js';
+import { fxById, fxOut } from '../rates/currencies.js';
 
 type Trx = Transaction<DB>;
 const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
@@ -123,8 +124,10 @@ export class GuestPricing {
     const depositRequired = BigInt(r.deposit_required_minor);
     // the advance still needed to guarantee the booking: never more than what is missing once every payment so far is counted
     const outstanding = depositRequired - (paid > BigInt(r.deposit_paid_minor) ? paid : BigInt(r.deposit_paid_minor));
+    const fx = await fxById(trx, r.guest_fx_rate_id);              // the guest's own currency, at the rate they were told when they booked (D6)
     return {
       billedTo: 'GUEST' as const, currency: cur, rooms,
+      inCurrency: fx ? fxOut(fx, cur, { total: roomTotal + extrasTotal + taxTotal + other, balance }) : null,
       roomTotal: fmt(roomTotal, cur), ...(extras.length ? { extras, extrasTotal: fmt(extrasTotal, cur) } : {}),
       taxes: taxes.map((e) => ({ name: names.find((x) => x.code === e.code)?.name ?? e.code, ratePercent: e.rateBp / 100, amount: fmt(e.taxMinor, cur) })), taxTotal: fmt(taxTotal, cur), total: fmt(roomTotal + extrasTotal + taxTotal, cur),
       other: other !== 0n ? fmt(other, cur) : null, paid: fmt(paid, cur), checking: checking > 0n ? fmt(checking, cur) : null, balance: fmt(balance, cur),

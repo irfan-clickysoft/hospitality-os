@@ -18,6 +18,8 @@ export interface QuoteClaims {
   approvalId?: string;
   /** The promotion code this price comes from; the booking uses it up once (A7). */
   promoId?: string;
+  /** The exchange rate the guest was shown the price at (D6); the booking keeps it. */
+  fxRateId?: string;
   depositDueMinor: string; nightsHash: string; exp: number;
 }
 

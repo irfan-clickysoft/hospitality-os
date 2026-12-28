@@ -12,6 +12,8 @@ export interface Room {
 }
 export type Pricing = { billedTo: 'COMPANY'; company: string | null } | {
   billedTo: 'GUEST'; currency: string;
+  /** the total in the guest's own currency, at the rate they were told when they booked (D6); the bill stays in `currency` */
+  inCurrency?: { currency: string; rate: string; base: string; date: string; total: string; balance: string } | null;
   rooms: Array<{ ratePlan: string | null; mealPlan: string | null; includes?: string[]; excludes?: string[]; periods: Array<{ from: string; to: string; nights: number; rate: Amt; amount: Amt }>; subtotal: Amt; discount: Amt | null; total: Amt }>;
   roomTotal: Amt;
   /** extras booked with the stay (Phase 2, D1): an airport pick-up, a cake, late check-out */

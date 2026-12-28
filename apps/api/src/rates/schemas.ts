@@ -59,6 +59,8 @@ export const QuoteRequest = z.object({
   channel: channel.default('DIRECT'), residency: z.enum(['RESIDENT', 'NON_RESIDENT']).default('RESIDENT'), companyId: uuid.nullish(),
   /** The travel agent the booking comes through (D5). Its contracted agent rates open to it. */
   agentId: uuid.nullish(),
+  /** Show the prices in the guest's currency too, at today's rate (D6). The bill stays in the branch's currency. */
+  currency: z.string().regex(/^[A-Z]{3}$/, 'a currency code such as USD').optional(),
   roomTypeId: uuid.nullish(), discountPct: z.number().min(0).max(100).default(0),
   /** Quote a room for a group's guest: the rooms its block is holding count as available to this quote. */
   groupId: uuid.optional(),

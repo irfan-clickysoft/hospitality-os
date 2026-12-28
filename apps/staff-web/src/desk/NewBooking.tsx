@@ -18,6 +18,7 @@ import { autoSegment, segName, useSegments } from './Segments.js';
 import { WaitlistForm } from './Waitlist.js';
 
 interface Option {
+  inCurrency?: { currency: string; rate: string; base: string; date: string; totalExTax: string; totalIncTax: string; depositDue: string };
   promo?: { code: string; name: string } | null;
   roomType: { id: string; code: string; name: string }; plan: { id: string; code: string; name: string; mealPlan: string; includes?: string[]; excludes?: string[] }; roomsLeft: number; bookable: boolean; reasons: Array<{ code: string; message: string }>;
   nights: Array<{ date: string; total: string; discountPct: number; discount: string; payable: string; rules?: Array<{ name: string; kind: string; change: string; occupancyPct?: number }> }>; totalExTax: Amount; taxes?: Array<{ code: string; ratePercent: number; tax: Amount }>; taxTotal?: Amount; totalIncTax?: Amount; pricesIncludeTax?: boolean; depositDue: Amount; policy: Parameters<typeof policyLines>[1]; quoteToken: string | null; discount: unknown;
@@ -38,6 +39,8 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
   const base = `/v1/properties/${property!.id}`;
   const [step, setStep] = useState<'search' | 'options' | 'guest' | 'confirm' | 'done'>('search');
   const [arrival, setArrival] = useState(initial.arrival); const [nights, setNights] = useState(copyOf?.nights ?? 1); const [roomsWanted, setRoomsWanted] = useState(copyOf ? Math.min(MAX_ROOMS, copyOf.lines.length) : 1); const [adults, setAdults] = useState(copyOf?.adults ?? 2); const [children, setChildren] = useState(copyOf?.children ?? 0);
+  const fxList = useLive<{ base: string; items: Array<{ currency: string; status: string; today: { rate: string } | null }> }>(`${base}/currencies`, 300_000);      // the guest's currency (D6)
+  const [showIn, setShowIn] = useState('');
   const companies = useLive<{ items: Array<{ id: string; name: string; status: string; kind?: string; iataCode?: string | null }> }>(can('company.view') ? '/v1/companies' : null, 300_000);
   const [companyId, setCompanyId] = useState(copyOf?.companyId ?? ''); const [agentId, setAgentId] = useState(copyOf?.agentId ?? ''); const [eta, setEta] = useState('');      // D5: the agent it comes through
   const [foreign, setForeign] = useState(copyOf?.guest.residency === 'NON_RESIDENT'); const [source, setSource] = useState<(typeof SOURCES)[number]>((SOURCES as readonly string[]).includes(copyOf?.source ?? '') ? copyOf!.source as (typeof SOURCES)[number] : 'PHONE');
@@ -67,7 +70,7 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
   const bump = (o: Option, d: number) => setPicks((p) => { const k = optKey(o); const next = Math.max(0, Math.min(o.roomsLeft, (p[k] ?? 0) + d)); const total = Object.values({ ...p, [k]: next }).reduce((a, b) => a + b, 0); return total > MAX_ROOMS ? p : { ...p, [k]: next }; });
 
   const pct = (v: string) => Math.min(100, Math.max(0, Number(v) || 0));
-  const quoteCore = () => ({ arrival, departure, adults, children, channel: CHANNEL[source], residency: foreign ? 'NON_RESIDENT' : 'RESIDENT', ...(companyId ? { companyId } : {}), ...(agentId ? { agentId } : {}), ...(initial.roomTypeId ? { roomTypeId: initial.roomTypeId } : {}), ...(groupId ? { groupId } : {}),
+  const quoteCore = () => ({ arrival, departure, adults, children, channel: CHANNEL[source], residency: foreign ? 'NON_RESIDENT' : 'RESIDENT', ...(companyId ? { companyId } : {}), ...(agentId ? { agentId } : {}), ...(showIn ? { currency: showIn } : {}), ...(initial.roomTypeId ? { roomTypeId: initial.roomTypeId } : {}), ...(groupId ? { groupId } : {}),
     ...(promo.trim() ? { promoCode: promo.trim().toUpperCase() } : {}), ...agreedBody() });
   const quoteBody = () => ({ ...quoteCore(), ...(discApproval?.status === 'APPROVED' ? { approvalId: discApproval.id } : {}) });
   const negActive = Object.keys(negotiationParams(neg, arrival)).length > 0;
@@ -152,6 +155,10 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
           {segments.data.items.map((s) => <option key={s.code} value={s.code}>{segName(s, locale)}</option>)}</select>
           <span className="muted small">{t('seg.autoHelp')}</span></label>}
         <label className="check"><input type="checkbox" checked={foreign} onChange={(e) => setForeign(e.target.checked)} /> {t('bk.foreign')}</label>
+        {fxList.data && fxList.data.items.some((c) => c.status === 'ACTIVE') && <label>{t('fx.showIn')}<select value={showIn} onChange={(e) => setShowIn(e.target.value)}>
+          <option value="">{fxList.data.base}</option>
+          {fxList.data.items.filter((c) => c.status === 'ACTIVE').map((c) => <option key={c.currency} value={c.currency} disabled={!c.today}>{c.today ? c.currency : t('fx.noRate', { cur: c.currency })}</option>)}</select>
+          {showIn && <span className="muted small">{t('fx.billNote', { base: fxList.data.base, cur: showIn })}</span>}</label>}
         {!groupId && <label>{t('pc.enter')} ({t('common.optional')})<input value={promo} maxLength={24} dir="ltr" onChange={(e) => setPromo(e.target.value.toUpperCase())} /></label>}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         <div className="actions"><button className="primary" disabled={busy} onClick={search}>{t('bk.search')}</button></div>
@@ -178,6 +185,7 @@ export function NewBooking({ initial, businessDate, onClose, onOpenReservation, 
           <div key={`${o.roomType.id}-${o.plan.id}`} className="card inner stack">
             <div className="row between"><strong>{o.roomType.name}</strong><span className="muted small">{o.plan.name}{o.promo ? <> · <Badge tone="neutral">{t('pc.applied', { code: o.promo.code })}</Badge></> : null}</span></div>
             <div className="row between"><span className="big">{money(o.pricesIncludeTax && o.totalIncTax ? o.totalIncTax : o.totalExTax)}</span><Badge tone="neutral">{t('bk.left', { n: o.roomsLeft })}</Badge></div>
+            {o.inCurrency && <p className="small fxline"><span dir="ltr">{t('fx.about', { amount: money({ amount: o.pricesIncludeTax ? o.inCurrency.totalIncTax : o.inCurrency.totalExTax, currency: o.inCurrency.currency }) })}</span> <span className="muted">{t('fx.at', { rate: o.inCurrency.rate, base: o.inCurrency.base, cur: o.inCurrency.currency, date: shortDate(o.inCurrency.date, locale) })}</span></p>}
             {o.pricesIncludeTax && <p className="small muted">{t('tx.inclQuote')}</p>}
             {o.plan.includes?.length ? <p className="small">{t('pk.includes')}: {o.plan.includes.join(', ')}{o.plan.excludes?.length ? <span className="muted"> · {t('pk.excludes')}: {o.plan.excludes.join(', ')}</span> : null}</p> : null}
             <table className="nighttable small"><thead><tr><th scope="col">{t('bk.night')}</th><th scope="col">{t('bk.rate')}</th><th scope="col">{t('bk.discount')}</th><th scope="col">{t('bk.youCharge')}</th></tr></thead>

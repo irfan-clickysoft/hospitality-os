@@ -37,6 +37,7 @@ import type * as S from './schemas.js';
 import { allowedActions, deriveStatus, holdsInventory, isActive, nextStatus, type ResAction } from './state-machine.js';
 import { callOffMoves } from '../front-desk/move-calloff.js';
 import { rankRooms, type BedWish } from '../front-desk/room-choice.js';
+import { fxById, fxOut } from '../rates/currencies.js';
 
 type Trx = Transaction<DB>;
 /** What a booking line's rate includes, as it was booked (D1): each package with its parts and what it leaves out. */
@@ -248,6 +249,7 @@ export class ReservationsService {
       guarantee_type: guaranteeType, at_risk: needsGuarantee, guarantee_deadline: needsGuarantee && terms.dueAt ? new Date(terms.dueAt) : confirmOnPayment ? optionExpiresAt : null,
       deposit_required_minor: needsGuarantee || guaranteeType === 'COMPANY' || confirmOnPayment ? depositTotal.toString() : '0', confirm_on_payment: confirmOnPayment, notes_internal: i.notesInternal ?? null, notes_guest: i.notesGuest ?? null,
       special_requests: i.specialRequests ?? null, expected_arrival: i.expectedArrival ?? null, created_by: userId, promo_code_id: promo?.id ?? null,
+      guest_fx_rate_id: verified.find((v) => v.claims.fxRateId)?.claims.fxRateId ?? null,          // the rate the guest was shown the price at (D6)
     } as never).returningAll().executeTakeFirstOrThrow();
 
     await this.terms.record(trx, { propertyId, reservationId: res.id, reason: 'BOOKED', terms, requirement, userId });
@@ -299,6 +301,12 @@ export class ReservationsService {
   }
 
   // ───────────── read ─────────────
+  /** The booking's total shown in the guest's currency at the rate they were told (D6); the bill stays in the branch's currency. */
+  private async guestFx(trx: Trx, rateId: string | null, cur: string, totalMinor: bigint, depositMinor: bigint) {
+    const fx = await fxById(trx, rateId);
+    return fx ? fxOut(fx, cur, { totalExTax: totalMinor, depositRequired: depositMinor }) : null;
+  }
+
   async detail(trx: Trx, propertyId: string, id: string) {
     const { res, lines } = await this.load(trx, propertyId, id);
     const cur = res.currency;
@@ -329,7 +337,7 @@ export class ReservationsService {
       residency: res.residency, guest: { id: guest.id, fullName: guest.full_name, phone: guest.phone, email: guest.email, nationality: guest.nationality, vip: guest.vip },
       guarantee: { type: res.guarantee_type, atRisk: res.at_risk, deadline: res.guarantee_deadline, depositRequired: fmt(res.deposit_required_minor, cur), depositPaid: fmt(res.deposit_paid_minor, cur), reconfirmedAt: res.reconfirmed_at },
       optionExpiresAt: res.option_expires_at, penalty: { amount: fmt(res.penalty_minor, cur), reason: res.penalty_reason, waived: res.penalty_waived, onBill: fmt(BigInt(res.penalty_minor) > 0n ? await this.folios.penaltyOnBill(trx, id) : 0n, cur) },
-      notes: { internal: res.notes_internal, guest: res.notes_guest, specialRequests: res.special_requests }, expectedArrival: res.expected_arrival ? String(res.expected_arrival).slice(0, 5) : null, totalExTax: fmt(total, cur), version: res.version, createdAt: res.created_at, cancelledAt: res.cancelled_at, cancelReason: res.cancel_reason,
+      notes: { internal: res.notes_internal, guest: res.notes_guest, specialRequests: res.special_requests }, expectedArrival: res.expected_arrival ? String(res.expected_arrival).slice(0, 5) : null, totalExTax: fmt(total, cur), guestCurrency: await this.guestFx(trx, res.guest_fx_rate_id, cur, total, BigInt(res.deposit_required_minor)), version: res.version, createdAt: res.created_at, cancelledAt: res.cancelled_at, cancelReason: res.cancel_reason,
       lines: lines.map((l) => {
         const a = assigns.filter((x) => x.assignment_ref === l.id);
         const live = a.find((x) => x.status === 'ASSIGNED' || x.status === 'IN_HOUSE');

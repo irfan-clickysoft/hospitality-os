@@ -17,6 +17,17 @@ export const d6En = {
   'pr.none': 'No pricing rules yet.', 'pr.yours': 'You wrote this rule, so a different manager approves it.',
   'pr.night': '{name}: {change}', 'pr.nightOcc': '{name}: {change} ({pct}% sold)',
   'err.RULE_LIVE': 'Only a draft can be changed. Switch this rule off and write a new one.', 'err.RULE_NOT_DRAFT': 'This rule is no longer a draft. Reload to see it.',
+  'fx.nav': 'Currencies', 'fx.title': 'Currencies and exchange rates',
+  'fx.intro': 'Guests are always charged in {base}. Add the currencies guests ask about, say where each day\'s rate comes from, and set the rate each day. Quotes, quotations and bookings can then show the price in the guest\'s currency at that rate, as a guide.',
+  'fx.add': 'Add a currency', 'fx.code': 'Currency', 'fx.source': 'Where the rate comes from', 'fx.sourceHelp': 'For example: State Bank of Pakistan, interbank selling rate', 'fx.save': 'Add',
+  'fx.today': 'Today\'s rate', 'fx.notSet': 'Not set today', 'fx.perUnit': '{base} for 1 {cur}', 'fx.set': 'Set today\'s rate', 'fx.change': 'Change today\'s rate', 'fx.reason': 'Why it changes', 'fx.rate': 'Rate',
+  'fx.setBy': 'set by {name}', 'fx.times': 'set {n} times today', 'fx.history': 'Rates of the last 30 days', 'fx.off': 'Switch off', 'fx.on': 'Switch on', 'fx.editSource': 'Change where it comes from',
+  'fx.st.ACTIVE': 'Taken', 'fx.st.OFF': 'Switched off', 'fx.missing': 'No rate set today for {list}: prices cannot be shown in it until it is.', 'fx.empty': 'No other currencies yet: everything is shown in {base}.',
+  'fx.noRight': 'Someone allowed to set exchange rates sets today\'s rate.', 'fx.showIn': 'Show prices in', 'fx.noRate': '{cur} (no rate today)',
+  'fx.about': 'About {amount}', 'fx.at': 'at {rate} {base} to 1 {cur}, the rate of {date}', 'fx.guest': 'Guest\'s currency', 'fx.billNote': 'The bill is in {base}; the amount in {cur} is a guide.', 'fx.showBooking': 'Show this booking in',
+  'fx.quoteIn': 'Show the total in', 'fx.sameAsBill': '{base} only',
+  'err.NO_RATE_TODAY': 'Today\'s rate for this currency has not been set. It is set under Administration, Currencies.', 'err.CURRENCY_NOT_ACCEPTED': 'This branch does not take that currency. It is added under Administration, Currencies.',
+  'err.CURRENCY_OFF': 'This currency is switched off. Switch it on first.', 'err.CURRENCY_EXISTS': 'This currency is already on the list.', 'err.BASE_CURRENCY': 'That is this branch\'s own currency.', 'err.UNSUPPORTED_CURRENCY': 'That currency cannot be used yet.',
 } as const;
 
 export const d6Ur: Record<keyof typeof d6En, string> = {
@@ -37,4 +48,15 @@ export const d6Ur: Record<keyof typeof d6En, string> = {
   'pr.none': 'ابھی قیمت کا کوئی اصول نہیں۔', 'pr.yours': 'یہ اصول آپ نے لکھا ہے، اس لیے کوئی دوسرا مینیجر اسے منظور کرے گا۔',
   'pr.night': '{name} کی وجہ سے {change}', 'pr.nightOcc': '{name} کی وجہ سے {change} ({pct}% بک)',
   'err.RULE_LIVE': 'صرف مسودہ بدلا جا سکتا ہے۔ یہ اصول بند کر کے نیا لکھیں۔', 'err.RULE_NOT_DRAFT': 'یہ اصول اب مسودہ نہیں رہا۔ دیکھنے کے لیے دوبارہ لوڈ کریں۔',
+  'fx.nav': 'کرنسیاں', 'fx.title': 'کرنسیاں اور شرحِ مبادلہ',
+  'fx.intro': 'مہمانوں سے ہمیشہ {base} میں رقم لی جاتی ہے۔ وہ کرنسیاں شامل کریں جن کا مہمان پوچھتے ہیں، بتائیں کہ روز کی شرح کہاں سے آتی ہے، اور ہر روز شرح لکھیں۔ پھر کوٹیشن، ریٹ چیک اور بکنگ مہمان کی کرنسی میں اس شرح پر قیمت دکھا سکتے ہیں، اندازے کے طور پر۔',
+  'fx.add': 'کرنسی شامل کریں', 'fx.code': 'کرنسی', 'fx.source': 'شرح کہاں سے آتی ہے', 'fx.sourceHelp': 'مثلاً: اسٹیٹ بینک آف پاکستان، انٹربینک فروخت کی شرح', 'fx.save': 'شامل کریں',
+  'fx.today': 'آج کی شرح', 'fx.notSet': 'آج نہیں لکھی گئی', 'fx.perUnit': '1 {cur} کے {base}', 'fx.set': 'آج کی شرح لکھیں', 'fx.change': 'آج کی شرح بدلیں', 'fx.reason': 'بدلنے کی وجہ', 'fx.rate': 'شرح',
+  'fx.setBy': '{name} نے لکھی', 'fx.times': 'آج {n} بار لکھی گئی', 'fx.history': 'پچھلے 30 دن کی شرحیں', 'fx.off': 'بند کریں', 'fx.on': 'چالو کریں', 'fx.editSource': 'ذریعہ بدلیں',
+  'fx.st.ACTIVE': 'قبول', 'fx.st.OFF': 'بند', 'fx.missing': 'آج {list} کی شرح نہیں لکھی گئی: جب تک نہ لکھی جائے اس میں قیمت نہیں دکھائی جا سکتی۔', 'fx.empty': 'ابھی کوئی دوسری کرنسی نہیں: سب کچھ {base} میں دکھایا جاتا ہے۔',
+  'fx.noRight': 'آج کی شرح وہ لکھتا ہے جسے شرحِ مبادلہ لکھنے کی اجازت ہو۔', 'fx.showIn': 'قیمتیں اس میں دکھائیں', 'fx.noRate': '{cur} (آج کی شرح نہیں)',
+  'fx.about': 'تقریباً {amount}', 'fx.at': '{rate} {base} فی 1 {cur} کی شرح پر، {date} کی شرح', 'fx.guest': 'مہمان کی کرنسی', 'fx.billNote': 'بل {base} میں ہے؛ {cur} میں رقم اندازہ ہے۔', 'fx.showBooking': 'یہ بکنگ اس میں دکھائیں',
+  'fx.quoteIn': 'کل رقم اس میں بھی دکھائیں', 'fx.sameAsBill': 'صرف {base}',
+  'err.NO_RATE_TODAY': 'اس کرنسی کی آج کی شرح نہیں لکھی گئی۔ یہ ایڈمنسٹریشن، کرنسیاں میں لکھی جاتی ہے۔', 'err.CURRENCY_NOT_ACCEPTED': 'یہ شاخ یہ کرنسی نہیں لیتی۔ یہ ایڈمنسٹریشن، کرنسیاں میں شامل کی جاتی ہے۔',
+  'err.CURRENCY_OFF': 'یہ کرنسی بند ہے۔ پہلے اسے چالو کریں۔', 'err.CURRENCY_EXISTS': 'یہ کرنسی پہلے سے فہرست میں ہے۔', 'err.BASE_CURRENCY': 'یہ اس شاخ کی اپنی کرنسی ہے۔', 'err.UNSUPPORTED_CURRENCY': 'یہ کرنسی ابھی استعمال نہیں ہو سکتی۔',
 };

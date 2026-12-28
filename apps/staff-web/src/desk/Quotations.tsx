@@ -3,7 +3,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { addDays, nightsBetween, whatsappNumber } from '../lib/format.js';
+import { addDays, money, nightsBetween, shortDate, whatsappNumber } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { Link } from '../shell/router.js';
@@ -12,7 +12,7 @@ import { Waiting } from '../ui/Waiting.js';
 
 interface Disc { kind: 'NONE' | 'PCT' | 'AMOUNT'; value?: string | null }
 interface PLine { lineId: string | null; roomTypeName: string; planName: string; rooms: number; arrival: string; departure: string; nights: number; bands: Array<{ from: string; to: string; nights: number; rate: string; label: string }>; gross: string; discount: string; net: string; tax: string; total: string; warning: string | null }
-interface Pricing { needsManager?: boolean; currency: string; lines: PLine[]; gross: string; discount: string; net: string; tax: string; total: string; deposit: { kind: string; amount: string } }
+interface Pricing { needsManager?: boolean; fx?: { currency: string; rate: string; date: string; total: string; deposit: string } | null; currency: string; lines: PLine[]; gross: string; discount: string; net: string; tax: string; total: string; deposit: { kind: string; amount: string } }
 interface Item { id: string; number: string; status: string; expired: boolean; customerName: string; validUntil: string; total: string | null; currency: string | null; rooms: number; arrival: string | null; departure: string | null; answered: boolean; views: number }
 interface Detail { needsManager?: boolean; id: string; number: string; status: string; expired: boolean; customerName: string; address: string | null; customerRef: string | null; balanceDueDays: number | null; companyId: string | null; agentId?: string | null; guestId: string | null; contactName: string | null; phone: string | null; email: string | null; residency: 'RESIDENT' | 'NON_RESIDENT'; title: string | null; validUntil: string;
   discount: { kind: string; value?: string | null; minor?: string | null }; discountReason: string | null; deposit: { kind: string; value?: string | null; minor?: string | null }; specialRequests: string | null; amenities: string[]; terms: string | null; notesInternal: string | null; pricing: Pricing | null; version: number;
@@ -66,20 +66,21 @@ function QuotationEditor({ base, initial, onClose, onSaved }: { base: string; in
   const pb = `/v1/properties/${property!.id}`; const bd = property!.businessDate;
   const types = useLive<{ items: RoomType[] }>(`${pb}/room-types`, 300_000); const rooms = useLive<{ items: Room[] }>(`${pb}/rooms`, 300_000);
   const companies = useLive<{ items: Array<{ id: string; name: string; status: string; kind?: string; iataCode?: string | null }> }>(can('company.view') ? '/v1/companies' : null, 300_000);
+  const fxList = useLive<{ base: string; items: Array<{ currency: string; status: string; today: { rate: string } | null }> }>(`${pb}/currencies`, 300_000);      // the guest's currency (D6)
   const tList = (types.data?.items ?? []).filter((x) => x.status === 'ACTIVE');
   const [f, setF] = useState(() => initial ? {
-    customerName: initial.customerName, address: initial.address ?? '', customerRef: initial.customerRef ?? '', balanceDays: initial.balanceDueDays === null ? '' : String(initial.balanceDueDays), companyId: initial.companyId ?? '', agentId: initial.agentId ?? '', contactName: initial.contactName ?? '', phone: initial.phone ?? '', email: initial.email ?? '', residency: initial.residency, title: initial.title ?? '', validUntil: initial.validUntil,
+    customerName: initial.customerName, address: initial.address ?? '', customerRef: initial.customerRef ?? '', balanceDays: initial.balanceDueDays === null ? '' : String(initial.balanceDueDays), companyId: initial.companyId ?? '', agentId: initial.agentId ?? '', currency: initial.pricing?.fx?.currency ?? '', contactName: initial.contactName ?? '', phone: initial.phone ?? '', email: initial.email ?? '', residency: initial.residency, title: initial.title ?? '', validUntil: initial.validUntil,
     dKind: (initial.discount.kind as 'NONE' | 'PCT' | 'AMOUNT'), dValue: initial.discount.kind === 'PCT' ? String(initial.discount.value ?? '') : initial.discount.kind === 'AMOUNT' ? String(Number(initial.discount.minor ?? 0) / 100) : '', dReason: initial.discountReason ?? '',
     pKind: (initial.deposit.kind as 'NONE' | 'PCT' | 'AMOUNT'), pValue: initial.deposit.kind === 'PCT' ? String(initial.deposit.value ?? '') : initial.deposit.kind === 'AMOUNT' ? String(Number(initial.deposit.minor ?? 0) / 100) : '',
     requests: initial.specialRequests ?? '', amenities: initial.amenities, terms: initial.terms ?? '', notes: initial.notesInternal ?? '' } : {
-    customerName: '', address: '', customerRef: '', balanceDays: '30', companyId: '', agentId: '', contactName: '', phone: '', email: '', residency: 'RESIDENT' as const, title: '', validUntil: addDays(bd, 7), dKind: 'NONE' as 'NONE' | 'PCT' | 'AMOUNT', dValue: '', dReason: '', pKind: 'PCT' as 'NONE' | 'PCT' | 'AMOUNT', pValue: '30', requests: '', amenities: [] as string[], terms: '', notes: '' });
+    customerName: '', address: '', customerRef: '', balanceDays: '30', companyId: '', agentId: '', currency: '', contactName: '', phone: '', email: '', residency: 'RESIDENT' as const, title: '', validUntil: addDays(bd, 7), dKind: 'NONE' as 'NONE' | 'PCT' | 'AMOUNT', dValue: '', dReason: '', pKind: 'PCT' as 'NONE' | 'PCT' | 'AMOUNT', pValue: '30', requests: '', amenities: [] as string[], terms: '', notes: '' });
   const [lines, setLines] = useState<LineForm[]>(() => initial ? initial.lines.map((l) => ({ roomNumbers: l.roomNumbers ?? '', roomTypeId: l.roomTypeId, rooms: l.rooms, arrival: l.arrival, departure: l.departure, adults: l.adults, children: l.children, extraBeds: l.extraBeds, dKind: l.discount.kind as 'NONE' | 'PCT' | 'AMOUNT', dValue: String(l.discount.value ?? ''), note: l.note ?? '' }))
     : [{ roomNumbers: '', roomTypeId: '', rooms: 1, arrival: addDays(bd, 1), departure: addDays(bd, 4), adults: 2, children: 0, extraBeds: 0, dKind: 'NONE', dValue: '', note: '' }]);
   const [idea, setIdea] = useState(''); const [priced, setPriced] = useState<Pricing | null>(initial?.pricing ?? null); const [pricing, setPricing] = useState(false); const [priceErr, setPriceErr] = useState<string | null>(null);
   useEffect(() => { if (tList.length && lines.some((l) => !l.roomTypeId)) setLines((ls) => ls.map((l) => (l.roomTypeId ? l : { ...l, roomTypeId: tList[0]!.id }))); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [types.data]);
   const setCo = (id: string) => { const c = companies.data?.items.find((x) => x.id === id); setF((x) => ({ ...x, companyId: id, customerName: id && !x.customerName ? c?.name ?? '' : x.customerName, pKind: id ? 'NONE' : x.pKind === 'NONE' ? 'PCT' : x.pKind, pValue: id ? '' : x.pValue || '30' })); };
   const body = useMemo(() => ({
-    customerName: f.customerName.trim(), address: f.address.trim() || null, customerRef: f.customerRef.trim() || null, balanceDueDays: f.balanceDays.trim() === '' ? null : Math.min(365, Math.max(0, Math.floor(Number(f.balanceDays)) || 0)), companyId: f.companyId || null, agentId: f.agentId || null, contactName: f.contactName.trim() || null, phone: f.phone.trim() || null, email: f.email.trim() || null, residency: f.residency, title: f.title.trim() || null, validUntil: f.validUntil,
+    customerName: f.customerName.trim(), address: f.address.trim() || null, customerRef: f.customerRef.trim() || null, balanceDueDays: f.balanceDays.trim() === '' ? null : Math.min(365, Math.max(0, Math.floor(Number(f.balanceDays)) || 0)), companyId: f.companyId || null, agentId: f.agentId || null, currency: f.currency || null, contactName: f.contactName.trim() || null, phone: f.phone.trim() || null, email: f.email.trim() || null, residency: f.residency, title: f.title.trim() || null, validUntil: f.validUntil,
     discount: disc(f.dKind, f.dValue), discountReason: f.dReason.trim() || null, deposit: disc(f.pKind, f.pValue), specialRequests: f.requests.trim() || null, amenities: f.amenities, terms: f.terms.trim() || null, notesInternal: f.notes.trim() || null,
     lines: lines.filter((l) => l.roomTypeId).map((l) => ({ roomNumbers: l.roomNumbers.trim() || null, roomTypeId: l.roomTypeId, rooms: l.rooms, arrival: l.arrival, departure: l.departure, adults: l.adults, children: l.children, extraBeds: l.extraBeds, discount: disc(l.dKind, l.dValue), note: l.note.trim() || null })) }), [f, lines]);
   const ready = body.customerName.length >= 2 && body.lines.length > 0 && body.lines.every((l) => l.departure > l.arrival && l.rooms >= 1);
@@ -117,6 +118,9 @@ function QuotationEditor({ base, initial, onClose, onSaved }: { base: string; in
               <label className="span2">{t('qt.address')}<input value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} maxLength={300} /></label>
               <label>{t('qt.customerRef')}<input value={f.customerRef} onChange={(e) => setF({ ...f, customerRef: e.target.value })} maxLength={60} dir="ltr" /></label>
               <label>{t('qt.residency')}<select value={f.residency} onChange={(e) => setF({ ...f, residency: e.target.value as 'RESIDENT' | 'NON_RESIDENT' })}><option value="RESIDENT">{t('qt.resident')}</option><option value="NON_RESIDENT">{t('qt.foreign')}</option></select></label>
+              {fxList.data && fxList.data.items.some((c) => c.status === 'ACTIVE') && <label>{t('fx.quoteIn')}<select value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })}>
+                <option value="">{t('fx.sameAsBill', { base: fxList.data.base })}</option>
+                {fxList.data.items.filter((c) => c.status === 'ACTIVE').map((c) => <option key={c.currency} value={c.currency} disabled={!c.today}>{c.today ? c.currency : t('fx.noRate', { cur: c.currency })}</option>)}</select></label>}
             </div>
             <label>{t('qt.heading')}<input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} maxLength={160} placeholder={t('qt.headingHint')} /></label>
           </fieldset>
@@ -184,7 +188,7 @@ function QuotationEditor({ base, initial, onClose, onSaved }: { base: string; in
 
 /** The figures as the customer will see them: each line by price band (so a season shows as its own rate), the discount, tax, total and advance. */
 function PricingView({ p }: { p: Pricing }) {
-  const { t } = useT(); const m = (x: string) => minorMoney(x, p.currency);
+  const { t, locale } = useT(); const m = (x: string) => minorMoney(x, p.currency);
   return (
     <div className="stack small">
       {p.lines.map((l, k) => (
@@ -200,6 +204,7 @@ function PricingView({ p }: { p: Pricing }) {
       <div className="row between"><span>{t('qt.tax')}</span><span>{m(p.tax)}</span></div>
       <div className="row between big"><span>{t('qt.total')}</span><span>{m(p.total)}</span></div>
       {BigInt(p.deposit.amount) > 0n && <div className="row between"><span>{t('qt.advance')}</span><strong>{m(p.deposit.amount)}</strong></div>}
+      {p.fx && <p className="fxline"><span dir="ltr">{t('fx.about', { amount: money({ amount: p.fx.total, currency: p.fx.currency }) })}</span> <span className="muted">{t('fx.at', { rate: p.fx.rate, base: p.currency, cur: p.fx.currency, date: shortDate(p.fx.date, locale) })}</span></p>}
     </div>
   );
 }
