@@ -52,6 +52,22 @@ export function CancelSheet({ r, line, noShow, onDone, onClose }: { r: Reservati
   );
 }
 
+/** A guest marked as a no-show, often by the night audit, who came after all: their room of the booking comes back as an arrival, and the no-show fee goes. */
+export function CameAfterAllSheet({ r, line, onDone, onClose }: { r: ReservationDetail; line: Line; onDone: () => void; onClose: () => void }) {
+  const { t } = useT(); const { property } = useAuth(); const withStepUp = useStepUp(); const { busy, problem, run } = useAction();
+  const others = r.lines.some((l) => l.id !== line.id && l.status === 'NO_SHOW');
+  const go = async () => { if (await run(() => withStepUp(() => api('POST', `/v1/properties/${property!.id}/reservations/${r.id}/reinstate`, { reason: 'The guest came after all', lineIds: [line.id] })))) { onDone(); onClose(); } };
+  return (
+    <Sheet title={t('cb.go')} onClose={onClose}>
+      {r.lines.length > 1 && <p><strong>{line.roomType.name}</strong><br /><span className="muted small">{t('d.onlyThisRoom')}</span></p>}
+      <p>{t(others ? 'cb.textOthers' : 'cb.text')}</p>
+      <p className="muted small">{t('cb.nights')}</p>
+      <StepUpSlot />
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+      <div className="actions"><button className="primary" disabled={busy} onClick={() => void go()}>{t('cb.confirm')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
+    </Sheet>);
+}
+
 /** A manager waives a cancellation or no-show charge that is already on the bill, such as one the night audit put there. The charge and its tax come off; the original stays, struck through. */
 export function WaiveFeeSheet({ r, balance, onDone, onClose }: { r: ReservationDetail; balance: Amount | null; onDone: () => void; onClose: () => void }) {
   const { t } = useT(); const { property } = useAuth(); const withStepUp = useStepUp(); const { busy, problem, run } = useAction();

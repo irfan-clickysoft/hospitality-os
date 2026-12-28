@@ -52,7 +52,8 @@ const initiator = z.enum(INITIATORS);
 export const CancelReservation = z.object({ reason: z.string().min(3).max(300), code: z.enum(CANCEL_CODES).optional(), initiator: initiator.optional(), waiveFee: z.boolean().default(false), lineIds: z.array(uuid).max(10).optional() });
 /** `lineIds`: the rooms that did not arrive; without it, every room of the booking that is still active. */
 export const NoShow = z.object({ reason: z.string().min(3).max(300).default('Guest did not arrive'), code: z.enum(CANCEL_CODES).optional(), initiator: initiator.optional(), waiveFee: z.boolean().default(false), lineIds: z.array(uuid).min(1).max(10).optional() });
-export const Reinstate = z.object({ reason: z.string().min(3).max(300) });
+/** `lineIds`: only these rooms come back (a guest marked as a no-show who came after all); without it, every cancelled or no-show room of the booking. */
+export const Reinstate = z.object({ reason: z.string().min(3).max(300), lineIds: z.array(z.uuid()).min(1).max(50).optional() });
 export const WaiveFee = z.object({ reason: z.string().trim().min(3).max(300) });
 export const Confirm = z.object({ reason: z.string().max(300).nullish() });
 export const AssignRoom = z.object({ roomId: uuid });

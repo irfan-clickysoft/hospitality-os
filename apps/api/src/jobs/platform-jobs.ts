@@ -10,6 +10,7 @@ import { TenantDb } from '../db/tenant-db.js';
 import { MailService } from '../mail/mail.service.js';
 import { OwnerDigestScheduler } from '../insights/owner-digest.js';
 import { InventoryService } from '../inventory/inventory.service.js';
+import { AutomaticNightRunScheduler } from '../night-audit/automatic.js';
 import { OnlinePaymentScheduler } from '../online-payments/scheduler.js';
 import { RevenueProtectScheduler } from '../revenue-protect/followup.service.js';
 import { OutboxRelay } from '../outbox/outbox.relay.js';
@@ -37,7 +38,7 @@ export class PlatformJobs {
     @Inject(OutboxRelay) private readonly relay: OutboxRelay, @Inject(ReservationsService) private readonly res: ReservationsService, @Inject(InventoryService) private readonly inv: InventoryService,
     @Inject(OperationsService) private readonly ops: OperationsService, @Inject(OwnerDigestScheduler) digest: OwnerDigestScheduler, @Inject(OnlinePaymentScheduler) online: OnlinePaymentScheduler,
     @Inject(MailService) private readonly mail: MailService, @Inject(HoldsService) private readonly holds: HoldsService, @Inject(RevenueProtectScheduler) rp: RevenueProtectScheduler,
-    @Inject(BookingHoldService) private readonly webHolds: BookingHoldService, @Inject(BookingEmails) bookingEmails: BookingEmails,
+    @Inject(BookingHoldService) private readonly webHolds: BookingHoldService, @Inject(BookingEmails) bookingEmails: BookingEmails, @Inject(AutomaticNightRunScheduler) nightRun: AutomaticNightRunScheduler,
   ) {
     runner.add({ name: 'event-relay', everyMs: 5 * SECOND, run: async () => ({ ...(await this.relay.drain()) }) });
     runner.add({ name: 'expire-holds', everyMs: 30 * SECOND, run: async () => ({ ...(await this.expireHolds()), sessionHolds: (await this.expireSessionHolds()).released }) });   // options, and rooms held while a booking was made (A7)
@@ -46,6 +47,7 @@ export class PlatformJobs {
     runner.add({ name: 'watch', everyMs: MINUTE, firstMs: MINUTE, run: () => this.watch() });                  // the others first: after a long stop they would all look dead
     if (process.env.ONLINE_PAYMENT_SCHEDULER !== '0') runner.add({ name: 'online-payments', everyMs: 5 * MINUTE, run: () => online.round() });
     if (process.env.REVENUE_PROTECT_SCHEDULER !== '0') runner.add({ name: 'revenue-protect', everyMs: 5 * MINUTE, run: () => rp.round() });
+    if (process.env.NIGHT_RUN_SCHEDULER !== '0') runner.add({ name: 'night-run', everyMs: 5 * MINUTE, run: () => nightRun.round() });   // the night audit, at the branches where it runs by itself
     if (process.env.DIGEST_SCHEDULER !== '0') runner.add({ name: 'owner-digest', everyMs: 10 * MINUTE, run: () => digest.round() });
     runner.add({ name: 'inventory-check', everyMs: HOUR, run: () => this.checkInventory() });
     runner.add({ name: 'event-cleanup', everyMs: HOUR, run: () => this.cleanEvents() });
