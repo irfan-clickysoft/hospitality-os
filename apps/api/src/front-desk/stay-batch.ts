@@ -65,6 +65,7 @@ export class StayBatchService {
   constructor(
     @Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(CLOCK) private readonly clock: ClockLike,
     @Inject(FrontDeskService) private readonly desk: FrontDeskService, @Inject(ReservationsService) private readonly res: ReservationsService, @Inject(FolioService) private readonly folios: FolioService,
+    @Inject(InventoryService) private readonly inv: InventoryService,
   ) {}
 
   // ───────────── group check-in and check-out (06.05, 06.24) ─────────────
@@ -135,7 +136,7 @@ export class StayBatchService {
       const line = lines.find((l) => l.id === lineId);
       if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
       nextStatus(line.status, 'REOPEN');
-      const ln = await trx.selectFrom('reservation_room').select(['checked_out_business_date', 'original_departure']).where('id', '=', lineId).executeTakeFirstOrThrow();
+      const ln = await trx.selectFrom('reservation_room').select(['checked_out_business_date', 'original_departure', 'kept_from', 'kept_to']).where('id', '=', lineId).executeTakeFirstOrThrow();
       if (String(ln.checked_out_business_date ?? '').slice(0, 10) < p.business_date) throw fail(422, 'TOO_LATE', 'A check-out can only be undone on the business day it happened');
       if (ln.original_departure) throw fail(422, 'LEFT_EARLY', 'This guest left before the booked departure and the nights not stayed went back on sale. Book the guest again instead.');
       const last = await trx.selectFrom('room_assignment as a').innerJoin('room as r', 'r.id', 'a.room_id').select(['a.id', 'a.room_id', 'a.end_reason', 'r.number']).where('a.assignment_ref', '=', lineId)
@@ -154,13 +155,15 @@ export class StayBatchService {
       }
       for (const w of (await this.folios.stayFolios(trx, id)).filter((x) => x.folio_type === 'WINDOW' && x.status === 'CLOSED'))   // its bill windows reopen with it
         await trx.updateTable('folio').set({ status: 'OPEN', closed_at: null, version: sql`version + 1` } as never).where('id', '=', w.id).execute();
+      // check-out kept out of sale the nights the guest slept that the audit had not closed (the audit was late): they are given back here, as the whole stay is taken again
+      if (ln.kept_from && ln.kept_to) await this.inv.release(trx, { propertyId, roomTypeId: line.room_type_id, arrival: String(ln.kept_from).slice(0, 10), departure: String(ln.kept_to).slice(0, 10), ref: { type: 'reservation', id } });
       await this.res.transition(trx, propertyId, id, 'REOPEN', { reason: `Check-out undone: ${i.reason}`, lineIds: [lineId], userId });
       {
         try { await trx.updateTable('room_assignment').set({ status: 'IN_HOUSE', ended_at: null, end_reason: null } as never).where('id', '=', a.id).execute(); }
         catch (e) { if ((e as { code?: string }).code === '23P01') throw fail(409, 'ROOM_TAKEN', `Room ${a.number} is booked by someone else during this stay`); throw e; }
         await trx.updateTable('housekeeping_task').set({ status: 'CANCELLED', skip_reason: 'Check-out undone' } as never).where('source_key', '=', `CHECKOUT_CLEAN:${a.room_id}:${lineId}`).where('status', '=', 'PENDING').execute();
       }
-      await trx.updateTable('reservation_room').set({ checked_out_at: null, checked_out_business_date: null } as never).where('id', '=', lineId).execute();
+      await trx.updateTable('reservation_room').set({ checked_out_at: null, checked_out_business_date: null, kept_from: null, kept_to: null } as never).where('id', '=', lineId).execute();
       await this.audit.record(trx, { action: 'frontdesk.undo_check_out', resourceType: 'reservation', resourceId: id, propertyId, after: { lineId, room: a.number }, note: i.reason });
       return this.res.detail(trx, propertyId, id);
     });

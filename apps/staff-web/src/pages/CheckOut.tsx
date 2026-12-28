@@ -103,6 +103,8 @@ export function CheckOut({ stay }: { stay: Stay }) {
   // a line the guest says is wrong is put right before they pay: here at once by someone who corrects bills, or asked for by the desk
   const mayCorrect = can('folio.adjust') || can('folio.post');
   const waitingFixes = (f?.corrections ?? []).filter(isOpenCorrection);
+  // the guest pays once the waiting corrections are decided: of the whole bill when it closes now, of this room's lines when others stay on
+  const fixBlocked = waitingFixes.some((c) => !partial || (f?.postings ?? []).find((p) => p.id === c.line.id)?.lineId === ln.id);
   const wrongLines = correctable(f, can('folio.adjust')).filter((p) => (!partial || p.lineId === ln.id) && (can('folio.adjust') || !waitingFixes.some((c) => c.line.id === p.id)));
   const lines = (f?.postings ?? []).filter((p) => !p.reversed && p.type !== 'PAYMENT' && p.type !== 'REVERSAL' && (!partial || p.lineId === ln.id));
   const roomTotal = mineOnly && roomAdd ? asAmount(minor(mineOnly.charged) + minor(roomAdd) - shortAdj, roomAdd.currency) : undefined;
@@ -124,7 +126,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
   const primaryIsPay = owes && !partial && can('payment.take');
   const [feeBlocked, setFeeBlocked] = useState(false);
   const outAlerts = dueAlerts(res, 'CHECK_OUT');
-  const canOut = outAlerts.length === 0 && can('frontdesk.check_out') && !offline && !busy && !lock && !needReason && !customBad && !closedBy && (settled || refundPending || partial) && !feeBlocked && !unbilled;
+  const canOut = outAlerts.length === 0 && can('frontdesk.check_out') && !offline && !busy && !lock && !needReason && !customBad && !closedBy && (settled || refundPending || partial) && !feeBlocked && !unbilled && !fixBlocked;
 
   if (closedBy) return <Banner level="INFO" title={t('co.already')} action={<Link className="button" to={`/reservations/${res.id}`}>{t('common.back')}</Link>}>{t('co.alreadyText')}</Banner>;
   return (
@@ -219,12 +221,12 @@ export function CheckOut({ stay }: { stay: Stay }) {
       <StepUpSlot />
       <div className="actionbar" role="region" aria-label={t('co.title')}>
         <div className="ab-msg" role="status" aria-live="polite">
-          {!f ? t('common.loading') : outAlerts.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('alert.m.pending')}</span></> : food.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('co.msg.food')}</span></> : orders.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('co.msg.openFood')}</span></> : partial ? (needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{t('co.msg.stays')}</span></>) : owes ? <><Icon name="alert" size={16} /> <span>{t('co.msg.owes')}</span></> : credit && !refundPending ? <><Icon name="info" size={16} /> <span>{t('co.msg.credit')}</span></> : needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{refundPending ? t('co.msg.refundPending') : t('co.msg.ready')}</span></>}
+          {!f ? t('common.loading') : outAlerts.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('alert.m.pending')}</span></> : food.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('co.msg.food')}</span></> : orders.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('co.msg.openFood')}</span></> : fixBlocked ? <><Icon name="alert" size={16} /> <span>{t('co.msg.correction')}</span></> : partial ? (needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{t('co.msg.stays')}</span></>) : owes ? <><Icon name="alert" size={16} /> <span>{t('co.msg.owes')}</span></> : credit && !refundPending ? <><Icon name="info" size={16} /> <span>{t('co.msg.credit')}</span></> : needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{refundPending ? t('co.msg.refundPending') : t('co.msg.ready')}</span></>}
         </div>
         <Link className="button" to={`/reservations/${res.id}`}>{t('common.cancel')}</Link>
         {primaryIsPay ? (<>
           <button disabled aria-disabled="true" title={t('co.msg.owes')}>{t('co.confirm')}</button>
-          <button className="primary" disabled={offline || lock || feeBlocked || unbilled} onClick={() => setPaying(true)}>{t('co.settleAndOut', { amount: final ? money(final) : '' })}</button>
+          <button className="primary" disabled={offline || lock || feeBlocked || unbilled || fixBlocked} onClick={() => setPaying(true)}>{t('co.settleAndOut', { amount: final ? money(final) : '' })}</button>
         </>) : (
           <button className={`primary${canOut ? '' : ' is-disabled'}`} aria-disabled={!canOut} disabled={busy} onClick={() => { if (canOut) void finish(); }}>{busy ? t('common.loading') : t('co.confirm')}</button>)}
       </div>

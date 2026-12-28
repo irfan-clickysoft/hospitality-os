@@ -185,7 +185,9 @@ export class BillWindowsService {
       const from = orig && bills.find((b) => b.id === orig.folio_id);
       if (!orig || !from) throw new NotFoundException({ code: 'NOT_FOUND', message: 'That charge is not on this stay\'s bill' });
       if (orig.posting_type !== 'CHARGE' || orig.reverses_posting_id) throw fail(422, 'NOT_A_CHARGE', 'Only a charge can be moved; its tax and discounts go with it');
-      if (from.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'That window is closed');
+      // the bill is locked before anything is checked: a correction asked for in the same moment either lands first and stops the move, or finds the charge moved
+      if ((await this.folios.folioRow(trx, propertyId, from.id, true)).status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'That window is closed');
+      if (await trx.selectFrom('folio_posting').select('id').where('reverses_posting_id', '=', orig.id).executeTakeFirst()) throw fail(409, 'ALREADY_REVERSED', 'That charge was reversed');
       let to: { id: string; currency: string; status: string; reservation_id: string | null; window_no: number | null };
       if (i.toFolioId) {
         const t = bills.find((b) => b.id === i.toFolioId);

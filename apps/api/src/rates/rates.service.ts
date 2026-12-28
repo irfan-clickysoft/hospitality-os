@@ -15,6 +15,7 @@ import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { CompaniesService } from '../companies/companies.service.js';
 import { TaxService } from '../tax/tax.service.js';
+import { arrivalDay } from '../folio/leaving-date.js';
 import { QuoteSigner } from './quote-signer.js';
 import { SalesControlsService } from './sales-controls.js';
 import { planPackageSnaps } from './packages.js';
@@ -44,9 +45,17 @@ export class RatesService {
   ) {}
 
   private async prop(trx: Trx, id: string) {
-    const p = await trx.selectFrom('property').select(['id', 'currency', 'business_date', 'weekend_days', 'status']).where('id', '=', id).executeTakeFirst();
+    const p = await trx.selectFrom('property').select(['id', 'currency', 'business_date', 'weekend_days', 'status', 'timezone']).where('id', '=', id).executeTakeFirst();
     if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Property not found' });
     return p;
+  }
+  /**
+   * The day a booking for `arrival` is made on, for its plan's booking-ahead limits: the branch's today. While last night's audit has not been run that is the
+   * calendar's day (from 6 AM), not the business date still open; a guest who came in last night booked on that night, so its arrival counts as same-day.
+   */
+  private bookedOn(p: { business_date: string; timezone: string }, arrival: string): string {
+    const today = arrivalDay({ businessDate: p.business_date, timezone: p.timezone, now: this.clock.now() });
+    return arrival >= p.business_date && arrival < today ? arrival : today;
   }
   private async planRow(trx: Trx, propertyId: string, id: string) {
     const r = await trx.selectFrom('rate_plan').selectAll().where('id', '=', id).where('property_id', '=', propertyId).executeTakeFirst();
@@ -289,7 +298,7 @@ export class RatesService {
     const quote = priceStay({ plan: this.toDef(row, p.currency), book: books.get(baseId)!, restrictions: restr.get(planId) ?? [],
       limits: { maxAdults: rt.max_adults, maxChildren: rt.max_children, maxOccupancy: rt.max_occupancy, baseOccupancy: rt.base_occupancy },
       req: { roomTypeId: r.roomTypeId, arrival: r.arrival, departure: r.departure, adults: r.adults, children: r.children, extraBeds: r.extraBeds, channel: r.channel as never, residency: r.residency,
-        companyId: r.companyId, today: p.business_date, weekendDays: p.weekend_days } });
+        companyId: r.companyId, today: this.bookedOn(p, r.arrival), weekendDays: p.weekend_days } });
     const limit = (await this.sales.limitReasons(trx, propertyId, [planId], r.channel, r.arrival, r.departure, true, r.sell ?? {})).get(planId);       // a sell limit reached since the quote (A7)
     if (limit?.length) { quote.reasons.push(...(limit as typeof quote.reasons)); (quote as { sellable: boolean }).sellable = false; }
     return { quote, currency: p.currency, businessDate: p.business_date };
@@ -401,7 +410,7 @@ export class RatesService {
           if (pr.promo_only && !promoHere) continue;                                    // a plan only a promotion code opens
           const baseId = pr.kind === 'DERIVED' ? pr.parent_rate_plan_id! : pr.id;
           const q = priceStay({ plan: this.toDef(pr, cur), book: books.get(baseId)!, restrictions: restr.get(pr.id) ?? [], limits,
-            req: { roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: i.extraBeds, channel: i.channel, residency: i.residency, companyId: i.companyId ?? null, today: p.business_date, weekendDays: p.weekend_days } });
+            req: { roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: i.extraBeds, channel: i.channel, residency: i.residency, companyId: i.companyId ?? null, today: this.bookedOn(p, i.arrival), weekendDays: p.weekend_days } });
           const reasons: Array<{ code: string; message: string }> = [...q.reasons, ...(limited.get(pr.id) ?? [])];
           const eligible = reasons.length === 0;
           if (rooms < 1) reasons.push({ code: 'SOLD_OUT', message: 'Sold out for these dates' });

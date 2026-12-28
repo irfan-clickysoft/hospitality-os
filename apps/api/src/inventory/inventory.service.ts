@@ -290,6 +290,9 @@ export class InventoryService {
           UNION ALL
           SELECT rr.room_type_id, rr.arrival + g, NULL, NULL, (rr.status <> 'OPTION')::int, (rr.status = 'OPTION')::int FROM reservation_room rr CROSS JOIN LATERAL generate_series(0, rr.departure - rr.arrival - 1) g
           WHERE rr.tenant_id = ${t} AND rr.property_id = ${propertyId} AND rr.status IN ('CONFIRMED','CHECKED_IN','OPTION')
+          UNION ALL                                                                 -- the nights a guest slept and left before the audit closed them: check-out kept them sold
+          SELECT rr.room_type_id, rr.kept_from + g, NULL, NULL, 1, 0 FROM reservation_room rr CROSS JOIN LATERAL generate_series(0, rr.kept_to - rr.kept_from - 1) g
+          WHERE rr.tenant_id = ${t} AND rr.property_id = ${propertyId} AND rr.status = 'CHECKED_OUT' AND rr.kept_from IS NOT NULL
           UNION ALL                                                                 -- rooms held for a few minutes while someone makes a booking (A7)
           SELECT h.room_type_id, h.arrival + g, NULL, NULL, 0, h.rooms FROM inventory_session_hold h CROSS JOIN LATERAL generate_series(0, h.departure - h.arrival - 1) g
           WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.released_at IS NULL) u GROUP BY 1, 2 HAVING max(u.reserved) IS NOT NULL)
