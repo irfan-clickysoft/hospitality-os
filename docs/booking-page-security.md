@@ -139,7 +139,7 @@ rules), set up in another repository.
 | guest details · reading a hold · giving it back | 60 · 300 · 60 in 10 minutes |
 | bookings | 30 in 10 minutes · 10 a day per business |
 | stopping offers | 30 in 10 minutes |
-| the web's share of rooms | 20% of a room type on a night, at least one room, for all visitors together |
+| the web's share of rooms | 20% of a room type on a night, at least one room, for all visitors together; one hold alone may take the rooms the search offered it |
 
 ## Under load
 

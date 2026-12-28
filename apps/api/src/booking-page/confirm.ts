@@ -2,7 +2,7 @@ import { HttpException, Inject, Injectable, NotFoundException } from '@nestjs/co
 import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
 import type { DB } from '@hos/db';
-import { Money, addDays, civilDateIn } from '@hos/domain-types';
+import { Money } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { guestTokenIn } from '../guest-portal/guest-portal.service.js';
@@ -10,10 +10,10 @@ import { normalizePhone } from '../guests/phone.js';
 import { residencyOf } from '../guests/schemas.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { RatesService } from '../rates/rates.service.js';
-import { endOfDateIn, ReservationsService } from '../reservations/reservations.service.js';
+import { ReservationsService } from '../reservations/reservations.service.js';
 import type { CreateReservation } from '../reservations/schemas.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
-import { closedFor, transferAccountOf, transferOk, type Place } from './booking-page.service.js';
+import { closedFor, transferAccountOf, transferDeadline, transferOk, type Place } from './booking-page.service.js';
 import { BookingHoldService, NO_GUEST, OFFERS_BY, OFFERS_WORDS, OFFERS_WORDS_UR, type HoldRow } from './holds.js';
 
 type Trx = Transaction<DB>;
@@ -108,8 +108,7 @@ export class BookingConfirmService {
     const stay = await trx.selectFrom('booking_hold_line').select(['arrival', 'departure']).where('hold_id', '=', h.id).orderBy('line_no').executeTakeFirstOrThrow();
     const closed = closedFor(p, at.settings, stay.arrival, stay.departure, now);
     if (closed) throw fail(409, closed.code, closed.message);
-    const today = civilDateIn(p.timezone, now);
-    if (i.pay === 'AT_HOTEL' ? !at.settings.pay_at_hotel : !transferOk(at.settings, stay.arrival, today))
+    if (i.pay === 'AT_HOTEL' ? !at.settings.pay_at_hotel : !transferOk(at.settings, p.timezone, stay.arrival, now))
       throw fail(422, 'PAYMENT_NOT_OFFERED', i.pay === 'AT_HOTEL' ? 'This hotel asks for payment by bank transfer.' : 'Bank transfer is not offered for these dates. Pay at the hotel, or call us.');
 
     await this.holds.mayBook(trx, h);
@@ -124,8 +123,8 @@ export class BookingConfirmService {
         { summary: await this.summary(trx, at, priced, trial) });
     }
 
-    // the transfer must arrive by the end of the day before arrival at the latest, as for any hold
-    const minutes = Math.floor(Math.min(at.settings.transfer_hours * 60, (endOfDateIn(p.timezone, addDays(stay.arrival, -1)) - now) / 60_000));
+    // the transfer must arrive by the time the page showed: within the branch's hours, and by the end of the day before arrival at the latest
+    const minutes = Math.floor((transferDeadline(at.settings, p.timezone, stay.arrival, now) - now) / 60_000);
     const book = (transfer: boolean) => this.undoable(trx, 'booking_page_book', async () => {
       await this.holds.giveBack(trx, h);
       return this.res.createIn(trx, at.propertyId, null, this.input(priced, g, transfer ? minutes : null));
@@ -186,12 +185,13 @@ export class BookingConfirmService {
   private async summary(trx: Trx, at: Place, priced: Priced, trial: { requiredMinor: bigint; dueAt: Date | null }) {
     const p = await trx.selectFrom('property').select(['timezone', 'currency', 'phone']).where('id', '=', at.propertyId).executeTakeFirstOrThrow();
     const cur = p.currency; const dec = (m: bigint) => Money.ofMinor(m, cur).toDecimalString();
-    const now = this.clock.now(); const today = civilDateIn(p.timezone, now); const arrival = priced[0]!.line.arrival;
+    const now = this.clock.now(); const arrival = priced[0]!.line.arrival;
     const beforeTax = priced.reduce((a, x) => a + x.price.subtotalMinor, 0n), tax = priced.reduce((a, x) => a + x.price.taxMinor, 0n);
     const held = priced.reduce((a, x) => a + BigInt(x.line.subtotal_minor), 0n);
     const otherResidency = priced.some((x) => x.line.residency !== x.residency);
     const changed = beforeTax !== held || otherResidency;
-    const transfer = transferOk(at.settings, arrival, today);
+    const transfer = transferOk(at.settings, p.timezone, arrival, now);
+    const transferBy = transfer ? transferDeadline(at.settings, p.timezone, arrival, now) : null;
     const advance = trial.requiredMinor > 0n ? dec(trial.requiredMinor) : null;
     return {
       currency: cur,
@@ -201,7 +201,8 @@ export class BookingConfirmService {
       priceChanged: changed ? { heldBeforeTax: dec(held), message: otherResidency ? 'The price is for your nationality, so it differs from the one you chose.' : 'The price has changed since you chose these rooms.' } : null,
       pay: {
         atHotel: at.settings.pay_at_hotel ? { advance, payBy: advance ? trial.dueAt?.toISOString() ?? null : null } : null,
-        bankTransfer: transfer ? { amount: advance, payWithinHours: at.settings.transfer_hours, confirmedWhenPaid: !!advance } : null,
+        // the time the transfer must arrive by, as the booking will have it: sooner than the branch's hours when arrival is near
+        bankTransfer: transferBy !== null ? { amount: advance, payBy: new Date(transferBy).toISOString(), payWithinHours: Math.floor((transferBy - now) / 3_600_000), confirmedWhenPaid: !!advance } : null,
       },
     };
   }

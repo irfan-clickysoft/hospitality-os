@@ -33,7 +33,7 @@ export interface Hold {
 export interface Summary {
   currency: string; rooms: Array<{ lineNo: number; beforeTax: string; tax: string; total: string; taxes: Array<{ name: string; percent: number; amount: string }> }>;
   beforeTax: string; tax: string; total: string; priceChanged: { heldBeforeTax: string; message: string } | null;
-  pay: { atHotel: { advance: string | null; payBy: string | null } | null; bankTransfer: { amount: string | null; payWithinHours: number; confirmedWhenPaid: boolean } | null };
+  pay: { atHotel: { advance: string | null; payBy: string | null } | null; bankTransfer: { amount: string | null; /** When the transfer must arrive: the booking lapses then. */ payBy: string; payWithinHours: number; confirmedWhenPaid: boolean } | null };
 }
 export interface CallUs { status: 'CALL_US'; reference: string | null; phoneEnding: string | null; hotelPhone: string | null; message: string; replayed?: boolean }
 export interface Booked {

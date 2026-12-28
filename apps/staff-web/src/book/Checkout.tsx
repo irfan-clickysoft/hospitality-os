@@ -118,7 +118,7 @@ export function Review({ page, hold, summary, guest, search, busy, onConfirm, on
         {ah && <label className={pay === 'AT_HOTEL' ? 'on' : ''}><input type="radio" name="pay" value="AT_HOTEL" checked={pay === 'AT_HOTEL'} onChange={() => setPay('AT_HOTEL')} />
           <span><strong>{t('payAtHotel')}</strong><small>{ah.advance ? rich(t('atHotelAdvance'), { amount: <Amount a={ah.advance} cur={cur} />, when: ah.payBy ? d.when(ah.payBy) : '' }) : t('atHotelNone')}</small></span></label>}
         {bt && <label className={pay === 'TRANSFER' ? 'on' : ''}><input type="radio" name="pay" value="TRANSFER" checked={pay === 'TRANSFER'} onChange={() => setPay('TRANSFER')} />
-          <span><strong>{t('payTransfer')}</strong><small>{bt.amount ? rich(t('transferAdvance', { hours: bt.payWithinHours }), { amount: <Amount a={bt.amount} cur={cur} /> }) : t('transferNone')}</small></span></label>}
+          <span><strong>{t('payTransfer')}</strong><small>{bt.amount ? rich(t('transferAdvance'), { amount: <Amount a={bt.amount} cur={cur} />, when: d.when(bt.payBy) }) : t('transferNone')}</small></span></label>}
       </fieldset>
       <div className="bp-guest">
         <p><GIcon name="person" size={20} /><span><strong>{guest.fullName}</strong><small><bdi dir="ltr">{guest.phone}</bdi> · <bdi dir="ltr">{guest.email}</bdi></small></span></p>

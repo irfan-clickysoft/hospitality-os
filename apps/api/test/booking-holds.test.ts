@@ -129,6 +129,22 @@ describe('limits', () => {
     await clean();
   });
 
+  it('one guest may hold every room the search offered them, past the web share; beside other guests\' holds the share still holds', async () => {
+    const dlx = await offer('DLX', '2026-11-29', '2026-11-30');
+    const both = await held(hold([dlx, dlx]));                                                                        // both deluxe rooms, one guest
+    expect((await night('DLX', '2026-11-29')).available).toBe(0);
+    await release(both.token);
+    const std = await offer('STD', '2026-11-29', '2026-11-30');
+    const three = await held(hold([std, std, std]));                                                                  // 3 of 15, one guest
+    await refused(hold([std]), 409, 'ROOMS_BUSY');                                                                   // another guest beside them
+    await release(three.token);
+    const one = await held(hold([std]));
+    await refused(hold([std, std, std]), 409, 'ROOMS_BUSY');                                                         // 3 more beside 1 already held: past the share
+    expect((await night('STD', '2026-11-29')).held).toBe(1);
+    await release(one.token);
+    await clean();
+  });
+
   it('a visitor holds at most 3 rooms at once, on every server', async () => {
     const ip = visitor();
     const weeks = ['2026-12-01', '2026-12-08', '2026-12-15', '2026-12-22', '2026-12-29'];

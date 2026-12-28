@@ -67,6 +67,7 @@ describe('paying at the hotel', () => {
     expect(d.guest).toMatchObject({ fullName: 'Ayesha Khan', nationality: 'PK', arrivalTime: '15:00', offers: true });
     expect(d.summary).toMatchObject({ total: shown.total, priceChanged: null, pay: { atHotel: { advance: '10000.00' }, bankTransfer: { amount: '10000.00', payWithinHours: 24, confirmedWhenPaid: true } } });
     expect(new Date(d.summary.pay.atHotel.payBy).getTime()).toBe(MORNING + 24 * HOUR);
+    expect(new Date(d.summary.pay.bankTransfer.payBy).getTime()).toBe(MORNING + 24 * HOUR);                      // arrival is far off: the branch's 24 hours
     // showing the summary booked nothing: the trial booking was undone, and the room is still only held
     expect(await adminDb.selectFrom('reservation').select('id').where('property_id', '=', H.pid).where('source', '=', 'WEBSITE').execute()).toEqual([]);
     expect(await night('STD', '2026-11-10')).toEqual({ held: 1, reserved: 0 });
@@ -219,6 +220,38 @@ describe('paying by bank transfer', () => {
     expect(od.summary.pay).toMatchObject({ atHotel: { advance: null, payBy: null }, bankTransfer: { amount: null, confirmedWhenPaid: false } });
     expect(await ok(confirm(oh, { pay: 'TRANSFER', total: o.total }, otherPage))).toMatchObject({ status: 'CONFIRMED', advance: null });
     await clean(other);
+  });
+
+  it('for an arrival tomorrow, shows the time the money must be in by, the end of today, and keeps the booking to it; with under 2 hours left, it is not offered', async () => {
+    const stay = { arrival: '2026-11-02', departure: '2026-11-03' };
+    const midnight = zonedToUtcMs('2026-11-02', '00:00', 'Asia/Karachi');
+    await setPage(H, { transferMinDays: 1 });
+    try {
+      // 11:00: 13 hours left today, fewer than the branch's 24
+      const s = await offer(stay);
+      expect(s.pay).toEqual({ atHotel: true, bankTransfer: true });
+      const h = await hold(stay);
+      const d = await ok(details(h, me()));
+      expect(d.summary.pay.bankTransfer).toMatchObject({ amount: '10000.00', payWithinHours: 13, confirmedWhenPaid: true });
+      expect(new Date(d.summary.pay.bankTransfer.payBy).getTime()).toBe(midnight);
+      const x = await ok(confirm(h, { pay: 'TRANSFER', total: s.total }));
+      expect(x).toMatchObject({ status: 'AWAITING_TRANSFER', advance: { amount: '10000.00', confirmsBooking: true } });
+      expect(new Date(x.advance.payBy).getTime()).toBe(midnight);                                                    // the booking lapses at the time shown
+      expect((await reservation(x.confirmationNo)).option_expires_at!.getTime()).toBe(midnight);
+
+      // 22:30: an hour and a half left, too little to make a transfer: not offered, and cannot be asked for
+      testClock.set(zonedToUtcMs('2026-11-01', '22:30', 'Asia/Karachi'));
+      const late = await offer(stay);
+      expect(late.pay).toEqual({ atHotel: true, bankTransfer: false });
+      const lh = await hold(stay);
+      expect((await ok(details(lh, me()))).summary.pay.bankTransfer).toBeNull();
+      await refused(confirm(lh, { pay: 'TRANSFER', total: late.total }), 422, 'PAYMENT_NOT_OFFERED');
+      await ok(confirm(lh, { pay: 'AT_HOTEL', total: late.total }));
+      await clean();
+    } finally {
+      testClock.set(MORNING);
+      await setPage(H, { transferMinDays: 2 });
+    }
   });
 });
 

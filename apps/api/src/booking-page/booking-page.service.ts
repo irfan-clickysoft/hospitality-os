@@ -14,6 +14,7 @@ import { usableAt } from '../payment-accounts/payment-accounts.service.js';
 import { forGuests } from '../property-setup/features.js';
 import { readGuestInfo, rulesForGuests } from '../property-setup/guest-info.js';
 import { RatesService } from '../rates/rates.service.js';
+import { endOfDateIn } from '../reservations/reservations.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { WHY } from './emails.js';
 import type { ChangeSettingsT, OfferSearchT } from './schemas.js';
@@ -67,8 +68,16 @@ export async function transferAccountOf(trx: Trx, propertyId: string) {
 }
 
 
-/** Bank transfer only when there is time for the money to arrive (B-7). */
-export const transferOk = (s: Settings, arrival: string, today: string) => s.bank_transfer && s.transfer_account && diffDays(arrival, today) >= s.transfer_min_days;
+/** The least time a guest is given to pay by transfer: the least a manager can set (transfer_hours). With less time left, transfer is not offered. */
+export const MIN_TRANSFER_MINUTES = 120;
+/**
+ * When a transfer the guest chooses now must have arrived: `transfer_hours` from now, but no later than the end of the day before arrival, as
+ * for any hold. The page shows this time, and the booking lapses at it.
+ */
+export const transferDeadline = (s: Settings, timezone: string, arrival: string, now: number) => Math.min(now + s.transfer_hours * 3_600_000, endOfDateIn(timezone, addDays(arrival, -1)));
+/** Bank transfer only when there is time for the money to arrive (B-7): arrival far enough ahead, and at least MIN_TRANSFER_MINUTES left to pay. */
+export const transferOk = (s: Settings, timezone: string, arrival: string, now: number) => s.bank_transfer && s.transfer_account && diffDays(arrival, civilDateIn(timezone, now)) >= s.transfer_min_days
+  && transferDeadline(s, timezone, arrival, now) - now >= MIN_TRANSFER_MINUTES * 60_000;
 
 /**
  * Why a stay cannot be booked on the page right now, or null if it can: the same rules for the search and for a hold. The answer names no
@@ -80,7 +89,7 @@ export function closedFor(p: { timezone: string; business_date: string }, s: Set
   if (diffDays(departure, arrival) > s.max_nights) return { code: 'TOO_LONG', message: `For stays longer than ${s.max_nights} nights, please call us: we will quote a long-stay price.` };
   if (arrival === today && (!s.same_day_until || now >= zonedToUtcMs(today, hhmm(s.same_day_until)!, p.timezone)))
     return { code: 'SAME_DAY_CLOSED', message: s.same_day_until ? `Bookings for tonight close at ${hhmm(s.same_day_until)}. Please call us.` : 'Bookings for tonight are not taken online. Please call us.' };
-  if (!s.pay_at_hotel && !transferOk(s, arrival, today)) return { code: 'CALL_US', message: 'For arrivals this soon, please call us to book.' };
+  if (!s.pay_at_hotel && !transferOk(s, p.timezone, arrival, now)) return { code: 'CALL_US', message: 'For arrivals this soon, please call us to book.' };
   return null;
 }
 
@@ -395,7 +404,7 @@ export class BookingPageService {
       const hit = this.cache.get(key);
       if (hit && now - hit.at < CACHE_MS) answer = hit.value as typeof answer;
       else {
-        answer = await this.priced(trx, propertyId, s, i, base, today);
+        answer = await this.priced(trx, propertyId, s, i, base, p.timezone, now);
         if (this.cache.size >= CACHE_MAX) this.cache.delete(this.cache.keys().next().value!);
         this.cache.set(key, { at: now, value: answer });
       }
@@ -412,11 +421,11 @@ export class BookingPageService {
     return answer;
   }
 
-  private async priced(trx: Trx, propertyId: string, s: Settings, i: OfferSearchT, base: { arrival: string; departure: string; nights: number; currency: string; [k: string]: unknown }, today: string) {
+  private async priced(trx: Trx, propertyId: string, s: Settings, i: OfferSearchT, base: { arrival: string; departure: string; nights: number; currency: string; [k: string]: unknown }, timezone: string, now: number) {
     const plans = await this.shownPlans(trx, propertyId, s);
     const r = await this.rates.publicOffers(trx, propertyId, plans.map((x) => x.id), { arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, residency: i.abroad ? 'NON_RESIDENT' : 'RESIDENT' });
     const cur = r.currency; const types = new Map((await trx.selectFrom('room_type').select(['id', 'name']).where('property_id', '=', propertyId).execute()).map((t) => [t.id, t.name]));
-    const transfer = transferOk(s, i.arrival, today);
+    const transfer = transferOk(s, timezone, i.arrival, now);
     const offers = r.options.map((o) => {
       const plan = plans.find((x) => x.id === o.planId)!;
       const total = o.subtotalMinor + o.taxMinor;
@@ -456,7 +465,9 @@ export class BookingPageService {
           CASE WHEN r.id IS NULL OR NOT r.confirm_on_payment THEN NULL
                WHEN r.status = 'OPTION' THEN 'WAITING'
                WHEN EXISTS (SELECT 1 FROM reservation_room x WHERE x.tenant_id = r.tenant_id AND x.reservation_id = r.id AND x.cancel_code = 'OPTION_EXPIRED') THEN 'LAPSED'
-               WHEN r.status = 'CANCELLED' THEN 'CANCELLED' ELSE 'PAID' END AS transfer,
+               -- cancelled after the money came (the booking was confirmed once): paid; cancelled while it waited: never confirmed
+               WHEN r.status = 'CANCELLED' AND NOT EXISTS (SELECT 1 FROM reservation_history y WHERE y.tenant_id = r.tenant_id AND y.reservation_id = r.id AND y.action = 'CONFIRM') THEN 'CANCELLED'
+               ELSE 'PAID' END AS transfer,
           c.status = 'NEW' AS waiting_call
         FROM booking_hold h
         LEFT JOIN reservation r ON r.tenant_id = h.tenant_id AND r.id = h.reservation_id
@@ -482,8 +493,9 @@ export class BookingPageService {
         ranOut: sum((x) => x.ranOut), wentBack: sum((x) => x.wentBack), callBacks: sum((x) => x.callBacks), open: sum((x) => x.open),
         transfers: { made: sum((x) => x.transfers.made), paid: sum((x) => x.transfers.paid), lapsed: sum((x) => x.transfers.lapsed), waiting: sum((x) => x.transfers.waiting), cancelled: sum((x) => x.transfers.cancelled) },
       };
-      // confirmed: booked, less bank transfers that lapsed or are still waiting (a booking paid at the hotel is confirmed when made)
-      const confirmed = t.booked - t.transfers.lapsed - t.transfers.waiting;
+      // confirmed: booked, less bank transfers that lapsed, are still waiting, or were cancelled before they were paid (a booking paid at the hotel
+      // is confirmed when made; one paid by transfer and cancelled later was confirmed, and counts as paid)
+      const confirmed = t.booked - t.transfers.lapsed - t.transfers.waiting - t.transfers.cancelled;
       return {
         from, to, items,
         totals: {

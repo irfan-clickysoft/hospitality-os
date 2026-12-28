@@ -110,6 +110,28 @@ describe('the pilot figures', () => {
     expect(all.totals).toMatchObject({ searches: 14, visitors: 10, holds: 7, booked: 4, transfers: { made: 3, paid: 1, lapsed: 1, waiting: 1 }, confirmed: 2, conversionPct: 20 });
   });
 
+  it('counts a bank transfer cancelled before it was paid as never confirmed, and one cancelled after it was paid as paid', async () => {
+    at('2026-11-03', '10:00');
+    const verify = async (no: string) => {
+      const r = await adminDb.selectFrom('reservation').select('id').where('confirmation_no', '=', no).executeTakeFirstOrThrow();
+      const pay = await H.ok(app.inject({ method: 'POST', url: H.u(`reservations/${r.id}/payments`), headers: { ...H.O, 'idempotency-key': `bk9-pay-${++n}` },
+        payload: { method: 'BANK_TRANSFER', kind: 'DEPOSIT', amount: '10000', reference: `MEZN-92${n}`, counterparty: 'Ayesha Khan', paymentAccountId: accountId } }), 201);
+      const acc = await addUser(T.tenantId, `acc${++n}@bk9.test`); await assignRole(T.tenantId, acc, 'accountant', 'TENANT', null);
+      await H.ok(app.inject({ method: 'POST', url: H.u(`payments/${pay.payment.id}/verify`), headers: as(T.tenantId, acc), payload: { approve: true } }));
+      return r.id;
+    };
+    const cancel = async (id: string) => H.ok(H.call('POST', H.u(`reservations/${id}/cancel`), { reason: 'Guest changed plans' }, H.OM));
+    const unpaid = await book('198.51.100.51', 'TRANSFER');
+    expect(unpaid.status).toBe('AWAITING_TRANSFER');
+    await cancel((await adminDb.selectFrom('reservation').select('id').where('confirmation_no', '=', unpaid.confirmationNo).executeTakeFirstOrThrow()).id);
+    const paid = await verify((await book('198.51.100.52', 'TRANSFER')).confirmationNo);
+    expect(await H.status(paid)).toBe('CONFIRMED');
+    await cancel(paid);
+    const f = await figures('2026-11-03');
+    expect(f.items[0]).toMatchObject({ booked: 2, transfers: { made: 2, paid: 1, lapsed: 0, waiting: 0, cancelled: 1 } });
+    expect(f.totals).toMatchObject({ booked: 2, confirmed: 1 });
+  });
+
   it('takes a period of up to 93 days, first day first', async () => {
     const bad = async (from: string, to: string) => { const x = await H.call('GET', H.u(`booking-page/days?from=${from}&to=${to}`)); expect(x.statusCode, x.body).toBe(400); };
     await bad('2026-11-03', '2026-11-01');
@@ -160,5 +182,7 @@ describe('a price that includes breakfast', () => {
     // and priced again before booking, as the guest's summary shows it
     const token = (await ok(call('POST', `${other}/holds`, '198.51.100.51', { rooms: [{ priceToken: o.priceToken }] }), 201)).token;
     expect((await ok(call('PATCH', `${other}/holds/${token}/guest`, '198.51.100.51', me()))).summary.tax).toBe('2540.00');
+    // given back, so it cannot run out under another file's clock: the hold-expiry job ends due holds of every business
+    await ok(call('DELETE', `${other}/holds/${token}`, '198.51.100.51'), 204);
   });
 });
