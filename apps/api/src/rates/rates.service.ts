@@ -423,7 +423,7 @@ export class RatesService {
       const held = i.groupId ? new Map<string, Map<string, number>>() : null;
       if (held) {
         const g = await sql<{ rt: string; d: string; left: number }>`SELECT b.room_type_id AS rt, n.business_date::text AS d, sum(n.rooms - n.picked)::int AS left FROM group_block b JOIN reservation_group gr ON gr.tenant_id = b.tenant_id AND gr.id = b.group_id
-          JOIN group_block_night n ON n.tenant_id = b.tenant_id AND n.block_id = b.id WHERE b.tenant_id = ${currentTenant().tenantId} AND b.group_id = ${i.groupId} AND b.property_id = ${propertyId} AND b.released_at IS NULL AND gr.status = 'OPEN'
+          JOIN group_block_night n ON n.tenant_id = b.tenant_id AND n.block_id = b.id WHERE b.tenant_id = ${currentTenant().tenantId} AND b.group_id = ${i.groupId} AND b.property_id = ${propertyId} AND b.released_at IS NULL AND gr.status = 'OPEN' AND gr.holds_rooms
           AND n.business_date >= ${i.arrival}::date AND n.business_date < ${i.departure}::date GROUP BY 1, 2`.execute(trx);
         for (const r of g.rows) { const m = held.get(r.rt) ?? new Map<string, number>(); m.set(r.d, r.left); held.set(r.rt, m); }
       }

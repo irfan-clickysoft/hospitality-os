@@ -277,7 +277,7 @@ export class NightAuditService {
       }
       return { reservations, lines, ...(held.size ? { lateArrivalsHeld: held.size } : {}), ...(rolled_on ? { rolledOn: rolled_on } : {}) };
     }
-    if (key === 'OPTIONS') { const o = await this.res.expireOptions(propertyId); const g = await this.groups.releaseDue(propertyId, bd); const c = await this.commissions.accrueDue(propertyId, bd); return { ...o, ...(g.groups ? { groupsReleased: g.groups, groupRoomNightsReleased: g.roomNights } : {}), ...(c.accrued ? { commissionsAccrued: c.accrued } : {}) }; }
+    if (key === 'OPTIONS') { const o = await this.res.expireOptions(propertyId); const g = await this.groups.releaseDue(propertyId, bd); const c = await this.commissions.accrueDue(propertyId, bd); return { ...o, ...(g.groups ? { groupsReleased: g.groups, groupRoomNightsReleased: g.roomNights } : {}), ...(g.washes ? { groupWashes: g.washes, groupRoomNightsWashed: g.washedRoomNights } : {}), ...(c.accrued ? { commissionsAccrued: c.accrued } : {}) }; }
     if (key === 'ROOM_CHARGES') {
       const lines = await this.tdb.tx((trx) => this.chargeable(trx, propertyId, bd));
       let nights = 0, total = 0n;

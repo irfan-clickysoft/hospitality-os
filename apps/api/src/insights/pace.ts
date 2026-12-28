@@ -75,7 +75,7 @@ async function groupNights(c: Ctx) {
       coalesce(sum(n.rooms - n.picked) FILTER (WHERE b.rate_minor IS NOT NULL), 0)::int AS rated, coalesce(sum((n.rooms - n.picked)::bigint * b.rate_minor) FILTER (WHERE b.rate_minor IS NOT NULL), 0)::text AS rev,
       coalesce(sum(n.rooms - n.picked) FILTER (WHERE b.rate_minor IS NULL), 0)::int AS unrated
     FROM group_block_night n JOIN group_block b ON b.tenant_id = n.tenant_id AND b.id = n.block_id JOIN reservation_group g ON g.tenant_id = b.tenant_id AND g.id = b.group_id
-    WHERE n.tenant_id = ${c.tenantId} AND b.property_id = ${c.propertyId} AND n.business_date BETWEEN ${c.from}::date AND ${c.to}::date AND b.released_at IS NULL AND g.status = 'OPEN' AND n.rooms > n.picked
+    WHERE n.tenant_id = ${c.tenantId} AND b.property_id = ${c.propertyId} AND n.business_date BETWEEN ${c.from}::date AND ${c.to}::date AND b.released_at IS NULL AND g.status = 'OPEN' AND g.holds_rooms AND n.rooms > n.picked
     GROUP BY n.business_date`.execute(c.trx);
   return { otb: new Map(otb.rows.map((x) => [x.d, { n: x.n, rev: BigInt(x.rev) }])), held: new Map(held.rows.map((x) => [x.d, { rated: x.rated, rev: BigInt(x.rev), unrated: x.unrated }])) };
 }

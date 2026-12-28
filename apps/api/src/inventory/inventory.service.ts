@@ -268,7 +268,8 @@ export class InventoryService {
         SELECT i.room_type_id, i.business_date AS d, i.blocked AS have, 0 AS want FROM inventory_day i WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId}
         UNION ALL
         SELECT b.room_type_id, n.business_date, NULL, n.rooms - n.picked FROM group_block b JOIN group_block_night n ON n.tenant_id = b.tenant_id AND n.block_id = b.id
-        WHERE b.tenant_id = ${t} AND b.property_id = ${propertyId} AND b.released_at IS NULL) u
+        JOIN reservation_group g ON g.tenant_id = b.tenant_id AND g.id = b.group_id                      -- only a group whose status holds rooms has them out of sale (19.22)
+        WHERE b.tenant_id = ${t} AND b.property_id = ${propertyId} AND b.released_at IS NULL AND g.holds_rooms) u
       GROUP BY u.room_type_id, u.d HAVING max(u.have) <> sum(u.want) ORDER BY u.d LIMIT 100`.execute(trx);
     for (const r of grp.rows) issues.push({ kind: 'BLOCK_MISMATCH', roomTypeId: r.room_type_id, date: r.d, detail: `group blocks: counter=${r.have}, unused block rooms=${r.want}` });
 

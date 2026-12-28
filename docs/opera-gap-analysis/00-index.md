@@ -36,7 +36,7 @@ An area's score is the average of its features' scores, each feature counting th
 
 | Features (areas 2–30) | Completed | Requires improvement | Partially completed | Missing | Requires integration |
 |---:|---:|---:|---:|---:|---:|
-| 538 | 431 | 4 | 29 | 50 | 24 |
+| 538 | 434 | 4 | 28 | 48 | 24 |
 
 ## Score by area
 
@@ -60,7 +60,7 @@ An area's score is the average of its features' scores, each feature counting th
 | 16. Accounts receivable | P2 | 16 | 16 | 0 | 0 | 0 | 0 | 100% | 100% | 100% | 100% |
 | 17. Deposit, cancellation and no-show management | P1 | 19 | 18 | 0 | 1 | 0 | 0 | 97% | 100% | 100% | 100% |
 | 18. Night audit and end-of-day | P1 | 18 | 17 | 0 | 1 | 0 | 0 | 97% | 97% | 97% | 100% |
-| 19. Group and block management | P2 | 24 | 18 | 0 | 1 | 0 | 5 | 77% | 77% | 88% | 100% |
+| 19. Group and block management | P2 | 24 | 21 | 0 | 0 | 0 | 3 | 88% | 88% | 88% | 100% |
 | 20. Sales CRM and pipeline | P2 | 15 | 11 | 0 | 1 | 0 | 3 | 77% | 77% | 77% | 100% |
 | 21. Events, weddings and banquets | P2 | 20 | 6 | 0 | 4 | 0 | 10 | 40% | 40% | 70% | 100% |
 | 22. Digital guest experience | P2 | 13 | 9 | 0 | 1 | 3 | 0 | 73% | 85% | 85% | 100% |
@@ -82,7 +82,7 @@ An area's score is the average of its features' scores, each feature counting th
 | B. Revenue and commercial | 76 | 70% | 88% | 93% | 100% |
 | C. Housekeeping and operations | 54 | 100% | 100% | 100% | 100% |
 | D. Finance and accounting | 83 | 95% | 96% | 98% | 100% |
-| E. Sales, events and banquets | 59 | 64% | 64% | 79% | 100% |
+| E. Sales, events and banquets | 59 | 69% | 69% | 79% | 100% |
 | F. Guest experience and loyalty | 37 | 85% | 89% | 89% | 100% |
 | G. Reporting and BI | 30 | 88% | 88% | 92% | 100% |
 | H. Enterprise and technology | 62 | 65% | 73% | 77% | 100% |
@@ -94,7 +94,7 @@ The windows are a proposal. They depend on the size of the team and on the found
 | Phase | Window | Theme | Items (areas 2–31) | Core | Optional | Enterprise | S | M | L | XL | Measure at the end |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | Phase 1 | Jan–Jun 2027 | Complete the core PMS and open distribution | 27 | 27 | 0 | 0 | 3 | 14 | 6 | 4 | Founder Priority 1 areas from 88% to 92% |
-| Phase 2 | Jul–Dec 2027 | Enterprise capabilities | 35 | 10 | 16 | 9 | 6 | 18 | 11 | 0 | Founder Priority 2 areas from 73% to 82% |
+| Phase 2 | Jul–Dec 2027 | Enterprise capabilities | 32 | 10 | 13 | 9 | 3 | 18 | 11 | 0 | Founder Priority 2 areas from 74% to 82% |
 | Phase 3 | 2028 | Differentiators and long tail | 64 | 0 | 41 | 23 | 28 | 30 | 5 | 1 | Founder Priority 3 list from 50% to 100% |
 
 **Phase 1** — booking engine and channel manager (following the channel-manager blueprint); central reservations across Creek, Boulevard and Ramna on one screen; billing windows and automatic routing; guest profile merge, structured preferences, VIP levels and consent; waitlist, copy booking, market segment, alerts, group check-in and check-out, undo check-out; traces, guest messages and wake-up calls; housekeeping auto-allocation and discrepancies; online deposits live once the owner signs off PayFast testing.
@@ -110,7 +110,7 @@ Two choices differ from the founder's first priority tables: loyalty is in Phase
 | Tier | Open | Phase 1 | Phase 2 | Phase 3 |
 |---|---:|---:|---:|---:|
 | Core | 37 | 27 | 10 | 0 |
-| Optional | 57 | 0 | 16 | 41 |
+| Optional | 54 | 0 | 13 | 41 |
 | Enterprise | 32 | 0 | 9 | 23 |
 
 ## Keeping the register current
