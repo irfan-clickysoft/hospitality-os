@@ -182,5 +182,7 @@ describe('a price that includes breakfast', () => {
     // and priced again before booking, as the guest's summary shows it
     const token = (await ok(call('POST', `${other}/holds`, '198.51.100.51', { rooms: [{ priceToken: o.priceToken }] }), 201)).token;
     expect((await ok(call('PATCH', `${other}/holds/${token}/guest`, '198.51.100.51', me()))).summary.tax).toBe('2540.00');
+    // given back, so it cannot run out under another file's clock: the hold-expiry job ends due holds of every business
+    await ok(call('DELETE', `${other}/holds/${token}`, '198.51.100.51'), 204);
   });
 });
