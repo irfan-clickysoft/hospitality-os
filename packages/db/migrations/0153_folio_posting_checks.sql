@@ -1,4 +1,4 @@
--- 0152 Puts the checks on bill lines right where 0012 may have left them wrong. 0012 replaced the sign rule (a tax line could not be negative) by dropping
+-- 0153 Puts the checks on bill lines right where 0012 may have left them wrong. 0012 replaced the sign rule (a tax line could not be negative) by dropping
 -- "the check that names DEPOSIT_RECEIVED", but the list of posting types names it too, and 0012 dropped whichever of the two the catalog gave first.
 -- Where that was the list, the old sign rule stayed, so a discount on a taxed charge was refused (its tax is negative), and no posting type was checked.
 -- Where 0012 took the sign rule, as intended, this changes nothing.

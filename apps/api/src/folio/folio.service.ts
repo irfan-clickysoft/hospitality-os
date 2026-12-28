@@ -653,20 +653,22 @@ export class FolioService {
     await this.post(trx, { folioId: f.id, propertyId, currency: f.currency, type: 'CHARGE', txnCode: kind, amount, businessDate: p.business_date, sourceType: 'PENALTY',
       idempotencyKey: `penalty:${reservationId}:${kind}:${cumulative}${undone ? `:after${undone}` : ''}`, description: SYSTEM_CODES[kind], userId: userId ?? undefined });
   }
-  /** Takes the booking's cancellation and no-show fees off the bill, each with its tax and any discount given on it. Those already taken off are skipped. */
-  async reversePenalties(trx: Trx, propertyId: string, reservationId: string, userId: string, reason: string, reasonCode: 'REINSTATED' | 'FEE_WAIVED' = 'REINSTATED') {
+  /** Takes the booking's cancellation and no-show fees off the bill (or only one of the two), each with its tax and any discount given on it. Those already taken off are skipped. Answers what the fees taken off came to, without tax. */
+  async reversePenalties(trx: Trx, propertyId: string, reservationId: string, userId: string, reason: string, reasonCode: 'REINSTATED' | 'FEE_WAIVED' = 'REINSTATED', only?: 'CANCEL_FEE' | 'NOSHOW_FEE'): Promise<bigint> {
     const f = await trx.selectFrom('folio').selectAll().where('reservation_id', '=', reservationId).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').executeTakeFirst();
-    if (!f) return;
-    const pen = await trx.selectFrom('folio_posting').selectAll().where('folio_id', '=', f.id).where('source_type', '=', 'PENALTY').where('posting_type', '=', 'CHARGE').execute();
-    if (!pen.length) return;
+    if (!f) return 0n;
+    const pen = (await trx.selectFrom('folio_posting').selectAll().where('folio_id', '=', f.id).where('source_type', '=', 'PENALTY').where('posting_type', '=', 'CHARGE').execute()).filter((x) => !only || x.txn_code === only);
+    if (!pen.length) return 0n;
     const done = new Set((await trx.selectFrom('folio_posting').select('reverses_posting_id').where('reverses_posting_id', 'in', pen.map((x) => x.id)).execute()).map((x) => x.reverses_posting_id));
     const p = await this.property(trx, propertyId);
     await this.folioRow(trx, propertyId, f.id, true);
     if (f.status === 'CLOSED') await trx.updateTable('folio').set({ status: 'OPEN', closed_at: null }).where('id', '=', f.id).execute();
+    let off = 0n;
     for (const x of pen) {
       if (done.has(x.id)) continue;
-      await this.reverseTreeIn(trx, p.business_date, f, x, userId, reason, reasonCode);
+      await this.reverseTreeIn(trx, p.business_date, f, x, userId, reason, reasonCode); off += BigInt(x.amount_minor);
     }
+    return off;
   }
   /** What the booking's cancellation and no-show fees still come to on its bill, with their tax and less any discount given on them. Zero once they were waived or taken off. */
   async penaltyOnBill(trx: Trx, reservationId: string): Promise<bigint> {

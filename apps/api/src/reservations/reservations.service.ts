@@ -521,7 +521,19 @@ export class ReservationsService {
     });
   }
   async reinstate(propertyId: string, id: string, userId: string, i: z.infer<typeof S.Reinstate>) {
-    return this.tdb.tx(async (trx) => { await this.transition(trx, propertyId, id, 'REINSTATE', { reason: i.reason, userId }); return this.detail(trx, propertyId, id); });
+    return this.tdb.tx(async (trx) => {
+      await this.transition(trx, propertyId, id, 'REINSTATE', { reason: i.reason, userId, lineIds: i.lineIds });
+      // some rooms of the booking stay cancelled: the fee for not coming still goes once nobody on it is a no-show any more; a cancellation fee stays
+      const left = await trx.selectFrom('reservation_room').select('status').where('reservation_id', '=', id).where('status', 'in', ['CANCELLED', 'NO_SHOW']).execute();
+      if (left.length && !left.some((l) => l.status === 'NO_SHOW')) {
+        const off = await this.folios.reversePenalties(trx, propertyId, id, userId, i.reason, 'REINSTATED', 'NOSHOW_FEE');
+        // what was waived cannot be more than the fee still owed, and the fee counts as waived only when all of it is (the waived amount and flag of D-11)
+        const rest = sql`greatest(penalty_minor - ${off.toString()}::bigint, 0)`;
+        if (off > 0n) await trx.updateTable('reservation').set({ penalty_minor: rest as never, penalty_waived_minor: sql`least(penalty_waived_minor, ${rest})` as never,
+          penalty_waived: sql<boolean>`${rest} > 0 AND penalty_waived_minor >= ${rest}` as never }).where('id', '=', id).execute();
+      }
+      return this.detail(trx, propertyId, id);
+    });
   }
   async reconfirm(propertyId: string, id: string) {
     return this.tdb.tx(async (trx) => {

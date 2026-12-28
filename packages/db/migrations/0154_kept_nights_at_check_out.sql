@@ -1,4 +1,4 @@
--- 0153 A guest who checks out while the night audit is late (the morning after, before last night was closed) slept the night that is still open.
+-- 0154 A guest who checks out while the night audit is late (the morning after, before last night was closed) slept the night that is still open.
 --   reservation_room.kept_from, kept_to  the nights [kept_from, kept_to) that check-out kept out of sale: nights the guest slept, over by the calendar,
 --                                        that the audit has not closed. Check-out gives back the rest of the stay as before; these stay sold, so that a guest
 --                                        who says they came last night is not sold the same night, or the same room, again. A guest who leaves before

@@ -10,6 +10,7 @@ import { businessDayChanged, useAuth, useLive } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import type { Amount } from './types.js';
 import { Waiting } from '../ui/Waiting.js';
+import { AutomaticRun, type Automatic } from './AutomaticRun.js';
 import { CloseSheet, type WaitingVoid } from './Cashier.js';
 import { ContactSheet } from '../protect/Work.js';
 
@@ -17,9 +18,9 @@ import { ContactSheet } from '../protect/Work.js';
 const blockerKey = (kind: string, n: number): Key => (n === 1 && `reo.b1.${kind}` in en ? `reo.b1.${kind}` : `reo.b.${kind}`) as Key;
 
 interface Exc { kind: string; severity: 'BLOCKING' | 'WARNING'; overridable: boolean; count: number; items: Array<Record<string, unknown>>; message: string }
-interface Status { businessDate: string; lastCompleted: { businessDate: string; completedAt: string } | null; currentRun: { id: string; status: string; error: string | null } | null; reopened?: { at: string; by: string | null; reason: string } | null; exceptions: Exc[]; canStart: boolean; needsOverride: string[] }
+interface Status { businessDate: string; automatic?: Automatic; lastCompleted: { businessDate: string; completedAt: string; automatic?: boolean } | null; currentRun: { id: string; status: string; error: string | null } | null; reopened?: { at: string; by: string | null; reason: string } | null; exceptions: Exc[]; canStart: boolean; needsOverride: string[] }
 interface ReopenNoShow { reservationId: string; confirmationNo: string; guest: string; roomType: string; arrival: string; fee: Amount }
-interface ReopenCheck { canReopen: boolean; businessDate: string; reopensTo?: string; run: { id: string; businessDate: string; closedAt: string; closedBy: string } | null; blockers: Array<{ kind: string; count: number }>; noShows: ReopenNoShow[] }
+interface ReopenCheck { canReopen: boolean; businessDate: string; reopensTo?: string; run: { id: string; businessDate: string; closedAt: string; closedBy: string; automatic?: boolean } | null; blockers: Array<{ kind: string; count: number }>; noShows: ReopenNoShow[] }
 interface ReopenResult { businessDate: string; noShowsBack: string[]; noShowsKept: Array<{ confirmationNo: string; reason: string }>; noShowFeesTakenOff: string }
 interface Run { id: string; businessDate: string; status: string; resumedCount: number; steps: Array<{ key: string; status: string; error: string | null }>; summary?: { roomsSold: number; occupancyPct: number; roomRevenue: Amount; nextBusinessDate: string } }
 interface Report {
@@ -76,10 +77,11 @@ export function NightAudit() {
       <details className="card inner"><summary><strong>{t('au.how')}</strong></summary><ol>{([1, 2, 3, 4, 5, 6] as const).map((n) => <li key={n}>{t(`au.how.${n}` as Key)}</li>)}</ol></details>
       <div className="card stack">
         <div className="row between"><span>{t('property.businessDate')}</span><strong className="big">{s.businessDate}</strong></div>
-        <p className="muted small">{s.lastCompleted ? t('au.last', { date: s.lastCompleted.businessDate }) : t('au.never')}</p>
+        <p className="muted small">{s.lastCompleted ? t(s.lastCompleted.automatic ? 'nra.last' : 'au.last', { date: s.lastCompleted.businessDate }) : t('au.never')}</p>
         {s.currentRun && s.currentRun.status !== 'COMPLETED' && <p className="warnbox">{t('au.unfinished')} {s.currentRun.error ?? ''}</p>}
         {s.reopened && <p className="warnbox">{t('reo.wasReopened', { date: s.businessDate, by: s.reopened.by ?? '', when: when(s.reopened.at, locale) })} “{s.reopened.reason}”</p>}
       </div>
+      {s.automatic && <AutomaticRun base={base} v={s.automatic} onDone={() => st.reload()} />}
       {notYet && <div className="card ok stack"><strong>{t('au.notYet.title')}</strong><span>{t('au.notYet', { date: s.businessDate })}</span></div>}
       {s.exceptions.length === 0 && <p className="ok">✓ {t('au.allClear')}</p>}
       {s.exceptions.map((e) => (
@@ -165,7 +167,7 @@ function ReopenDay({ base, onDone }: { base: string; onDone: () => void }) {
         <span>{t('reo.closeAgain')}</span></div>}
       {open && !c && <Spinner />}
       {c && !done && (c.run ? (<>
-        <p>{t('reo.which', { date: c.run.businessDate, by: c.run.closedBy, when: when(c.run.closedAt, locale) })}</p>
+        <p>{t(c.run.automatic ? 'nra.reoWhich' : 'reo.which', { date: c.run.businessDate, by: c.run.closedBy, when: when(c.run.closedAt, locale) })}</p>
         {c.blockers.length > 0 ? (
           <div className="card inner blocking stack small"><strong>{t('reo.blocked', { date: c.businessDate })}</strong>
             <ul className="plain">{c.blockers.map((b) => <li key={b.kind}>{t(blockerKey(b.kind, b.count), { n: b.count, date: c.businessDate })}</li>)}</ul></div>
