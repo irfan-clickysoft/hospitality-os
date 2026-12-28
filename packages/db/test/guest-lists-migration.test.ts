@@ -4,9 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { MIGRATIONS_DIR } from '../src/migrate.js';
 import { ownerPool, seedTenant } from './helpers.js';
 
-/** Businesses that existed before 0130 got no preference list and no VIP levels from it, and their VIP guests no level: migrations run as an owner that row-level security holds. */
+/** Businesses that existed before 0130 got no preference list and no VIP levels from it, and their VIP guests no level: migrations run as an owner that row-level security holds.
+ *  0146 (`main`'s #261) adds them, with the row-level security lifted for its statements; its column changes are already on this database, so only that part is run here. */
 describe('guest lists for businesses that existed before 0130', () => {
-  it('0130 adds nothing as the migration owner; 0147 gives each business the standard lists and VIP guests the VIP level, keeps what it has, and can run twice', async () => {
+  it('0130 adds nothing as the migration owner; 0146 gives each business the standard lists and VIP guests the VIP level, keeps what it has, and can run twice', async () => {
     const A = await seedTenant('guest-lists-a'), B = await seedTenant('guest-lists-b');               // made straight in the database: no lists, as before 0130
     const c = await ownerPool.connect();
     const tenant = (id: string) => c.query(`SELECT set_config('app.tenant_id', $1, true)`, [id]);
@@ -34,9 +35,11 @@ describe('guest lists for businesses that existed before 0130', () => {
       }
       expect(await prefs(A.tenantId)).toEqual([]); expect(await levels(A.tenantId)).toEqual([]); expect(await levelOf(A.tenantId, aVip)).toBeNull();
 
-      const sql = readFileSync(join(MIGRATIONS_DIR, '0147_guest_lists_existing_businesses.sql'), 'utf8');
+      const m0146 = readFileSync(join(MIGRATIONS_DIR, '0146_guest_company_and_history.sql'), 'utf8');
+      const sql = m0146.slice(m0146.indexOf('ALTER TABLE tenant NO FORCE ROW LEVEL SECURITY;'));
+      expect(sql).toMatch(/^ALTER TABLE tenant NO FORCE[\s\S]*ALTER TABLE reservation_alert FORCE ROW LEVEL SECURITY;\s*$/);
       await c.query(sql);
-      for (const t of ['tenant', 'preference_option', 'vip_level', 'guest']) {
+      for (const t of ['tenant', 'preference_option', 'vip_level', 'guest', 'reservation', 'trace', 'reservation_alert']) {
         const forced = await c.query(`SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = $1::regclass`, [t]);
         expect(forced.rows[0], t).toEqual({ relrowsecurity: true, relforcerowsecurity: true });
       }
@@ -44,20 +47,20 @@ describe('guest lists for businesses that existed before 0130', () => {
 
       // A: the lists new businesses get, and the VIP guest at the VIP level
       const a = await prefs(A.tenantId);
-      expect(a.length).toBe(15); expect(a[0]).toEqual({ code: 'SOFT_PILLOW', name: 'Soft pillow' }); expect(a.map((p) => p.code)).toContain('NUT_ALLERGY');
+      expect(a.length).toBe(20); expect(a[0]).toEqual({ code: 'SOFT_PILLOW', name: 'Soft pillow' }); expect(a.map((p) => p.code)).toEqual(expect.arrayContaining(['NUT_ALLERGY', 'WELCOME_TEA', 'PARKING_INSIDE']));
       expect((await levels(A.tenantId)).map((l) => l.code)).toEqual(['REGULAR', 'VIP', 'VVIP']);
       expect(await levelOf(A.tenantId, aVip)).toBe('VIP'); expect(await levelOf(A.tenantId, aPlain)).toBeNull();
 
       // B keeps its own: the renamed pillow, its own items, VIP as renamed and off, and the Gold guest at Gold; a guest marked VIP gets no level that is switched off
       const b = await prefs(B.tenantId);
-      expect(b.length).toBe(16); expect(b.find((p) => p.code === 'SOFT_PILLOW')!.name).toBe('Feather pillow');
+      expect(b.length).toBe(21); expect(b.find((p) => p.code === 'SOFT_PILLOW')!.name).toBe('Feather pillow');
       expect(await levels(B.tenantId)).toEqual([
         { code: 'REGULAR', name: 'Regular guest', active: true }, { code: 'VIP', name: 'Very important', active: false }, { code: 'VVIP', name: 'VVIP', active: true }, { code: 'GOLD', name: 'Gold member', active: true }]);
       expect(await levelOf(B.tenantId, bGold)).toBe('GOLD'); expect(await levelOf(B.tenantId, bVip)).toBeNull();
 
       // a second run changes nothing and does not fail
       await c.query(sql);
-      expect((await prefs(A.tenantId)).length).toBe(15); expect((await levels(A.tenantId)).length).toBe(3); expect((await prefs(B.tenantId)).length).toBe(16);
+      expect((await prefs(A.tenantId)).length).toBe(20); expect((await levels(A.tenantId)).length).toBe(3); expect((await prefs(B.tenantId)).length).toBe(21);
       expect(await levelOf(A.tenantId, aVip)).toBe('VIP');
     } finally { await c.query('ROLLBACK'); c.release(); }
   });

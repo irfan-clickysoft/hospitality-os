@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { MIGRATIONS_DIR } from '../src/migrate.js';
 import { ownerPool, seedTenant } from './helpers.js';
 
-/** Card money taken before Card settlements (0126) was cleared by hand; 0146 makes the accounts that existed then start on the day 0126 ran. */
-describe('migration 0146: where card settlements start', () => {
+/** Card money taken before Card settlements (0126) was cleared by hand; 0148 makes the accounts that existed then start on the day 0126 ran. */
+describe('migration 0148: where card settlements start', () => {
   it('a card, gateway or wallet account made before 0126 starts on the day it ran; a bank account, and an account made since, get no start', async () => {
     const S = await seedTenant('settle-from');
     const c = await ownerPool.connect();
@@ -20,7 +20,7 @@ describe('migration 0146: where card settlements start', () => {
         bank: await add('BANK', 'Old bank', before), fresh: await add('CARD_CLEARING', 'New card machine', since) };
       await c.query('ALTER TABLE payment_account DROP COLUMN settle_from');                                                          // as the database was before 0139
       await c.query(`SELECT set_config('app.tenant_id', '', true)`);                                                                // migrations run without a tenant
-      await c.query(readFileSync(join(MIGRATIONS_DIR, '0146_card_settle_from.sql'), 'utf8'));
+      await c.query(readFileSync(join(MIGRATIONS_DIR, '0148_card_settle_from.sql'), 'utf8'));
       const forced = await c.query(`SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'payment_account'::regclass`);
       expect(forced.rows[0]).toEqual({ relrowsecurity: true, relforcerowsecurity: true });
       expect((await c.query('SELECT count(*)::int AS n FROM payment_account')).rows[0].n).toBe(0);                                  // row-level security holds the owner again

@@ -23,6 +23,8 @@ export interface ReservationDetail {
   group?: { id: string; code: string; name: string } | null;
   /** the market segment's code, and its name in both languages (null for an older booking that never had one) */
   marketSegment?: string | null; segment?: { code: string; name: string; nameUr: string | null } | null;
+  /** the commission agent who brought the guest, if any */
+  agent?: { id: string; name: string } | null;
   /** alerts still waiting: each pops up at check-in or at check-out until someone marks it done */
   alerts?: BookingAlert[];
   history: Array<{ at: string; action: string; from: string | null; to: string | null; reason: string | null; details?: { reservationId?: string; confirmationNo?: string; propertyId?: string; branch?: string; deposit?: string | null } | null }>;

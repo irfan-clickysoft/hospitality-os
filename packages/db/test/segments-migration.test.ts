@@ -8,7 +8,7 @@ const STANDARD = ['LEISURE', 'CORPORATE', 'GOVERNMENT', 'GROUP', 'OTA', 'TRAVEL_
 
 /** Businesses that existed before 0127 got no market segments from it: migrations run as an owner that row-level security holds, so its seed saw no business. */
 describe('market segments for businesses that existed before 0127', () => {
-  it('0127 seed adds nothing as the migration owner; 0145 gives each business the standard list, keeps what it has, and can run twice', async () => {
+  it('0127 seed adds nothing as the migration owner; 0147 gives each business the standard list, keeps what it has, and can run twice', async () => {
     const A = await seedTenant('seg-mig-a'), B = await seedTenant('seg-mig-b');                       // made straight in the database: no segments, as before 0127
     const c = await ownerPool.connect();
     const tenant = (id: string) => c.query(`SELECT set_config('app.tenant_id', $1, true)`, [id]);
@@ -25,7 +25,7 @@ describe('market segments for businesses that existed before 0127', () => {
       expect((await c.query(seed0127)).rowCount).toBe(0);
       expect(await codes(A.tenantId)).toEqual([]);
 
-      const sql = readFileSync(join(MIGRATIONS_DIR, '0145_market_segments_existing_businesses.sql'), 'utf8');
+      const sql = readFileSync(join(MIGRATIONS_DIR, '0147_market_segments_existing_businesses.sql'), 'utf8');
       await c.query(sql);
       for (const t of ['tenant', 'market_segment']) {
         const forced = await c.query(`SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = $1::regclass`, [t]);

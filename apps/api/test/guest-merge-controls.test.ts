@@ -74,6 +74,19 @@ describe('what the kept profile takes', () => {
     expect(await ok(call('GET', `/v1/guests/${keepsOwn}`, O()))).toMatchObject({ nationality: 'PK', residency: 'RESIDENT' });
   });
 
+  it('a company and job title come with it, and the merge\'s record keeps both profiles\' own', async () => {
+    const w = await hotel(); await setBd(w, '2026-11-04');
+    const co = await ok(call('POST', '/v1/companies', O(), { name: 'Merge Textiles' }), 201);
+    const a = await twin('Company Kamran', '0300-9980091'); const b = await twin('Company Kamran', '0300-9980092');
+    const vb = (await ok(call('GET', `/v1/guests/${b}`, O()))).version;
+    await ok(call('PATCH', `/v1/guests/${b}`, O(), { companyId: co.id, designation: 'Finance Director', version: vb }));
+    await merge(w, a, b);
+    expect(await ok(call('GET', `/v1/guests/${a}`, O()))).toMatchObject({ companyId: co.id, designation: 'Finance Director' });
+    const audit = await adminDb.selectFrom('audit_log').select('before').where('action', '=', 'guest.merge').where('resource_id', '=', a).executeTakeFirstOrThrow();
+    expect((audit.before as any).merged).toMatchObject({ id: b, companyId: co.id, designation: 'Finance Director' });
+    expect((audit.before as any).kept).toMatchObject({ id: a, companyId: null, designation: null });
+  });
+
   it('the guest\'s latest consent answer, whichever profile it was given on', async () => {
     const w = await hotel();
     const a = await guest({ fullName: 'Consent Kiran', phone: '03009980031' });
