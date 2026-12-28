@@ -9,6 +9,7 @@ import { OwnerDigestScheduler } from '../insights/owner-digest.js';
 import { ArReminderScheduler } from '../companies/reminders.js';
 import { GuestNoticesScheduler } from '../guest-portal/notices.js';
 import { HousekeepingEveningScheduler } from '../housekeeping/evening.js';
+import { LoyaltyScheduler } from '../loyalty/earning.js';
 import { NightAuditAutoService } from '../night-audit/auto.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { OnlinePaymentScheduler } from '../online-payments/scheduler.js';
@@ -41,6 +42,7 @@ export class PlatformJobs {
     @Inject(ArReminderScheduler) reminders: ArReminderScheduler,
     @Inject(GuestNoticesScheduler) notices: GuestNoticesScheduler,
     @Inject(HousekeepingEveningScheduler) evening: HousekeepingEveningScheduler, @Inject(NightAuditAutoService) autoAudit: NightAuditAutoService,
+    @Inject(LoyaltyScheduler) loyalty: LoyaltyScheduler,
   ) {
     runner.add({ name: 'event-relay', everyMs: 5 * SECOND, run: async () => ({ ...(await this.relay.drain()) }) });
     runner.add({ name: 'expire-holds', everyMs: 30 * SECOND, run: async () => ({ ...(await this.expireHolds()), sessionHolds: (await this.expireSessionHolds()).released }) });   // options, and rooms held while a booking was made (A7)
@@ -52,6 +54,7 @@ export class PlatformJobs {
     if (process.env.GUEST_NOTICES_SCHEDULER !== '0') runner.add({ name: 'guest-notices', everyMs: 30 * MINUTE, run: () => notices.round() });   // special-occasion reminders to the desk; departure emails in the evening
     if (process.env.HK_EVENING_SCHEDULER !== '0') runner.add({ name: 'housekeeping-evening', everyMs: 15 * MINUTE, run: () => evening.round() });   // the turndown list, from each branch's evening time (D4)
     if (process.env.NIGHT_AUDIT_SCHEDULER !== '0') runner.add({ name: 'night-audit-auto', everyMs: 5 * MINUTE, run: () => autoAudit.round() });   // the night audit at each branch's set time, when its pre-checks pass (D4)
+    if (process.env.LOYALTY_SCHEDULER !== '0') runner.add({ name: 'loyalty-nightly', everyMs: 30 * MINUTE, run: () => loyalty.round() });   // points for stays that ended and tier moves, once a day from 04:00 (D9)
     runner.add({ name: 'inventory-check', everyMs: HOUR, run: () => this.checkInventory() });
     runner.add({ name: 'event-cleanup', everyMs: HOUR, run: () => this.cleanEvents() });
   }

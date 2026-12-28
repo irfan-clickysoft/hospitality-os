@@ -486,6 +486,7 @@ export const arGuest: Partial<Record<Key, string>> = {
   'pk.includes': 'يشمل',
   'xs.title': 'الإضافات',
   'pol.nights': '{n} ليلة',
+  'gk.loy.earn': 'كيف تكسب النقاط',
   'gk.loy.memberLead': 'عضويتك، معروفة في كل فرع.',
   'gk.loy.joinLead': 'انضم ليتعرّف عليك كل فرع.',
   'gk.loy.number': 'رقم العضوية',
