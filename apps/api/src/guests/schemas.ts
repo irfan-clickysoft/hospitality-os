@@ -7,6 +7,8 @@ export const CreateGuest = z.object({
 });
 export const UpdateGuest = z.object({
   fullName: z.string().trim().min(2).max(160).optional(), phone: phone.nullish(), email: z.string().email().max(254).nullish(), nationality: nationality.nullish(),
-  vip: z.boolean().optional(), doNotRent: z.boolean().optional(), notes: z.string().max(2000).nullish(), version: z.number().int(),
+  vip: z.boolean().optional(), doNotRent: z.boolean().optional(), notes: z.string().max(2000).nullish(),
+  /** The company the guest travels for, and their job there (Owner, CEO...). */
+  companyId: z.string().uuid().nullish(), designation: z.string().trim().min(2).max(80).nullish(), version: z.number().int(),
 });
 export const residencyOf = (nationality: string | null | undefined): 'RESIDENT' | 'NON_RESIDENT' => (!nationality || nationality === 'PK' ? 'RESIDENT' : 'NON_RESIDENT');

@@ -133,7 +133,8 @@ export class BranchesService {
     } as never) as { id: string; confirmationNo: string };
     const newId = made.id; const newConf = made.confirmationNo;
     await trx.updateTable('reservation').set({ notes_internal: res.notes_internal, notes_guest: res.notes_guest, special_requests: res.special_requests, expected_arrival: res.expected_arrival } as never).where('id', '=', newId).execute();
-    const alerts = await trx.selectFrom('reservation_alert').select(['moment', 'message', 'created_by']).where('reservation_id', '=', id).where('done_at', 'is', null).where('removed_at', 'is', null).execute();
+    // the guest's VIP alert is not copied: booking them at the new branch made it there
+    const alerts = await trx.selectFrom('reservation_alert').select(['moment', 'message', 'created_by']).where('vip', '=', false).where('reservation_id', '=', id).where('done_at', 'is', null).where('removed_at', 'is', null).execute();
     if (alerts.length) await trx.insertInto('reservation_alert').values(alerts.map((a) => ({ tenant_id: t, property_id: to.id, reservation_id: newId, moment: a.moment, message: a.message, created_by: a.created_by }))).execute();
 
     // 2. the deposit moves: off this bill, onto the new one; the books see one branch owing the other
