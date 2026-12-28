@@ -3,6 +3,8 @@
 // Run after scripts/reset-dev.sh, with the API started with STEP_UP_DISABLED=1. It moves Boulevard's business date back one day directly in the
 // development database (DEV_DB_ADMIN_URL), so that the day can be closed at any hour.
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
 import { session, BASE, PASSWORD, addDays, book, cnic, goTab, mainNav, setLang } from './lib.mjs';
 const fail = []; const check = (name, cond, extra = '') => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : ` ${extra}`)); if (!cond) fail.push(name); };
@@ -33,6 +35,13 @@ const login = async (email, viewport = { width: 1200, height: 1000 }) => {
   await page.getByRole('button', { name: 'Sign in' }).click(); await mainNav(page).waitFor();
   return page;
 };
+// the new parts read well for everyone: axe finds nothing serious (contrast, labels, names)
+const AXE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+const readable = async (page, name) => {
+  await page.waitForTimeout(400); await page.addScriptTag({ content: AXE });
+  const bad = await page.evaluate(async () => (await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } })).violations.filter((v) => ['serious', 'critical'].includes(v.impact)).map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(' | ')}`));
+  check(`${name}: nothing serious for accessibility`, bad.length === 0, bad.join('; '));
+};
 const m = await login('manager@sunset.local');
 await goTab(m, 'Night audit');
 await m.getByText('Cashier sessions still open').waitFor();
@@ -46,12 +55,14 @@ await m.reload(); await mainNav(m).waitFor(); await goTab(m, 'Night audit');
 const card = m.locator('.card.blocking', { hasText: 'Cashier sessions still open' }); await card.waitFor();
 check('the list says whose drawer is open, at which desk and since when', /Hira/.test(await card.innerText()) && (await card.innerText()).includes(desk) && /open since \W?\d/.test(await card.innerText()), await card.innerText());
 check('the audit cannot start', await m.getByRole('button', { name: 'Close the day' }).isDisabled().catch(() => true));
+await readable(m, 'Night audit with a drawer open');
 await card.getByRole('listitem').filter({ hasText: desk }).getByRole('button', { name: 'Count and close' }).click();
 const sheet = m.getByRole('dialog'); await sheet.getByRole('heading', { name: /Count and close for Hira/ }).waitFor();
 check('it does not say what should be in the drawer', !/5,000|Expected/.test(await sheet.innerText()));
 await sheet.getByLabel('Cash you counted').fill('4500');
 check('a reason is needed', await sheet.getByRole('button', { name: 'Count and close' }).isDisabled());
 await sheet.getByLabel('Why are you closing it?').fill('Went home without closing it');
+await readable(m, 'Closing it for the cashier');
 if (shots) await m.screenshot({ path: `${shots}/opendrawer-close.png` });
 await sheet.getByRole('button', { name: 'Count and close' }).click();
 await sheet.getByText('Difference', { exact: true }).waitFor();
@@ -66,6 +77,7 @@ await goTab(h, 'Cashier'); const note = h.getByRole('note').filter({ hasText: de
 check('the cashier is told who closed it, why, and what was counted', /counted and closed your last session/.test(await note.innerText()) && /4,500/.test(await note.innerText()) && /Went home without closing it/.test(await note.innerText()), await note.innerText());
 await setLang(h, 'ur'); await h.getByRole('note').filter({ hasText: desk }).filter({ hasText: 'گن کر بند کیا' }).waitFor();
 check('and in Urdu, inside the screen', await h.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+await readable(h, 'The message to the cashier');
 if (shots) await h.screenshot({ path: `${shots}/opendrawer-cashier-ur.png` });
 await setLang(h, 'en');
 
