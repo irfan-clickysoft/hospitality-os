@@ -1,4 +1,5 @@
 import { RegSign } from '../desk/RegExtras.js';
+import { GuestKnown } from '../desk/GuestExtras.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, NetworkError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
@@ -110,6 +111,7 @@ function ContextRail({ stay }: { stay: Stay }) {
         <AgentLine r={r} onChanged={stay.refresh} />
         {phone ? <p className="small"><a href={`tel:${phone}`} dir="ltr">{phone}</a>{wa && <> · <a href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer">{t('wa.open')}</a></>}</p> : <p className="small"><StatusBadge tone="warn" icon="alert">{t('ws.noPhone')}</StatusBadge></p>}
       </section>
+      <GuestKnown guestId={r.guest.id} />
       <section className="ctx-card" aria-labelledby="ctx-stay"><h2 id="ctx-stay">{t('ws.stay')}</h2>
         <p><ResStatus status={line.status} /></p>
         <p className="small">{shortDate(line.arrival, locale)} → {shortDate(line.departure, locale)} · {t('d.nights', { n: line.nights })}</p>

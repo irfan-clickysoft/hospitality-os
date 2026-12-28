@@ -33,7 +33,7 @@ import { HoldsService } from './holds.js';
 import { TermsService } from '../revenue-protect/terms.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { resolveHolds } from '../night-audit/late-arrivals.js';
-import { matchRoom, prepareVip, roomFactsAt, roomWantsOf } from '../guests/profile.js';
+import { followVipArrival, matchRoom, prepareVip, roomFactsAt, roomWantsOf } from '../guests/profile.js';
 import type * as S from './schemas.js';
 import { allowedActions, deriveStatus, holdsInventory, isActive, nextStatus, type ResAction } from './state-machine.js';
 
@@ -636,6 +636,7 @@ export class ReservationsService {
         subtotal_minor: subtotal.toString(), discount_pct: discountPct, discount_minor: discount.toString(), total_minor: (subtotal - discount).toString(), deposit_due_minor: depositDue.toString(), version: sql`version + 1` as never } as never)
         .where('id', '=', lineId).execute();
       await this.insertNights(trx, propertyId, lineId, nights, discount, cuts);
+      if (next.arrival !== line.arrival) await followVipArrival(trx, id);
       await this.terms.afterChange(trx, propertyId, id, userId);                       // terms from a payment policy follow the booking's new rooms and dates
       await this.syncDeposit(trx, res);
       await trx.updateTable('reservation').set({ version: sql`version + 1` as never }).where('id', '=', id).execute();
