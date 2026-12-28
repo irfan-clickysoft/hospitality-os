@@ -40,7 +40,6 @@ const { token } = await hira.get(`/v1/properties/${blvd.id}/reservations/${b.id}
 const gctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
 const guest = await gctx.newPage(); guest.on('pageerror', (e) => errors.push(`guest: ${e.message}`));
 await guest.goto(`${BASE}/#/b/${token}`);
-await guest.getByRole('heading', { name: 'Paid by bank transfer or mobile wallet?' }).waitFor();
 await guest.getByRole('button', { name: 'Send a payment slip' }).click();
 const choice = guest.getByLabel('Which of our accounts did you pay into?');
 const options = await choice.locator('option').allTextContents();

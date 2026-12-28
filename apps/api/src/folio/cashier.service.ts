@@ -9,7 +9,7 @@ import { TenantDb } from '../db/tenant-db.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { FolioService, fmt, type Trx } from './folio.service.js';
-import { loadRefundRequests } from './refund-request-view.js';
+import { waitingVoids } from './refund-request-view.js';
 import type * as S from './schemas.js';
 
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
@@ -33,7 +33,15 @@ export class CashierService {
     @Inject(CLOCK) private readonly clock: ClockLike,
   ) {}
 
-  private async canReview(userId: string, propertyId: string) { return (await this.authz.check(userId, { permission: 'cashier.review', scope: { propertyId } })).effect === 'ALLOW'; }
+  private async can(userId: string, permission: string, propertyId: string) { return (await this.authz.check(userId, { permission, scope: { propertyId } })).effect === 'ALLOW'; }
+  private canReview(userId: string, propertyId: string) { return this.can(userId, 'cashier.review', propertyId); }
+  /** Who may count and close a drawer its cashier left open: a manager, or whoever runs the night audit, which an open drawer stops. */
+  private async canCloseForAnother(userId: string, propertyId: string) { return (await this.canReview(userId, propertyId)) || this.can(userId, 'nightaudit.run', propertyId); }
+  /** The names of the drawers' cashiers, and of whoever closed them. */
+  private async names(trx: Trx, rows: Array<{ user_id: string; closed_by: string | null }>) {
+    const ids = [...new Set(rows.flatMap((r) => [r.user_id, r.closed_by]).filter((x): x is string => !!x))];
+    return new Map(ids.length ? (await trx.selectFrom('staff_user').select(['id', 'full_name']).where('id', 'in', ids).execute()).map((u) => [u.id, u.full_name]) : []);
+  }
   private async load(trx: Trx, propertyId: string, id: string, lock = false) {
     let q = trx.selectFrom('cashier_session').selectAll().where('id', '=', id).where('property_id', '=', propertyId);
     if (lock) q = q.forUpdate();
@@ -95,12 +103,11 @@ export class CashierService {
     return [...r.rows.map((x) => ({ kind: 'VOID' as const, receiptNo: x.receipt_no, guest: x.guest, amount: fmt(x.amount, cur), reason: x.reason, at: x.at, by: x.by })),
       ...back.rows.map((x) => ({ kind: 'PAID_OUT' as const, receiptNo: null, guest: x.payee, amount: fmt(x.amount, cur), reason: x.reason, at: x.at, by: x.by }))];
   }
-  /** Cash in this drawer the cashier asked finance to cancel, and nobody has answered yet. */
-  private async waitingVoids(trx: Trx, sessionId: string) {
-    return (await loadRefundRequests(trx, sql`AND q.kind = 'VOID' AND q.status = 'REQUESTED' AND p.method = 'CASH' AND p.cashier_session_id = ${sessionId}`, null, 50)).map((q) => ({ no: q.no, guest: q.guest, confirmationNo: q.confirmationNo, amount: q.amount }));
-  }
-  private view(s: Awaited<ReturnType<CashierService['load']>>, cur: string, reveal: boolean, f: Awaited<ReturnType<CashierService['figures']>> | undefined, left: string | null) {
-    const base = { id: s.id, registerName: s.register_name, userId: s.user_id, status: s.status, openedAt: s.opened_at, openedBusinessDate: s.opened_business_date, openingFloat: fmt(s.opening_float_minor, cur), closedAt: s.closed_at,
+  private view(s: Awaited<ReturnType<CashierService['load']>>, cur: string, reveal: boolean, f: Awaited<ReturnType<CashierService['figures']>> | undefined, left: string | null, who: Map<string, string>) {
+    const base = { id: s.id, registerName: s.register_name, userId: s.user_id, cashier: who.get(s.user_id) ?? null,
+      // closedForCashier: the name of whoever counted and closed it, when that was not its cashier
+      closedBy: s.closed_by, closedForCashier: s.closed_by && s.closed_by !== s.user_id ? who.get(s.closed_by) ?? '' : null,
+      status: s.status, openedAt: s.opened_at, openedBusinessDate: s.opened_business_date, openingFloat: fmt(s.opening_float_minor, cur), closedAt: s.closed_at,
       reviewedBy: s.reviewed_by, reviewedAt: s.reviewed_at, reviewNote: s.review_note, closeNote: s.close_note, openNote: s.open_note,
       // what the drawer before it left at this desk; when the two differ, cash came or went between drawers and the manager is told
       floatLeftBefore: left === null ? null : fmt(left, cur), floatDiffers: left !== null && BigInt(left) !== BigInt(s.opening_float_minor) };
@@ -129,16 +136,22 @@ export class CashierService {
         throw e;
       }
       await this.audit.record(trx, { action: 'cashier.open', resourceType: 'cashier_session', resourceId: s.id, propertyId, after: { float: float.toString(), register: i.registerName, leftBefore: left }, note: i.note ?? undefined });
-      return this.view(s, p.currency, false, await this.figures(trx, s.id, s.opening_float_minor), left);
+      return this.view(s, p.currency, false, await this.figures(trx, s.id, s.opening_float_minor), left, await this.names(trx, [s]));
     });
   }
   async current(propertyId: string, userId: string) {
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId);
       const s = await trx.selectFrom('cashier_session').selectAll().where('property_id', '=', propertyId).where('user_id', '=', userId).where('status', '=', 'OPEN').executeTakeFirst();
-      if (s) return { waitingVoids: await this.waitingVoids(trx, s.id), session: this.view(s, p.currency, false, await this.figures(trx, s.id, s.opening_float_minor), (await this.leftBefore(trx, [s])).get(s.id) ?? null) };
-      return { session: null, registers: await this.desks(trx, propertyId, p.currency) };
+      if (s) return { waitingVoids: await waitingVoids(trx, s.id), session: this.view(s, p.currency, false, await this.figures(trx, s.id, s.opening_float_minor), (await this.leftBefore(trx, [s])).get(s.id) ?? null, await this.names(trx, [s])) };
+      return { session: null, registers: await this.desks(trx, propertyId, p.currency), closedForYou: await this.closedForYou(trx, propertyId, userId, p.currency) };
     });
+  }
+  /** The cashier's last drawer, when someone else counted and closed it: they are told by whom, why, and what was counted. */
+  private async closedForYou(trx: Trx, propertyId: string, userId: string, cur: string) {
+    const s = await trx.selectFrom('cashier_session').selectAll().where('property_id', '=', propertyId).where('user_id', '=', userId).orderBy('opened_at', 'desc').limit(1).executeTakeFirst();
+    if (!s || !s.closed_by || s.closed_by === userId) return null;
+    return { id: s.id, registerName: s.register_name, by: (await this.names(trx, [s])).get(s.closed_by) ?? '', at: s.closed_at, note: s.close_note, counted: fmt(s.counted_minor ?? '0', cur) };
   }
   async drop(propertyId: string, id: string, userId: string, i: z.infer<typeof S.CashDrop>) {
     return this.tdb.tx(async (trx) => {
@@ -159,16 +172,18 @@ export class CashierService {
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId);
       const s = await this.load(trx, propertyId, id, true);
-      if (s.user_id !== userId && !(await this.canReview(userId, propertyId))) throw fail(403, 'NOT_YOUR_SESSION', 'Only the cashier who owns this session (or a manager) can close it');
+      const own = s.user_id === userId;
+      if (!own && !(await this.canCloseForAnother(userId, propertyId))) throw fail(403, 'NOT_YOUR_SESSION', 'Only the cashier who owns this session, a manager, or whoever runs the night audit can close it');
       if (s.status !== 'OPEN') throw fail(409, 'SESSION_NOT_OPEN', 'This session is already closed');
+      if (!own && (i.note ?? '').trim().length < 3) throw fail(422, 'CLOSE_NOTE_REQUIRED', 'This is someone else’s drawer. Write why you are closing it.', { field: 'note' });
       const counted = Money.parse(i.counted, p.currency).minor;
       const f = await this.figures(trx, id, s.opening_float_minor);
       const variance = counted - f.expected;
-      const upd = await trx.updateTable('cashier_session').set({ status: 'CLOSED', closed_at: new Date(this.clock.now()), counted_minor: counted.toString(), expected_minor: f.expected.toString(), variance_minor: variance.toString(), close_note: i.note ?? null })
+      const upd = await trx.updateTable('cashier_session').set({ status: 'CLOSED', closed_at: new Date(this.clock.now()), closed_by: userId, counted_minor: counted.toString(), expected_minor: f.expected.toString(), variance_minor: variance.toString(), close_note: i.note ?? null })
         .where('id', '=', id).returningAll().executeTakeFirstOrThrow();
-      await this.audit.record(trx, { action: 'cashier.close', resourceType: 'cashier_session', resourceId: id, propertyId, after: { counted: counted.toString(), expected: f.expected.toString(), variance: variance.toString(), closedBy: userId }, note: i.note ?? undefined });
+      await this.audit.record(trx, { action: 'cashier.close', resourceType: 'cashier_session', resourceId: id, propertyId, after: { counted: counted.toString(), expected: f.expected.toString(), variance: variance.toString(), closedBy: userId, ...(own ? {} : { cashier: s.user_id }) }, note: i.note ?? undefined });
       await this.outbox.publish(trx, { aggregateType: 'cashier_session', aggregateId: id, eventType: 'CashierSessionClosed', propertyId, payload: { sessionId: id, userId: s.user_id, varianceMinor: variance.toString(), currency: p.currency } });
-      return this.view(upd, p.currency, true, f, (await this.leftBefore(trx, [upd])).get(id) ?? null);
+      return this.view(upd, p.currency, true, f, (await this.leftBefore(trx, [upd])).get(id) ?? null, await this.names(trx, [upd]));
     });
   }
   async review(propertyId: string, id: string, userId: string, i: z.infer<typeof S.ReviewSession>) {
@@ -177,12 +192,13 @@ export class CashierService {
       const s = await this.load(trx, propertyId, id, true);
       if (s.status !== 'CLOSED') throw fail(409, 'NOT_REVIEWABLE', 'Only a closed session can be reviewed');
       if (s.user_id === userId) throw fail(403, 'SELF_REVIEW', 'A manager other than the cashier must review the session');
+      if (s.closed_by === userId) throw fail(403, 'SELF_REVIEW', 'You counted this drawer, so someone else must review it');
       const left = (await this.leftBefore(trx, [s])).get(id) ?? null;
       const floatDiffers = left !== null && BigInt(left) !== BigInt(s.opening_float_minor);
       if ((BigInt(s.variance_minor ?? '0') !== 0n || floatDiffers) && !i.note) throw fail(422, 'NOTE_REQUIRED', floatDiffers ? 'This session opened with different cash than the last session at this desk left in the drawer. Write what you found.' : 'This session has a cash variance. Write what you found.');
       const upd = await trx.updateTable('cashier_session').set({ status: 'REVIEWED', reviewed_by: userId, reviewed_at: new Date(this.clock.now()), review_note: i.note ?? null }).where('id', '=', id).returningAll().executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'cashier.review', resourceType: 'cashier_session', resourceId: id, propertyId, after: { variance: s.variance_minor }, note: i.note ?? undefined });
-      return this.view(upd, p.currency, true, await this.figures(trx, id, s.opening_float_minor), left);
+      return this.view(upd, p.currency, true, await this.figures(trx, id, s.opening_float_minor), left, await this.names(trx, [upd]));
     });
   }
   async get(propertyId: string, id: string, userId: string) {
@@ -191,7 +207,8 @@ export class CashierService {
       const s = await this.load(trx, propertyId, id);
       const reviewer = await this.canReview(userId, propertyId);
       if (s.user_id !== userId && !reviewer) throw fail(403, 'PERMISSION_DENIED', 'You can only see your own cashier sessions');
-      return { ...this.view(s, p.currency, reviewer && s.user_id !== userId, await this.figures(trx, id, s.opening_float_minor), (await this.leftBefore(trx, [s])).get(id) ?? null), corrections: await this.corrections(trx, s, p.currency) };
+      return { ...this.view(s, p.currency, reviewer && s.user_id !== userId, await this.figures(trx, id, s.opening_float_minor), (await this.leftBefore(trx, [s])).get(id) ?? null, await this.names(trx, [s])), corrections: await this.corrections(trx, s, p.currency),
+        ...(s.status === 'OPEN' ? { waitingVoids: await waitingVoids(trx, id) } : {}) };
     });
   }
   async list(propertyId: string, userId: string, q: z.infer<typeof S.SessionsQuery>) {
@@ -203,8 +220,8 @@ export class CashierService {
       if (q.status) b = b.where('status', '=', q.status);
       if (q.date) b = b.where('opened_business_date', '=', q.date);
       const rows = await b.execute();
-      const left = await this.leftBefore(trx, rows);
-      return { items: rows.map((s) => this.view(s, p.currency, false, undefined, left.get(s.id) ?? null)) };
+      const left = await this.leftBefore(trx, rows), who = await this.names(trx, rows);
+      return { items: rows.map((s) => this.view(s, p.currency, false, undefined, left.get(s.id) ?? null, who)) };
     });
   }
 }

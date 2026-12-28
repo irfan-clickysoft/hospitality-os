@@ -142,10 +142,13 @@ describe('blocking exceptions', () => {
     const blocked = await code(audit(w, {}, auditor.h), 409, 'AUDIT_BLOCKED');
     expect(blocked.cannotOverride).toEqual(['OPEN_CASHIER_SESSION']); expect(blocked.needsOverride).toEqual(['DEPARTURE_OVERDUE']);
     await code(audit(w, { overrides: [{ kind: 'OPEN_CASHIER_SESSION', reason: 'Just this once please' }, { kind: 'DEPARTURE_OVERDUE', reason: 'Guest extending' }] }, gm.hm), 409, 'AUDIT_BLOCKED');
-    await ok(call('POST', u(w, `cashier/sessions/${s.id}/close`), O, { counted: '0' }));
+    // its cashier has gone home: whoever runs the audit sees whose drawer it is, and counts and closes it for them
+    const open = (await ok(call('GET', u(w, 'night-audit/status'), auditor.h))).exceptions.find((e: any) => e.kind === 'OPEN_CASHIER_SESSION').items[0];
+    expect(open).toMatchObject({ sessionId: s.id, cashierId: T.ownerUserId }); expect(open.openedAt).toBeTruthy();
+    await ok(call('POST', u(w, `cashier/sessions/${s.id}/close`), auditor.h, { counted: '0', note: 'Went home without closing it' }));
     const st = await ok(call('GET', u(w, 'night-audit/status'), auditor.h));
     expect(st).toMatchObject({ canStart: true, needsOverride: ['DEPARTURE_OVERDUE'] });
-    expect(st.exceptions[0].items[0]).toMatchObject({ room: '101', departure: '2026-11-06' });
+    expect(st.exceptions[0].items[0]).toMatchObject({ reservationId: g1.id, room: '101', departure: '2026-11-06' });
     await code(audit(w, {}, auditor.h), 409, 'AUDIT_BLOCKED');                                         // no override given
     await code(audit(w, { overrides: [{ kind: 'DEPARTURE_OVERDUE', reason: 'ab' }] }, gm.hm), 400, 'VALIDATION_FAILED');     // reason too short
     await code(audit(w, { overrides: [{ kind: 'DEPARTURE_OVERDUE', reason: 'Guest is extending' }] }, auditor.hm), 403, 'PERMISSION_DENIED');   // an auditor cannot override

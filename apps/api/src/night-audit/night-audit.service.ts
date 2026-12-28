@@ -12,7 +12,7 @@ import { AuthorizationService } from '../authz/authorization.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { FolioService } from '../folio/folio.service.js';
-import { loadRefundRequests } from '../folio/refund-request-view.js';
+import { loadRefundRequests, waitingVoids } from '../folio/refund-request-view.js';
 import { HousekeepingService } from '../housekeeping/housekeeping.service.js';
 import { HORIZON_DAYS, InventoryService } from '../inventory/inventory.service.js';
 import { MaintenanceExtrasService } from '../maintenance/maintenance-extras.service.js';
@@ -77,13 +77,14 @@ export class NightAuditService {
       const out: AuditException[] = [];
       const push = (kind: Kind, severity: 'BLOCKING' | 'WARNING', overridable: boolean, message: string, items: Array<Record<string, unknown>>) => { if (items.length) out.push({ kind, severity, overridable, count: items.length, items: items.slice(0, 50), message }); };
 
-      const sessions = await trx.selectFrom('cashier_session as s').innerJoin('staff_user as u', 'u.id', 's.user_id').select(['s.id', 's.register_name', 'u.full_name']).where('s.property_id', '=', propertyId).where('s.status', '=', 'OPEN').execute();
-      push('OPEN_CASHIER_SESSION', 'BLOCKING', false, 'Every cashier session must be closed and counted before the day can be closed.', sessions.map((s) => ({ sessionId: s.id, register: s.register_name, cashier: s.full_name })));
+      const sessions = await trx.selectFrom('cashier_session as s').innerJoin('staff_user as u', 'u.id', 's.user_id').select(['s.id', 's.user_id', 's.register_name', 's.opened_at', 'u.full_name']).where('s.property_id', '=', propertyId).where('s.status', '=', 'OPEN').execute();
+      push('OPEN_CASHIER_SESSION', 'BLOCKING', false, 'Every cashier session must be closed and counted before the day can be closed.', 
+        await Promise.all(sessions.map(async (s) => ({ sessionId: s.id, cashierId: s.user_id, register: s.register_name, cashier: s.full_name, openedAt: s.opened_at, waitingVoids: await waitingVoids(trx, s.id) }))));
 
-      const overdue = await sql<{ confirmation_no: string; departure: string; room: string | null }>`SELECT r.confirmation_no, l.departure::text AS departure,
+      const overdue = await sql<{ reservation_id: string; confirmation_no: string; departure: string; room: string | null }>`SELECT l.reservation_id, r.confirmation_no, l.departure::text AS departure,
           (SELECT rm.number FROM room_assignment a JOIN room rm ON rm.id = a.room_id WHERE a.assignment_ref = l.id AND a.status = 'IN_HOUSE' LIMIT 1) AS room
         FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id WHERE l.tenant_id = ${currentTenant().tenantId} AND l.property_id = ${propertyId} AND l.status = 'CHECKED_IN' AND l.departure <= ${bd}::date ORDER BY l.departure`.execute(trx);
-      push('DEPARTURE_OVERDUE', 'BLOCKING', true, 'These guests were due to leave. Check them out or extend the stay — otherwise their extra night is not charged.', overdue.rows.map((r) => ({ confirmationNo: r.confirmation_no, room: r.room, departure: r.departure })));
+      push('DEPARTURE_OVERDUE', 'BLOCKING', true, 'These guests were due to leave. Check them out or extend the stay — otherwise their extra night is not charged.', overdue.rows.map((r) => ({ reservationId: r.reservation_id, confirmationNo: r.confirmation_no, room: r.room, departure: r.departure })));
 
       // a guaranteed guest who said they will come after the audit is held: the room is kept and tonight charged, not a no-show
       const promises = await latePromises(trx, propertyId, bd, this.clock.now());

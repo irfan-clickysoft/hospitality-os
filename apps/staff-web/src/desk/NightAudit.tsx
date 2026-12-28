@@ -10,6 +10,7 @@ import { businessDayChanged, useAuth, useLive } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import type { Amount } from './types.js';
 import { Waiting } from '../ui/Waiting.js';
+import { CloseSheet, type WaitingVoid } from './Cashier.js';
 import { ContactSheet } from '../protect/Work.js';
 
 /** What stops a reopen, in words: "1 payment", not "1 payments" (the counted kinds have their own text for one). */
@@ -32,7 +33,7 @@ const when = (iso: string, locale: 'en' | 'ur') => new Date(iso).toLocaleString(
 function describe(t: (k: Key, v?: Record<string, string | number>) => string, kind: string, it: Record<string, unknown>, at: (iso: string) => string): string {
   switch (kind) {
     case 'LATE_ARRIVAL_HELD': return [str(it.guest), str(it.confirmationNo), t('au.lateBy', { time: at(str(it.promisedUntil)) })].filter(Boolean).join(' · ');
-    case 'OPEN_CASHIER_SESSION': return [str(it.cashier), str(it.register)].filter(Boolean).join(' · ');
+    case 'OPEN_CASHIER_SESSION': return [str(it.cashier), str(it.register), it.openedAt ? t('cash.openSince', { at: at(str(it.openedAt)) }) : ''].filter(Boolean).join(' · ');
     case 'DEPARTURE_OVERDUE': return [it.room ? `${t('d.room')} ${str(it.room)}` : '', str(it.confirmationNo), t('au.dueOn', { date: str(it.departure) })].filter(Boolean).join(' · ');
     case 'ARRIVAL_PENDING': return [str(it.guest), str(it.confirmationNo), str(it.arrival), it.lateUntil ? t('au.lateNotGuaranteed', { time: at(str(it.lateUntil)) }) : '', it.heldNight ? t('au.heldNightOff') : ''].filter(Boolean).join(' · ');
     case 'HOLD_WITH_MONEY': return [str(it.guest), str(it.confirmationNo), str(it.arrival)].filter(Boolean).join(' · ');
@@ -48,13 +49,14 @@ function describe(t: (k: Key, v?: Record<string, string | number>) => string, ki
 /** Closing the day: what is in the way, what a manager can override, the run itself, and the finished days' reports. */
 export function NightAudit() {
   const { t, locale } = useT();
-  const { property, can } = useAuth();
+  const { property, can, me } = useAuth();
   const base = `/v1/properties/${property!.id}/night-audit`;
   const st = useLive<Status>(`${base}/status`, 20_000);
   const days = useLive<{ items: Array<{ businessDate: string; occupancyPct: number; roomRevenue: Amount; roomsSold: number }> }>(can('report.view') ? `${base}/reports?limit=14` : null, 60_000);
   const withStepUp = useStepUp();
   const [reasons, setReasons] = useState<Record<string, string>>({}); const [run, setRun] = useState<Run | null>(null); const [report, setReport] = useState<string | null>(null);
   const [late, setLate] = useState<string | null>(null);                                         // the booking whose guest just called to say they will come late
+  const [drawer, setDrawer] = useState<{ id: string; name: string; waiting: WaitingVoid[] } | null>(null);              // a drawer its cashier left open, counted and closed here
   const a = useAction();
   const s = st.data;
   if (!s) return <Waiting on={st} />;
@@ -83,9 +85,12 @@ export function NightAudit() {
       {s.exceptions.map((e) => (
         <div key={e.kind} className={`card inner stack${e.severity === 'BLOCKING' ? ' blocking' : ''}`}>
           <div className="row between"><strong>{t(`au.k.${e.kind}` as Key)}</strong><Badge tone={e.severity === 'BLOCKING' ? 'dirty' : 'warn'}>{e.severity === 'BLOCKING' ? t('au.blocking') : t('au.warning')} · {e.count}</Badge></div>
-          <ul className="small plain">{e.items.slice(0, 6).map((it, i) => <li key={i} className={e.kind === 'ARRIVAL_PENDING' && it.reservationId && can('revenue_protect.follow_up') ? 'row between' : undefined}>
+          <ul className="small plain">{e.items.slice(0, 6).map((it, i) => <li key={i} className={(e.kind === 'ARRIVAL_PENDING' && it.reservationId && can('revenue_protect.follow_up')) || it.sessionId || (e.kind === 'DEPARTURE_OVERDUE' && it.reservationId) ? 'row between' : undefined}>
             <span>{describe(t, e.kind, it, (iso) => dateTime(iso, locale, property!.timezone))}</span>
             {e.kind === 'ARRIVAL_PENDING' && !!it.reservationId && can('revenue_protect.follow_up') && <button className="small" onClick={() => setLate(str(it.reservationId))}>{t('au.arrivingLate')}</button>}
+            {!!it.sessionId && (it.cashierId === me!.user.id ? <Link className="button small" to="/reservations?tab=cashier">{t('au.closeYours')}</Link>
+              : can('cashier.operate') && <button className="small" onClick={() => setDrawer({ id: str(it.sessionId), name: str(it.cashier), waiting: (it.waitingVoids as WaitingVoid[] | undefined) ?? [] })}>{t('cash.close')}</button>)}
+            {e.kind === 'DEPARTURE_OVERDUE' && !!it.reservationId && <Link className="button small" to={`/reservations/${str(it.reservationId)}`}>{t('au.openBooking')}</Link>}
           </li>)}</ul>
           {e.kind === 'VOID_WAITING' && <p className="small">{t('au.voidWaiting')}{can('refund.approve') && <> <Link to="/finance?tab=refunds">{t('au.voidWaitingOpen')}</Link></>}</p>}
           {e.severity === 'BLOCKING' && !e.overridable && <p className="error small">{t('au.cannotOverride')}</p>}
@@ -109,6 +114,7 @@ export function NightAudit() {
         <ul className="plain rows">{days.data.items.map((d) => <li key={d.businessDate}><button className="row-card" onClick={() => setReport(d.businessDate)}><span className="rc-main"><strong>{d.businessDate}</strong><span className="muted small">{d.roomsSold} {t('au.sold')} · {d.occupancyPct}%</span></span><span className="rc-side"><strong>{money(d.roomRevenue)}</strong></span></button></li>)}</ul></>)}
       {can('nightaudit.reopen') && (s.lastCompleted || s.reopened) && <ReopenDay base={base} onDone={() => { st.reload(); days.reload(); setRun(null); businessDayChanged(); }} />}
       {report && <ReportSheet date={report} onClose={() => setReport(null)} />}
+      {drawer && <CloseSheet id={drawer.id} forName={drawer.name} waiting={drawer.waiting} onDone={() => st.reload()} onClose={() => setDrawer(null)} />}
       {late && <ContactSheet base={`/v1/properties/${property!.id}/revenue-protect`} id={late} outcome="LATE_ARRIVAL" onDone={() => { setLate(null); st.reload(); }} onClose={() => setLate(null)} />}
     </section>
   );

@@ -1,4 +1,4 @@
--- 0149 Guest merges: a permission of its own to approve one, and a status for a request its asker withdrew.
+-- 0150 Guest merges: a permission of its own to approve one, and a status for a request its asker withdrew.
 --   guest.merge  approve merging two guest profiles. A merge moves bookings, bills and records at every branch and cannot be undone, so, like every
 --                other two-person check, approving it is a right of its own and not part of looking after profiles (guest.manage). The role sync
 --                gives it to the managers' roles.

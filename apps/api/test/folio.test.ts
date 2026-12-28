@@ -514,6 +514,45 @@ describe('cashier sessions', () => {
     expect(await check(w)).toEqual([]);
   });
 
+  it('a drawer its cashier left open is counted and closed by someone else, with a reason, and signed off by a third person', async () => {
+    const w = await sunset(); const b = await book(w); await setBd(w, '2026-11-05'); await checkIn(w, b, '101');
+    const fd = await staff(w, 'front_desk_agent'), other = await staff(w, 'front_desk_agent'), night = await staff(w, 'night_auditor'), mgr = await staff(w, 'branch_finance_manager');
+    const s = await ok(call('POST', u(w, 'cashier/sessions'), fd.h, { openingFloat: '5000', registerName: 'Night desk' }), 201);
+    const paid = await ok(pay(w, b, { method: 'CASH', amount: '10000' }, fd.h), 201);
+    // finance has not answered the cashier's request to cancel it: whoever closes the drawer from the night audit sees that
+    await ok(call('POST', u(w, `payments/${paid.payment.id}/requests`), fd.h, { kind: 'VOID', reason: 'Entered twice' }), 201);
+    const open = (await ok(call('GET', u(w, 'night-audit/status'), night.h))).exceptions.find((e: any) => e.kind === 'OPEN_CASHIER_SESSION').items;
+    expect(open).toMatchObject([{ sessionId: s.id, cashierId: fd.id, register: 'Night desk', waitingVoids: [{ amount: { amount: '10000.00' } }] }]);
+    const close = (h: any, body: object) => call('POST', u(w, `cashier/sessions/${s.id}/close`), h, body);
+    await code(close(other.h, { counted: '15000', note: 'Went home' }), 403, 'NOT_YOUR_SESSION');                 // another cashier may not
+    await code(close(night.h, { counted: '14000' }), 422, 'CLOSE_NOTE_REQUIRED');
+    await code(close(night.h, { counted: '14000', note: ' x ' }), 422, 'CLOSE_NOTE_REQUIRED');
+    expect((await ok(call('GET', u(w, 'cashier/sessions/current'), fd.h))).session.id).toBe(s.id);                  // nothing changed
+    const closed = await ok(close(night.h, { counted: '14000', note: 'Went home without closing' }));
+    expect(closed).toMatchObject({ status: 'CLOSED', userId: fd.id, closedBy: night.id, variance: { amount: '-1000.00' }, closeNote: 'Went home without closing' });
+    expect(closed.closedForCashier).toBeTruthy();
+    // the cashier is told; the next drawer they open ends the message
+    const told = await ok(call('GET', u(w, 'cashier/sessions/current'), fd.h));
+    expect(told).toMatchObject({ session: null, closedForYou: { registerName: 'Night desk', note: 'Went home without closing', counted: { amount: '14000.00' } } });
+    expect((await ok(call('GET', u(w, 'cashier/sessions/current'), night.h))).closedForYou).toBeNull();
+    // a manager who counts a drawer can neither review it nor cancel cash that was in it: they could keep the money and leave a drawer that matches
+    const s2 = await ok(call('POST', u(w, 'cashier/sessions'), other.h, { openingFloat: '0', registerName: 'Day desk' }), 201);
+    const paid2 = await ok(pay(w, b, { method: 'CASH', amount: '3000' }, other.h), 201);
+    await ok(call('POST', u(w, `cashier/sessions/${s2.id}/close`), mgr.h, { counted: '0', note: 'Left early' }));
+    await code(call('POST', u(w, `cashier/sessions/${s2.id}/review`), mgr.hm, { note: 'fine' }), 403, 'SELF_REVIEW');
+    await code(call('POST', u(w, `payments/${paid2.payment.id}/void`), mgr.hm, { reason: 'Never received' }), 403, 'OWN_DRAWER');
+    await ok(call('POST', u(w, `cashier/sessions/${s2.id}/review`), OM, { note: '3,000 short, asking both' }));
+    // the drawer the night auditor counted is the manager's to review, and its cash can still be cancelled by them
+    await ok(call('POST', u(w, `cashier/sessions/${s.id}/review`), mgr.hm, { note: '1,000 short, asking the desk' }));
+    await ok(call('POST', u(w, `payments/${paid.payment.id}/void`), mgr.hm, { reason: 'Entered twice' }));
+    // the manager's list says whose drawer each one was; a cashier closing their own needs no reason
+    expect((await ok(call('GET', u(w, 'cashier/sessions'), mgr.h))).items.map((x: any) => [x.registerName, x.userId, !!x.cashier, !!x.closedForCashier])).toEqual([['Day desk', other.id, true, true], ['Night desk', fd.id, true, true]]);
+    const own = await ok(call('POST', u(w, 'cashier/sessions'), fd.h, { openingFloat: '0', registerName: 'Third desk' }), 201);
+    expect(await ok(call('POST', u(w, `cashier/sessions/${own.id}/close`), fd.h, { counted: '0' }))).toMatchObject({ closedBy: fd.id, closedForCashier: null });
+    expect((await ok(call('GET', u(w, 'cashier/sessions/current'), fd.h))).closedForYou).toBeNull();
+    expect(await check(w)).toEqual([]);
+  });
+
   it('money routes are limited to staff of that property', async () => {
     const w = await sunset(); const other = await sunset(); const b = await book(w);
     const fd = await staff(other, 'front_desk_agent');

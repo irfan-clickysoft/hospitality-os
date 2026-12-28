@@ -1,4 +1,4 @@
--- 0148 Where an account's card settlements start. Before Card settlements (0126), card money was cleared out of "until the bank settles" by a
+-- 0149 Where an account's card settlements start. Before Card settlements (0126), card money was cleared out of "until the bank settles" by a
 -- journal, by hand; offering those payments again would move them to the bank a second time. An account that existed then starts on the day
 -- 0126 ran; one made since has no start of its own. A Bank Book opening, where the account has one, still decides where it starts.
 ALTER TABLE payment_account ADD COLUMN settle_from date;
