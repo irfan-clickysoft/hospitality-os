@@ -86,7 +86,7 @@ export function BookingAgent({ r, onChanged }: { r: { id: string; version: numbe
 export function PlanSoldTo({ base, plan, onSaved }: { base: string; plan: { id: string }; onSaved: () => void }) {
   const { t } = useT();
   const { can } = useAuth();
-  const detail = useLive<{ id: string; audience: 'PUBLIC' | 'CORPORATE' | 'AGENT'; companyIds: string[]; version: number }>(`${base}/rate-plans/${plan.id}`, 120_000);
+  const detail = useLive<{ id: string; audience: 'PUBLIC' | 'CORPORATE' | 'AGENT'; companyIds: string[]; version: number; commissionable?: boolean; commissionPct?: number | null }>(`${base}/rate-plans/${plan.id}`, 120_000);
   const all = useLive<{ items: WithKind[] }>(can('company.view') ? '/v1/companies' : null, 300_000);
   const [draft, setDraft] = useState<{ audience: 'PUBLIC' | 'CORPORATE' | 'AGENT'; ids: string[] } | null>(null);
   const a = useAction();
@@ -99,7 +99,7 @@ export function PlanSoldTo({ base, plan, onSaved }: { base: string; plan: { id: 
     const ids = cur.audience === 'PUBLIC' ? [] : cur.ids.filter((id) => pool.some((c) => c.id === id));
     if (await a.run(() => api('PATCH', `${base}/rate-plans/${d.id}`, { audience: cur.audience, companyIds: ids, version: d.version }))) { setDraft(null); detail.reload(); onSaved(); }
   };
-  return (
+  return (<>
     <section className="card stack" aria-label={t('ag.soldTo')}>
       <h3>{t('ag.soldTo')}</h3>
       {!edit ? <p className="small">{t(`ag.a.${d.audience}` as Key)}{names.length ? `: ${names.join(', ')}` : ''}</p> : <>
@@ -112,6 +112,36 @@ export function PlanSoldTo({ base, plan, onSaved }: { base: string; plan: { id: 
         <span className="muted small">{t('ag.soldToHelp')}</span>
         <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
         {draft && <div className="actions"><button className="primary" disabled={a.busy || (cur.audience !== 'PUBLIC' && cur.ids.length === 0)} onClick={save}>{t('common.save')}</button><button onClick={() => setDraft(null)}>{t('common.cancel')}</button></div>}
+      </>}
+    </section>
+    <PlanCommission base={base} d={d} edit={edit} onSaved={() => { detail.reload(); onSaved(); }} />
+  </>
+  );
+}
+
+/** A rate plan's commission (D5): the travel agent's or the booking source's, a percentage of its own, or none at all. */
+function PlanCommission({ base, d, edit, onSaved }: { base: string; d: { id: string; version: number; commissionable?: boolean; commissionPct?: number | null }; edit: boolean; onSaved: () => void }) {
+  const { t } = useT();
+  const a = useAction();
+  const now: 'THEIRS' | 'OWN' | 'NONE' = d.commissionable === false ? 'NONE' : d.commissionPct != null ? 'OWN' : 'THEIRS';
+  const [draft, setDraft] = useState<{ how: 'THEIRS' | 'OWN' | 'NONE'; pct: string } | null>(null);
+  const cur = draft ?? { how: now, pct: d.commissionPct != null ? String(d.commissionPct) : '' };
+  const pctOk = cur.how !== 'OWN' || (/^\d{1,3}(\.\d{1,2})?$/.test(cur.pct) && Number(cur.pct) <= 100);
+  const save = async () => {
+    const body = { commissionable: cur.how !== 'NONE', commissionPct: cur.how === 'OWN' ? Number(cur.pct) : null, version: d.version };
+    if (await a.run(() => api('PATCH', `${base}/rate-plans/${d.id}`, body))) { setDraft(null); onSaved(); }
+  };
+  const said = now === 'NONE' ? t('ag.pc.none') : now === 'OWN' ? t('ag.pc.ownIs', { pct: String(d.commissionPct) }) : t('ag.pc.theirs');
+  return (
+    <section className="card stack" aria-label={t('ag.pc.title')}>
+      <h3>{t('ag.pc.title')}</h3>
+      {!edit ? <p className="small">{said}</p> : <>
+        <label>{t('ag.pc.title')}<select value={cur.how} onChange={(e) => setDraft({ ...cur, how: e.target.value as typeof cur.how })}>
+          <option value="THEIRS">{t('ag.pc.theirs')}</option><option value="OWN">{t('ag.pc.own')}</option><option value="NONE">{t('ag.pc.none')}</option></select></label>
+        {cur.how === 'OWN' && <label>{t('ag.pct')}<input inputMode="decimal" dir="ltr" value={cur.pct} onChange={(e) => setDraft({ ...cur, pct: e.target.value.replace(/[^\d.]/g, '') })} /></label>}
+        <span className="muted small">{t('ag.pc.help')}</span>
+        <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
+        {draft && <div className="actions"><button className="primary" disabled={a.busy || !pctOk} onClick={save}>{t('common.save')}</button><button onClick={() => setDraft(null)}>{t('common.cancel')}</button></div>}
       </>}
     </section>
   );

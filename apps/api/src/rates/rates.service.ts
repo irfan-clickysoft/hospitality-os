@@ -30,6 +30,7 @@ const minor = (amount: string, currency: string) => Money.parse(amount, currency
 const fmt = (m: bigint | string, cur: string) => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
 const WARN_CHANGE_PCT = 30n;
 
+const noCommission = () => new UnprocessableEntityException({ code: 'NOT_COMMISSIONABLE', message: 'A rate that earns no commission has no commission percentage of its own.' });
 const followsBase = () => new UnprocessableEntityException({ code: 'PRICES_FOLLOW_BASE', message: 'A derived plan’s prices come from its base plan: say on the base plan whether they include tax.' });
 @Injectable()
 export class RatesService {
@@ -73,6 +74,7 @@ export class RatesService {
       mealPlan: r.meal_plan, audience: r.audience, residency: r.residency, channels: r.channels, companyIds: r.company_ids, minLos: r.min_los, maxLos: r.max_los,
       minAdvanceDays: r.min_advance_days, maxAdvanceDays: r.max_advance_days, extraBed: fmt(r.extra_bed_minor, cur), extraAdultMeal: fmt(r.extra_adult_meal_minor, cur), extraChildMeal: fmt(r.extra_child_meal_minor, cur),
       cancellationRule: r.cancellation_rule, noShowRule: r.no_show_rule, depositRule: r.deposit_rule, validFrom: r.valid_from, validTo: r.valid_to, status: r.status, sortOrder: r.sort_order, version: r.version, promoOnly: r.promo_only, pricesIncludeTax: r.prices_include_tax,
+      commissionable: r.commissionable, commissionPct: r.commission_pct === null ? null : Number(r.commission_pct),
     };
   }
 
@@ -81,6 +83,7 @@ export class RatesService {
     return this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId);
       const cur = p.currency;
+      if (i.commissionable === false && i.commissionPct != null) throw noCommission();
       let kindCols: Record<string, unknown> = { kind: 'BASE', prices_include_tax: i.pricesIncludeTax ?? false };
       if (i.derive) {
         const parent = await this.planRow(trx, propertyId, i.derive.parentPlanId);
@@ -95,6 +98,7 @@ export class RatesService {
         extra_bed_minor: minor(i.extraBed, cur).toString(), extra_adult_meal_minor: minor(i.extraAdultMeal, cur).toString(), extra_child_meal_minor: minor(i.extraChildMeal, cur).toString(),
         cancellation_rule: i.cancellationRule ? JSON.stringify(i.cancellationRule) : null, no_show_rule: i.noShowRule ? JSON.stringify(i.noShowRule) : null, deposit_rule: i.depositRule ? JSON.stringify(i.depositRule) : null,
         valid_from: i.validFrom ?? null, valid_to: i.validTo ?? null, sort_order: i.sortOrder, promo_only: i.promoOnly ?? false, ...kindCols,
+        commissionable: i.commissionable ?? true, commission_pct: i.commissionable === false ? null : i.commissionPct == null ? null : String(i.commissionPct),
       } as never).returningAll().executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'rate_plan.create', resourceType: 'rate_plan', resourceId: row.id, propertyId, after: this.dto(row, cur) });
       await this.outbox.publish(trx, { aggregateType: 'rate_plan', aggregateId: row.id, eventType: 'RateChanged', propertyId, payload: { reason: 'plan_created' } });
@@ -119,6 +123,8 @@ export class RatesService {
       for (const [k, col] of [['cancellationRule', 'cancellation_rule'], ['noShowRule', 'no_show_rule'], ['depositRule', 'deposit_rule']] as const) {
         if ((i as Record<string, unknown>)[k] !== undefined) m[col] = (i as Record<string, unknown>)[k] === null ? null : JSON.stringify((i as Record<string, unknown>)[k]);
       }
+      if (i.commissionable === false) { if (i.commissionPct != null) throw noCommission(); m.commissionable = false; m.commission_pct = null; }     // a rate that earns none has no percentage of its own
+      else { if (i.commissionable === true) m.commissionable = true; if (i.commissionPct !== undefined) { if (i.commissionPct !== null && i.commissionable === undefined && !before.commissionable) throw noCommission(); m.commission_pct = i.commissionPct === null ? null : String(i.commissionPct); } }
       if (i.derive !== undefined) throw new UnprocessableEntityException({ code: 'DERIVE_IMMUTABLE', message: 'Create a new derived plan instead of changing how one is derived' });
       const flip = i.pricesIncludeTax !== undefined && i.pricesIncludeTax !== before.prices_include_tax;
       if (flip && before.kind === 'DERIVED') throw followsBase();

@@ -38,6 +38,43 @@ export const channel = performance({ id: 'channel-performance', name: 'Booking s
 export const segment = performance({ id: 'segment-performance', name: 'Market-segment performance', label: 'Market segment', purpose: 'Room nights and revenue by market segment. Every booking made since segments were introduced (December 2026) has one; older bookings may show as not recorded.',
   expr: sql`coalesce((SELECT ms.name FROM market_segment ms WHERE ms.tenant_id = r.tenant_id AND ms.code = r.market_segment), r.market_segment)` });
 export const corporate = performance({ id: 'corporate-production', name: 'Corporate-account production', label: 'Company', purpose: 'Room nights, revenue and cancellations by company. Bookings with no company are shown as “Not recorded”.', expr: sql`co.name` });
+/** Travel agents (D5): what each agent named on the bookings brought in, with the commission it earned. */
+export const agents: Def = {
+  id: 'agent-production', name: 'Travel agent production and commission', category: 'sales', kind: 'analytical', permissions: ['report.view', 'management.view'], roles: ['manager', 'accounts'],
+  purpose: 'Room nights, revenue and cancellations for each travel agent the bookings came through, with the commission each one earned and what is still owed to it.',
+  basis: [{ id: 'stay', label: 'Stay date' }], range: 'month',
+  definitions: [
+    { term: 'Room nights', text: 'Confirmed, in-house and checked-out nights with a stay date in the period, on bookings that name the agent.' }, { term: 'Room revenue', text: 'Room charges for those nights as booked, before tax.' },
+    { term: 'ADR', text: 'Room revenue ÷ room nights.' }, { term: 'Cancelled or no-show', text: 'Booking lines with an arrival in the period that were cancelled or did not arrive.' }, { term: 'Cancel rate', text: 'Cancelled or no-show lines ÷ lines with an arrival in the period.' },
+    { term: 'Commission', text: 'Commission worked out in the period (stays checked out, fees charged) on bookings that name the agent, from its terms, the rate plan’s or the booking source’s; commission called off because a fee was taken back is left out.' },
+    { term: 'Still owed', text: 'Of that commission, what is not yet settled (paid, or kept by the agent).' },
+  ],
+  async run(c: Ctx) {
+    const a = await sql<Record<string, any>>`SELECT r.agent_id AS k, count(DISTINCT l.id)::int AS lines, count(*)::int AS nights, coalesce(sum(n.total_minor), 0)::text AS rev
+      FROM stay_night n JOIN reservation_room l ON l.tenant_id = n.tenant_id AND l.id = n.reservation_room_id JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id
+      WHERE n.tenant_id = ${c.tenantId} AND n.property_id = ${c.propertyId} AND n.business_date BETWEEN ${c.from}::date AND ${c.to}::date AND l.status IN ('CONFIRMED','CHECKED_IN','CHECKED_OUT') AND r.agent_id IS NOT NULL GROUP BY 1`.execute(c.trx);
+    const b = await sql<Record<string, any>>`SELECT r.agent_id AS k, count(*) FILTER (WHERE l.status IN ('CANCELLED','NO_SHOW'))::int AS lost, count(*) FILTER (WHERE l.status <> 'OPTION')::int AS all_lines
+      FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id
+      WHERE l.tenant_id = ${c.tenantId} AND l.property_id = ${c.propertyId} AND l.arrival BETWEEN ${c.from}::date AND ${c.to}::date AND r.agent_id IS NOT NULL GROUP BY 1`.execute(c.trx);
+    const k = await sql<Record<string, any>>`SELECT a.agent_id AS k, coalesce(sum(a.amount_minor), 0)::text AS com, coalesce(sum(a.amount_minor) FILTER (WHERE a.status = 'ACCRUED'), 0)::text AS owed
+      FROM commission_accrual a WHERE a.tenant_id = ${c.tenantId} AND a.property_id = ${c.propertyId} AND a.agent_id IS NOT NULL AND a.status <> 'CANCELLED' AND a.checkout_date BETWEEN ${c.from}::date AND ${c.to}::date GROUP BY 1`.execute(c.trx);
+    const ids = [...new Set([...a.rows, ...b.rows, ...k.rows].map((x) => String(x.k)))];
+    const names = ids.length ? (await sql<Record<string, any>>`SELECT id::text AS id, name, iata_code FROM company WHERE tenant_id = ${c.tenantId} AND id = ANY(${ids}::uuid[])`.execute(c.trx)).rows : [];
+    type E = { lines: number; nights: number; rev: bigint; lost: number; all: number; com: bigint; owed: bigint };
+    const m = new Map<string, E>(ids.map((id) => [id, { lines: 0, nights: 0, rev: 0n, lost: 0, all: 0, com: 0n, owed: 0n }]));
+    for (const x of a.rows) { const e = m.get(String(x.k))!; e.lines += x.lines; e.nights += x.nights; e.rev += BigInt(x.rev); }
+    for (const x of b.rows) { const e = m.get(String(x.k))!; e.lost += x.lost; e.all += x.all_lines; }
+    for (const x of k.rows) { const e = m.get(String(x.k))!; e.com += BigInt(x.com); e.owed += BigInt(x.owed); }
+    const sum = (f: (e: E) => bigint) => [...m.values()].reduce((t, e) => t + f(e), 0n); const total = sum((e) => e.rev); const tn = [...m.values()].reduce((t, e) => t + e.nights, 0);
+    const rows: Row[] = ids.map((id) => { const e = m.get(id)!; const co = names.find((x) => x.id === id); return { what: co?.name ?? 'Unknown', iata: co?.iata_code ?? '', lines: e.lines, nights: e.nights, rev: e.rev.toString(), adr: e.nights ? (e.rev / BigInt(e.nights)).toString() : '0', lost: e.lost, cancel: pctOf(e.lost, e.all), com: e.com.toString(), owed: e.owed.toString(), _rev: e.rev }; })
+      .sort((p, q) => (p._rev < q._rev ? 1 : p._rev > q._rev ? -1 : String(p.what).localeCompare(String(q.what)))).map(({ _rev, ...r }) => r);
+    return { kpis: [{ key: 'rev', label: 'Room revenue', value: dec(total), type: 'money', definition: 'Room revenue for the stay dates on bookings through travel agents, before tax.' }, { key: 'nights', label: 'Room nights', value: tn, type: 'int', definition: 'Nights sold through travel agents in the period.' },
+      { key: 'com', label: 'Commission', value: dec(sum((e) => e.com)), type: 'money', definition: 'Commission worked out in the period for travel agents.' }, { key: 'owed', label: 'Still owed', value: dec(sum((e) => e.owed)), type: 'money', definition: 'Of it, what is not yet settled.' }],
+      columns: [{ key: 'what', label: 'Travel agent' }, { key: 'iata', label: 'IATA' }, { key: 'lines', label: 'Bookings', type: 'int', total: true }, { key: 'nights', label: 'Room nights', type: 'int', total: true }, { key: 'rev', label: 'Room revenue', type: 'money', total: true }, { key: 'adr', label: 'ADR', type: 'money' },
+        { key: 'lost', label: 'Cancelled or no-show', type: 'int', total: true }, { key: 'cancel', label: 'Cancel rate', type: 'pct' }, { key: 'com', label: 'Commission', type: 'money', total: true }, { key: 'owed', label: 'Still owed', type: 'money', total: true }],
+      rows, chart: { kind: 'bar', x: 'what', series: [{ key: 'rev', label: 'Room revenue' }] }, notes: ['Only bookings that name a travel agent. Each agent’s commission statement, to send to it, is under Finance, Commission.'] };
+  },
+};
 export const roomType = performance({ id: 'roomtype-performance', name: 'Room-type performance', label: 'Room type', purpose: 'Which room types sell, at what average price, and how many are cancelled.', expr: sql`rt.name` });
 export const ratePlan = performance({ id: 'rateplan-performance', name: 'Rate-plan performance', label: 'Rate plan', purpose: 'Nights, revenue and ADR by rate plan.', expr: sql`rp.name` });
 

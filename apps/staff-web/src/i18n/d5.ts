@@ -16,6 +16,12 @@ export const d5En = {
   'err.AGENT_IN_USE': 'Bookings or quotations name this travel agent, so it stays an agent.', 'err.AGENT_NOT_FOUND': 'That travel agent does not exist.',
   'err.NOT_AN_AGENT': 'That is a company, not a travel agent.', 'err.AGENT_LOCKED': 'Commission has already been worked out for this stay, so its travel agent can no longer be changed.',
   'err.RATE_NEEDS_AGENT': 'A room is on a rate for its contracted agent or company only. Change the rate first.',
+  // slice 2: commission per agent and per rate plan, on fees, and the reports
+  'ag.pc.title': 'Commission on this rate', 'ag.pc.theirs': 'The travel agent’s or the booking source’s', 'ag.pc.own': 'A percentage of its own', 'ag.pc.ownIs': 'Its own: {pct}%',
+  'ag.pc.none': 'None: this rate earns no commission', 'ag.pc.help': 'Its own percentage takes the place of the travel agent’s or the booking source’s, which still say how it is settled. A rate that earns none earns none for anyone.',
+  'ag.owedByAgent': 'Owed to travel agents', 'ag.calledOff': 'Called off', 'ag.feeEntry': 'cancellation or no-show fee',
+  'ag.from.AGENT': 'agent’s terms', 'ag.from.RATE_PLAN': 'rate plan’s', 'ag.from.SOURCE': 'booking source’s',
+  'err.NOT_COMMISSIONABLE': 'A rate that earns no commission has no commission percentage of its own.', 'err.COMMISSION_CANCELLED': 'This commission was called off: the fee it was on was taken back.',
 };
 
 export const d5Ur: Record<keyof typeof d5En, string> = {
@@ -34,4 +40,9 @@ export const d5Ur: Record<keyof typeof d5En, string> = {
   'err.AGENT_IN_USE': 'بکنگز یا کوٹیشنز میں اس ٹریول ایجنٹ کا نام ہے، اس لیے یہ ایجنٹ ہی رہے گا۔', 'err.AGENT_NOT_FOUND': 'یہ ٹریول ایجنٹ موجود نہیں۔',
   'err.NOT_AN_AGENT': 'یہ کمپنی ہے، ٹریول ایجنٹ نہیں۔', 'err.AGENT_LOCKED': 'اس قیام کا کمیشن بن چکا ہے، اس لیے اب ٹریول ایجنٹ نہیں بدلا جا سکتا۔',
   'err.RATE_NEEDS_AGENT': 'ایک کمرہ ایسے ریٹ پر ہے جو صرف اس کے معاہدے والے ایجنٹ یا کمپنی کے لیے ہے۔ پہلے ریٹ بدلیں۔',
+  'ag.pc.title': 'اس ریٹ پر کمیشن', 'ag.pc.theirs': 'ٹریول ایجنٹ یا بکنگ کے ذریعے والا', 'ag.pc.own': 'اس کا اپنا فیصد', 'ag.pc.ownIs': 'اپنا: {pct}%',
+  'ag.pc.none': 'کوئی نہیں: اس ریٹ پر کمیشن نہیں بنتا', 'ag.pc.help': 'اس کا اپنا فیصد ٹریول ایجنٹ یا بکنگ کے ذریعے والے فیصد کی جگہ لیتا ہے، ادائیگی کا طریقہ انہی کا رہتا ہے۔ جس ریٹ پر کمیشن نہیں، اس پر کسی کا نہیں بنتا۔',
+  'ag.owedByAgent': 'ٹریول ایجنٹوں کا واجب', 'ag.calledOff': 'منسوخ شدہ', 'ag.feeEntry': 'منسوخی یا نو شو فیس',
+  'ag.from.AGENT': 'ایجنٹ کی شرائط', 'ag.from.RATE_PLAN': 'ریٹ پلان کا', 'ag.from.SOURCE': 'بکنگ کے ذریعے کا',
+  'err.NOT_COMMISSIONABLE': 'جس ریٹ پر کمیشن نہیں بنتا اس کا اپنا کمیشن فیصد نہیں ہوتا۔', 'err.COMMISSION_CANCELLED': 'یہ کمیشن منسوخ ہو چکا ہے: جس فیس پر تھا وہ واپس لے لی گئی۔',
 };
