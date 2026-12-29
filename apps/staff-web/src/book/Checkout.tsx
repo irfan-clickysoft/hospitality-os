@@ -52,11 +52,11 @@ const empty = (nationality: string): Guest => ({ fullName: '', phone: '', email:
 type Field = 'fullName' | 'phone' | 'email' | 'nationality';
 
 /** Name, mobile, email and nationality, with requests, arrival time and the separate, unticked offers box. No ID number (B-6). */
-export function DetailsForm({ hold, draft, abroad, busy, serverField, onSend }: { hold: Hold; draft: Guest | null; abroad: boolean; busy: boolean; serverField: Field | null; onSend: (g: Guest) => void }) {
+export function DetailsForm({ hold, home = 'PK', draft, abroad, busy, serverField, onSend }: { hold: Hold; /** The hotel's own country: a local guest's nationality to begin with. */ home?: string; draft: Guest | null; abroad: boolean; busy: boolean; serverField: Field | null; onSend: (g: Guest) => void }) {
   const { t, locale } = useWords(); const id = useId();
-  const [g, setG] = useState<Guest>(() => draft ?? (hold.guest ? { ...hold.guest, requests: hold.guest.requests ?? '', arrivalTime: hold.guest.arrivalTime ?? '' } : empty(abroad ? '' : 'PK')));
+  const [g, setG] = useState<Guest>(() => draft ?? (hold.guest ? { ...hold.guest, requests: hold.guest.requests ?? '', arrivalTime: hold.guest.arrivalTime ?? '' } : empty(abroad ? '' : home)));
   const [bad, setBad] = useState<Partial<Record<Field, Key>>>({}); const form = useRef<HTMLFormElement>(null);
-  useEffect(() => { if (serverField) { setBad((b) => ({ ...b, [serverField]: 'badPhone' })); form.current?.querySelector<HTMLElement>(`[name="${serverField}"]`)?.focus(); } }, [serverField]);
+  useEffect(() => { if (serverField) { setBad((b) => ({ ...b, [serverField]: home === 'PK' ? 'badPhone' : 'badPhoneAbroad' })); form.current?.querySelector<HTMLElement>(`[name="${serverField}"]`)?.focus(); } }, [serverField]);
   const names = useMemo(() => { try { return new Intl.DisplayNames([locale], { type: 'region' }); } catch { return null; } }, [locale]);
   const countries = useMemo(() => { const n = (c: string) => names?.of(c) ?? c; const [pk, ...rest] = COUNTRIES; return [pk!, ...rest.sort((a, b) => n(a).localeCompare(n(b), locale))].map((c) => ({ c, name: n(c) })); }, [names, locale]);
   const set = (x: Partial<Guest>) => { setG((o) => ({ ...o, ...x })); setBad((b) => { const n = { ...b }; for (const k of Object.keys(x)) delete n[k as Field]; return n; }); };
@@ -64,7 +64,7 @@ export function DetailsForm({ hold, draft, abroad, busy, serverField, onSend }: 
     e.preventDefault();
     const b: Partial<Record<Field, Key>> = {};
     if (g.fullName.trim().length < 2) b.fullName = 'required';
-    if (!g.phone.trim()) b.phone = 'required'; else if (!phoneOk(g.phone)) b.phone = 'badPhone';
+    if (!g.phone.trim()) b.phone = 'required'; else if (!phoneOk(g.phone)) b.phone = home === 'PK' ? 'badPhone' : 'badPhoneAbroad';
     if (!g.email.trim()) b.email = 'required'; else if (!emailOk(g.email)) b.email = 'badEmail';
     if (!g.nationality) b.nationality = 'required';
     setBad(b);
@@ -80,7 +80,7 @@ export function DetailsForm({ hold, draft, abroad, busy, serverField, onSend }: 
       <StepHeading id={`${id}-h`}>{t('details')}</StepHeading>
       <form ref={form} className="bp-form" onSubmit={submit} noValidate>
         <label>{t('fullName')}<small>{t('fullNameHint')}</small><input name="fullName" value={g.fullName} onChange={(e) => set({ fullName: e.target.value })} autoComplete="name" maxLength={160} required {...err('fullName')} />{msg('fullName')}</label>
-        <label>{t('phone')}<small>{t('phoneHint')}</small><input name="phone" type="tel" inputMode="tel" dir="ltr" value={g.phone} onChange={(e) => set({ phone: e.target.value })} autoComplete="tel" maxLength={25} placeholder="0300 1234567" required {...err('phone')} />{msg('phone')}</label>
+        <label>{t('phone')}<small>{t('phoneHint')}</small><input name="phone" type="tel" inputMode="tel" dir="ltr" value={g.phone} onChange={(e) => set({ phone: e.target.value })} autoComplete="tel" maxLength={25} placeholder={home === 'PK' ? '0300 1234567' : ''} required {...err('phone')} />{msg('phone')}</label>
         <label>{t('email')}<small>{t('emailHint')}</small><input name="email" type="email" inputMode="email" dir="ltr" value={g.email} onChange={(e) => set({ email: e.target.value })} autoComplete="email" maxLength={254} required {...err('email')} />{msg('email')}</label>
         <label>{t('nationality')}<select name="nationality" value={g.nationality} onChange={(e) => set({ nationality: e.target.value })} required {...err('nationality')}>
           <option value="">{t('pickNationality')}</option>{countries.map((x) => <option key={x.c} value={x.c}>{x.name}</option>)}</select>{msg('nationality')}</label>
@@ -101,7 +101,7 @@ export function Review({ page, hold, summary, guest, search, busy, onConfirm, on
   const ways: Pay[] = [...(summary.pay.atHotel ? ['AT_HOTEL' as const] : []), ...(summary.pay.bankTransfer ? ['TRANSFER' as const] : [])];
   const [pay, setPay] = useState<Pay>(ways[0] ?? 'AT_HOTEL');
   useEffect(() => { if (!ways.includes(pay) && ways[0]) setPay(ways[0]); }, [ways, pay]);
-  const otherResidency = (guest.nationality === 'PK') === search.abroad;
+  const otherResidency = (guest.nationality === (page.branch.country ?? 'PK')) === search.abroad;
   const ah = summary.pay.atHotel, bt = summary.pay.bankTransfer;
   return (
     <section className="bp-card" aria-labelledby={`${id}-h`}>

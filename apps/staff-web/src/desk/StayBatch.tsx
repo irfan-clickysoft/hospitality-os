@@ -9,12 +9,12 @@ import { useAuth, useLive } from '../state.js';
 import { InlineConfirm, StatusBadge } from '../ui/ds.js';
 import { ErrorLine, Sheet } from '../ui/kit.js';
 import { Waiting } from '../ui/Waiting.js';
+import { homeCountry, idTypes, usualId } from '../lib/home.js';
 
 /** Phase 1, work package A3: groups and stay changes (docs/opera-gap-analysis/01-phase-1-plan.md). */
 interface Amount { amount: string; currency: string }
 interface GroupRoom { reservationId: string; lineId: string; confirmationNo: string; guest: string; status: string; arrival: string; departure: string; roomType: string; room: { id: string; number: string; hk: string } | null; balance: Amount | null }
 interface BatchResult { done: number; failed: number; results: Array<{ lineId: string; ok: boolean; room?: string | null; code?: string; message?: string }> }
-const ID_TYPES = ['CNIC', 'NICOP', 'PASSPORT', 'DRIVING_LICENSE', 'OTHER'] as const;
 
 /** What happened to each room of a batch: the ones that went through, and the ones that did not with the reason. */
 function Results({ r, rooms }: { r: BatchResult; rooms: GroupRoom[] }) {
@@ -42,7 +42,7 @@ export function GroupRooms({ base, groupId, onChange }: { base: string; groupId:
   if (!rooms.length) return null;
   const arriving = rooms.filter((r) => r.status === 'CONFIRMED' && arrivesNow(day, r));
   const inHouse = rooms.filter((r) => r.status === 'CHECKED_IN');
-  const val = (r: GroupRoom) => pick[r.lineId] ?? { on: false, name: r.guest, idType: 'CNIC', idNumber: '' };
+  const val = (r: GroupRoom) => pick[r.lineId] ?? { on: false, name: r.guest, idType: usualId(), idNumber: '' };
   const set = (r: GroupRoom, patch: Partial<ReturnType<typeof val>>) => setPick({ ...pick, [r.lineId]: { ...val(r), ...patch } });
   const chosen = arriving.filter((r) => val(r).on);
   const ready = chosen.length > 0 && chosen.every((r) => val(r).name.trim().length >= 2 && val(r).idNumber.trim().length >= 5);
@@ -65,11 +65,11 @@ export function GroupRooms({ base, groupId, onChange }: { base: string; groupId:
               <label className="check"><input type="checkbox" checked={v.on} onChange={(e) => set(r, { on: e.target.checked })} /> {r.room?.number ?? t('sb.noRoom')} · {r.guest}</label>
               {v.on && <div className="grid2">
                 <label>{t('sb.mainGuest')}<input value={v.name} maxLength={120} onChange={(e) => set(r, { name: e.target.value })} /></label>
-                <label>{t('sb.idType')}<select value={v.idType} onChange={(e) => set(r, { idType: e.target.value })}>{ID_TYPES.map((x) => <option key={x} value={x}>{t(`sb.id.${x}` as Key)}</option>)}</select></label>
+                <label>{t('sb.idType')}<select value={v.idType} onChange={(e) => set(r, { idType: e.target.value })}>{idTypes().map((x) => <option key={x} value={x}>{t(`sb.id.${x}` as Key)}</option>)}</select></label>
                 <label>{t('sb.idNumber')}<input value={v.idNumber} dir="ltr" maxLength={30} onChange={(e) => set(r, { idNumber: e.target.value })} /></label>
               </div>}
             </div>); })}
-          <div className="actions"><button className="primary" disabled={busy || !ready} onClick={async () => { clear(); after(await run(() => api<BatchResult>('POST', `${base}/groups/${groupId}/check-in`, { rooms: chosen.map((r) => ({ reservationId: r.reservationId, lineId: r.lineId, ...(r.room ? { roomId: r.room.id } : {}), occupants: [{ fullName: val(r).name.trim(), isPrimary: true, ageGroup: 'ADULT', idType: val(r).idType, idNumber: val(r).idNumber.trim(), nationality: 'PK' }] })) }))); }}>{t('sb.checkIn', { n: chosen.length })}</button></div>
+          <div className="actions"><button className="primary" disabled={busy || !ready} onClick={async () => { clear(); after(await run(() => api<BatchResult>('POST', `${base}/groups/${groupId}/check-in`, { rooms: chosen.map((r) => ({ reservationId: r.reservationId, lineId: r.lineId, ...(r.room ? { roomId: r.room.id } : {}), occupants: [{ fullName: val(r).name.trim(), isPrimary: true, ageGroup: 'ADULT', idType: val(r).idType, idNumber: val(r).idNumber.trim(), nationality: homeCountry() }] })) }))); }}>{t('sb.checkIn', { n: chosen.length })}</button></div>
         </fieldset>)}
       {inHouse.length > 0 && can('frontdesk.check_out') && (
         <InlineConfirm trigger={t('sb.checkOut', { n: inHouse.length })} consequence={t('sb.checkOutText')} confirmLabel={t('sb.checkOut', { n: inHouse.length })} busy={busy}

@@ -3,6 +3,7 @@ import type { FastifyReply } from 'fastify';
 import type { Transaction } from 'kysely';
 import { z } from 'zod';
 import type { DB } from '@hos/db';
+import { homeCountry } from '../common/home-country.js';
 import { AuditService } from '../audit/audit.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { SecretBox } from '../common/secret-box.js';
@@ -74,7 +75,7 @@ export class PreCheckinService {
     const row = await this.row(trx, reservationId);
     const files = row ? await this.files(trx, row.id) : [];
     return {
-      canSend: s.open, checkedIn: s.arrived, maxGuests: s.people, maxFiles: MAX_FILES,
+      home: await homeCountry(trx), canSend: s.open, checkedIn: s.arrived, maxGuests: s.people, maxFiles: MAX_FILES,
       sent: row ? { at: row.updated_at, agreedAt: row.agreed_at, guests: (row.guests as StoredGuest[]).map(publicGuest), arrivalTime: row.arrival_time ? String(row.arrival_time).slice(0, 5) : null, purposeOfVisit: row.purpose_of_visit, note: row.note } : null,
       files: files.map((f) => ({ id: f.id, guestIndex: f.guest_index, side: f.side, kind: f.content_type === 'application/pdf' ? 'PDF' : 'IMAGE' })),
     };

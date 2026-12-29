@@ -107,7 +107,7 @@ export const holdTokens = (o: Offer, rooms: number): string[] => Array.from({ le
 
 /** The mobile number as the server reads it: 7 to 15 digits once spaces and dashes are gone. */
 export function phoneOk(raw: string): boolean {
-  if (!/^[+\d][\d\s\-()+]{5,24}$/.test(raw.trim())) return false;
+  if (!/^[+(\d][\d\s\-()+]{5,24}$/.test(raw.trim())) return false;
   let d = raw.replace(/[^\d+]/g, ''); d = d.startsWith('+') ? d.slice(1) : d; d = d.replace(/\D/g, '');
   if (d.startsWith('00')) d = d.slice(2);
   if (/^0\d{10}$/.test(d)) d = `92${d.slice(1)}`;

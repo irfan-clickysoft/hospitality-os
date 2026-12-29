@@ -17,6 +17,7 @@ import { RoomPicker } from './RoomPicker.js';
 import { blankOccupant, OccupantsForm, occupantBody, type Occupant } from './CheckInSheet.js';
 import type { Matrix } from '../lib/occupants.js';
 import type { Amount, RackData } from './types.js';
+import { homeCountry, usualId } from '../lib/home.js';
 
 interface PlanOption { roomType: { id: string }; plan: { id: string; name: string; mealPlan: string }; totalExTax: Amount; subtotal: Amount; bookable: boolean; quoteToken: string | null; discount: { pct: number; amount: string } | null }
 interface Known { id: string; fullName: string; phone: string | null; nationality: string | null; residency: 'RESIDENT' | 'NON_RESIDENT'; vip: boolean; doNotRent: boolean; stays: number; lastStay: string | null; matchedById: boolean }
@@ -49,7 +50,7 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation }
   useEffect(() => { if (!typeId && types[0]) setTypeId((types.find((x) => free(x.id) > 0) ?? types[0]).id); }, [types]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setRoom(null); setOverride(false); }, [typeId, nights, arrival]);
   useEffect(() => { setOcc((o) => o.map((x, i) => (i === 0 ? { ...x, fullName: name } : x))); }, [name]);
-  useEffect(() => { setOcc((o) => o.map((x, i) => (i === 0 ? { ...x, idType: foreign ? 'PASSPORT' : 'CNIC', nationality: foreign ? '' : 'PK' } : x))); }, [foreign]);
+  useEffect(() => { setOcc((o) => o.map((x, i) => (i === 0 ? { ...x, idType: usualId(foreign), nationality: foreign ? '' : homeCountry() } : x))); }, [foreign]);
 
   // returning guests: any part of the name, a phone number, a CNIC or a passport
   useEffect(() => {
@@ -86,7 +87,7 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation }
       setAttempted(true);
       if (name.trim().length < 2 || hasErrors(errors)) { window.setTimeout(() => (document.querySelector('.sheet [aria-invalid="true"]') as HTMLElement | null)?.focus(), 30); return; }
     }
-    const body = { ...(known ? { guestId: known.id } : { guest: { fullName: name.trim(), ...(phone.trim() ? { phone: phone.trim() } : {}), nationality: foreign ? (occ[0]?.nationality || 'XX') : 'PK' } }),
+    const body = { ...(known ? { guestId: known.id } : { guest: { fullName: name.trim(), ...(phone.trim() ? { phone: phone.trim() } : {}), nationality: foreign ? (occ[0]?.nationality || 'XX') : homeCountry() } }),
       roomTypeId: typeId, nights, ...(arrival < arrivalDate ? { arrival } : {}), adults, children, extraBeds, ...(planId ? { ratePlanId: planId } : {}), ...(room ? { roomId: room.id, allowNotReady: notReady && override } : {}), occupants: occ.map((o, i) => occupantBody(o, i === 0)), ...(agentId ? { agentId } : {}), ...(purpose.trim() ? { purposeOfVisit: purpose.trim() } : {}), ...(approval ? { complianceApproval: { reason: approval } } : {}) };
     // a negotiated price: price it again now (the signed quote lasts only a few minutes) and book at exactly that
     const call = async () => {

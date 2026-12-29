@@ -3,6 +3,7 @@ import { sql, type Transaction } from 'kysely';
 import type { DB } from '@hos/db';
 import { addDays, Money, nightsOf } from '@hos/domain-types';
 import { policyWords, type CancellationRule, type DepositRule, type NoShowRule } from '@hos/rates';
+import { homeCountry } from '../common/home-country.js';
 import { AuditService } from '../audit/audit.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { parseTimingRule } from '../front-desk/timing-fees.js';
@@ -92,7 +93,7 @@ export class CatalogService {
     const b = await this.branch(reach, input);
     return this.tdb.tx(async (trx) => {
       const p = await trx.selectFrom('property').select(['timing_fee_rule', 'registration_rules', 'nicop_alone_ok', 'terms_text']).where('id', '=', b.id).executeTakeFirstOrThrow();
-      const plans = await this.publicPlans(trx, b.id); const plan = plans.find((x) => x.residency !== 'NON_RESIDENT') ?? plans[0];
+      const home = await homeCountry(trx); const plans = await this.publicPlans(trx, b.id); const plan = plans.find((x) => x.residency !== 'NON_RESIDENT') ?? plans[0];
       const rules = plan ? policyWords({ cancellationRule: plan.cancellation_rule as CancellationRule | null, noShowRule: plan.no_show_rule as NoShowRule | null, depositRule: plan.deposit_rule as DepositRule | null }, b.currency) : null;
       const baseId = plan ? (plan.kind === 'DERIVED' ? plan.parent_rate_plan_id! : plan.id) : null;
       const extras = baseId ? await trx.selectFrom('rate_base as r').innerJoin('room_type as t', (j) => j.onRef('t.id', '=', 'r.room_type_id').onRef('t.tenant_id', '=', 'r.tenant_id')).select(['t.name', 'r.extra_adult_minor', 'r.extra_child_minor'])
@@ -106,7 +107,7 @@ export class CatalogService {
         lateCheckOut: timing.late.length ? `Late check-out after ${b.checkOutTime}: ${timing.late.map(tier).join('; ')}; later than that, a full night.` : `Late check-out after ${b.checkOutTime} depends on the next booking; ask the front desk.`,
         extraBed: plan && BigInt(plan.extra_bed_minor) > 0n ? `${money(plan.extra_bed_minor, b.currency)} a night` : null,
         extraGuests: extras.filter((x) => BigInt(x.extra_adult_minor) > 0n || BigInt(x.extra_child_minor) > 0n).map((x) => `${x.name}: extra adult ${money(x.extra_adult_minor, b.currency)}, extra child ${money(x.extra_child_minor, b.currency)} a night`),
-        identification: `Every adult shows a CNIC (Pakistani nationals) or a passport (foreign guests) at check-in.${p.nicop_alone_ok ? ' A NICOP is accepted.' : ''}${p.registration_rules ? ` ${p.registration_rules.slice(0, 600)}` : ''}`,
+        identification: `${home === 'PK' ? `Every adult shows a CNIC (Pakistani nationals) or a passport (foreign guests) at check-in.${p.nicop_alone_ok ? ' A NICOP is accepted.' : ''}` : 'The main guest shows a photo ID (a driving licence or a passport; foreign guests a passport) at check-in.'}${p.registration_rules ? ` ${p.registration_rules.slice(0, 600)}` : ''}`,
         terms: p.terms_text ? p.terms_text.slice(0, 1500) : null,
       };
     });

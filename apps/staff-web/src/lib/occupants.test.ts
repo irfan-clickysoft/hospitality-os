@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkOccupant, formatId, gapsFor, idNumberError, parseRoster, suggestType, type Matrix, type Occupant } from './occupants.js';
+import { idTypes, usualId } from './home.js';
 
 const adult = (p: Partial<Occupant> = {}): Occupant => ({ fullName: 'Ali Raza', idType: 'CNIC', idNumber: '35202-1234567-1', nationality: 'PK', idExpiry: '', ageGroup: 'ADULT', guestType: '', docs: {}, foreign: {}, guardian: null, relationship: '', ...p });
 const BD = '2026-11-05';
@@ -33,6 +34,18 @@ describe('who must have an ID', () => {
   });
 });
 
+
+describe('a hotel outside Pakistan', () => {
+  it('asks a local guest for a driving licence and a foreign one for a passport, and never for a CNIC', () => {
+    expect(idTypes('US')).toEqual(['DRIVING_LICENSE', 'PASSPORT', 'OTHER']); expect(usualId(false, 'US')).toBe('DRIVING_LICENSE'); expect(usualId(true, 'US')).toBe('PASSPORT');
+    expect(idTypes('PK')[0]).toBe('CNIC'); expect(usualId(false)).toBe('CNIC');
+    expect(checkOccupant(adult({ idType: 'DRIVING_LICENSE', idNumber: 'D400-1234-5678', nationality: 'US' }), 0, false, BD)).toEqual({});
+  });
+  it('reads a pasted guest list as its own nationals, unless a line says otherwise', () => {
+    const { people } = parseRoster('Mary Jones, D4001234567\nTom Jones, child\nAnna Weber, DE, C01X00T47', 'US');
+    expect(people.map((p) => [p.idType, p.nationality])).toEqual([['DRIVING_LICENSE', 'US'], ['DRIVING_LICENSE', 'US'], ['PASSPORT', 'DE']]);
+  });
+});
 
 const matrix: Matrix = { strict: false, nicopAloneOk: false, foreignDetailKeys: [], types: [
   { type: 'PAKISTANI_ADULT', minor: false, foreignDetails: false, requirements: [{ key: 'CNIC_OR_PASSPORT', required: true, supplementary: false }], requirementsCorporate: [{ key: 'CNIC_OR_PASSPORT', required: true, supplementary: false }, { key: 'COMPANY_LETTER', required: false, supplementary: true }] },

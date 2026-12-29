@@ -32,7 +32,7 @@ export const OfferSearch = z.object({
   arrival: businessDate, departure: businessDate,
   adults: z.coerce.number().int().min(1).max(10).default(2),
   children: z.coerce.number().int().min(0).max(10).default(0),
-  abroad: flag.default(false),                      // a guest who lives outside Pakistan: priced as a non-resident
+  abroad: flag.default(false),                      // a guest who is not from the hotel's own country: priced as a non-resident
 }).strict();
 export type OfferSearchT = z.output<typeof OfferSearch>;
 

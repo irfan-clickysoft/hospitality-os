@@ -47,13 +47,10 @@ Change anything you like: it touches no real guest and sends no email from the t
 
 The system was built for hotels in Pakistan first. We know of these and would like your view on what matters most:
 
-- Every guest who is not Pakistani, an American in Chicago included, must check in with a **passport**. A driver's licence should do.
-- The booking page asks guests to tick "I am a foreign national (not Pakistani)".
 - Amounts read `USD 389`, not `$389`; dates read `28 Dec`, and room sizes are in square metres.
 - Room tax is one rate per code. State, county and city shares need a code each.
 - Card payments are recorded by hand from the terminal's slip. There is no US card processor, pre-authorisation or tokenisation.
 - There is no live connection to Expedia, Booking.com or a GDS.
-- Phone number examples are Pakistani.
 
 ## For whoever runs the test copy
 

@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Headers, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { sql } from 'kysely';
 import { z } from 'zod';
+import { homeCountry } from '../common/home-country.js';
 import { AuditService } from '../audit/audit.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
@@ -140,7 +141,7 @@ export class WaitlistService {
         // a guest whose phone the hotel already knows books under that profile, rather than as a second one
         const norm = !w.guest_id && !i.guest ? normalizePhone(w.phone) : null;
         const known = norm ? await trx.selectFrom('guest').select('id').where('phone_norm', '=', norm).where('merged_into', 'is', null).where('residency', '=', w.residency).orderBy('created_at').executeTakeFirst() : undefined;
-        const who = w.guest_id ? { guestId: w.guest_id } : known ? { guestId: known.id } : { guest: i.guest ?? { fullName: w.guest_name, phone: w.phone ?? undefined, nationality: 'PK', vip: false, allowDuplicate: false } };
+        const who = w.guest_id ? { guestId: w.guest_id } : known ? { guestId: known.id } : { guest: i.guest ?? { fullName: w.guest_name, phone: w.phone ?? undefined, nationality: await homeCountry(trx), vip: false, allowDuplicate: false } };
         const made = await this.res.createIn(trx, propertyId, me(), { ...who, source: i.source, lines: [{ quoteToken: i.quoteToken }], notesInternal: w.note ?? undefined, holdIds: i.holdIds } as never);
         const resId = (made as { id: string }).id; const conf = (made as { confirmationNo: string }).confirmationNo;
         await trx.updateTable('waitlist_entry').set({ status: 'BOOKED', reservation_id: resId, updated_at: sql`now()` as never }).where('id', '=', id).execute();

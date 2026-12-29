@@ -5,16 +5,17 @@ import type { Key } from '../i18n/en.js';
 import { GIcon } from './guest/icons.js';
 import { Section } from './guest/kit.js';
 import { COUNTRIES } from '../lib/countries.js';
+import { idTypes, usualId } from '../lib/home.js';
 
 export interface PreGuestView { fullName: string; ageGroup: 'ADULT' | 'CHILD'; nationality: string | null; idType: string | null; idMasked: string | null; idExpiry: string | null; relationship: string | null }
 export interface PreState {
+  /** The hotel's own country. */ home?: string;
   canSend: boolean; checkedIn: boolean; maxGuests: number; maxFiles: number;
   sent: { at: string; agreedAt?: string | null; guests: PreGuestView[]; arrivalTime: string | null; purposeOfVisit: string | null; note: string | null } | null;
   files: Array<{ id: string; guestIndex: number | null; side: 'FRONT' | 'BACK' | 'PAGE' | 'OTHER'; kind: 'IMAGE' | 'PDF' }>;
 }
 interface Row { fullName: string; ageGroup: 'ADULT' | 'CHILD'; nationality: string; idType: string; idNumber: string; keepId: boolean; idMasked: string | null; relationship: string }
 
-const ID_TYPES = ['CNIC', 'NICOP', 'PASSPORT', 'DRIVING_LICENSE', 'OTHER'] as const;
 /** The same wording the desk's purpose field uses, so what the guest picks prints as is on the registration card. */
 const PURPOSES: Array<[string, Key]> = [['Leisure', 'rc.p.leisure'], ['Business', 'rc.p.business'], ['Family visit', 'rc.p.family'], ['Medical', 'rc.p.medical'], ['Event / wedding', 'rc.p.event'], ['Transit', 'rc.p.transit'], ['Other', 'rc.p.other']];
 /** ISO 3166 country codes; names come from the browser in the guest's language. Pakistan first. */
@@ -44,8 +45,9 @@ function PreForm({ token, pre, guestName, onSaved, onCancel, onReadRules }: { to
   const { t, locale } = useT();
   const names = useMemo(() => { try { return new Intl.DisplayNames([locale], { type: 'region' }); } catch { return null; } }, [locale]);
   const country = (c: string) => names?.of(c) ?? c;
-  const fromSent = (g: PreGuestView): Row => ({ fullName: g.fullName, ageGroup: g.ageGroup, nationality: g.nationality ?? '', idType: g.idType ?? 'CNIC', idNumber: '', keepId: !!g.idMasked, idMasked: g.idMasked, relationship: g.relationship ?? '' });
-  const blank = (name = ''): Row => ({ fullName: name, ageGroup: 'ADULT', nationality: 'PK', idType: 'CNIC', idNumber: '', keepId: false, idMasked: null, relationship: '' });
+  const home = pre.home ?? 'PK';
+  const fromSent = (g: PreGuestView): Row => ({ fullName: g.fullName, ageGroup: g.ageGroup, nationality: g.nationality ?? '', idType: g.idType ?? usualId(false, home), idNumber: '', keepId: !!g.idMasked, idMasked: g.idMasked, relationship: g.relationship ?? '' });
+  const blank = (name = ''): Row => ({ fullName: name, ageGroup: 'ADULT', nationality: home, idType: usualId(false, home), idNumber: '', keepId: false, idMasked: null, relationship: '' });
   const [rows, setRows] = useState<Row[]>(() => (pre.sent ? pre.sent.guests.map(fromSent) : [blank(guestName)]));
   const [arrival, setArrival] = useState(pre.sent?.arrivalTime ?? ''); const [purpose, setPurpose] = useState(PURPOSES.some(([v]) => v === pre.sent?.purposeOfVisit) ? pre.sent!.purposeOfVisit! : '');
   const [agree, setAgree] = useState(false); const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
@@ -69,13 +71,13 @@ function PreForm({ token, pre, guestName, onSaved, onCancel, onReadRules }: { to
             <label>{t('gp.pre.age')}<select value={r.ageGroup} onChange={(e) => set(k, { ageGroup: e.target.value as Row['ageGroup'] })}><option value="ADULT">{t('gp.pre.adult')}</option><option value="CHILD">{t('gp.pre.child')}</option></select></label>
             <label>{t('gp.pre.relationship')}<input value={r.relationship} maxLength={40} placeholder={t('gp.pre.relationshipHint')} onChange={(e) => set(k, { relationship: e.target.value })} /></label>
           </div>}
-          <label>{t('gp.pre.nationality')}<select value={r.nationality} onChange={(e) => set(k, { nationality: e.target.value, ...(r.keepId ? {} : { idType: e.target.value && e.target.value !== 'PK' ? 'PASSPORT' : r.idType }) })}>
+          <label>{t('gp.pre.nationality')}<select value={r.nationality} onChange={(e) => set(k, { nationality: e.target.value, ...(r.keepId ? {} : { idType: e.target.value && e.target.value !== home ? 'PASSPORT' : r.idType }) })}>
             <option value="">{t('gp.pre.choose')}</option>{COUNTRIES.map((c) => <option key={c} value={c}>{country(c)}</option>)}</select></label>
           {r.keepId ? (
             <p className="row between wrap"><span>✓ {t(`ci.id.${r.idType}` as Key)} <span dir="ltr">{r.idMasked}</span></span><button type="button" className="link" onClick={() => set(k, { keepId: false, idNumber: '' })}>{t('gp.pre.changeId')}</button></p>
           ) : (
             <div className="grid2">
-              <label>{t('gp.pre.idType')}<select value={r.idType} onChange={(e) => set(k, { idType: e.target.value })}>{ID_TYPES.map((x) => <option key={x} value={x}>{t(`ci.id.${x}` as Key)}</option>)}</select></label>
+              <label>{t('gp.pre.idType')}<select value={r.idType} onChange={(e) => set(k, { idType: e.target.value })}>{idTypes(home).map((x) => <option key={x} value={x}>{t(`ci.id.${x}` as Key)}</option>)}</select></label>
               <label>{t('gp.pre.idNumber')}<input dir="ltr" value={r.idNumber} maxLength={40} autoComplete="off" inputMode={r.idType === 'CNIC' || r.idType === 'NICOP' ? 'numeric' : 'text'}
                 placeholder={r.idType === 'CNIC' || r.idType === 'NICOP' ? '35202-1234567-1' : ''} onChange={(e) => set(k, { idNumber: e.target.value })} /></label>
             </div>)}
