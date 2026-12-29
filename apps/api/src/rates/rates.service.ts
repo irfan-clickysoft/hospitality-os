@@ -410,8 +410,9 @@ export class RatesService {
       const limits: RoomTypeLimits = { maxAdults: t.max_adults, maxChildren: t.max_children, maxOccupancy: t.max_occupancy, baseOccupancy: t.base_occupancy };
       for (const pr of planRows) {
         const baseId = pr.kind === 'DERIVED' ? pr.parent_rate_plan_id! : pr.id;
+        // how far ahead it is booked counts from the day the hold and the booking count it from, also while the night audit is late (D-109)
         const q = priceStay({ plan: this.toDef(pr, cur), book: books.get(baseId)!, restrictions: restr.get(pr.id) ?? [], limits,
-          req: { roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: 0, channel: 'DIRECT', residency: i.residency, companyId: null, today: p.business_date, weekendDays: p.weekend_days } });
+          req: { roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: 0, channel: 'DIRECT', residency: i.residency, companyId: null, today: this.bookedOn(p, i.arrival), weekendDays: p.weekend_days } });
         if (q.reasons.length || limited.has(pr.id)) continue;
         const tax = await this.taxOfStay(trx, propertyId, i.residency, q.nights, q.nights.map(() => 0n), { snap: snaps.get(pr.id), adults: i.adults, children: i.children, arrival: i.arrival });
         const nightsHash = Buffer.from(q.nights.map((n) => `${n.date}:${n.totalMinor}`).join('|')).toString('base64url').slice(0, 64);

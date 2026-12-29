@@ -152,13 +152,19 @@ rules), set up in another repository.
 - *What the name reaches:* only that business's page. The web server sends it the page's own routes alone; the API checks again by the
   request's name (`authz/permission.guard.ts`): only routes marked as the page's (`@HotelPage`), and only that business in them (its
   `:business`, its pictures' `tenantId`). The staff app, its sign-in and any staff route are not found there, and the staff's `__Host-`
-  cookies are never sent to it. The page's origin there may send what the page sends, to those routes alone (T8's rule).
+  cookies are never sent to it. The page's origin there may send what the page sends, to those routes alone (T8's rule): unlike the
+  page's own address, not to sign-in, invitations or the sign-in for apps, which are public too.
 - *Changes:* a name that is changed, removed, or whose business is closed stops at once on the server that changed it, and within 30
   seconds on others (each keeps which name is whose for 30 seconds). Old `/book/…` links go on to the hotel's name (308); a manager's
   preview stays in the staff app.
-- *Left:* a hotel whose CNAME stays after it stops using the name sends visitors to a *Not found*, not to another business's page. A
-  name in use whose records go missing stays in use until the owner removes it, as its visitors could not reach the server anyway; the
-  screen says the record was not found at the last check. Each name's certificate counts towards Let's Encrypt's limits (docs/hosting.md).
+- *A name that stops leading here:* a name in use is checked again every hour. When its CNAME no longer points to the system (the
+  hotel's domain lapsed, or was pointed elsewhere, perhaps by a new owner), two checks an hour apart that find it so take it out of use:
+  links, emails and old `/book/…` links lead to the system's page address again, and no new certificate is asked for. The screen says
+  since when, and the owner points it back and checks it. A name whose TXT proof alone went missing stays in use, and the screen says so.
+- *Certificates for one business's many names:* each name in use gets its own certificate, from the one account every hotel shares, and
+  each counts towards Let's Encrypt's limits (docs/hosting.md). A business may name at most five different addresses in a week, counting
+  removed ones, so one business cannot use up what the account may ask for.
+- *Left:* a hotel whose CNAME stays after it stops using the name sends visitors to a *Not found*, not to another business's page.
 
 ## The limits, per visitor
 

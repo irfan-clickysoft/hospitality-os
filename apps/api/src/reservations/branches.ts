@@ -151,7 +151,8 @@ export class BranchesService {
     const alerts = await trx.selectFrom('reservation_alert').select(['moment', 'message', 'created_by']).where('vip', '=', false).where('reservation_id', '=', id).where('done_at', 'is', null).where('removed_at', 'is', null).execute();
     if (alerts.length) await trx.insertInto('reservation_alert').values(alerts.map((a) => ({ tenant_id: t, property_id: to.id, reservation_id: newId, moment: a.moment, message: a.message, created_by: a.created_by }))).execute();
 
-    await this.agents.carry(trx, id, { propertyId: to.id, reservationId: newId }, from.currency === to.currency);
+    // an agent paid a fixed amount in this branch's money cannot go to a branch in another: left behind, and the move says so (D-112)
+    const agentLeft = await this.agents.carry(trx, id, { propertyId: to.id, reservationId: newId }, from.currency === to.currency);
 
     // 2. the deposit moves: off this bill, onto the new one; the books see one branch owing the other
     if (held > 0n) {
@@ -167,12 +168,14 @@ export class BranchesService {
     await this.payments.syncGuarantee(trx, from.id, id);
     await this.payments.syncGuarantee(trx, to.id, newId);
     const deposit = held > 0n ? fmt(held, from.currency) : null;
-    await this.res.history(trx, from.id, id, { action: 'MOVED_TO_BRANCH', reason: i.reason, details: { propertyId: to.id, branch: to.name, reservationId: newId, confirmationNo: newConf, deposit: deposit?.amount ?? null } });
-    await this.res.history(trx, to.id, newId, { action: 'MOVED_FROM_BRANCH', reason: i.reason, details: { propertyId: from.id, branch: from.name, reservationId: id, confirmationNo: res.confirmation_no, deposit: deposit?.amount ?? null } });
+    const agentNote = agentLeft ? { agentLeft: { agentId: agentLeft.agentId, name: agentLeft.name, amount: agentLeft.amount.amount, currency: agentLeft.amount.currency } } : {};
+    await this.res.history(trx, from.id, id, { action: 'MOVED_TO_BRANCH', reason: i.reason, details: { propertyId: to.id, branch: to.name, reservationId: newId, confirmationNo: newConf, deposit: deposit?.amount ?? null, ...agentNote } });
+    await this.res.history(trx, to.id, newId, { action: 'MOVED_FROM_BRANCH', reason: i.reason, details: { propertyId: from.id, branch: from.name, reservationId: id, confirmationNo: res.confirmation_no, deposit: deposit?.amount ?? null, ...agentNote } });
     for (const [pid, rid, other] of [[from.id, id, newConf], [to.id, newId, res.confirmation_no]] as const) {
-      await this.audit.record(trx, { action: 'reservation.moved_branch', resourceType: 'reservation', resourceId: rid, propertyId: pid, after: { from: from.code, to: to.code, other, deposit: deposit?.amount ?? '0', reason: i.reason } });
+      await this.audit.record(trx, { action: 'reservation.moved_branch', resourceType: 'reservation', resourceId: rid, propertyId: pid, after: { from: from.code, to: to.code, other, deposit: deposit?.amount ?? '0', reason: i.reason, ...agentNote } });
     }
-    return { from: { propertyId: from.id, branch: from.name, reservationId: id, confirmationNo: res.confirmation_no }, to: { propertyId: to.id, branch: to.name, reservationId: newId, confirmationNo: newConf }, deposit };
+    return { from: { propertyId: from.id, branch: from.name, reservationId: id, confirmationNo: res.confirmation_no }, to: { propertyId: to.id, branch: to.name, reservationId: newId, confirmationNo: newConf }, deposit,
+      agentLeft: agentLeft ? { name: agentLeft.name, amount: agentLeft.amount } : null };
   }
 }
 

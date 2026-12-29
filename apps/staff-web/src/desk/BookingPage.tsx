@@ -196,7 +196,7 @@ function Screen({ pid, data, reload }: { pid: string; data: Settings; reload: ()
 interface Own {
   available: boolean; target: string | null; canChange: boolean;
   address: { host: string; status: 'PENDING' | 'LIVE'; url: string; version: number; records: Array<{ type: 'CNAME' | 'TXT'; name: string; value: string | null }>;
-    checkedAt: string | null; problems: Array<'CNAME' | 'TXT'>; liveSince: string | null } | null;
+    checkedAt: string | null; problems: Array<'CNAME' | 'TXT'>; liveSince: string | null; missingSince: string | null; lapsesAt: string | null } | null;
 }
 
 /**
@@ -227,6 +227,7 @@ function OwnAddress({ onChanged }: { onChanged: () => void }) {
         <>
           <p dir="ltr">{a.status === 'LIVE' ? <a href={a.url} target="_blank" rel="noopener">{a.url}</a> : <strong>{a.host}</strong>}</p>
           {a.status === 'LIVE' && a.liveSince && <p className="small">{t('bp.ownLive', { at: when(a.liveSince) })}</p>}
+          {a.status === 'LIVE' && a.missingSince && a.lapsesAt && <p className="small" role="alert">{t('bp.ownLapsing', { since: when(a.missingSince), at: when(a.lapsesAt) })}</p>}
           {(a.status === 'PENDING' || a.problems.length > 0) && (
             <>
               <p className="small">{t(a.status === 'LIVE' ? 'bp.ownPutBack' : 'bp.ownRecords')}</p>

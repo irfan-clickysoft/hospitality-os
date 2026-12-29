@@ -6,6 +6,7 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { zonedToUtcMs } from '@hos/domain-types';
 import { BookingEmails } from '../src/booking-page/email-sender.js';
 import { BookingAddresses, type Dns } from '../src/booking-page/hotel-address.js';
+import { PlatformJobs } from '../src/jobs/platform-jobs.js';
 import { MailService } from '../src/mail/mail.service.js';
 import { OutboxRelay } from '../src/outbox/outbox.relay.js';
 import { addUser, adminDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
@@ -264,5 +265,96 @@ describe('a name another business typed first (D-101)', () => {
     const late = await check(H.O); expect(late.statusCode).toBe(409); expect(late.json().code).toBe('ADDRESS_TAKEN');
     expect((await own()).json().address).toMatchObject({ host: 'book2.lagoon-hotel.test', status: 'PENDING', problems: [] });
     for (const h of [H.OM, G.OM]) expect((await send('DELETE', '/v1/booking-page-address', {}, h)).statusCode).toBe(204);
+  });
+});
+
+describe('a LIVE name that stops leading here (D-106), its origin (D-107), and names one after another (D-108)', () => {
+  const REEF = 'book.reef-hotel.test';
+  const HOUR = 60 * 60_000;
+  const job = () => app.get(PlatformJobs).recheckAddresses();
+  const old = () => at('stay.example', `/book/ha-creek/${code}`);
+  beforeAll(() => { process.env.HOTEL_ADDRESSES = 'on'; });
+  afterAll(async () => { testClock.set(MORNING); zone.cname.delete(REEF); await send('DELETE', '/v1/booking-page-address', {}, H.OM); });
+
+  it('stops being used when two checks an hour apart find the name no longer pointing here; links lead to the system\'s address again', async () => {
+    testClock.set(MORNING);
+    const r = await name(REEF, H.OM); expect(r.statusCode, r.body).toBe(200);
+    zone.cname.set(REEF, ['stay.example.']); zone.txt.set(`_stay360.${REEF}`, [r.json().address.records[1].value]);
+    expect((await check()).json().address.status).toBe('LIVE');
+    expect((await old()).statusCode).toBe(308);
+    // the hotel's domain lapses, or it is pointed elsewhere: one check is not enough, as DNS answers differ for a while after a change
+    zone.cname.set(REEF, ['parked.registrar.example.']);
+    let a = (await check()).json().address;
+    expect(a).toMatchObject({ status: 'LIVE', problems: ['CNAME'], missingSince: new Date(MORNING).toISOString(), lapsesAt: new Date(MORNING + HOUR).toISOString() });
+    expect((await old()).statusCode).toBe(308);
+    testClock.set(MORNING + HOUR - 60_000);
+    expect((await check()).json().address).toMatchObject({ status: 'LIVE', missingSince: new Date(MORNING).toISOString() });
+    // an hour on, still not pointing here: no longer used. The links lead to the system's page address, no certificate, no page there
+    testClock.set(MORNING + HOUR);
+    a = (await check()).json().address;
+    expect(a).toMatchObject({ host: REEF, status: 'PENDING', problems: ['CNAME'], liveSince: null, missingSince: null });
+    expect((await old()).statusCode).toBe(200);
+    expect((await at('api:3000', `/v1/public-domains/allowed?domain=${REEF}`)).statusCode).toBe(404);
+    expect((await at(REEF, '/')).statusCode).toBe(404);
+    const lapsed = await adminDb.selectFrom('audit_log').select(['before', 'after']).where('tenant_id', '=', T.tenantId).where('action', '=', 'booking_page.address_lapsed').execute();
+    expect(lapsed).toHaveLength(1);
+    expect(lapsed[0]!.after).toMatchObject({ host: REEF, status: 'PENDING', problems: ['CNAME'] });
+    // pointed here again, the owner's check makes it LIVE again
+    zone.cname.set(REEF, ['stay.example.']);
+    expect((await check()).json().address).toMatchObject({ status: 'LIVE', problems: [], missingSince: null });
+    expect((await old()).statusCode).toBe(308);
+  });
+
+  it('is checked again every hour by a background job, which forgets a name that came back within the hour', async () => {
+    testClock.set(MORNING + 2 * HOUR);
+    zone.cname.delete(REEF);
+    await job();
+    expect((await own()).json().address).toMatchObject({ status: 'LIVE', problems: ['CNAME'], missingSince: new Date(MORNING + 2 * HOUR).toISOString() });
+    testClock.set(MORNING + 2.5 * HOUR); zone.cname.set(REEF, ['stay.example.']);
+    await job();
+    expect((await own()).json().address).toMatchObject({ status: 'LIVE', problems: [], missingSince: null });
+    zone.cname.delete(REEF);
+    await job();
+    testClock.set(MORNING + 3.5 * HOUR - 60_000); await job();
+    expect((await own()).json().address.status).toBe('LIVE');               // 59 minutes since it went this time
+    testClock.set(MORNING + 3.5 * HOUR); await job();
+    expect((await own()).json().address).toMatchObject({ status: 'PENDING', problems: ['CNAME'] });
+    expect((await old()).statusCode).toBe(200);
+    // the TXT proof alone gone: the name still leads here, and stays in use (the screen says so)
+    zone.cname.set(REEF, ['stay.example.']);
+    expect((await check()).json().address.status).toBe('LIVE');
+    zone.txt.delete(`_stay360.${REEF}`);
+    testClock.set(MORNING + 6 * HOUR); await job(); testClock.set(MORNING + 8 * HOUR); await job();
+    expect((await own()).json().address).toMatchObject({ status: 'LIVE', problems: ['TXT'], missingSince: null });
+  });
+
+  it('lets the page\'s own origin send to the page\'s routes only: not to sign-in or the other public routes (D-107)', async () => {
+    expect((await own()).json().address.status).toBe('LIVE');
+    const origin = `https://${REEF}`;
+    const reg = await send('POST', '/v1/oauth/register', { redirect_uris: ['https://client.example/cb'], client_name: 'x' }, { origin, 'content-type': 'application/json' });
+    expect(reg.statusCode, reg.body).toBe(403); expect(reg.json().code).toBe('ORIGIN_NOT_ALLOWED');
+    const login = await send('POST', '/v1/auth/login', { email: 'nobody@test.local', password: 'not-a-password' }, { origin, 'content-type': 'application/json' });
+    expect(login.statusCode, login.body).toBe(403); expect(login.json().code).toBe('ORIGIN_NOT_ALLOWED');
+    // and the page's own routes, from that origin, as before: a hold on its branch
+    const found = await at('stay.example', `/v1/public/ha-creek/${code}/offers?arrival=2026-11-12&departure=2026-11-13&adults=2`);
+    const offer = (found.json().offers as Array<{ priceToken: string }>)[0]!;
+    const h = await send('POST', `/v1/public/ha-creek/${code}/holds`, { rooms: [{ priceToken: offer.priceToken }] }, { origin, 'content-type': 'application/json' });
+    expect(h.statusCode, h.body).toBe(201);
+    expect((await send('DELETE', `/v1/public/ha-creek/${code}/holds/${h.json().token}`, {}, { origin })).statusCode).toBeLessThan(300);
+  });
+
+  it('takes at most five different names for one business in a week; a name it had before may come back (D-108)', async () => {
+    const V = await provision(app, 'ha-names'); const K = await hotel(app, V, { std: 2 });
+    for (let i = 1; i <= 5; i++) { const r = await name(`book.names-${i}.test`, K.OM); expect(r.statusCode, r.body).toBe(200); }
+    const sixth = await name('book.names-6.test', K.OM);
+    expect(sixth.statusCode).toBe(429); expect(sixth.json().code).toBe('TOO_MANY_ADDRESSES');
+    expect((await own(K.O)).json().address.host).toBe('book.names-5.test');   // nothing changed
+    expect((await name('book.names-2.test', K.OM)).statusCode).toBe(200);    // one it had this week
+    // removing and naming again does not get round it
+    expect((await send('DELETE', '/v1/booking-page-address', {}, K.OM)).statusCode).toBe(204);
+    expect((await name('book.names-7.test', K.OM)).json().code).toBe('TOO_MANY_ADDRESSES');
+    // another business is not held back by this one
+    expect((await name('book.names-7.test', G.OM)).statusCode).toBe(200);
+    await send('DELETE', '/v1/booking-page-address', {}, G.OM);
   });
 });

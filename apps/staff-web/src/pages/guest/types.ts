@@ -14,7 +14,7 @@ export type Pricing = { billedTo: 'COMPANY'; company: string | null } | {
   billedTo: 'GUEST'; currency: string;
   rooms: Array<{ ratePlan: string | null; mealPlan: string | null; includes?: string[]; excludes?: string[]; periods: Array<{ from: string; to: string; nights: number; rate: Amt; amount: Amt }>; subtotal: Amt; discount: Amt | null; total: Amt }>;
   roomTotal: Amt; taxes: Array<{ name: string; ratePercent: number; amount: Amt }>; taxTotal: Amt; total: Amt; other: Amt | null; paid: Amt; checking: Amt | null; balance: Amt;
-  deposit: { required: Amt; outstanding: Amt | null; received: boolean; dueBy: string | null } | null;
+  deposit: { required: Amt; outstanding: Amt | null; received: boolean; dueBy: string | null; /** Held until it arrives: the booking lapses at dueBy without it. */ lapses?: boolean } | null;
 };
 export type PayState = 'RECEIVED' | 'CHECKING' | 'NOT_RECEIVED' | 'PAID_BACK' | 'PAYING_BACK' | 'NOT_ACCEPTED';
 export interface PayItem {

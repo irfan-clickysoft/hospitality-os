@@ -257,7 +257,8 @@ export class BillWindowsService {
   }
   private async paidOutIn(trx: Trx, propertyId: string, id: string, i: z.infer<typeof PaidOut>) {
     const r = await this.stay(trx, propertyId, id);
-    const session = await trx.selectFrom('cashier_session').select(['id']).where('property_id', '=', propertyId).where('user_id', '=', me()).where('status', '=', 'OPEN').executeTakeFirst();
+    // held while the cash is paid out of it, as for a payment: a close waits, or this finds no open drawer (D-111)
+    const session = await trx.selectFrom('cashier_session').select(['id']).where('property_id', '=', propertyId).where('user_id', '=', me()).where('status', '=', 'OPEN').forShare().executeTakeFirst();
     if (!session) throw fail(409, 'NO_OPEN_SESSION', 'Open your cashier session before paying cash out');
     const live = await trx.selectFrom('reservation_room').select('id').where('reservation_id', '=', id).where('status', '=', 'CHECKED_IN').executeTakeFirst();
     if (!live) throw fail(409, 'NOT_IN_HOUSE', 'Cash is paid out only for a guest in the house');

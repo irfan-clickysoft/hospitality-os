@@ -349,6 +349,33 @@ describe('the account guests transfer to', () => {
   });
 });
 
+describe('how far ahead a price may be booked, while the night audit is late (D-109)', () => {
+  const planOf = async (code: string) => adminDb.selectFrom('rate_plan').select(['id', 'version']).where('property_id', '=', H.pid).where('code', '=', code).executeTakeFirstOrThrow();
+  const pageNames = async (a: string, d: string) => ((await ok(inject('GET', `${page}/offers?arrival=${a}&departure=${d}&adults=2`))).offers as Array<{ roomType: { name: string }; price: { name: string } }>)
+    .filter((o) => o.roomType.name === 'STD').map((o) => o.price.name).sort();
+  const deskCodes = async (a: string, d: string) => ((await H.ok(H.call('POST', H.u('quotes'), { arrival: a, departure: d, adults: 2 }))).options as Array<{ plan: { code: string }; roomType: { code: string } }>)
+    .filter((o) => o.roomType.code === 'STD').map((o) => o.plan.code).sort();
+  afterAll(() => testClock.set(MORNING));
+
+  it('is counted from the hotel\'s own day on the page, as when the room is held and booked: what the page offers it books, and it offers what it books', async () => {
+    const bar = await planOf('BAR');
+    // booked at least 10 days ahead, and at most 9 days ahead
+    await H.ok(H.call('POST', H.u('rate-plans'), { code: 'EARLY', name: 'Early bird', residency: 'RESIDENT', minAdvanceDays: 10, derive: { parentPlanId: bar.id, type: 'PERCENT', value: -2000, roundTo: '1' } }));
+    await H.ok(H.call('POST', H.u('rate-plans'), { code: 'SHORT', name: 'Short notice', residency: 'RESIDENT', maxAdvanceDays: 9, derive: { parentPlanId: bar.id, type: 'PERCENT', value: -1000, roundTo: '1' } }));
+    // 09:00 on 2 November at the hotel; the audit of 1 November has not run, so the business date is still 1 November. 11 November is 9 days ahead
+    testClock.set(zonedToUtcMs('2026-11-02', '09:00', 'Asia/Karachi'));
+    expect(await deskCodes('2026-11-11', '2026-11-12')).toEqual(['BAR', 'SHORT', 'WEB']);
+    expect(await pageNames('2026-11-11', '2026-11-12')).toEqual(['BAR', 'Short notice', 'WEB']);
+    // what the page offers it books
+    const h = await hold({ price: 'Short notice', arrival: '2026-11-11', departure: '2026-11-12' });
+    await ok(details(h, me()));
+    expect((await inject('DELETE', `${page}/holds/${h.token}`)).statusCode).toBeLessThan(300);
+    // one day later it is 10 days ahead: Early bird, not Short notice
+    expect(await pageNames('2026-11-12', '2026-11-13')).toEqual(['BAR', 'Early bird', 'WEB']);
+    for (const code of ['EARLY', 'SHORT']) { const pl = await planOf(code); await H.ok(H.call('PATCH', H.u(`rate-plans/${pl.id}`), { status: 'INACTIVE', version: pl.version })); }
+  });
+});
+
 describe('a price only a promotion code opens (D-99)', () => {
   const planOf = async (code: string) => adminDb.selectFrom('rate_plan').select(['id', 'version']).where('property_id', '=', H.pid).where('code', '=', code).executeTakeFirstOrThrow();
   const promoOnly = async (code: string, on: boolean) => { const p = await planOf(code); await H.ok(H.call('PATCH', H.u(`rate-plans/${p.id}`), { promoOnly: on, version: p.version })); };
@@ -374,5 +401,46 @@ describe('a price only a promotion code opens (D-99)', () => {
     await promoOnly('WEB', false);
     const promo = await planOf('PROMO30');
     await H.ok(H.call('PATCH', H.u(`rate-plans/${promo.id}`), { status: 'INACTIVE', version: promo.version }));
+  });
+});
+
+describe('the advance on a transfer booking\'s own page, and the page\'s words when payment policies set the advance (D-110)', () => {
+  afterAll(() => testClock.set(MORNING));
+
+  it('shows a booking held for its transfer the advance, the time it must arrive by, and that the booking lapses without it', async () => {
+    testClock.set(MORNING);
+    const shown = await offer();
+    const h = await hold();
+    await ok(details(h, me()));
+    const x = await ok(confirm(h, { pay: 'TRANSFER', total: shown.total }));
+    expect(x).toMatchObject({ status: 'AWAITING_TRANSFER', advance: { amount: '10000.00', confirmsBooking: true } });
+    const gp = await ok(inject('GET', `/v1/guest/booking/${x.guestPage.slice(4)}`));
+    expect(gp.pricing.deposit).toEqual({ required: { amount: '10000.00', currency: 'PKR' }, outstanding: { amount: '10000.00', currency: 'PKR' }, received: false, dueBy: x.advance.payBy, lapses: true });
+  });
+
+  it('does not say "no deposit" for a price without a deposit rule when the branch\'s payment policies ask for one', async () => {
+    testClock.set(MORNING);
+    const words = async () => ((await ok(inject('GET', `${page}/offers?arrival=2026-11-10&departure=2026-11-12&adults=2`))).offers as Array<{ roomType: { name: string }; price: { name: string }; deposit: string | null; policy: { deposit: string; ur: { deposit: string } } }>)
+      .find((o) => o.roomType.name === 'STD' && o.price.name === 'WEB')!;
+    expect((await words()).policy.deposit).toBe('No deposit is needed to book.');      // WEB has no deposit rule, and no policy is published
+    // a policy for bookings from the website: half of the stay, at booking
+    const gm = await addUser(T.tenantId, `bc-gm-${++n}@bc.test`); await assignRole(T.tenantId, gm, 'general_manager', 'PROPERTY', H.pid);
+    const rp = (tail: string) => H.u(`revenue-protect/${tail}`);
+    const d = await H.ok(H.call('POST', rp('policies'), { key: 'web-half', name: 'Half at booking', conditions: { sources: ['WEBSITE'] }, requirement: { method: 'PERCENT', percentBp: 5000, due: { at: 'BOOKING', withinHours: 12 } } }, as(T.tenantId, gm)));
+    await H.ok(H.call('POST', rp(`policies/${d.id}/publish`), undefined, H.OM));
+    testClock.set(MORNING + 31_000);                                                  // the page's answers are kept 30 seconds, as for a change of price
+    try {
+      const w = await words();
+      expect(w.policy.deposit).toBe('Any advance this booking needs is shown on the next step, before you book.');
+      expect(w.policy.ur.deposit).not.toContain('درکار نہیں');
+      expect(w.deposit).toBeNull();
+      // and the next step does ask for one: what the words now leave to it
+      const h = await hold({ price: 'WEB' });
+      const s = await ok(details(h, me()));
+      expect(s.summary.pay.atHotel.advance).not.toBeNull();
+      expect((await inject('DELETE', `${page}/holds/${h.token}`)).statusCode).toBeLessThan(300);
+    } finally { await H.ok(H.call('POST', rp(`policies/${d.id}/retire`), undefined, H.OM)); }
+    testClock.set(MORNING + 62_000);
+    expect((await words()).policy.deposit).toBe('No deposit is needed to book.');
   });
 });

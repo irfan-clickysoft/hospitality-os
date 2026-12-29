@@ -41,8 +41,12 @@ export class PaymentsService {
     if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Payment not found' });
     return r;
   }
+  /**
+   * The cashier's open drawer, held while the money is recorded in it: a close (which locks the drawer, then counts it) waits for this
+   * payment, or this payment waits for the close and finds no open drawer. Never cash in a drawer already counted (D-111).
+   */
   private async openSession(trx: Trx, propertyId: string, userId: string) {
-    return trx.selectFrom('cashier_session').select(['id']).where('property_id', '=', propertyId).where('user_id', '=', userId).where('status', '=', 'OPEN').executeTakeFirst();
+    return trx.selectFrom('cashier_session').select(['id']).where('property_id', '=', propertyId).where('user_id', '=', userId).where('status', '=', 'OPEN').forShare().executeTakeFirst();
   }
   private async limit(userId: string, permission: string, propertyId: string, amount: bigint) {
     const d = await this.authz.check(userId, { permission, scope: { propertyId }, amountMinor: amount });

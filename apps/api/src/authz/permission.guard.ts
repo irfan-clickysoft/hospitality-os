@@ -39,9 +39,11 @@ export class PermissionGuard implements CanActivate {
       if (typeof p.business === 'string' && p.business.toLowerCase() !== hotel.slug) throw NOT_HERE();
       if (typeof p.tenantId === 'string' && p.tenantId !== hotel.tenantId) throw NOT_HERE();
     }
-    // the booking page's own address (booking-page/site.ts), and a hotel's LIVE address, may send what the page sends, to the public routes
-    // only: never to a staff route
-    const bookPage = open && origin !== undefined && (origin === bookOrigin() || await hotelHosts.isOrigin(origin));
+    // the booking page's own address (booking-page/site.ts) may send what the page sends, to the public routes only: never to a staff route.
+    // A hotel's LIVE address is its page and nothing else: its origin only to the page's routes (@HotelPage), not to sign-in, invitations or
+    // the sign-in for apps (D-107)
+    const pageRoute = open && !!this.reflector.getAllAndOverride<boolean>(HOTEL_PAGE, targets);
+    const bookPage = open && origin !== undefined && (origin === bookOrigin() || (pageRoute && await hotelHosts.isOrigin(origin)));
     if (unsafe && origin && !ownCheck && !bookPage && this.cfg.allowedOrigins.length > 0 && !this.cfg.allowedOrigins.includes(origin)) {
       throw new ForbiddenException({ code: 'ORIGIN_NOT_ALLOWED', message: 'Request origin is not allowed' });
     }

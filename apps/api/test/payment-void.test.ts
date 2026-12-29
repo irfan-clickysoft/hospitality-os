@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { sql } from 'kysely';
 import { addUser, adminDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
 
 // Cancelling a payment entered by mistake: cash until the night run (its closed drawer is corrected), a finance manager's own right, and a bill that is already closed.
@@ -202,6 +203,38 @@ describe('cancelling a payment', () => {
     const p2 = await ok(call('POST', u(b, `reservations/${g.id}/payments`), b.desk.h, { method: 'CASH', amount: '500' }, key()), 201);
     await ok(voidIt(b, p2.payment.id, b.bfm.hm, 'Entered twice'));
     expect(await closeDrawer(b, own, '1000')).toMatchObject({ status: 'CLOSED', variance: { amount: '0.00' } });
+  });
+
+  it('cash taken while someone else closes the drawer waits for the count, then finds the drawer closed: it never lands in a counted drawer (D-111)', async () => {
+    const b = await branch(); await setBd(b, '2026-11-05');
+    const drawerId = await openDrawer(b);                                                       // the desk's drawer, 1,000 float
+    const g = await guestPaidInFull(b, { method: 'CASH', amount: '5000' });
+    /** Requests of this test waiting on a lock, as the database sees them. */
+    const waiting = async (n: number) => {
+      for (let i = 0; i < 100; i++) {
+        const r = await sql<{ n: number }>`SELECT count(DISTINCT pid)::int AS n FROM pg_locks WHERE NOT granted AND pid <> pg_backend_pid()`.execute(adminDb);
+        if (r.rows[0]!.n >= n) return;
+        await new Promise((x) => setTimeout(x, 50));
+      }
+      throw new Error(`expected ${n} requests waiting on a lock`);
+    };
+    let both: Promise<Array<Awaited<ReturnType<typeof call>>>> = Promise.resolve([]);
+    // the general manager's close is held inside its transaction once it has locked and counted the drawer: its audit entry waits for this lock
+    await adminDb.transaction().execute(async (t) => {
+      await sql`LOCK TABLE audit_log IN SHARE MODE`.execute(t);
+      const closing = Promise.resolve(call('POST', u(b, `cashier/sessions/${drawerId}/close`), b.gm.h, { counted: '6000', note: 'Cashier went home' }));   // sent now, not when awaited
+      await waiting(1);
+      // the cashier, still at the desk, takes 10,000 more cash into the drawer being counted
+      const paying = Promise.resolve(call('POST', u(b, `reservations/${g.id}/payments`), b.desk.h, { method: 'CASH', amount: '10000' }, key()));
+      await waiting(2);
+      both = Promise.all([closing, paying]);
+    });
+    const [closed, paid] = await both;
+    expect(closed!.statusCode, closed!.body).toBe(200);
+    expect(paid!.statusCode, paid!.body).toBe(409); expect(paid!.json().code).toBe('NO_OPEN_SESSION');
+    const cash = await sql<{ s: string }>`SELECT coalesce(sum(amount_minor), 0)::text AS s FROM payment WHERE cashier_session_id = ${drawerId} AND status = 'CAPTURED' AND method = 'CASH'`.execute(adminDb);
+    expect(cash.rows[0]!.s).toBe('500000');                                                   // only the 5,000 counted
+    expect(await drawer(b, drawerId, b.gm.h)).toMatchObject({ status: 'CLOSED', variance: { amount: '0.00' } });
   });
 
   it('paid twice: the second payment is cancelled while its refund was waiting, and the bill closes', async () => {

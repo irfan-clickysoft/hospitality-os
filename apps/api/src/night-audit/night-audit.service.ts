@@ -455,10 +455,14 @@ export class NightAuditService {
         await sql`SAVEPOINT reopen_line`.execute(trx);
         try {
           await this.res.transition(trx, propertyId, resId, 'REINSTATE', { reason: `Day ${day} reopened: ${i.reason}`, lineIds: ls.map((l) => l.lineId), userId });
+          // these rooms' no-show fees, also any since waived: those are off the bill, but still in the booking's fee and its waived part (D-105)
+          const standing = await this.res.noShowFeesStanding(trx, resId, ls.map((l) => l.lineId));
+          let onBill = 0n;
           for (const fee of await this.runFees(trx, propertyId, day, run, [resId])) {           // not already taken back by the reinstatement (another room on the booking may still be cancelled)
-            await this.folios.reversePostingIn(trx, propertyId, fee.id, userId, `Day ${day} reopened: ${i.reason}`, 'DAY_REOPENED');
-            await sql`UPDATE reservation SET penalty_minor = greatest(penalty_minor - ${fee.amount_minor}::bigint, 0), penalty_waived_minor = least(penalty_waived_minor, greatest(penalty_minor - ${fee.amount_minor}::bigint, 0)) WHERE tenant_id = ${currentTenant().tenantId} AND id = ${resId}`.execute(trx);
+            await this.folios.reversePostingIn(trx, propertyId, fee.id, userId, `Day ${day} reopened: ${i.reason}`, 'DAY_REOPENED'); onBill += BigInt(fee.amount_minor);
           }
+          await this.res.feesOff(trx, propertyId, resId, standing ? standing.total : onBill, standing ? standing.waived : 0n);
+          if (standing) await this.res.noteNoShowFeesOff(trx, propertyId, resId, standing.lines, `Day ${day} reopened: ${i.reason}`);
           await sql`UPDATE reservation SET penalty_reason = NULL, penalty_waived = false, penalty_waived_minor = 0 WHERE tenant_id = ${currentTenant().tenantId} AND id = ${resId} AND penalty_minor = 0`.execute(trx);
           await sql`RELEASE SAVEPOINT reopen_line`.execute(trx);
           reinstated.push(ls[0]!.confirmationNo);

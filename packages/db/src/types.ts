@@ -42,7 +42,9 @@ export interface BookingPageDayTable { tenant_id: string; property_id: string; d
 export interface BookingPageSeenTable { tenant_id: string; property_id: string; day: D; visitor: string }
 /** A business's own address for its booking page (0148). */
 export interface BookingDomainTable { tenant_id: string; host: string; token: string; status: Generated<'PENDING' | 'LIVE'>; checked_at: TsNull;
-  problems: Generated<Array<'CNAME' | 'TXT'>>; live_since: TsNull; version: Generated<number>; updated_by: string | null; updated_at: TsGen }
+  problems: Generated<Array<'CNAME' | 'TXT'>>; live_since: TsNull; version: Generated<number>; updated_by: string | null; updated_at: TsGen;
+  /** When a check first found a LIVE address no longer pointing to the system (0157); null while it does. */
+  missing_since: TsNull }
 export interface BookingHoldTable { tenant_id: string; id: Generated<string>; property_id: string; token_hash: string; status: Generated<'ACTIVE' | 'CONVERTED' | 'EXPIRED' | 'RELEASED' | 'CALL_BACK'>; expires_at: ColumnType<Date, Date | string, Date | string>;
   visitor: string | null; currency: string; reservation_id: string | null; created_at: TsGen; ended_at: TsNull;
   guest_name: string | null; guest_phone: string | null; guest_email: string | null; guest_nationality: string | null; requests: string | null; arrival_time: string | null; offers: Generated<boolean>; callback_id: string | null; language: Generated<'en' | 'ur'>;

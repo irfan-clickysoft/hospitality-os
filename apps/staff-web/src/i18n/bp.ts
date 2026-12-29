@@ -80,6 +80,7 @@ export const bpEn = {
   'bp.ownRemoveSure': 'Guests’ links will lead to this system’s address again, and {host} will stop showing your page. Stop using it?',
   'bp.ownRecords': 'Ask whoever looks after your domain (often the company you bought it from) to add these two records. Then press Check the records.',
   'bp.ownPutBack': 'At the last check, a record below was not found. The address still works for now: put it back so it keeps working.',
+  'bp.ownLapsing': 'Since {since} your address no longer leads to this system. If it still does not at a check after {at}, it stops being used: guests’ links lead to the system’s page address again, and you point the name here and check it again.',
   'bp.ownType': 'Type', 'bp.ownRecName': 'Name', 'bp.ownValue': 'Value', 'bp.ownCopy': 'Copy', 'bp.ownCopied': 'Copied.', 'bp.ownNotFound': 'Not found',
   'bp.ownCheck': 'Check the records', 'bp.ownChecked': 'Last checked {at}.', 'bp.ownWait': 'Records can take up to an hour to be seen after they are added.',
   'bp.ownStatus.PENDING': 'Waiting for its records', 'bp.ownStatus.LIVE': 'In use',
@@ -88,6 +89,7 @@ export const bpEn = {
   'err.NOT_A_SUB_NAME': 'Type a name such as book.yourhotel.pk: a name under your own domain, not the domain itself.',
   'err.ADDRESS_TAKEN': 'Another business on this system already uses that address.',
   'err.TOO_MANY_CHECKS': 'Checked many times in a short while. Records can take up to an hour to be seen: try again in a few minutes.',
+  'err.TOO_MANY_ADDRESSES': 'This business has named five different addresses this week. Each needs a certificate from an account all hotels here share: keep one of them, or try again in a few days.',
   'err.DNS_DOWN': 'The records could not be looked up just now. Try again in a few minutes.',
   'err.ADDRESSES_OFF': 'Own addresses are not switched on for this system yet. Ask Stay360 support.',
 };
@@ -170,6 +172,7 @@ export const bpUr: Record<keyof typeof bpEn, string> = {
   'bp.ownRemoveSure': 'مہمانوں کے لنک پھر سے اس سسٹم کے پتے پر جائیں گے، اور {host} پر آپ کا صفحہ نہیں کھلے گا۔ استعمال بند کریں؟',
   'bp.ownRecords': 'جو آپ کا ڈومین سنبھالتا ہے (اکثر وہ کمپنی جس سے آپ نے اسے خریدا) اس سے یہ دو ریکارڈ شامل کروائیں۔ پھر "ریکارڈ چیک کریں" دبائیں۔',
   'bp.ownPutBack': 'پچھلی چیک میں نیچے کا ایک ریکارڈ نہیں ملا۔ پتہ ابھی کام کر رہا ہے: اسے واپس لگائیں تاکہ کام کرتا رہے۔',
+  'bp.ownLapsing': '{since} سے آپ کا پتہ اس سسٹم تک نہیں پہنچتا۔ اگر {at} کے بعد کی چیک میں بھی نہ پہنچا تو یہ استعمال میں نہیں رہے گا: مہمانوں کے لنک پھر سسٹم کے صفحے کے پتے پر جائیں گے، اور آپ نام کو یہاں لگا کر دوبارہ چیک کریں گے۔',
   'bp.ownType': 'قسم', 'bp.ownRecName': 'نام', 'bp.ownValue': 'ویلیو', 'bp.ownCopy': 'کاپی', 'bp.ownCopied': 'کاپی ہو گیا۔', 'bp.ownNotFound': 'نہیں ملا',
   'bp.ownCheck': 'ریکارڈ چیک کریں', 'bp.ownChecked': 'آخری چیک {at}۔', 'bp.ownWait': 'ریکارڈ شامل ہونے کے بعد نظر آنے میں ایک گھنٹہ تک لگ سکتا ہے۔',
   'bp.ownStatus.PENDING': 'ریکارڈ کا انتظار', 'bp.ownStatus.LIVE': 'استعمال میں',
@@ -178,6 +181,7 @@ export const bpUr: Record<keyof typeof bpEn, string> = {
   'err.NOT_A_SUB_NAME': 'book.yourhotel.pk جیسا نام لکھیں: آپ کے اپنے ڈومین کے تحت ایک نام، خود ڈومین نہیں۔',
   'err.ADDRESS_TAKEN': 'اس سسٹم پر کوئی اور کاروبار یہ پتہ پہلے سے استعمال کر رہا ہے۔',
   'err.TOO_MANY_CHECKS': 'تھوڑی دیر میں کئی بار چیک کیا گیا۔ ریکارڈ نظر آنے میں ایک گھنٹہ تک لگ سکتا ہے: چند منٹ بعد پھر کوشش کریں۔',
+  'err.TOO_MANY_ADDRESSES': 'اس کاروبار نے اس ہفتے پانچ مختلف پتے رکھے ہیں۔ ہر ایک کو ایسے اکاؤنٹ سے سرٹیفکیٹ چاہیے جو یہاں سب ہوٹلوں کا ہے: ان میں سے ایک رکھیں، یا چند دن بعد کوشش کریں۔',
   'err.DNS_DOWN': 'ابھی ریکارڈ نہیں دیکھے جا سکے۔ چند منٹ بعد پھر کوشش کریں۔',
   'err.ADDRESSES_OFF': 'اس سسٹم پر اپنے پتے ابھی آن نہیں ہیں۔ Stay360 سپورٹ سے رابطہ کریں۔',
 };

@@ -4,6 +4,7 @@ import type { DB } from '@hos/db';
 import { addDays } from '@hos/domain-types';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { BookingEmails } from '../booking-page/email-sender.js';
+import { BookingAddresses } from '../booking-page/hotel-address.js';
 import { BookingHoldService } from '../booking-page/holds.js';
 import { DB_ADMIN } from '../db/db.module.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -39,6 +40,7 @@ export class PlatformJobs {
     @Inject(OperationsService) private readonly ops: OperationsService, @Inject(OwnerDigestScheduler) digest: OwnerDigestScheduler, @Inject(OnlinePaymentScheduler) online: OnlinePaymentScheduler,
     @Inject(MailService) private readonly mail: MailService, @Inject(HoldsService) private readonly holds: HoldsService, @Inject(RevenueProtectScheduler) rp: RevenueProtectScheduler,
     @Inject(BookingHoldService) private readonly webHolds: BookingHoldService, @Inject(BookingEmails) bookingEmails: BookingEmails, @Inject(AutomaticNightRunScheduler) nightRun: AutomaticNightRunScheduler,
+    @Inject(BookingAddresses) private readonly addresses: BookingAddresses,
   ) {
     runner.add({ name: 'event-relay', everyMs: 5 * SECOND, run: async () => ({ ...(await this.relay.drain()) }) });
     runner.add({ name: 'expire-holds', everyMs: 30 * SECOND, run: () => this.expireAllHolds() });   // options, and rooms held while a booking was made (A7)
@@ -51,6 +53,7 @@ export class PlatformJobs {
     if (process.env.DIGEST_SCHEDULER !== '0') runner.add({ name: 'owner-digest', everyMs: 10 * MINUTE, run: () => digest.round() });
     runner.add({ name: 'inventory-check', everyMs: HOUR, run: () => this.checkInventory() });
     runner.add({ name: 'event-cleanup', everyMs: HOUR, run: () => this.cleanEvents() });
+    runner.add({ name: 'hotel-addresses', everyMs: HOUR, firstMs: 5 * MINUTE, run: () => this.recheckAddresses() });   // hotels' own addresses that are LIVE, checked again (D-106)
   }
 
   /** Does `fn` for each business in turn; the first error is thrown once all are done. */
@@ -61,6 +64,17 @@ export class PlatformJobs {
       catch (e) { first ??= e; this.log.warn(`${job}: business ${tenantId}: ${message(e)}`); }
     }
     if (first) throw first;
+  }
+
+  /**
+   * Every hour: each hotel's own address that is LIVE is checked again. One whose name no longer points to the system goes back to waiting
+   * for its records on the second such check an hour apart, so that the system's links stop sending guests there (booking-page/hotel-address.ts).
+   */
+  async recheckAddresses() {
+    const live = (await sql<{ tenant_id: string }>`SELECT tenant_id FROM booking_domain WHERE status = 'LIVE' ORDER BY tenant_id`.execute(this.admin!)).rows;
+    const seen: Record<string, number> = {};
+    await this.each('hotel-addresses', live.map((t) => t.tenant_id), async () => { const r = await this.addresses.recheck(); seen[r] = (seen[r] ?? 0) + 1; });
+    return { checked: live.length, ...seen };
   }
 
   /** Both kinds of hold: an option that cannot expire must not keep the rooms held while a booking was made from going back on sale, or the other way round. */

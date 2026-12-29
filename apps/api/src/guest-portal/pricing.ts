@@ -110,12 +110,15 @@ export class GuestPricing {
     const depositRequired = BigInt(r.deposit_required_minor);
     // the advance still needed to guarantee the booking: never more than what is missing once every payment so far is counted
     const outstanding = depositRequired - (paid > BigInt(r.deposit_paid_minor) ? paid : BigInt(r.deposit_paid_minor));
+    // a booking held until its transfer arrives (the booking page's bank transfer): the advance confirms it, and it lapses if none has come by
+    // the time it is held to; as the confirmation and its email say (D-110)
+    const waiting = r.status === 'OPTION' && r.confirm_on_payment;
     return {
       billedTo: 'GUEST' as const, currency: cur, rooms,
       roomTotal: fmt(roomTotal, cur), taxes: taxes.map((e) => ({ name: names.find((x) => x.code === e.code)?.name ?? e.code, ratePercent: e.rateBp / 100, amount: fmt(e.taxMinor, cur) })), taxTotal: fmt(taxTotal, cur), total: fmt(roomTotal + taxTotal, cur),
       other: other !== 0n ? fmt(other, cur) : null, paid: fmt(paid, cur), checking: checking > 0n ? fmt(checking, cur) : null, balance: fmt(balance, cur),
-      deposit: !(depositRequired > 0n && ['CONFIRMED', 'OPTION'].includes(r.status)) ? null : BigInt(r.deposit_paid_minor) >= depositRequired ? { required: fmt(depositRequired, cur), outstanding: null, received: true, dueBy: null }
-        : r.at_risk && outstanding > 0n ? { required: fmt(depositRequired, cur), outstanding: fmt(outstanding, cur), received: false, dueBy: r.guarantee_deadline } : null,
+      deposit: !(depositRequired > 0n && ['CONFIRMED', 'OPTION'].includes(r.status)) ? null : BigInt(r.deposit_paid_minor) >= depositRequired ? { required: fmt(depositRequired, cur), outstanding: null, received: true, dueBy: null, lapses: false }
+        : (r.at_risk || waiting) && outstanding > 0n ? { required: fmt(depositRequired, cur), outstanding: fmt(outstanding, cur), received: false, dueBy: waiting ? r.option_expires_at : r.guarantee_deadline, lapses: waiting } : null,
     };
   }
 }

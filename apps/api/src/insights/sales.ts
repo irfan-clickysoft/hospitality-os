@@ -101,12 +101,14 @@ export const commission: Def = {
   definitions: [
     { term: 'Room revenue', text: 'Room charges for confirmed, in-house and checked-out nights with a stay date in the period, before tax.' },
     { term: 'Commission rate', text: 'The percentage set for the source under Reports → Budgets. A source with no rate set counts as 0%.' },
-    { term: 'Commission', text: 'Room revenue × the source’s rate. A booking with a commission agent uses the agent’s own terms instead (a per-booking amount is counted on its first night). An estimate from the rate, not an invoice from the agent.' },
+    { term: 'Commission', text: 'Room revenue × the source’s rate. A booking with a commission agent uses the agent’s own terms instead: a percentage of the room charge, or of the room and its extras where the terms say so; a per-booking amount is counted on its first night. An estimate from the rate, not an invoice from the agent.' },
     { term: 'Net revenue', text: 'Room revenue − commission.' },
   ],
   async run(c: Ctx) {
+    // an agent's percentage is of what the agent's terms count: the room alone (less its share of any discount), as at check-out, unless the terms add the extras (D-113)
     const a = await sql<Record<string, any>>`SELECT r.source, to_char(n.business_date, 'YYYY-MM') AS mo, count(*)::int AS nights, coalesce(sum(n.total_minor), 0)::text AS rev, coalesce(sum(n.total_minor) FILTER (WHERE ra.agent_id IS NULL), 0)::text AS plain,
-        coalesce(sum(CASE ra.kind WHEN 'PERCENT' THEN round(n.total_minor * ra.pct / 100) WHEN 'PER_NIGHT' THEN ra.amount_minor
+        coalesce(sum(CASE ra.kind WHEN 'PERCENT' THEN round(CASE ra.base WHEN 'ROOM_EXTRAS' THEN n.total_minor
+          ELSE n.room_minor - CASE WHEN n.room_minor + n.extras_minor > 0 THEN round(n.discount_minor::numeric * n.room_minor / (n.room_minor + n.extras_minor)) ELSE 0 END END * ra.pct / 100) WHEN 'PER_NIGHT' THEN ra.amount_minor
           WHEN 'PER_BOOKING' THEN CASE WHEN (n.reservation_room_id, n.business_date) = (SELECT n2.reservation_room_id, n2.business_date FROM stay_night n2 JOIN reservation_room l2 ON l2.tenant_id = n2.tenant_id AND l2.id = n2.reservation_room_id
             WHERE n2.tenant_id = n.tenant_id AND l2.reservation_id = r.id AND l2.status IN ('CONFIRMED','CHECKED_IN','CHECKED_OUT') ORDER BY n2.business_date, l2.line_no LIMIT 1) THEN ra.amount_minor ELSE 0 END END), 0)::numeric(20,0)::text AS agent_com
       FROM ${FROM} LEFT JOIN reservation_agent ra ON ra.tenant_id = r.tenant_id AND ra.reservation_id = r.id

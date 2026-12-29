@@ -104,10 +104,16 @@ export class AgentsService {
     await trx.insertInto('reservation_agent').values({ tenant_id: currentTenant().tenantId, reservation_id: b.reservationId, property_id: b.propertyId, agent_id: a.id, kind: a.kind, pct: a.pct, amount_minor: a.amount_minor, base: a.base, set_by: userId } as never).execute();
   }
 
-  /** A booking that moves to another branch takes its agent along, on the terms already agreed (a fixed amount only where the money is the same). */
-  async carry(trx: Trx, fromReservationId: string, to: { propertyId: string; reservationId: string }, sameCurrency: boolean) {
+  /**
+   * A booking that moves to another branch takes its agent along, on the terms already agreed (a fixed amount only where the money is the same).
+   * The agent of a fixed amount that cannot go: who it was and the amount, for the move to say so (D-112); null when nothing was left behind.
+   */
+  async carry(trx: Trx, fromReservationId: string, to: { propertyId: string; reservationId: string }, sameCurrency: boolean): Promise<{ agentId: string; name: string; amount: { amount: string; currency: string } } | null> {
+    const left = sameCurrency ? undefined : await trx.selectFrom('reservation_agent as ra').innerJoin('booking_agent as a', (j) => j.onRef('a.tenant_id', '=', 'ra.tenant_id').onRef('a.id', '=', 'ra.agent_id'))
+      .select(['a.id', 'a.name', 'a.currency', 'ra.amount_minor']).where('ra.reservation_id', '=', fromReservationId).where('ra.kind', '<>', 'PERCENT').executeTakeFirst();
     await sql`INSERT INTO reservation_agent (tenant_id, reservation_id, property_id, agent_id, kind, pct, amount_minor, base, set_by, set_at)
       SELECT tenant_id, ${to.reservationId}, ${to.propertyId}, agent_id, kind, pct, amount_minor, base, set_by, set_at FROM reservation_agent WHERE tenant_id = ${currentTenant().tenantId} AND reservation_id = ${fromReservationId} AND (kind = 'PERCENT' OR ${sameCurrency})`.execute(trx);
+    return left?.amount_minor ? { agentId: left.id, name: left.name, amount: { amount: Money.ofMinor(BigInt(left.amount_minor), left.currency as never).toDecimalString(), currency: left.currency } } : null;
   }
 }
 

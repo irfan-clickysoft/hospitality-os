@@ -169,6 +169,14 @@ function newToken(): string {
 }
 
 const NOT_ON = () => new ConflictException({ code: 'ADDRESSES_OFF', message: 'Own addresses are not switched on for this system yet.' });
+/** A LIVE address whose name has not pointed to the system for this long, on two checks, waits for its records again (D-106). */
+export const LAPSE_MS = 60 * 60_000;
+/**
+ * Different names one business may give its page in a week. Each LIVE name gets its own HTTPS certificate, from the one certificate account
+ * every hotel on the system shares: a business trying name after name would use up what that account may ask for, for all of them (D-108).
+ */
+export const NAMES_PER_WEEK = 5;
+
 const TAKEN = () => new ConflictException({ code: 'ADDRESS_TAKEN', message: 'Another business on this system already uses that address.' });
 
 /** Whether another business has this name LIVE. Reads across businesses by the name alone, as the look-up does, and then reads as before. */
@@ -205,6 +213,8 @@ export class BookingAddresses implements OnModuleInit {
           { type: 'TXT' as const, name: `${PROOF_LABEL}.${d.host}`, value: PROOF(d.token) },
         ],
         checkedAt: d.checked_at?.toISOString() ?? null, problems: d.problems, liveSince: d.live_since?.toISOString() ?? null,
+        // a LIVE name that no longer points here: since when, and when it stops being used if it still does not (D-106)
+        missingSince: d.missing_since?.toISOString() ?? null, lapsesAt: d.missing_since ? new Date(d.missing_since.getTime() + LAPSE_MS).toISOString() : null,
       } : null,
     };
   }
@@ -219,6 +229,10 @@ export class BookingAddresses implements OnModuleInit {
     await this.tdb.tx(async (trx) => {
       const before = await trx.selectFrom('booking_domain').select(['host', 'status']).forUpdate().executeTakeFirst();
       if (before?.host === host) return;
+      const recent = (await sql<{ n: number; had: boolean }>`SELECT count(DISTINCT after->>'host')::int AS n, coalesce(bool_or(after->>'host' = ${host}), false) AS had FROM audit_log
+        WHERE tenant_id = ${tenantId} AND action = 'booking_page.address' AND after->>'host' IS NOT NULL AND occurred_at > now() - interval '7 days'`.execute(trx)).rows[0]!;
+      if (!recent.had && recent.n >= NAMES_PER_WEEK)
+        throw new HttpException({ code: 'TOO_MANY_ADDRESSES', message: `This business has named ${NAMES_PER_WEEK} different addresses this week. Each needs a certificate from an account every hotel here shares: keep one of them, or try again in a few days.` }, 429);
       // taken: only when another business has it LIVE, which anyone can see on the internet. Another business that typed it and has not
       // proved it takes nothing from this one, and is not told of (D-101).
       if (await liveElsewhere(trx, host, tenantId)) throw TAKEN();
@@ -236,7 +250,10 @@ export class BookingAddresses implements OnModuleInit {
     return this.read(true);
   }
 
-  /** Look for the two records. Both found: the address is LIVE. A LIVE address whose records went missing stays LIVE, and says so. */
+  /**
+   * Look for the two records. Both found: the address is LIVE. A LIVE address whose TXT record went missing stays LIVE, and says so; one whose
+   * name no longer points to the system goes back to waiting once two checks an hour apart find it so (D-106).
+   */
   async check(canChange: boolean) {
     if (!hotelAddressesOn()) throw NOT_ON();
     const { tenantId } = currentTenant();
@@ -244,35 +261,65 @@ export class BookingAddresses implements OnModuleInit {
       throw new HttpException({ code: 'TOO_MANY_CHECKS', message: 'Checked many times in a short while. DNS changes can take up to an hour to be seen: try again in a few minutes.' }, 429);
     const d = await this.tdb.tx((trx) => trx.selectFrom('booking_domain').select(['host', 'token']).executeTakeFirst());
     if (!d) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Type your address first.' });
-    const target = hotelTarget()!;
     let problems: Array<'CNAME' | 'TXT'>;
-    try {
-      const [cname, txt] = await Promise.all([this.dns.cname(d.host), this.dns.txt(`${PROOF_LABEL}.${d.host}`)]);
-      problems = [
-        ...(cname.some((c) => c.toLowerCase().replace(/\.$/, '') === target) ? [] : ['CNAME' as const]),
-        ...(txt.some((t) => t.trim() === PROOF(d.token)) ? [] : ['TXT' as const]),
-      ];
-    } catch (e) {
+    try { problems = await this.ask(d); } catch (e) {
       if (e instanceof DnsDown) throw new HttpException({ code: 'DNS_DOWN', message: 'DNS could not be asked just now. Try again in a few minutes.' }, 503);
       throw e;
     }
-    const takenMeanwhile = await this.tdb.tx(async (trx) => {
+    if ((await this.verify(d.host, problems)) === 'TAKEN') throw TAKEN();
+    return this.read(canChange);
+  }
+
+  /** The background job (jobs/platform-jobs.ts), every hour: this business's LIVE address, checked again. DNS that cannot be asked changes nothing. */
+  async recheck(): Promise<'NONE' | 'LIVE' | 'MISSING' | 'LAPSED' | 'DNS_DOWN'> {
+    if (!hotelAddressesOn()) return 'NONE';
+    const d = await this.tdb.tx((trx) => trx.selectFrom('booking_domain').select(['host', 'token']).where('status', '=', 'LIVE').executeTakeFirst());
+    if (!d) return 'NONE';
+    let problems: Array<'CNAME' | 'TXT'>;
+    try { problems = await this.ask(d); } catch (e) { if (e instanceof DnsDown) return 'DNS_DOWN'; throw e; }
+    const r = await this.verify(d.host, problems);
+    return r === 'LAPSED' ? 'LAPSED' : problems.includes('CNAME') ? 'MISSING' : 'LIVE';
+  }
+
+  /** Which of the two records DNS does not show. */
+  private async ask(d: { host: string; token: string }): Promise<Array<'CNAME' | 'TXT'>> {
+    const target = hotelTarget()!;
+    const [cname, txt] = await Promise.all([this.dns.cname(d.host), this.dns.txt(`${PROOF_LABEL}.${d.host}`)]);
+    return [
+      ...(cname.some((c) => c.toLowerCase().replace(/\.$/, '') === target) ? [] : ['CNAME' as const]),
+      ...(txt.some((t) => t.trim() === PROOF(d.token)) ? [] : ['TXT' as const]),
+    ];
+  }
+
+  /** Writes down what a check found, and what follows from it for the business's address. */
+  private async verify(host: string, problems: Array<'CNAME' | 'TXT'>): Promise<'GONE' | 'TAKEN' | 'LAPSED' | 'DONE'> {
+    const { tenantId } = currentTenant();
+    const r = await this.tdb.tx(async (trx): Promise<'GONE' | 'TAKEN' | 'LAPSED' | 'DONE'> => {
       const now = new Date(this.clock.now());
-      await sql`SELECT pg_advisory_xact_lock(hashtext(${`booking_domain:${d.host}`}))`.execute(trx);   // two businesses proving one name take turns
-      const row = await trx.selectFrom('booking_domain').select(['host', 'status']).where('host', '=', d.host).where('tenant_id', '=', tenantId).forUpdate().executeTakeFirst();
-      if (!row) return false;                                               // changed meanwhile: the check was of the old name
+      await sql`SELECT pg_advisory_xact_lock(hashtext(${`booking_domain:${host}`}))`.execute(trx);   // two businesses proving one name take turns
+      const row = await trx.selectFrom('booking_domain').select(['host', 'status', 'missing_since']).where('host', '=', host).where('tenant_id', '=', tenantId).forUpdate().executeTakeFirst();
+      if (!row) return 'GONE';                                              // changed meanwhile: the check was of the old name
+      const write = (v: { problems: Array<'CNAME' | 'TXT'>; missing_since: Date | null; status?: 'PENDING' | 'LIVE'; live_since?: Date | null }) =>
+        trx.updateTable('booking_domain').set({ checked_at: now, ...v }).where('host', '=', host).where('tenant_id', '=', tenantId).execute();
+      if (row.status === 'LIVE') {
+        // the name no longer leads here (the domain lapsed, or was pointed elsewhere): the system's links must stop sending guests there. One
+        // check is not enough, as DNS answers can differ for a while after a change: since when is written down, and a check an hour later decides
+        if (!problems.includes('CNAME')) { await write({ problems, missing_since: null }); return 'DONE'; }
+        const since = row.missing_since ?? now;
+        if (now.getTime() - since.getTime() < LAPSE_MS) { await write({ problems, missing_since: since }); return 'DONE'; }
+        await write({ problems, status: 'PENDING', live_since: null, missing_since: null });
+        await this.audit.record(trx, { action: 'booking_page.address_lapsed', resourceType: 'booking_domain', resourceId: tenantId, before: { host, status: 'LIVE', missingSince: since.toISOString() }, after: { host, status: 'PENDING', problems } });
+        return 'LAPSED';
+      }
       // both records found, but the name is already LIVE for another business (its owner proved it to both): this one stays waiting
-      const taken = row.status !== 'LIVE' && problems.length === 0 && await liveElsewhere(trx, d.host, tenantId);
-      const live = row.status === 'LIVE' || (problems.length === 0 && !taken);
-      await trx.updateTable('booking_domain').set({ checked_at: now, problems, ...(live && row.status !== 'LIVE' ? { status: 'LIVE', live_since: now } : {}) })
-        .where('host', '=', d.host).where('tenant_id', '=', tenantId).execute();
-      if (row.status !== 'LIVE' && live)
-        await this.audit.record(trx, { action: 'booking_page.address_live', resourceType: 'booking_domain', resourceId: tenantId, before: { host: d.host, status: 'PENDING' }, after: { host: d.host, status: 'LIVE' } });
-      return taken;
+      const taken = problems.length === 0 && await liveElsewhere(trx, host, tenantId);
+      const live = problems.length === 0 && !taken;
+      await write({ problems, missing_since: null, ...(live ? { status: 'LIVE' as const, live_since: now } : {}) });
+      if (live) await this.audit.record(trx, { action: 'booking_page.address_live', resourceType: 'booking_domain', resourceId: tenantId, before: { host, status: 'PENDING' }, after: { host, status: 'LIVE' } });
+      return taken ? 'TAKEN' : 'DONE';
     });
     hotelHosts.forget();
-    if (takenMeanwhile) throw TAKEN();
-    return this.read(canChange);
+    return r;
   }
 
   /** Back to the system's page address: links lead there again, and the hotel's name stops showing the page. */
