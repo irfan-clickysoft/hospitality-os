@@ -16,6 +16,7 @@ The same register drives a dashboard (private to its owner until shared): https:
 | [01-phase-1-plan.md](01-phase-1-plan.md) | Phase 1 in work packages: order, gates, what done means, and progress |
 | [02-property-management-datasheet-review.md](02-property-management-datasheet-review.md) | Oracle's OPERA Cloud Property Management data sheet matched to the register; the 25 features it added |
 | [03-phase-2-plan.md](03-phase-2-plan.md) | Phase 2 in work packages: what can start now, what waits for a gate or a request, what done means, and progress |
+| [04-phase-3-plan.md](04-phase-3-plan.md) | Phase 3 for the founder's Priority 3 list (area 31): what can be built now, what waits for a provider, and progress |
 | 00-index.md | This summary. Every figure below is worked out from `register.csv` |
 
 ## How a feature is judged

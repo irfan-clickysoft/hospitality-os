@@ -17,11 +17,16 @@ interface Row { kind: Kind; title: string | null; id: string; number: string; mo
 interface PayLine {
   id: string; number: string; name: string; jobTitle: string; branchId: string; branch: string; payMethod: 'CASH' | 'BANK'; bank: string | null; accountLast4: string | null; salary: string; outsideDays: number; unpaidDays: number;
   earned: string; overtime: string; bonus: string; salesBonus: string; advance: string; tax: string; net: string; note: string | null; paid: boolean; owes: string | null;
+  typedByHand: boolean; attendance: Attendance | null;
 }
+/** What attendance makes of a person's month (monthly pay runs only). */
+interface Attendance { markedDays: number; absent: number; halfDays: number; unpaidLeave: number; unpaidDays: number; overtimeMinutes: number; overtimePay: string }
+const hours = (m: number) => (m / 60).toFixed(m % 60 ? 2 : 0).replace(/0$/, '');
 interface Payment { id: string; branch: string; entry: string; book: 'BANK' | 'CASH'; account: string | null; date: string; amount: string; people: number; reference: string | null; by: string | null; undone: boolean; reason: string | null; waiting: boolean }
 interface Run extends Omit<Row, 'people' | 'net' | 'due' | 'unpaid'> {
   bonusDate: string | null; preparedBy: string | null; submittedBy: string | null; decidedBy: string | null; closeReason: string | null; costDate: string | null; voucher: string | null; touchedByMe: boolean; outOfDate: number; notIncluded: number;
   totals: { salaries: string; bonus: string; deductions: string; net: string; due: string }; byBranch: Array<{ branchId: string; branch: string; people: number; net: string }>; lines: PayLine[]; payments: Payment[];
+  overtimeSettings: { workDayMinutes: number | null; overtimePercent: number | null } | null;
 }
 const FIELDS = ['overtime', 'bonus', 'salesBonus', 'advance', 'tax'] as const;
 const zero = (v: string) => Number(v) === 0;
@@ -91,6 +96,7 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
       <p>{t(next)}</p>
       {draft && d.note && <p className="warnbox">{t('pr.sentBackNote', { n: d.note })}</p>}{d.closeReason && <p className="warnbox">{d.closeReason}</p>}
       {approved && !d.voucher && <p className="warnbox">{t('pr.notPosted')}</p>}
+      {d.overtimeSettings && !(d.overtimeSettings.workDayMinutes && d.overtimeSettings.overtimePercent) && d.lines.some((l) => !l.typedByHand && (l.attendance?.overtimeMinutes ?? 0) > 0) && <p className="warnbox">{t('pr.att.notPaid')}</p>}
       {d.outOfDate + d.notIncluded > 0 && <div className="warnbox stack"><p>{d.outOfDate > 0 && t('pr.changed', { n: d.outOfDate })} {d.notIncluded > 0 && t(bonus ? 'pr.missingBonus' : 'pr.missing', { n: d.notIncluded })}</p>{draft && prep && <div><button disabled={busy} onClick={() => void act('refresh')}>{t('pr.update')}</button></div>}</div>}
       <div className="kpis">{([...(bonus ? [] : [['pr.k.salaries', d.totals.salaries]]), ['pr.k.bonus', d.totals.bonus], ['pr.k.deductions', d.totals.deductions], ['pr.toPay', d.totals.net], ...(approved ? [['pr.stillOwed', d.totals.due]] : [])] as Array<[Key, string]>).map(([k, v]) => <div key={k} className="kpi static"><strong dir="ltr">{money(v)}</strong><span>{t(k)}</span></div>)}</div>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
@@ -103,7 +109,7 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
         <tbody>{d.lines.map((l) => (
           <tr key={l.id}>{pay && <td>{!l.paid && !zero(l.net) && <input type="checkbox" aria-label={t('pr.pickOne', { name: l.name })} checked={picked.includes(l.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, l.id] : picked.filter((x) => x !== l.id))} />}</td>}
             <th scope="row"><bdi>{l.name}</bdi><br /><span className="muted"><bdi>{l.jobTitle}</bdi></span></th><td><bdi>{l.branch}</bdi></td><td>{l.payMethod === 'CASH' ? t('pr.CASH') : <><bdi>{l.bank}</bdi> <span dir="ltr">••{l.accountLast4}</span></>}</td><td className="num" dir="ltr">{money(l.salary)}</td>
-            <td>{l.outsideDays > 0 && <div>{t('pr.partMonth', { n: 30 - l.outsideDays })}</div>}{l.unpaidDays > 0 && <div>{t('pr.unpaidN', { n: l.unpaidDays })}</div>}{FIELDS.filter((k) => !zero(l[k])).map((k) => <div key={k}>{t(`pr.f.${k}`)} <span dir="ltr">{k === 'advance' || k === 'tax' ? '−' : '+'}{money(l[k])}</span></div>)}{l.note && <div className="muted"><bdi>{l.note}</bdi></div>}</td>
+            <td>{l.outsideDays > 0 && <div>{t('pr.partMonth', { n: 30 - l.outsideDays })}</div>}{l.unpaidDays > 0 && <div>{t('pr.unpaidN', { n: l.unpaidDays })}</div>}{l.attendance && (l.typedByHand ? (l.attendance.unpaidDays !== l.unpaidDays || l.attendance.overtimePay !== l.overtime) && <div className="muted small">{t('pr.att.typed', { u: l.attendance.unpaidDays, h: hours(l.attendance.overtimeMinutes) })}</div> : l.attendance.markedDays > 0 && <div className="muted small">{t('pr.att.from', { n: l.attendance.markedDays })}</div>)}{FIELDS.filter((k) => !zero(l[k])).map((k) => <div key={k}>{t(`pr.f.${k}`)} <span dir="ltr">{k === 'advance' || k === 'tax' ? '−' : '+'}{money(l[k])}</span></div>)}{l.note && <div className="muted"><bdi>{l.note}</bdi></div>}</td>
             <td className="num" dir="ltr"><strong>{money(l.net)}</strong></td><td>{approved && !(zero(l.net) && zero(l.earned) && zero(l.bonus)) && <><button className="link" aria-label={t('pr.slipOf', { name: l.name })} onClick={() => setSlips(l.id)}>{t('pr.slip')}</button> </>}{l.paid ? <Badge tone="clean">{t('pr.paid')}</Badge> : draft && prep && <button className="link" aria-label={t('pr.changeOf', { name: l.name })} onClick={() => setEdit(l)}>{t('pr.edit')}</button>}</td></tr>))}</tbody>
         {d.byBranch.length > 1 && <tfoot>{d.byBranch.map((b) => <tr key={b.branchId}>{pay && <td />}<th scope="row" colSpan={5}><bdi>{b.branch}</bdi> ({b.people})</th><td className="num" dir="ltr">{money(b.net)}</td><td /></tr>)}</tfoot>}</table></div>
 
@@ -135,6 +141,7 @@ function LineSheet({ runId, bonus, of, currency, onClose, onDone }: { runId: str
     <Sheet sticky title={t('pr.changeOf', { name: of.name })} onClose={onClose}>
       <form className="stack" onSubmit={async (e) => { e.preventDefault(); if (!ok) return; const amounts = Object.fromEntries(FIELDS.map((k) => [k, f[k] || '0'])); if (await run(() => api('PUT', `/v1/payroll/runs/${runId}/lines/${of.id}`, { ...amounts, unpaidDays: days, note: f.note || null }))) onDone(); }}>
         <p className="muted">{t('pr.salary')}: <span dir="ltr">{currency} {money(of.salary)}</span></p>
+        {of.attendance && <p className="muted small">{t('pr.att.sheet', { a: of.attendance.absent, h: of.attendance.halfDays, u: of.attendance.unpaidLeave, d: of.attendance.unpaidDays, o: hours(of.attendance.overtimeMinutes), p: money(of.attendance.overtimePay) })}</p>}
         {bonus ? <div className="grid2">{field('bonus')}{field('tax')}</div> : <><label>{t('pr.unpaidDays')}<input inputMode="decimal" value={f.unpaidDays} placeholder="0" onChange={(e) => setF({ ...f, unpaidDays: clean(e.target.value) })} dir="ltr" /></label><p className="muted small">{t('pr.unpaidHelp')}</p>
         <h3>{t('pr.addTo')}</h3><div className="grid2">{field('overtime')}{field('bonus')}{field('salesBonus')}</div>
         <h3>{t('pr.takeOff')}</h3><div className="grid2">{field('advance')}{field('tax')}</div>{of.owes && <p className="muted small">{zero(of.owes) ? t('pr.owesNone') : <>{t('pr.owesNow')} <span dir="ltr">{money(of.owes)}</span></>}</p>}</>}
