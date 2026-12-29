@@ -28,7 +28,7 @@ const VoidIn = z.object({ reason: z.string().trim().min(3).max(300) }).strict();
 const ClaimIn = z.object({ branchId: uuid, note: opt(500) }).strict();
 const DecideIn = z.object({ approve: z.boolean(), note: opt(500) }).strict();
 const IssueIn = z.object({
-  branchId: uuid, issueId: uuid.optional(), amount: amount.optional(), source: z.enum(['BANK', 'BRANCH_CASH', 'HEAD_OFFICE_CASH']), accountId: uuid.optional(), date, reference: opt(80),
+  branchId: uuid, issueId: uuid.optional(), amount: amount.optional(), source: z.enum(['BANK', 'BRANCH_CASH', 'HEAD_OFFICE_CASH', 'CASH_ACCOUNT']), accountId: uuid.optional(), cashAccountId: uuid.optional(), date, reference: opt(80),
 }).strict();
 const BookQ = z.object({ from: date, to: date });
 
@@ -40,7 +40,7 @@ const pct = (part: bigint, whole: bigint) => (whole > 0n ? Number((part * 1000n)
  * Petty cash, the way Sunset runs it: each branch is issued a fixed sum (PKR 100,000) and keeps its small expenses, each with its bill.
  * When 80% of an issue is spent the branch sends a summary of those expenses; the CEO reviews it online, bills and all, and approves it
  * or sends it back. Once it is approved the branch applies for the next issue, and finance records it, paid from a bank account, from the
- * branch's own cash, or in cash from head office. The issue is added to what is left. Nothing is edited afterwards: a wrong entry is voided.
+ * branch's own cash, or in cash from head office or a cash account. The issue is added to what is left. Nothing is edited afterwards: a wrong entry is voided.
  */
 @Injectable()
 export class PettyService {
@@ -307,12 +307,14 @@ export class PettyService {
   }
 
   // ───────────── finance ─────────────
-  /** Finance pays an issue: the first one for a new fund, or one the branch applied for after an approved summary. It is a receipt in petty cash and a payment out of the book it came from: a Bank Book, the branch's Cash Book or head office's. */
+  /** Finance pays an issue: the first one for a new fund, or one the branch applied for after an approved summary. It is a receipt in petty cash and a payment out of the book it came from: a Bank Book, the branch's Cash Book, head office's or a cash account's. */
   async issue(userId: string, i: z.infer<typeof IssueIn>) {
     await this.scope.assert('books.record', [i.branchId]);
     if (i.source === 'HEAD_OFFICE_CASH') await this.scope.requireAll('books.record', 'Cash from head office');
     if (i.source === 'BANK' && !i.accountId) throw err(400, 'VALIDATION_FAILED', 'Choose the bank account it was paid from');
+    if (i.source === 'CASH_ACCOUNT' && !i.cashAccountId) throw err(400, 'VALIDATION_FAILED', 'Choose the cash account it was paid from');
     return this.tdb.tx(async (trx) => {
+      if (i.source === 'CASH_ACCOUNT') await this.books.assertCashAccount(trx, 'books.record', i.cashAccountId!);
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`petty:${currentTenant().tenantId}:${i.branchId}`}))`.execute(trx);
       const f = await this.fund(trx, i.branchId); const cur = f.currency;
       let req: { id: string; amount_minor: string; claim_id: string | null; requested_by: string | null } | undefined;
@@ -326,8 +328,9 @@ export class PettyService {
       const minor = i.amount ? Money.parse(i.amount, cur).minor : req ? BigInt(req.amount_minor) : BigInt(f.issue_minor);
       if (minor <= 0n) throw err(400, 'AMOUNT_INVALID', 'The amount must be more than zero');
       await this.books.checkDate(trx, i.date, f.opening_date);
-      // where the money came from: a bank account, the branch's cash, or head office's cash (its own Cash Book)
+      // where the money came from: a bank account, the branch's cash, head office's cash or a cash account's (each with its own Cash Book)
       const src = i.source === 'BANK' ? await this.books.side(trx, { book: 'BANK', accountId: i.accountId, branchId: i.branchId })
+        : i.source === 'CASH_ACCOUNT' ? await this.books.side(trx, { book: 'CASH', cashAccountId: i.cashAccountId, branchId: i.branchId })
         : await this.books.side(trx, i.source === 'BRANCH_CASH' ? { book: 'CASH', branchId: i.branchId } : { book: 'CASH', headOffice: true });
       if (src.currency !== cur) throw err(400, 'CURRENCY_MISMATCH', 'Both books must be in the same currency');
       await this.books.checkDate(trx, i.date, src.startsOn);
@@ -341,14 +344,14 @@ export class PettyService {
       {
         const sseq = await this.books.nextSeq(trx, src.book);
         const ho = src.book === 'CASH' && src.branchId === null;                       // head office's cash: its own book, no branch
-        await trx.insertInto('book_entry').values({ tenant_id: t, seq: sseq, book: src.book, payment_account_id: src.accountId, property_id: ho ? null : i.branchId, direction: 'OUT', kind: 'TRANSFER', entry_date: i.date, amount_minor: minor.toString(), currency: cur,
+        await trx.insertInto('book_entry').values({ tenant_id: t, seq: sseq, book: src.book, payment_account_id: src.accountId, property_id: ho ? null : i.branchId, cash_account_id: src.cashAccountId, direction: 'OUT', kind: 'TRANSFER', entry_date: i.date, amount_minor: minor.toString(), currency: cur,
           party: `Petty cash · ${f.branch}`.slice(0, 120), category: null, purpose, reference: i.reference ?? null, transfer_id: tid, created_by: userId } as never).execute();
       }
-      const set = { status: 'ISSUED', amount_minor: minor.toString(), source: i.source, payment_account_id: i.source === 'BANK' ? i.accountId! : null, entry_id: pe.id, issued_by: userId, issued_at: sql`now()` };
+      const set = { status: 'ISSUED', amount_minor: minor.toString(), source: i.source, payment_account_id: i.source === 'BANK' ? i.accountId! : null, cash_account_id: src.cashAccountId, entry_id: pe.id, issued_by: userId, issued_at: sql`now()` };
       const id = req ? (await trx.updateTable('petty_issue').set(set as never).where('id', '=', req.id).returning('id').executeTakeFirstOrThrow()).id
         : (await trx.insertInto('petty_issue').values({ tenant_id: t, fund_id: f.id, property_id: i.branchId, claim_id: null, ...set } as never).returning('id').executeTakeFirstOrThrow()).id;
       await this.posting.onTransfer(trx, tid);
-      await this.audit.record(trx, { action: 'petty.issue', resourceType: 'petty_issue', resourceId: id, propertyId: i.branchId, after: { amount: fmt(minor, cur).amount, source: i.source, account: i.accountId ?? null, date: i.date, entry: number('PETTY', pseq) } });
+      await this.audit.record(trx, { action: 'petty.issue', resourceType: 'petty_issue', resourceId: id, propertyId: i.branchId, after: { amount: fmt(minor, cur).amount, source: i.source, account: i.accountId ?? src.cashAccountId, date: i.date, entry: number('PETTY', pseq) } });
       return { id, entry: number('PETTY', pseq), amount: fmt(minor, cur) };
     });
   }
@@ -363,7 +366,7 @@ export class PettyService {
       if (p.balance < BigInt(x.amount_minor)) throw err(409, 'ISSUE_SPENT', 'Part of this issue has already been spent, so it cannot be undone');
       await trx.updateTable('book_entry').set({ voided_by: userId, voided_at: sql`now()`, void_reason: i.reason } as never).where('transfer_id', '=', e.transfer_id!).where('voided_at', 'is', null).execute();
       await this.posting.onVoid(trx, { id: x.entry_id!, transfer_id: e.transfer_id, property_id: x.property_id }, i.reason);
-      await trx.updateTable('petty_issue').set({ status: 'REQUESTED', source: null, payment_account_id: null, entry_id: null, issued_by: null, issued_at: null, ...(x.requested_at ? {} : { requested_by: userId, requested_at: sql`now()` }) } as never).where('id', '=', id).execute();
+      await trx.updateTable('petty_issue').set({ status: 'REQUESTED', source: null, payment_account_id: null, cash_account_id: null, entry_id: null, issued_by: null, issued_at: null, ...(x.requested_at ? {} : { requested_by: userId, requested_at: sql`now()` }) } as never).where('id', '=', id).execute();
       await this.audit.record(trx, { action: 'petty.issue.undo', resourceType: 'petty_issue', resourceId: id, propertyId: x.property_id, after: { reason: i.reason } });
       return { undone: true };
     });

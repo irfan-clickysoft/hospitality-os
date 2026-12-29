@@ -7,6 +7,7 @@ import { RequirePermission } from '../authz/decorators.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { MediaService } from '../media/media.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { branchesOf } from './cash-place.js';
 import { FinanceScope } from './scope.js';
 
 type Trx = Transaction<DB>;
@@ -34,10 +35,11 @@ export class AttachmentsService {
     }
     if (type === 'BOOK_ENTRY' || type === 'PETTY_ENTRY') {
       const e = await trx.selectFrom('book_entry as e').leftJoin('petty_claim as c', (j) => j.onRef('c.id', '=', 'e.petty_claim_id').onRef('c.tenant_id', '=', 'e.tenant_id'))
-        .select(['e.property_id', 'e.voided_at', 'e.book', 'c.status as claim']).where('e.id', '=', id).executeTakeFirst();
+        .select(['e.property_id', 'e.cash_account_id', 'e.voided_at', 'e.book', 'c.status as claim']).where('e.id', '=', id).executeTakeFirst();
       if (!e || (e.book === 'PETTY') !== (type === 'PETTY_ENTRY')) throw err(404, 'NOT_FOUND', 'No such entry');
       // once a petty cash summary is sent, its bills are what the approver is looking at: they stay until it is sent back
-      return { branches: [e.property_id], locked: !!e.voided_at || e.claim === 'SUBMITTED' || e.claim === 'APPROVED' };
+      const of = e.cash_account_id ? await branchesOf(trx, e.cash_account_id) : null;                    // a cash account's papers belong to the branches that hand their cash over there
+      return { branches: of ? (of.length ? of : [null]) : [e.property_id], locked: !!e.voided_at || e.claim === 'SUBMITTED' || e.claim === 'APPROVED' };
     }
     const r = await trx.selectFrom('expense_request').select(['property_id', 'status']).where('id', '=', id).executeTakeFirst(); if (!r) throw err(404, 'NOT_FOUND', 'No such request');
     return { branches: [r.property_id], locked: r.status === 'BILLED' || r.status === 'REJECTED' || r.status === 'CANCELLED' };

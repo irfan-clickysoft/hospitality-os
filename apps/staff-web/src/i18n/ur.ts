@@ -541,6 +541,7 @@ export const ur: Record<Key, string> = {
   'safe.envelopes': 'لفافے (دن اور رجسٹر کے مطابق)', 'safe.variance': 'فرق', 'safe.handovers': 'اب تک حوالے کیا گیا', 'safe.inSafe': 'تجوری میں ہونا چاہیے', 'safe.amount': 'حوالے کی گئی رقم', 'safe.receivedBy': 'وصول کنندہ', 'safe.title2': 'عہدہ',
   'safe.why': 'پوری تجوری سے کم کیوں؟', 'safe.count': 'وصول کرنے والے کے ساتھ نقدی اور لفافے گنیں۔ یہ ہمیشہ کے لیے درج ہوتا ہے۔', 'safe.confirm': 'حوالگی درج کریں',
   'err.SAFE_CHANGED': 'آپ کے دیکھنے کے بعد تجوری کا بیلنس بدل گیا ہے۔ نیا بیلنس دیکھ کر دوبارہ کوشش کریں۔', 'err.HANDOVER_EXCEEDS_SAFE': 'یہ لفافوں کے مطابق تجوری میں موجود نقدی سے زیادہ ہے۔',
+  'safe.titleOther': 'تجوری (حوالے کی جانے والی نقدی)', 'safe.handoverOther': 'نقدی حوالے کریں', 'safe.where': 'نقدی کہاں جا رہی ہے؟', 'safe.wentTo': 'کہاں گئی',
   'safe.print': 'رسید پرنٹ کریں',
   // gate
   'nav.gate': 'گیٹ', 'd.regCard': 'رجسٹریشن کارڈ', 'gt.log': 'اندراج کریں', 'gt.in': 'اندر درج کریں', 'gt.out': 'باہر چلا گیا', 'gt.expected': 'آج متوقع', 'gt.inHouse': '{n} ہوٹل میں مقیم', 'gt.noArrivals': 'آج کوئی آمد متوقع نہیں۔', 'gt.people': 'افراد', 'gt.arrived': 'پہنچ گئے', 'gt.coming': 'متوقع',

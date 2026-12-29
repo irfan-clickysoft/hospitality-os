@@ -7,6 +7,7 @@ import { money } from '../lib/format.js';
 import { useRoute, useSetQuery } from '../shell/router.js';
 import { useAuth } from '../state.js';
 import { ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import type { CashAccount } from './Books.js';
 import { FinFiles } from './Finance.js';
 import { HeadPicker, LedgerFacts, headDefault, headName, postsOn, type Ledger, type LedgerInfo } from './LedgerHead.js';
 
@@ -272,25 +273,26 @@ function SubmitSheet({ fund, onClose, onDone }: { fund: Fund; onClose: () => voi
   );
 }
 
-/** Finance pays the petty cash: the first issue, or the next one the branch applied for. From a bank account, the branch's own cash, or cash from head office. */
+/** Finance pays the petty cash: the first issue, or the next one the branch applied for. From a bank account, the branch's own cash, cash from head office, or the cash somebody keeps. */
 function IssueSheet({ fund, issueId, amount, bd, onClose, onDone }: { fund: Fund; issueId: string | null; amount: Amount | null; bd: string; onClose: () => void; onDone: () => void }) {
   const { t } = useT(); const { busy, problem, run } = useAction();
-  const [setup, setSetup] = useState<{ banks: Bank[]; companyWide: boolean } | null>(null);
-  const [f, setF] = useState({ source: 'BANK' as 'BANK' | 'BRANCH_CASH' | 'HEAD_OFFICE_CASH', accountId: '', date: bd, amount: amount?.amount.replace(/\.00$/, '') ?? '', reference: '' });
-  useEffect(() => { void run(() => api<{ banks: Bank[]; companyWide: boolean }>('GET', '/v1/books')).then((s) => { if (s) { setSetup(s); setF((x) => ({ ...x, accountId: s.banks.find((b) => b.kind === 'BANK' && !b.closed)?.id ?? '' })); } }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  const [setup, setSetup] = useState<{ banks: Bank[]; companyWide: boolean; cashAccounts: CashAccount[] } | null>(null);
+  const [f, setF] = useState({ source: 'BANK' as 'BANK' | 'BRANCH_CASH' | 'HEAD_OFFICE_CASH' | 'CASH_ACCOUNT', accountId: '', cashAccountId: '', date: bd, amount: amount?.amount.replace(/\.00$/, '') ?? '', reference: '' });
+  useEffect(() => { void run(() => api<{ banks: Bank[]; companyWide: boolean; cashAccounts: CashAccount[] }>('GET', '/v1/books')).then((s) => { if (s) { setSetup(s); setF((x) => ({ ...x, accountId: s.banks.find((b) => b.kind === 'BANK' && !b.closed)?.id ?? '' })); } }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   const valid = amountRe.test(f.amount) && Number(f.amount) > 0 && (f.source !== 'BANK' || f.accountId);
   return (
     <Sheet title={t('pc.recordIssue')} onClose={onClose} sticky>
       {!setup ? <Spinner /> : (
-        <form className="stack" onSubmit={async (e) => { e.preventDefault(); if (valid && (await run(() => api('POST', '/v1/petty/issues', { branchId: fund.branchId, ...(issueId ? { issueId } : {}), source: f.source, ...(f.source === 'BANK' ? { accountId: f.accountId } : {}), date: f.date, amount: f.amount, reference: f.reference || undefined })))) onDone(); }}>
+        <form className="stack" onSubmit={async (e) => { e.preventDefault(); if (valid && (await run(() => api('POST', '/v1/petty/issues', { branchId: fund.branchId, ...(issueId ? { issueId } : {}), source: f.source, ...(f.source === 'BANK' ? { accountId: f.accountId } : f.source === 'CASH_ACCOUNT' ? { cashAccountId: f.cashAccountId } : {}), date: f.date, amount: f.amount, reference: f.reference || undefined })))) onDone(); }}>
           <p><bdi>{t('pc.title')} · {fund.branch}</bdi></p>
           <fieldset className="stack"><legend>{t('pc.paidFrom')}</legend>
             <label className="check"><input type="radio" name="src" checked={f.source === 'BANK'} onChange={() => setF({ ...f, source: 'BANK' })} /> {t('pc.src.BANK')}</label>
             <label className="check"><input type="radio" name="src" checked={f.source === 'BRANCH_CASH'} onChange={() => setF({ ...f, source: 'BRANCH_CASH' })} /> {t('pc.src.BRANCH_CASH', { b: fund.branch })}</label>
             {setup.companyWide && <label className="check"><input type="radio" name="src" checked={f.source === 'HEAD_OFFICE_CASH'} onChange={() => setF({ ...f, source: 'HEAD_OFFICE_CASH' })} /> {t('pc.src.HEAD_OFFICE_CASH')}</label>}
+            {setup.cashAccounts.filter((a) => !a.closed).map((a) => <label key={a.id} className="check"><input type="radio" name="src" checked={f.source === 'CASH_ACCOUNT' && f.cashAccountId === a.id} onChange={() => setF({ ...f, source: 'CASH_ACCOUNT', cashAccountId: a.id })} /> <bdi>{t('pc.src.CASH_ACCOUNT', { n: a.name })}</bdi></label>)}
           </fieldset>
           {f.source === 'BANK' && <label>{t('bk.account')}<select value={f.accountId} onChange={(e) => setF({ ...f, accountId: e.target.value })}>{setup.banks.filter((b) => !b.closed).map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}</select></label>}
-          <p className="muted small">{f.source === 'BANK' ? t('pc.srcHelpBank') : f.source === 'BRANCH_CASH' ? t('pc.srcHelpCash') : t('pc.srcHelpHo')}</p>
+          <p className="muted small">{f.source === 'BANK' ? t('pc.srcHelpBank') : f.source === 'BRANCH_CASH' ? t('pc.srcHelpCash') : f.source === 'CASH_ACCOUNT' ? t('pc.srcHelpKept') : t('pc.srcHelpHo')}</p>
           <div className="grid2"><label>{t('bk.date')}<input type="date" value={f.date} max={bd} onChange={(e) => setF({ ...f, date: e.target.value })} dir="ltr" /></label><label>{t('bk.amount')}<input inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: clean(e.target.value) })} dir="ltr" /></label></div>
           <label>{t('bk.reference')}<input value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} maxLength={80} dir="ltr" placeholder={t('bk.slipEg')} /></label>
           <ErrorLine code={problem?.code} detail={problem?.detail} />

@@ -539,6 +539,7 @@ export const en = {
   'safe.envelopes': 'Envelopes (by day and register)', 'safe.variance': 'difference', 'safe.handovers': 'Handed over so far', 'safe.inSafe': 'The safe should hold', 'safe.amount': 'Amount handed over', 'safe.receivedBy': 'Received by', 'safe.title2': 'Role',
   'safe.why': 'Why is it less than the whole safe?', 'safe.count': 'Count the cash and the envelopes with the person receiving it. This is recorded for good.', 'safe.confirm': 'Record handover',
   'err.SAFE_CHANGED': 'The safe balance has changed since you looked. Check the new balance and try again.', 'err.HANDOVER_EXCEEDS_SAFE': 'That is more cash than the envelopes say the safe holds.',
+  'safe.titleOther': 'Safe (cash waiting to be handed over)', 'safe.handoverOther': 'Hand over cash', 'safe.where': 'Where does the cash go?', 'safe.wentTo': 'To',
   'safe.print': 'Print receipt',
   // gate
   'nav.gate': 'Gate', 'd.regCard': 'Registration card', 'gt.log': 'Log someone in', 'gt.in': 'Log in', 'gt.out': 'Gone out', 'gt.expected': 'Expected today', 'gt.inHouse': '{n} in the house', 'gt.noArrivals': 'No arrivals expected today.', 'gt.people': 'people', 'gt.arrived': 'Arrived', 'gt.coming': 'Expected',

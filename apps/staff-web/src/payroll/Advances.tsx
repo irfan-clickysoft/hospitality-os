@@ -5,6 +5,8 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useAuth } from '../state.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import type { CashAccount } from '../finance/Books.js';
+import { payFrom } from './from.js';
 import { clean, money } from './Payroll.js';
 
 interface Item { employeeId: string; number: string; name: string; jobTitle: string; branch: string; left: boolean; monthly: string | null; given: string; back: string; planned: string; owed: string }
@@ -40,16 +42,16 @@ export function Advances() {
 /** An advance given, or (with a person) money they hand back. */
 function MoneySheet({ currency, plans, of, onClose, onDone }: { currency: string; plans: Item[]; of?: Item; onClose: () => void; onDone: () => void }) {
   const { t } = useT(); const { property, can } = useAuth(); const { busy, problem, run } = useAction(); const mayBook = can('books.record');
-  const [people, setPeople] = useState<Person[]>([]); const [banks, setBanks] = useState<Bank[]>([]);
+  const [people, setPeople] = useState<Person[]>([]); const [banks, setBanks] = useState<Bank[]>([]); const [kept, setKept] = useState<CashAccount[]>([]);
   const [f, setF] = useState({ employeeId: of?.employeeId ?? '', amount: '', date: property!.businessDate, where: mayBook ? 'CASH' : 'BEFORE', monthly: '', reference: '', note: '' });
   useEffect(() => {
     if (!of) void run(() => api<{ items: Person[] }>('GET', '/v1/payroll/employees')).then((r) => r && setPeople(r.items.filter((p) => !p.left)));
-    if (mayBook) void run(() => api<{ banks: Bank[] }>('GET', '/v1/books')).then((r) => r && setBanks(r.banks.filter((b) => !b.closed && b.currency.trim() === currency.trim())));
+    if (mayBook) void run(() => api<{ banks: Bank[]; cashAccounts: CashAccount[] }>('GET', '/v1/books')).then((r) => { if (!r) return; setBanks(r.banks.filter((b) => !b.closed && b.currency.trim() === currency.trim())); setKept(r.cashAccounts.filter((a) => !a.closed && a.currency === currency.trim())); });
   /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: k === 'amount' || k === 'monthly' ? clean(e.target.value) : e.target.value });
   const pick = (id: string) => setF({ ...f, employeeId: id, monthly: (plans.find((p) => p.employeeId === id)?.monthly ?? '').replace(/\.00$/, '') });
   const save = async () => {
-    const book = f.where === 'CASH' ? { book: 'CASH' } : { book: 'BANK', accountId: f.where };
+    const book = payFrom(f.where);
     const body = { employeeId: f.employeeId, amount: f.amount, date: f.date, ...(f.note.trim() ? { note: f.note } : {}), ...(f.reference.trim() ? { reference: f.reference } : {}) };
     if (await run(() => (of ? api('POST', '/v1/payroll/advances/repayments', { ...body, into: book }) : api('POST', '/v1/payroll/advances', { ...body, monthly: f.monthly || null, ...(f.where === 'BEFORE' ? {} : { from: book }) })))) onDone();
   };
@@ -58,7 +60,7 @@ function MoneySheet({ currency, plans, of, onClose, onDone }: { currency: string
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         {of ? <p>{t('pr.stillOwes')}: <strong dir="ltr">{currency} {money(of.owed)}</strong></p> : <label>{t('pr.whoTo')}<select value={f.employeeId} onChange={(e) => pick(e.target.value)}><option value="" disabled>{t('pr.pick')}</option>{people.map((p) => <option key={p.id} value={p.id}>{p.fullName} · {p.jobTitle} · {p.branch}</option>)}</select></label>}
         <div className="grid2"><label>{t('pr.amount')} ({currency})<input inputMode="decimal" value={f.amount} onChange={set('amount')} dir="ltr" /></label><label>{t('pr.date')}<input type="date" value={f.date} max={property!.businessDate} onChange={set('date')} dir="ltr" /></label></div>
-        <label>{t(of ? 'pr.paidInto' : 'pr.paidFrom')}<select value={f.where} onChange={set('where')}>{mayBook && <option value="CASH">{t('pr.branchCash')}</option>}{banks.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}{!of && <option value="BEFORE">{t('pr.givenBefore')}</option>}</select></label>
+        <label>{t(of ? 'pr.paidInto' : 'pr.paidFrom')}<select value={f.where} onChange={set('where')}>{mayBook && <option value="CASH">{t('pr.branchCash')}</option>}{kept.map((a) => <option key={a.id} value={`KEPT:${a.id}`}>{a.name}</option>)}{banks.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}{!of && <option value="BEFORE">{t('pr.givenBefore')}</option>}</select></label>
         {f.where === 'BEFORE' ? <p className="muted small">{t('pr.beforeHelp')}</p> : <p className="muted small">{t('pr.advanceBookHelp')}</p>}
         {!of && <><label>{t('pr.takeEach')}<input inputMode="decimal" value={f.monthly} onChange={set('monthly')} dir="ltr" /></label><p className="muted small">{t('pr.takeEachHelp')}</p></>}
         <div className="grid2">{f.where !== 'BEFORE' && <label>{t('pr.reference')}<input value={f.reference} onChange={set('reference')} maxLength={80} dir="ltr" /></label>}<label>{t('pr.note')}<input value={f.note} onChange={set('note')} maxLength={200} /></label></div>

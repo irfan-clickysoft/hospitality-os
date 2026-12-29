@@ -15,7 +15,7 @@ export class CashHandoverController {
   /** What the safe should hold (from the closed registers' envelopes, less what has been handed over), the envelopes by day and register, and the handovers so far. */
   @Get() @RequirePermission('cashier.review', P)
   safe(@Param('propertyId', uuid()) pid: string) { return this.svc.safe(pid); }
-  /** Cash leaving the safe for head office. Manager action with a fresh second factor; the amount, who received it and any difference from the safe balance are recorded for good. */
+  /** Cash leaving the safe, for head office or for the cash account this branch is set up with. Manager action with a fresh second factor; the amount, who received it and any difference from the safe balance are recorded for good. */
   @Post('handovers') @RequirePermission('cashier.handover', P) @HttpCode(201)
   handOver(@Param('propertyId', uuid()) pid: string, @Body() body: unknown) { return this.svc.handOver(pid, currentTenant().actorId!, parse(Handover, body)); }
   /** A printable receipt with lines for both signatures. Open it in a browser tab and print or save as PDF. */
