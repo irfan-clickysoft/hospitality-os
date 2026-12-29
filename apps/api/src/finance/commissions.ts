@@ -111,9 +111,11 @@ export class CommissionAccrualService {
           (SELECT min(l.arrival) FROM reservation_room l WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id)::text AS arrival,
           (SELECT array_agg(DISTINCT l.rate_plan_id::text) FROM reservation_room l WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id AND l.status IN ('CANCELLED','NO_SHOW')) AS plans
         FROM reservation r LEFT JOIN reservation_agent ra ON ra.tenant_id = r.tenant_id AND ra.reservation_id = r.id
-        WHERE r.tenant_id = ${currentTenant().tenantId} AND r.property_id = ${propertyId} AND r.penalty_minor > 0 AND NOT r.penalty_waived AND r.cancelled_at >= ${from}::date
+          -- when the fee was charged: the booking's cancel time, or, for rooms of a party cancelled or not come while the booking stays (D-09), the last of those
+          CROSS JOIN LATERAL (SELECT coalesce(r.cancelled_at, (SELECT max(h.occurred_at) FROM reservation_history h WHERE h.tenant_id = r.tenant_id AND h.reservation_id = r.id AND h.reservation_room_id IS NOT NULL AND h.to_status IN ('CANCELLED','NO_SHOW'))) AS at) g
+        WHERE r.tenant_id = ${currentTenant().tenantId} AND r.property_id = ${propertyId} AND r.penalty_minor > 0 AND NOT r.penalty_waived AND g.at >= ${from}::date
           AND r.penalty_minor > coalesce((SELECT sum(a.base_minor) FROM commission_accrual a WHERE a.tenant_id = r.tenant_id AND a.reservation_id = r.id AND a.earned_on = 'FEE' AND a.status <> 'CANCELLED'), 0)
-        ORDER BY r.cancelled_at, r.id`.execute(trx);
+        ORDER BY g.at, r.id`.execute(trx);
       let n = 0, sum = 0n; const paidOnce = new Set<string>();          // bookings whose per-booking amount is in: their other rooms add nothing
       const accrue = async (o: { res: string; line: string | null; on: 'STAY' | 'FEE'; source: string; agent: string | null; rule: Found; base: bigint; amt: bigint; fixed: string | null; arrival: string; checkout: string; conf: string }) => {
         const a = await trx.insertInto('commission_accrual').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, reservation_id: o.res, reservation_room_id: o.line, source: o.source, settlement: o.rule.settlement, base_minor: o.base.toString(), pct: String(o.rule.pct),
@@ -226,17 +228,15 @@ export class CommissionAccrualService {
     }
   }
   async settle(propertyId: string, userId: string, i: z.infer<typeof Settle>) { 
-    return this.tdb.tx(async (trx) => {
-      const whose = await trx.selectFrom('commission_accrual').select('agent_id').distinct().where('property_id', '=', propertyId).where('id', 'in', i.ids).execute();
-      if (whose.length > 1) throw err(409, 'COMMISSION_MIXED_AGENTS', 'Pay each agent on their own: these stays are not all for the same agent');
-      return this.settleIn(trx, propertyId, userId, i);
-    });
+    return this.tdb.tx((trx) => this.settleIn(trx, propertyId, userId, i));
   }
+  /** One settlement pays one agent (or one OTA), whichever way it is made: here, or by matching a statement (ota-statements.ts, D-103). */
   async settleIn(trx: Trx, propertyId: string, userId: string, i: z.infer<typeof Settle>) {
     {
       const bd = await this.businessDate(trx, propertyId); const cur = (await trx.selectFrom('property').select('currency').where('id', '=', propertyId).executeTakeFirstOrThrow()).currency;
       const rows = await trx.selectFrom('commission_accrual').selectAll().where('property_id', '=', propertyId).where('id', 'in', i.ids).forUpdate().execute();
       if (rows.length !== new Set(i.ids).size) throw err(404, 'NOT_FOUND', 'One of these commission entries was not found');
+      if (new Set(rows.map((r) => r.agent_id ?? null)).size > 1) throw err(409, 'COMMISSION_MIXED_AGENTS', 'Pay each agent on their own: these stays are not all for the same agent');
       if (rows.some((r) => r.status === 'CANCELLED')) throw err(409, 'COMMISSION_CANCELLED', 'One of these was called off: the fee it was on was taken back');
       if (rows.some((r) => r.status !== 'ACCRUED')) throw err(409, 'COMMISSION_SETTLED', 'One of these is already settled');
       const want = i.how === 'PAID' ? 'WE_PAY' : 'THEY_DEDUCT'; if (rows.some((r) => r.settlement !== want)) throw err(409, 'COMMISSION_WRONG_KIND', i.how === 'PAID' ? 'Only commission that we pay can be marked paid; commission the OTA keeps is marked as deducted' : 'Only commission the OTA keeps out of its payment can be marked deducted');

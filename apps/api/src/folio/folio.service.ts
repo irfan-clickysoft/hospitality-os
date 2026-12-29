@@ -16,7 +16,7 @@ import { currentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
 import { SYSTEM_CODES } from './txn-codes.js';
 import { loadRefundRequests } from './refund-request-view.js';
-import { loadBillCorrections } from './bill-correction-view.js';
+import { correctionNo, loadBillCorrections } from './bill-correction-view.js';
 import { openRejections } from './open-rejections.js';
 import { chargedUntil, leavingChoices, leavingDates } from './leaving-date.js';
 import { nightParts, nightTaxLines, readSnap } from '../rates/package-split.js';
@@ -292,6 +292,14 @@ export class FolioService {
       const lines = await trx.selectFrom('reservation_room').select(['id', 'status', 'arrival', 'departure', 'total_minor']).where('reservation_id', '=', reservationId).execute();
       const live = lines.filter((l) => l.status === 'CHECKED_IN');
       const postings = folio ? await trx.selectFrom('folio_posting').selectAll().where('folio_id', '=', folio.id).orderBy('seq').execute() : [];
+      // a line moved here from another bill window is a copy: what it began as (a charge staff typed in, a fee) decides what may be done with it
+      const moved = postings.filter((x) => x.source_type === 'WINDOW_MOVE').map((x) => x.id);
+      const originOf = new Map(moved.length ? (await sql<{ id: string; source_type: string }>`WITH RECURSIVE c AS (
+          SELECT p.id AS start, p.source_type, p.source_ref, 0 AS depth FROM folio_posting p WHERE p.tenant_id = ${currentTenant().tenantId} AND p.id = ANY(${moved}::uuid[])
+          UNION ALL
+          SELECT c.start, o.source_type, o.source_ref, c.depth + 1 FROM c JOIN folio_posting o ON o.tenant_id = ${currentTenant().tenantId} AND o.id = (CASE WHEN c.source_type = 'WINDOW_MOVE' THEN c.source_ref::uuid END)
+           WHERE c.depth < 20)
+        SELECT start AS id, source_type FROM c WHERE source_type <> 'WINDOW_MOVE'`.execute(trx)).rows.map((x) => [x.id, x.source_type] as const) : []);
       const payments = folio ? await trx.selectFrom('payment').selectAll().where('folio_id', '=', folio.id).orderBy('created_at').execute() : [];
       // the hotel account each transfer or card payment went into, so whoever reads the bill sees it without opening the slip
       const accIds = [...new Set(payments.map((x) => x.payment_account_id).filter((x): x is string => !!x))];
@@ -335,7 +343,7 @@ export class FolioService {
         // lines the desk says are wrong, newest first
         corrections: folio ? await loadBillCorrections(trx, sql`AND q.folio_id = ${folio.id}`, currentTenant().actorId ?? null, 50) : [],
         postings: postings.map((x) => ({ id: x.id, lineId: roomOf(x), type: x.posting_type, txnCode: x.txn_code, description: x.description, amount: fmt(x.amount_minor, cur), quantity: Number(x.quantity), businessDate: x.business_date, postedAt: x.posted_at,
-          sourceType: x.source_type, parentId: x.parent_posting_id, reversesId: x.reverses_posting_id, reversed: reversed.has(x.id), paymentId: x.payment_id, reason: x.note, createdBy: x.created_by })),
+          sourceType: x.source_type, origin: originOf.get(x.id) ?? x.source_type, parentId: x.parent_posting_id, reversesId: x.reverses_posting_id, reversed: reversed.has(x.id), paymentId: x.payment_id, reason: x.note, createdBy: x.created_by })),
         payments: payments.map((x) => { const a = x.payment_account_id ? accts.get(x.payment_account_id) : undefined; return { ...this.paymentView(x, cur), needsAction: rejOpen.has(x.id), online: online.has(x.id), voidedByName: x.voided_by ? voiderName.get(x.voided_by) ?? null : null, account: a ? { name: a.name, bankName: a.bank_name, last4: a.last4 } : null }; }),
       };
     });
@@ -354,14 +362,17 @@ export class FolioService {
     return this.tdb.tx(async (trx) => {
       const p = await this.property(trx, propertyId);
       const f = await this.folioRow(trx, propertyId, folioId, true);
-      if (idempotencyKey) {
-        const prior = await trx.selectFrom('folio_posting').select(['id', 'amount_minor']).where('idempotency_key', '=', idempotencyKey).executeTakeFirst();
-        if (prior) return { postingId: prior.id, total: fmt(prior.amount_minor, f.currency), balance: fmt(f.balance_minor, f.currency), replayed: true };
-      }
-      if (f.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed');
       const unit = Money.parse(i.amount, f.currency).minor;
       const qtyMilli = BigInt(Math.round(i.quantity * 1000));
       const total = (unit * qtyMilli + 500n) / 1000n;
+      if (idempotencyKey) {
+        const prior = await trx.selectFrom('folio_posting').select(['id', 'amount_minor', 'txn_code', 'unit_price_minor', 'quantity', 'created_by']).where('idempotency_key', '=', idempotencyKey).executeTakeFirst();
+        // the same request sent again gets the first answer; another charge under the same key, or someone else's, is a mistake in the caller and is not taken as done
+        if (prior && (prior.txn_code !== i.txnCode || BigInt(prior.amount_minor) !== total || BigInt(prior.unit_price_minor ?? -1) !== unit || BigInt(Math.round(Number(prior.quantity) * 1000)) !== qtyMilli || prior.created_by !== userId))
+          throw fail(422, 'IDEMPOTENCY_KEY_REUSED', 'This request key was already used for another charge. Send the new charge with a new key.');
+        if (prior) return { postingId: prior.id, total: fmt(prior.amount_minor, f.currency), balance: fmt(f.balance_minor, f.currency), replayed: true };
+      }
+      if (f.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed');
       if (total <= 0n) throw fail(422, 'AMOUNT_INVALID', 'The charge must be more than zero');
       const d = await this.authz.check(userId, { permission: 'folio.post', scope: { propertyId }, amountMinor: total });
       if (d.effect !== 'ALLOW') throw fail(403, 'APPROVAL_REQUIRED', 'This charge is above your posting limit and needs a manager');
@@ -428,6 +439,13 @@ export class FolioService {
   }
   /** Whether this line may be corrected, and what the right amount comes to. Said when the desk asks, and again when the correction is made. */
   async wrongLineIn(trx: Trx, propertyId: string, folioId: string, postingId: string, rightAmount?: string | null) {
+    // the stay's rows before its bill, in the order check-out takes them: the lines a correction posts point at the stay's rooms, and taking those after
+    // the bill would leave a check-out of the same stay and this correction each waiting for the other
+    const head = await trx.selectFrom('folio').select('reservation_id').where('id', '=', folioId).where('property_id', '=', propertyId).executeTakeFirst();
+    if (head?.reservation_id) {
+      await trx.selectFrom('reservation').select('id').where('id', '=', head.reservation_id).forKeyShare().execute();
+      await trx.selectFrom('reservation_room').select('id').where('reservation_id', '=', head.reservation_id).orderBy('id').forKeyShare().execute();
+    }
     const f = await this.folioRow(trx, propertyId, folioId, true);
     if (f.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed');
     const orig = await trx.selectFrom('folio_posting').selectAll().where('id', '=', postingId).where('folio_id', '=', folioId).executeTakeFirst();
@@ -437,27 +455,117 @@ export class FolioService {
     if (orig.source_type === 'GROUP_TRANSFER') throw fail(422, 'USE_GROUP_BILL', 'This line moved an amount between a guest’s bill and the group’s. Take it back on the group bill, so that both change.');
     if (orig.source_type === 'BRANCH_MOVE') throw fail(422, 'USE_BRANCH_MOVE', 'This is the deposit that moved between branches with the booking. The other half is on the other branch’s bill, so it cannot be taken off here.');
     if (await trx.selectFrom('folio_posting').select('id').where('reverses_posting_id', '=', postingId).executeTakeFirst()) throw fail(409, 'ALREADY_REVERSED', 'This posting was already reversed');
-    if (rightAmount === undefined || rightAmount === null) return { f, orig, right: null };
-    if (orig.posting_type !== 'CHARGE' || orig.source_type !== 'MANUAL') throw fail(422, 'RIGHT_AMOUNT_NOT_ALLOWED', 'Only a charge that staff typed in can be given another amount. Take this line off instead.');
-    const right = Money.parse(rightAmount, f.currency).minor;
-    if (right <= 0n) throw fail(422, 'AMOUNT_INVALID', 'The right amount must be more than zero. To remove the line, take it off the bill.', { field: 'rightAmount' });
-    if (right === BigInt(orig.amount_minor)) throw fail(422, 'SAME_AMOUNT', 'That is the amount already on the bill', { field: 'rightAmount' });
-    return { f, orig, right };
+    let right: bigint | null = null;
+    if (rightAmount !== undefined && rightAmount !== null) {
+      // a typed charge moved to another window is still a typed charge: the copy there points back at it
+      if (orig.posting_type !== 'CHARGE' || (await this.originOf(trx, orig)).source_type !== 'MANUAL') throw fail(422, 'RIGHT_AMOUNT_NOT_ALLOWED', 'Only a charge that staff typed in can be given another amount. Take this line off instead.');
+      right = Money.parse(rightAmount, f.currency).minor;
+      if (right <= 0n) throw fail(422, 'AMOUNT_INVALID', 'The right amount must be more than zero. To remove the line, take it off the bill.', { field: 'rightAmount' });
+      if (right === BigInt(orig.amount_minor)) throw fail(422, 'SAME_AMOUNT', 'That is the amount already on the bill', { field: 'rightAmount' });
+      // a correction takes money off a bill and is approved by whoever approves refunds; charging more is adding a charge, which needs the right to post one
+      if (right > BigInt(orig.amount_minor)) throw fail(422, 'RAISE_NOT_ALLOWED', `A correction can only lower a charge. To charge more, add a charge for the difference (${fmt(right - BigInt(orig.amount_minor), f.currency).amount}).`, { field: 'rightAmount' });
+    }
+    const unit = await this.nightWithIn(trx, propertyId, f, orig);
+    const lines = await this.treesOf(trx, unit.map((x) => x.line.id));
+    // a line moved onto the group bill is the group's to pay: taken off here, the group would still owe it and the guest would get it back as credit
+    const grouped = await sql<{ n: number }>`SELECT count(*)::int AS n FROM group_transfer_line l JOIN group_transfer t ON t.tenant_id = l.tenant_id AND t.id = l.transfer_id
+      WHERE l.tenant_id = ${currentTenant().tenantId} AND l.posting_id = ANY(${lines.map((x) => x.id)}::uuid[]) AND t.reversed_at IS NULL`.execute(trx);
+    if (grouped.rows[0]!.n > 0) throw fail(422, 'USE_GROUP_BILL', 'This charge was moved onto the group bill. Take it back from the group bill first, then correct it here.');
+    // a line on a tax invoice stays as invoiced until the invoice is credited: corrected now, the invoice would keep the wrong amount and the next one would bill the right one again
+    const inv = await sql<{ number: string }>`SELECT i.number FROM invoice_posting ip JOIN invoice i ON i.tenant_id = ip.tenant_id AND i.id = ip.invoice_id
+      WHERE ip.tenant_id = ${currentTenant().tenantId} AND ip.posting_id = ANY(${lines.map((x) => x.id)}::uuid[]) AND i.doc_type = 'TAX_INVOICE'
+        AND NOT EXISTS (SELECT 1 FROM invoice c WHERE c.tenant_id = i.tenant_id AND c.credits_invoice_id = i.id) LIMIT 1`.execute(trx);
+    if (inv.rows[0]) throw fail(409, 'LINE_INVOICED', `This line is on tax invoice ${inv.rows[0].number}. Issue a credit note for that invoice first, then correct the line.`, { invoice: inv.rows[0].number });
+    // what the bill would come to: a company, the group or a booking site pays part of it, and that money must not come back to the guest as credit
+    const back = right === null ? 0n : (lines.filter((x) => x.id === orig.id || x.parent_posting_id === orig.id).reduce((a, x) => a + BigInt(x.amount_minor), 0n) * right) / BigInt(orig.amount_minor);
+    for (const b of new Map(unit.map((x) => [x.bill.id, x.bill])).values()) {                      // each bill the night is on, as it would come out
+      const off = lines.filter((x) => x.folio_id === b.id).reduce((a, x) => a + BigInt(x.amount_minor), 0n);
+      await this.noCreditFromOthersIn(trx, b, BigInt(b.balance_minor) - off + (b.id === f.id ? back : 0n));
+    }
+    return { f, orig, right, unit };
   }
-  async correctIn(trx: Trx, i: { propertyId: string; folioId: string; postingId: string; userId: string; reason: string; rightAmount?: string | null }) {
+  /** Where a line began: a line moved between bill windows is a copy that points back at the line it replaced, perhaps through several moves. */
+  async originOf(trx: Trx, p: Selectable<DB['folio_posting']>): Promise<Selectable<DB['folio_posting']>> {
+    let x = p;
+    for (let k = 0; k < 20 && x.source_type === 'WINDOW_MOVE' && x.source_ref; k++) {
+      const up = await trx.selectFrom('folio_posting').selectAll().where('id', '=', x.source_ref).executeTakeFirst();
+      if (!up) break;
+      x = up;
+    }
+    return x;
+  }
+  /** The lines of these postings' trees (each with what hangs off it, however deep) that are not reversed yet: what would come off the bill. */
+  private async treesOf(trx: Trx, ids: string[]): Promise<Array<{ id: string; folio_id: string; amount_minor: string; parent_posting_id: string | null }>> {
+    const r = await sql<{ id: string; folio_id: string; amount_minor: string; parent_posting_id: string | null }>`WITH RECURSIVE t AS (
+        SELECT p.id, p.folio_id, p.amount_minor, p.parent_posting_id FROM folio_posting p WHERE p.tenant_id = ${currentTenant().tenantId} AND p.id = ANY(${ids}::uuid[])
+        UNION ALL
+        SELECT k.id, k.folio_id, k.amount_minor, k.parent_posting_id FROM folio_posting k JOIN t ON k.parent_posting_id = t.id WHERE k.tenant_id = ${currentTenant().tenantId})
+      SELECT DISTINCT t.id, t.folio_id, t.amount_minor::text AS amount_minor, t.parent_posting_id FROM t
+       WHERE NOT EXISTS (SELECT 1 FROM folio_posting x WHERE x.tenant_id = ${currentTenant().tenantId} AND x.reverses_posting_id = t.id)`.execute(trx);
+    return r.rows;
+  }
+  /**
+   * A correction may leave the guest in credit only by what the guest paid on this bill (payments less refunds, a security deposit put towards it, and a deposit that came
+   * with the booking from another branch). Credit beyond that is money a company, the group or a booking site was billed for: it is taken back from there first.
+   */
+  private async noCreditFromOthersIn(trx: Trx, f: { id: string; currency: string }, balanceAfter: bigint) {
+    if (balanceAfter >= 0n) return;
+    const r = await sql<{ paid: string }>`SELECT (coalesce((SELECT sum(CASE WHEN kind = 'REFUND' THEN -amount_minor ELSE amount_minor END) FROM payment WHERE tenant_id = ${currentTenant().tenantId} AND folio_id = ${f.id} AND status = 'CAPTURED'), 0)
+        - coalesce((SELECT sum(p.amount_minor) FROM folio_posting p WHERE p.tenant_id = ${currentTenant().tenantId} AND p.folio_id = ${f.id} AND p.source_type IN ('BRANCH_MOVE','SECURITY_DEPOSIT')
+            AND NOT EXISTS (SELECT 1 FROM folio_posting x WHERE x.tenant_id = p.tenant_id AND x.reverses_posting_id = p.id)), 0))::text AS paid`.execute(trx);
+    const paid = BigInt(r.rows[0]!.paid);
+    if (-balanceAfter > paid) throw fail(409, 'BILLED_ELSEWHERE', `Part of this bill is paid by a company, the group bill or a booking site. Taking this line off would leave the guest ${fmt(-balanceAfter, f.currency).amount} in credit, more than they paid (${fmt(paid > 0n ? paid : 0n, f.currency).amount}). Take the amount back from there first.`);
+  }
+  async correctIn(trx: Trx, i: { propertyId: string; folioId: string; postingId: string; userId: string; reason: string; rightAmount?: string | null; requestId?: string }) {
     const p = await this.property(trx, i.propertyId);
-    const { f, orig, right } = await this.wrongLineIn(trx, i.propertyId, i.folioId, i.postingId, i.rightAmount);
-    const ids = await this.reverseTreeIn(trx, p.business_date, f, orig, i.userId, i.reason, 'REVERSAL');
+    const { f, orig, right, unit } = await this.wrongLineIn(trx, i.propertyId, i.folioId, i.postingId, i.rightAmount);
+    // a manager who puts another amount on the line answers the desk's request for another amount: it is done, with the new line, as an approver may settle on another
+    // amount too (the approval answers its own). Taken off with no amount, it is turned down below.
+    const asked = i.requestId || right === null ? undefined
+      : await trx.selectFrom('bill_correction').select(['id', 'seq']).where('posting_id', '=', orig.id).where('status', '=', 'REQUESTED').where('right_minor', 'is not', null).executeTakeFirst();
+    const keep = i.requestId ?? asked?.id;
+    const ids: string[] = [];
+    for (const x of unit) ids.push(...await this.reverseTreeIn(trx, p.business_date, x.bill, x.line, i.userId, i.reason, 'REVERSAL', keep));
     const newId = right === null ? null : await this.post(trx, { folioId: f.id, propertyId: i.propertyId, currency: f.currency, type: 'CHARGE', txnCode: orig.txn_code, amount: right, unitPrice: right, businessDate: p.business_date,
       sourceType: 'MANUAL', description: orig.description ?? undefined, reasonCode: 'CORRECTION', note: i.reason, userId: i.userId, lineId: orig.reservation_room_id ?? undefined, noRoute: true });   // on the bill the wrong line was on, even if charges of its kind now go to another window
+    for (const id of new Set(unit.map((x) => x.bill.id))) { const b = await this.folioRow(trx, i.propertyId, id); await this.noCreditFromOthersIn(trx, b, BigInt(b.balance_minor)); }   // as it came out, tax included
+    if (asked) {
+      await trx.updateTable('bill_correction').set({ status: 'DONE', decided_by: i.userId, decided_at: new Date(this.clock.now()), new_posting_id: newId }).where('id', '=', asked.id).execute();
+      await this.audit.record(trx, { action: 'folio.correction_done_by_reversal', resourceType: 'folio', resourceId: f.id, propertyId: i.propertyId, after: { request: correctionNo(asked.seq), postingId: orig.id, newPostingId: newId } });
+    }
     await this.audit.record(trx, { action: 'folio.reverse', resourceType: 'folio', resourceId: f.id, propertyId: i.propertyId, before: { postingId: orig.id, txnCode: orig.txn_code, amount: orig.amount_minor }, after: { reversals: ids, ...(newId ? { postingId: newId, amount: right!.toString() } : {}) }, reasonCode: 'REVERSAL', note: i.reason });
     await this.outbox.publish(trx, { aggregateType: 'folio', aggregateId: f.id, eventType: 'FolioPostingReversed', propertyId: i.propertyId, businessDate: p.business_date, payload: { folioId: f.id, postingId: orig.id, reversals: ids, reason: i.reason } });
     if (newId) await this.outbox.publish(trx, { aggregateType: 'folio', aggregateId: f.id, eventType: 'FolioPosted', propertyId: i.propertyId, businessDate: p.business_date, payload: { folioId: f.id, postingId: newId, txnCode: orig.txn_code, amountMinor: right!.toString(), currency: f.currency } });
     return { reversals: ids, postingId: newId, balance: fmt((await this.folioRow(trx, i.propertyId, f.id)).balance_minor, f.currency) };
   }
 
+  /**
+   * What comes off the bill with this line. The room charge of a night the audit posted takes the whole night with it: the packages carved out of the room,
+   * its extras and its discount, wherever on the stay's windows they are, so that no discount is left behind as a credit and no breakfast stays charged
+   * for a night that was not. Any other line, a package part or the discount alone included, comes off on its own.
+   */
+  private async nightWithIn(trx: Trx, propertyId: string, f: Selectable<DB['folio']>, orig: Selectable<DB['folio_posting']>): Promise<Array<{ bill: Selectable<DB['folio']>; line: Selectable<DB['folio_posting']> }>> {
+    const alone = [{ bill: f, line: orig }];
+    if (orig.txn_code !== 'ROOM' || orig.posting_type !== 'CHARGE' || !f.reservation_id || !['ROOM_NIGHT', 'WINDOW_MOVE'].includes(orig.source_type ?? '')) return alone;
+    const bills = await this.stayFolios(trx, f.reservation_id);
+    const night = await this.nightPostings(trx, bills.map((b) => b.id));
+    const mine = night.find((x) => x.id === orig.id);
+    if (!mine || mine.origin !== 'ROOM_NIGHT') return alone;
+    // the sharers' parts of the night (D4) are on their own windows of the stay, under their share's reference: the same room line and night
+    const ids = night.filter((x) => (x.origin === 'ROOM_NIGHT' && x.ref === mine.ref) || (x.origin === 'ROOM_SHARE' && x.lineId === mine.lineId && x.night === mine.night)).map((x) => x.id);
+    const found = await trx.selectFrom('folio_posting').selectAll().where('id', 'in', ids).orderBy('seq').execute();
+    const set = new Set(ids);
+    const out: Array<{ bill: Selectable<DB['folio']>; line: Selectable<DB['folio_posting']> }> = [];
+    for (const x of [orig, ...found.filter((y) => y.id !== orig.id && (!y.parent_posting_id || !set.has(y.parent_posting_id)))]) {
+      const b = x.folio_id === f.id ? f : await this.folioRow(trx, propertyId, x.folio_id, true);
+      if (b.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', `Part of this night is on window ${b.window_no ?? 1}, which is closed. Reopen it first, so that the whole night comes off together.`);
+      out.push({ bill: b, line: x });
+    }
+    return out;
+  }
+
   /** Reverses a posting and everything that hangs off it, however deep (a discount's own tax hangs off the discount, which hangs off the charge). Parts already reversed are skipped. */
-  private async reverseTreeIn(trx: Trx, businessDate: string, f: { id: string; property_id: string; currency: string }, orig: Selectable<DB['folio_posting']>, userId: string, reason: string, reasonCode: string): Promise<string[]> {
+  private async reverseTreeIn(trx: Trx, businessDate: string, f: { id: string; property_id: string; currency: string }, orig: Selectable<DB['folio_posting']>, userId: string, reason: string, reasonCode: string, keep?: string): Promise<string[]> {
     const all = [orig]; const parentOf = new Map<string, string | null>([[orig.id, null]]);
     for (let k = 0; k < all.length; k++) {
       const kids = await trx.selectFrom('folio_posting').selectAll().where('parent_posting_id', '=', all[k]!.id).execute();
@@ -475,9 +583,23 @@ export class FolioService {
         ...(x.tax_code ? { tax: { code: x.tax_code, versionId: x.tax_version_id, rateBp: x.tax_rate_bp, taxableMinor: x.taxable_minor === null ? null : -BigInt(x.taxable_minor) } } : {}) });
       ids.push(rid); reversalOf.set(x.id, rid);
     }
-    // a line the desk had asked to have corrected is off the bill now, whichever way it went: the request is answered
-    await trx.updateTable('bill_correction').set({ status: 'DONE', decided_by: userId, decided_at: new Date(this.clock.now()) }).where('posting_id', 'in', all.map((x) => x.id)).where('status', '=', 'REQUESTED').execute();
+    await this.answerAskedIn(trx, f.property_id, all.map((x) => x.id), userId, keep);
     return ids;
+  }
+  /**
+   * A line the desk had asked to have corrected is off the bill now, whichever way it went, so the request is answered. It is done if it asked for the line to come off;
+   * a request for another amount was not done (no line for that amount went on) and is turned down, saying so. `keep` is the request the caller answers itself.
+   */
+  private async answerAskedIn(trx: Trx, propertyId: string, postingIds: string[], userId: string, keep?: string) {
+    const open = await trx.selectFrom('bill_correction').select(['id', 'seq', 'folio_id', 'posting_id', 'right_minor']).where('posting_id', 'in', postingIds).where('status', '=', 'REQUESTED')
+      .$if(!!keep, (q) => q.where('id', '<>', keep!)).execute();
+    for (const r of open) {
+      const done = r.right_minor === null;
+      const note = done ? null : 'The line was taken off the bill without the amount asked for. Ask again for the right amount if it is still owed.';
+      await trx.updateTable('bill_correction').set({ status: done ? 'DONE' : 'REJECTED', decided_by: userId, decided_at: new Date(this.clock.now()), decision_note: note }).where('id', '=', r.id).execute();
+      await this.audit.record(trx, { action: done ? 'folio.correction_done_by_reversal' : 'folio.correction_closed_by_reversal', resourceType: 'folio', resourceId: r.folio_id, propertyId,
+        after: { request: correctionNo(r.seq), postingId: r.posting_id }, ...(note ? { note } : {}) });
+    }
   }
 
   /** Reverses one posting (and what hangs off it) inside the caller's transaction, dated today. Used when a closed day is reopened. */
@@ -491,21 +613,49 @@ export class FolioService {
   }
 
   /**
-   * Takes off the bill the room charges (with their discounts and tax) for nights of a stay line from `from` onwards. Normally there are none: the night audit
-   * charges a night only once it is over. They exist only when a closed day was reopened and the guest then left early or the check-in was undone.
+   * The charges and discounts on these bills, not reversed, that are for one night of a room: posted for the night by the night audit (ROOM_NIGHT), a sharer's part of
+   * it (ROOM_SHARE, D4), a fixed charge of that night (FIXED_CHARGE), or one of those moved to another window (WINDOW_MOVE, followed back to where it began). Each with
+   * where it began, its room and its night.
+   */
+  async nightPostings(trx: Trx, folioIds: string[]): Promise<Array<{ id: string; origin: 'ROOM_NIGHT' | 'ROOM_SHARE' | 'FIXED_CHARGE'; ref: string; lineId: string | null; night: string }>> {
+    if (!folioIds.length) return [];
+    const t = currentTenant().tenantId;
+    const r = await sql<{ id: string; origin: 'ROOM_NIGHT' | 'ROOM_SHARE' | 'FIXED_CHARGE'; ref: string; line_id: string | null }>`WITH RECURSIVE chain AS (
+        SELECT p.id AS start, p.source_type, p.source_ref, p.reservation_room_id, 0 AS depth FROM folio_posting p
+         WHERE p.tenant_id = ${t} AND p.folio_id = ANY(${folioIds}::uuid[]) AND p.posting_type IN ('CHARGE','DISCOUNT') AND p.source_type IN ('ROOM_NIGHT','ROOM_SHARE','FIXED_CHARGE','WINDOW_MOVE')
+           AND NOT EXISTS (SELECT 1 FROM folio_posting x WHERE x.tenant_id = p.tenant_id AND x.reverses_posting_id = p.id)
+        UNION ALL
+        SELECT c.start, o.source_type, o.source_ref, o.reservation_room_id, c.depth + 1 FROM chain c
+          JOIN folio_posting o ON o.tenant_id = ${t} AND o.id = (CASE WHEN c.source_type = 'WINDOW_MOVE' THEN c.source_ref::uuid END)
+         WHERE c.depth < 20)
+      SELECT start AS id, source_type AS origin, source_ref AS ref, reservation_room_id AS line_id FROM chain WHERE source_type IN ('ROOM_NIGHT','ROOM_SHARE','FIXED_CHARGE') AND source_ref IS NOT NULL`.execute(trx);
+    return r.rows.map((x) => ({ id: x.id, origin: x.origin, ref: x.ref, lineId: x.line_id, night: x.ref.slice(x.ref.indexOf(':') + 1) }));
+  }
+
+  /** What the room nights of a stay line before `before` stand charged at on the stay's windows, before tax: the nights the audit kept the room for a guest who had not come. */
+  async nightsChargedBefore(trx: Trx, reservationId: string, lineId: string, before: string): Promise<bigint> {
+    const bills = await this.stayFolios(trx, reservationId);
+    // a sharer's part of a night (D4) is part of what the night was charged at
+    const ids = (await this.nightPostings(trx, bills.map((b) => b.id))).filter((x) => (x.origin === 'ROOM_NIGHT' || x.origin === 'ROOM_SHARE') && x.lineId === lineId && x.night < before).map((x) => x.id);
+    if (!ids.length) return 0n;
+    return (await trx.selectFrom('folio_posting').select('amount_minor').where('id', 'in', ids).execute()).reduce((a, x) => a + BigInt(x.amount_minor), 0n);
+  }
+
+  /**
+   * Takes off the bill the room charges (with their discounts and tax) for nights of a stay line from `from` onwards, with the fixed charges of those nights, wherever
+   * on the stay's windows they are now. Normally there are none: the night audit charges a night only once it is over. They exist when a closed day was reopened and
+   * the guest then left early or the check-in was undone, and when the audit charged a night it held for a late arrival who then cancelled or did not come.
    */
   async reverseNightsFromIn(trx: Trx, propertyId: string, reservationId: string, lineId: string, from: string, userId: string, reason: string): Promise<{ nights: string[]; total: bigint }> {
-    const bills = await this.stayFolios(trx, reservationId);                    // a night routed to another window is taken off there
+    const bills = await this.stayFolios(trx, reservationId);                    // a night routed or moved to another window is taken off there
     const f = bills.find((b) => b.folio_type === 'GUEST');
     if (!f) return { nights: [], total: 0n };
-    // a night's part on a sharer's bill (D4) is reversed with it
-    const posted = await trx.selectFrom('folio_posting').selectAll().where('folio_id', 'in', bills.map((b) => b.id)).where('posting_type', 'in', ['CHARGE', 'DISCOUNT'])
-      .where((eb) => eb.or([eb.and([eb('source_type', '=', 'ROOM_NIGHT'), eb('source_ref', 'like', `${lineId}:%`)]), eb.and([eb('source_type', '=', 'ROOM_SHARE'), eb('reservation_room_id', '=', lineId)])]))
-      .orderBy('seq').execute();
-    const dateOf = (ref: string | null) => /(\d{4}-\d{2}-\d{2})$/.exec(ref ?? '')?.[1] ?? '';
-    const late = posted.filter((x) => dateOf(x.source_ref) >= from);
-    if (!late.length) return { nights: [], total: 0n };
-    const done = new Set((await trx.selectFrom('folio_posting').select('reverses_posting_id').where('reverses_posting_id', 'in', late.map((x) => x.id)).execute()).map((x) => x.reverses_posting_id));
+    // a night's part on a sharer's bill (D4) is one of them, and comes off with it
+    const nightOf = new Map((await this.nightPostings(trx, bills.map((b) => b.id))).filter((x) => x.lineId === lineId && x.night >= from).map((x) => [x.id, x.night]));
+    if (!nightOf.size) return { nights: [], total: 0n };
+    const found = await trx.selectFrom('folio_posting').selectAll().where('id', 'in', [...nightOf.keys()]).orderBy('seq').execute();
+    const late = found.filter((x) => !x.parent_posting_id || !nightOf.has(x.parent_posting_id));        // a discount given on one of them goes with it
+    const done = new Set<string | null>();
     const p = await this.property(trx, propertyId);
     for (const b of bills.filter((b) => late.some((x) => x.folio_id === b.id))) {
       await this.folioRow(trx, propertyId, b.id, true);
@@ -515,7 +665,7 @@ export class FolioService {
     for (const x of late) {
       if (done.has(x.id)) continue;
       await this.reverseTreeIn(trx, p.business_date, bills.find((b) => b.id === x.folio_id)!, x, userId, reason, 'NIGHT_NOT_STAYED');
-      nights.add(dateOf(x.source_ref)); total += BigInt(x.amount_minor);
+      nights.add(nightOf.get(x.id)!); total += BigInt(x.amount_minor);
     }
     if (nights.size) await this.audit.record(trx, { action: 'folio.nights_not_stayed', resourceType: 'folio', resourceId: f.id, propertyId, after: { lineId, nights: [...nights].sort(), total: total.toString() }, reasonCode: 'NIGHT_NOT_STAYED', note: reason });
     return { nights: [...nights].sort(), total };
@@ -603,8 +753,11 @@ export class FolioService {
     const own = await sql<{ paid: string; moved: boolean }>`SELECT coalesce((SELECT sum(CASE WHEN kind = 'REFUND' THEN -amount_minor ELSE amount_minor END) FROM payment WHERE tenant_id = ${currentTenant().tenantId} AND folio_id = ${f.id} AND status = 'CAPTURED'), 0)::text AS paid,
       EXISTS (SELECT 1 FROM group_transfer_line l JOIN group_transfer t ON t.tenant_id = l.tenant_id AND t.id = l.transfer_id JOIN folio_posting p ON p.tenant_id = l.tenant_id AND p.id = l.posting_id
         WHERE l.tenant_id = ${currentTenant().tenantId} AND p.folio_id = ${f.id} AND p.source_type = 'PENALTY' AND t.reversed_at IS NULL) AS moved`.execute(trx);
+    // a claim to a booking site for this very fee: whatever else the guest paid, the fee is the site's to pay
+    const claimed = await trx.selectFrom('ota_receivable').select('id').where('folio_id', '=', f.id).where('kind', 'in', ['NO_SHOW', 'LATE_CANCELLATION']).where('status', '<>', 'VOID').executeTakeFirst();
+    // money moved off the bill by amount (a company, a claim for something else) pays the other charges first: the guest gets back no more than they paid
     const credit = off - BigInt(f.balance_minor);
-    if (own.rows[0]!.moved || (credit > 0n && credit > BigInt(own.rows[0]!.paid))) throw fail(409, 'FEE_MOVED', 'This charge was moved to a company, a group bill or a booking site. Take it back from there first.');
+    if (own.rows[0]!.moved || claimed || (credit > 0n && credit > BigInt(own.rows[0]!.paid))) throw fail(409, 'FEE_MOVED', 'This charge was moved to a company, a group bill or a booking site. Take it back from there first.');
     await this.reversePenalties(trx, propertyId, reservationId, userId, reason, 'FEE_WAIVED');
     return { folioId: f.id, off, balance: BigInt((await this.folioRow(trx, propertyId, f.id)).balance_minor), currency: f.currency };
   }

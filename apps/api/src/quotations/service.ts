@@ -157,6 +157,7 @@ export class QuotationsService {
   }
 
   async create(propertyId: string, userId: string, i: z.infer<typeof S.QuotationBody>) {
+    if (i.companyId) await this.authz.requireCompanyChoice(userId);       // the booking made from it is the company's
     const pricing = await this.price(propertyId, userId, i);
     return this.tdb.tx(async (trx) => {
       const p = await trx.selectFrom('property').select(['code', 'business_date']).where('id', '=', propertyId).executeTakeFirstOrThrow();
@@ -175,6 +176,7 @@ export class QuotationsService {
     const cur = await this.tdb.tx((trx) => this.load(trx, propertyId, id));
     if (cur.q.status !== 'DRAFT') throw fail(409, 'WRONG_STATE', 'Only a draft can be edited. Use "Revise" to open a sent quotation again.');
     if (cur.q.version !== i.version) throw fail(412, 'VERSION_CONFLICT', 'Someone else changed this quotation. Reload it and try again.');
+    if (i.companyId && i.companyId !== cur.q.company_id) await this.authz.requireCompanyChoice(userId);   // keeping the company it already has is fine
     const pricing = await this.price(propertyId, userId, i, cur.lines.map((l) => l.id));
     return this.tdb.tx(async (trx) => {
       const bd = await this.bd(trx, propertyId); await this.check(trx, i, bd);
@@ -185,7 +187,7 @@ export class QuotationsService {
       const { q, lines } = await this.load(trx, propertyId, id); return this.view(q, lines, bd);
     });
   }
-  async priceOnly(propertyId: string, userId: string, i: z.infer<typeof S.QuotationBody>) { const p = await this.price(propertyId, userId, i); return { ...p, needsManager: !(await this.mayGive(propertyId, userId, p)) }; }
+  async priceOnly(propertyId: string, userId: string, i: z.infer<typeof S.QuotationBody>) { if (i.companyId) await this.authz.requireCompanyChoice(userId); const p = await this.price(propertyId, userId, i); return { ...p, needsManager: !(await this.mayGive(propertyId, userId, p)) }; }
 
   // ───────────── the limit on discounts ─────────────
   /** May this person give the discount in these figures? The room with the deepest cut decides, as when a booking is made. */

@@ -10,7 +10,7 @@
 | 3-D Secure, OTP, issuer authentication | Between the guest, PayFast and the issuer | **Never.** Stay360 cannot see it or skip it |
 | Payment result | PayFast's signed notification: order number, amount, currency, PayFast's transaction number, status | Yes, saved word for word (`online_payment_event`) |
 | OTA virtual card | Charged at the hotel's card terminal, by the hotel's own process | **Never** |
-| Typed by staff by mistake | Notes, evidence, references | **Refused.** Every Revenue Protect write is checked: a run of 14–19 digits that passes the Luhn check, written together or in printed card groups, is refused with 422 `CARD_NUMBER_IN_TEXT` and nothing is saved (`holdsCardNumber`, `apps/api/src/revenue-protect/revenue-protect.controller.ts`). The invalid-card form says not to type it |
+| Typed by staff by mistake | Notes, evidence, references | **Refused.** Every Revenue Protect write is checked: digits that start as a card network's numbers do, at a length that network issues (Visa 16 or 19, Mastercard 16, American Express 15, the others such as UnionPay, Discover, JCB, Diners, Maestro, Mir, Troy and PayPak 14 to 19), and pass the Luhn check, written together or in printed card groups (with spaces, dashes, dots, slashes or line breaks between them, Urdu digits included), are refused with 422 `CARD_NUMBER_IN_TEXT` and nothing is saved. Each run of groups is tried on its own, so an expiry date, a security code or a short number written next to the card does not hide it; numbers and keys are checked as well as text. Not caught: other groupings (8-8, 6-10), 13-digit cards (left out so CNICs are not refused), and a grouped card written straight after another four-digit number. Lists read as lists: three or more four-digit numbers on one floor (the same first two digits) or all round (ending in 00) are never taken for a card, and neither are years (a printed card has that shape about once in a million). Four unrelated four-digit numbers in a row, such as rooms on different floors, are still refused about 1 time in 20; commas between them avoid it, and the message says so (`holdsCardNumber`, `apps/api/src/revenue-protect/revenue-protect.controller.ts`). The invalid-card form says not to type it |
 
 What the hosted checkout gives: the card is entered on PayFast's domain, and Stay360's pages only send the browser there with a token for one order and one amount. This is the design that usually allows the smallest self-assessment. **The acquirer must confirm which one applies.**
 
@@ -30,7 +30,7 @@ Not covered by the guard: free text in other parts of Stay360 (guest notes, mess
 |---|---|---|
 | `revenue_protect.view` | Most roles, including front desk, cashier, night auditor, accountant, read-only | — |
 | `revenue_protect.follow_up` | Front desk, night auditor, managers | — |
-| `revenue_protect.ota_case` | Front desk, managers | — |
+| `revenue_protect.ota_case` | Front desk, managers | — (recording an OTA no-show also needs `reservation.cancel`, as marking any no-show does) |
 | `revenue_protect.report` | Accountants, managers, owners, read-only | — |
 | `revenue_protect.manage` | Branch admin, general manager, group owner | — |
 | `revenue_protect.policy_publish` | Same | **Yes** |

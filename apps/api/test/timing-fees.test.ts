@@ -89,6 +89,9 @@ describe('early check-in and late checkout fees', () => {
     await checkOut(w, b);
     const rep = await ok(call('GET', u(w, 'insights/early-late?from=2026-11-07&to=2026-11-07'), O));
     expect(rep.rows.find((x: any) => x.kind === 'Late checkout')).toMatchObject({ status: 'Waived', waived: '600000', charged: '0', why: expect.stringContaining('Flight delayed') });
+    // a manager's waiver is listed with the other overrides (audit rows carry the database clock's date)
+    const over = await ok(call('GET', u(w, 'insights/approvals-overrides?from=2026-11-01&to=2027-06-30'), O));
+    expect(over.rows.filter((x: any) => x.what === 'Frontdesk timing fee waive')).toEqual([expect.objectContaining({ kind: 'Override', why: 'Flight delayed, guest asked politely' })]);
     expect((await adminDb.selectFrom('timing_fee_event').select('action').where('property_id', '=', w.pid).execute()).map((x) => x.action)).toEqual(['WAIVE']);
   });
 

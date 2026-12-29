@@ -2,6 +2,14 @@ import { sql } from 'kysely';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import type { Trx } from './folio.service.js';
 
+/**
+ * A paid-out's entry on the bill and, if it was moved to another window, the entries it became (each move reverses the old one and posts a new one).
+ * The cash stands as paid out while one of them is not reversed; once the last is reversed it was taken back as a mistake and is in the drawer again.
+ */
+export const paidOutChain = sql`(WITH RECURSIVE c AS (SELECT p.id FROM folio_posting p WHERE p.tenant_id = o.tenant_id AND p.id = o.posting_id
+  UNION ALL SELECT n.id FROM c JOIN folio_posting n ON n.tenant_id = o.tenant_id AND n.source_type = 'WINDOW_MOVE' AND n.source_ref = c.id::text) SELECT id FROM c)`;
+export const paidOutStands = sql`EXISTS (SELECT 1 FROM ${paidOutChain} k WHERE NOT EXISTS (SELECT 1 FROM folio_posting x WHERE x.tenant_id = o.tenant_id AND x.reverses_posting_id = k.id))`;
+
 export interface Tender { method: string; kind: string; n: number; total: string }
 /** One foreign currency in a drawer (D6): cash taken from guests and bought at the exchange, and what should be there. */
 export interface ForeignInDrawer { currency: string; payments: number; exchanges: number; taken: bigint; bought: bigint; expected: bigint }
@@ -18,7 +26,7 @@ export async function drawerFigures(trx: Trx, sessionId: string, openingFloat: s
   // security deposits are not payments, but cash taken or handed back for them is in the drawer all the same
   const hold = await sql<Tender>`SELECT method, 'DEPOSIT_HELD' AS kind, count(*)::int AS n, sum(amount_minor)::text AS total FROM security_deposit WHERE tenant_id = ${t} AND cashier_session_id = ${sessionId} GROUP BY method
     UNION ALL SELECT method, 'DEPOSIT_RETURNED', count(*)::int, sum(amount_minor)::text FROM security_deposit_event WHERE tenant_id = ${t} AND cashier_session_id = ${sessionId} AND kind = 'REFUND' GROUP BY method
-    UNION ALL SELECT 'CASH', 'PAID_OUT', count(*)::int, sum(amount_minor)::text FROM paid_out WHERE tenant_id = ${t} AND cashier_session_id = ${sessionId} HAVING count(*) > 0`.execute(trx);   // cash paid out for guests (15.21)
+    UNION ALL SELECT 'CASH', 'PAID_OUT', count(*)::int, sum(o.amount_minor)::text FROM paid_out o WHERE o.tenant_id = ${t} AND o.cashier_session_id = ${sessionId} AND ${paidOutStands} HAVING count(*) > 0`.execute(trx);   // cash paid out for guests (15.21), less any taken back as a mistake
   rows.rows.push(...hold.rows);
   // foreign cash (D6): what guests handed over, and the change given back in the branch's own currency
   const fp = await sql<{ currency: string; n: number; taken: string; change: string; value: string }>`SELECT tendered_currency AS currency, count(*)::int AS n, sum(tendered_minor)::text AS taken,

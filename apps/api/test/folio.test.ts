@@ -316,6 +316,27 @@ describe('cancellation fees on the folio', () => {
     expect((await folio(w, b2)).folio).toBeNull();
     expect(await check(w)).toEqual([]);
   });
+
+  it('a party with one room’s fee charged and another’s waived: the booking says how much was waived, as the bill does', async () => {
+    const w = await sunset(); await setBd(w, '2026-11-01'); testClock.set(zonedToUtcMs('2026-11-01', '10:00', 'Asia/Karachi'));
+    const q = (await call('POST', u(w, 'quotes'), O, { arrival: '2026-11-02', departure: '2026-11-04', adults: 2, channel: 'PHONE' })).json();
+    const tok = q.options.find((x: any) => x.plan.code === 'BAR').quoteToken;
+    const g = await ok(call('POST', '/v1/guests', O, { fullName: `Party ${++n}`, phone: `0300${String(4600000 + n).slice(-7)}`, nationality: 'PK' }), 201);
+    const r = await ok(call('POST', u(w, 'reservations'), O, { guestId: g.id, source: 'PHONE', lines: [{ quoteToken: tok }, { quoteToken: tok }] }, key()), 201);
+    const a = await ok(call('POST', u(w, `reservations/${r.id}/cancel`), O, { reason: 'Room A off', lineIds: [r.lines[0].id] }));
+    const fee = a.penalty.amount as string;
+    expect(a.reservation.penalty).toMatchObject({ amount: { amount: fee }, waived: false, waivedAmount: { amount: '0.00' }, charged: { amount: fee } });
+    const b = await ok(call('POST', u(w, `reservations/${r.id}/cancel`), OM, { reason: 'Room B off, goodwill', lineIds: [r.lines[1].id], waiveFee: true }));
+    const twice = (Number(fee) * 2).toFixed(2);
+    expect(b.reservation.penalty).toMatchObject({ amount: { amount: twice }, waived: false, waivedAmount: { amount: fee }, charged: { amount: fee } });
+    const f = await folio(w, { id: r.id });
+    expect(f.postings.filter((p: any) => p.txnCode === 'CANCEL_FEE').map((p: any) => p.amount.amount)).toEqual([fee]);       // the bill: one fee
+    expect(f.folio.balance.amount).toBe(fee);
+    // reinstating both takes it all back
+    await ok(call('POST', u(w, `reservations/${r.id}/reinstate`), O, { reason: 'Party back on' }));
+    expect((await ok(call('GET', u(w, `reservations/${r.id}`), O))).penalty).toMatchObject({ amount: { amount: '0.00' }, waived: false, waivedAmount: { amount: '0.00' } });
+    expect(await check(w)).toEqual([]);
+  });
 });
 
 describe('waiving a fee that was already charged', () => {
@@ -338,14 +359,24 @@ describe('waiving a fee that was already charged', () => {
     const r = await ok(waive(w, b.id, mgr.hm));
     expect(r).toMatchObject({ waived: { amount: '12000.00' }, balance: { amount: '0.00' } });
     expect(r.reservation.penalty).toMatchObject({ amount: { amount: '12000.00' }, waived: true, onBill: { amount: '0.00' } });
+    // all of it is waived as an amount too, so what was charged reads nothing everywhere that counts it (the Day Review, the guest page, OTA claims)
+    expect(r.reservation.penalty).toMatchObject({ waivedAmount: { amount: '12000.00' }, charged: { amount: '0.00' } });
+    const day = (await ok(call('GET', `/v1/properties/${w.pid}/day-review?date=2026-11-01`, O))).cancelled.find((c: any) => c.reservationId === b.id);
+    expect(day).toMatchObject({ penalty: { amount: '0.00' }, waived: { amount: '12000.00' } });
     expect(r.reservation.status).toBe('CANCELLED');
     expect(r.reservation.history.at(-1)).toMatchObject({ action: 'FEE_WAIVED', reason: 'Goodwill: flight cancelled', details: { amount: { amount: '12000.00' } } });
+    // it is in the two audit reports that list money events and managers' overrides, with who did it and the reason given (audit rows carry the database clock's date)
+    const range = 'from=2026-11-01&to=2027-06-30';
+    const money = await ok(call('GET', u(w, `insights/folio-payment-audit?${range}&view=reversals`), O));
+    expect(money.rows.filter((x: any) => x.action === 'Reservation waive fee')).toEqual([expect.objectContaining({ why: 'Goodwill: flight cancelled', flag: 'Review' })]);
+    const over = await ok(call('GET', u(w, `insights/approvals-overrides?${range}`), O));
+    expect(over.rows.filter((x: any) => x.what === 'Reservation waive fee')).toEqual([expect.objectContaining({ kind: 'Override', why: 'Goodwill: flight cancelled' })]);
     expect((await folio(w, b)).postings.map((p: any) => [p.type, p.txnCode, p.amount.amount])).toEqual([['CHARGE', 'CANCEL_FEE', '12000.00'], ['REVERSAL', 'CANCEL_FEE', '-12000.00']]);
     await code(waive(w, b.id, mgr.hm), 409, 'NO_FEE_TO_WAIVE');
     // reinstated and cancelled late again: it is charged afresh, and is no longer waived
     await ok(call('POST', u(w, `reservations/${b.id}/reinstate`), O, { reason: 'Coming after all' }));
     await ok(call('POST', u(w, `reservations/${b.id}/cancel`), O, { reason: 'Not coming' }));
-    expect((await res()).penalty).toMatchObject({ waived: false, onBill: { amount: '12000.00' } });
+    expect((await res()).penalty).toMatchObject({ waived: false, onBill: { amount: '12000.00' }, waivedAmount: { amount: '0.00' }, charged: { amount: '12000.00' } });
     expect(await check(w)).toEqual([]);
   });
 
@@ -372,6 +403,24 @@ describe('waiving a fee that was already charged', () => {
     await ok(call('POST', u(w, `ota-receivables/${c.claim.id}/void`), OM, { reason: 'We are not claiming it' }));
     await ok(waive(w, b.id, OM));
     expect((await folio(w, b)).folio.balance.amount).toBe('0.00');
+    expect(await check(w)).toEqual([]);
+  });
+
+  it('not while a booking site has been asked for it, even when the guest paid other charges on the same bill', async () => {
+    const w = await sunset(); await setBd(w, '2026-11-01'); testClock.set(zonedToUtcMs('2026-11-01', '10:00', 'Asia/Karachi')); await openCash(w);
+    const b = await book(w, { arrival: '2026-11-02', departure: '2026-11-04', source: 'OTA_BOOKING_COM' });
+    await ok(call('POST', u(w, `reservations/${b.id}/cancel`), O, { reason: 'Guest cancelled' }));
+    const f = await folio(w, b);
+    await ok(call('POST', u(w, `folios/${f.folio.id}/charges`), O, { txnCode: 'TRANSPORT_OWNED', amount: '12000', description: 'Airport pick-up' }), 201);
+    await ok(pay(w, b, { method: 'CASH', amount: '12000' }), 201);                                      // the guest paid for the pick-up
+    const c = await ok(call('POST', u(w, `reservations/${b.id}/ota-claim`), { ...OM, 'idempotency-key': `waive2-${b.id}` }, { kind: 'LATE_CANCELLATION' }), 201);
+    expect(c.claim.amount.amount).toBe('12000.00'); expect((await folio(w, b)).folio.balance.amount).toBe('0.00');
+    // waiving would leave the guest 12000 to take back, while the site still owes the fee
+    await code(waive(w, b.id, OM), 409, 'FEE_MOVED');
+    expect((await folio(w, b)).folio.balance.amount).toBe('0.00');
+    await ok(call('POST', u(w, `ota-receivables/${c.claim.id}/void`), OM, { reason: 'We are not claiming it' }));
+    const r = await ok(waive(w, b.id, OM));
+    expect(r).toMatchObject({ waived: { amount: '12000.00' }, balance: { amount: '0.00' } });              // the pick-up stays paid; nothing to give back
     expect(await check(w)).toEqual([]);
   });
 

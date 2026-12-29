@@ -114,11 +114,26 @@ describe('Bank Book, Cash Book and Petty Cash in the ledger', () => {
     await ok(call('POST', `/v1/petty/issues/${ho.id}/undo`, A, { reason: 'sent by bank instead' }));
     t = await tb(); expect(t.balanced).toBe(true); expect(net(await tb(blvd), '1040')).toBe(0); expect(net(t, '1010')).toBe(27500);
 
+    // two people correct the same entry's head at the same moment: they take turns, so the expense is counted once, under the head that ended up on the entry
+    const lamps = await ok(call('POST', '/v1/books/entries', A, { book: 'CASH', branchId: blvd, kind: 'EXPENSE', date: '2026-11-05', amount: '700', party: 'Shop', purpose: 'Lamps', ledgerAccountId: acct('5200') }), 201);
+    const t0 = await tb(); const moved = (t1: any, c: string) => net(t1, c) - net(t0, c);
+    const both = await Promise.all(['5020', '5100'].map((c) => call('PUT', `/v1/books/entries/${lamps.id}/account`, A, { accountId: acct(c) })));
+    expect(both.map((r) => r.statusCode)).toEqual([200, 200]);
+    const head = (await ok(call('GET', `/v1/books/cash?branchId=${blvd}&from=2026-11-01&to=2026-11-30`, A))).lines.find((l: any) => l.id === lamps.id).entry.ledger.account.code as string;
+    t = await tb(); expect(t.balanced).toBe(true);
+    expect(moved(t, '5200')).toBe(-700); expect(moved(t, head)).toBe(700); expect(moved(t, head === '5020' ? '5100' : '5020')).toBe(0);
+    // a void and a change of head at once: whichever goes second sees the first; either way the entry comes out of the ledger whole
+    const race = await Promise.all([call('POST', `/v1/books/entries/${lamps.id}/void`, A, { reason: 'bought twice' }), call('PUT', `/v1/books/entries/${lamps.id}/account`, A, { accountId: acct('5150') })]);
+    expect(race[0].statusCode, race[0].body).toBe(200); expect([200, 409]).toContain(race[1].statusCode);
+    t = await tb(); expect(t.balanced).toBe(true);
+    for (const c of ['5020', '5100', '5150']) expect(moved(t, c)).toBe(0);
+    expect(moved(t, '5200')).toBe(-700); expect(moved(t, '1010')).toBe(700);                        // the entry as it stood before t0, gone with the void
+
     // switched off: entries go on being kept, and nothing more is posted
     await ok(call('POST', '/v1/finance/pms/disable', OM)); const before = (await posted()).length;
     await ok(call('POST', '/v1/books/entries', A, { book: 'CASH', branchId: blvd, kind: 'EXPENSE', date: '2026-11-05', amount: '100', party: 'Shop', purpose: 'Bulbs' }), 201);
     expect((await posted()).length).toBe(before);
     const audit = await adminDb.selectFrom('audit_log').select('action').where('tenant_id', '=', T.tenantId).where('action', '=', 'books.entry.account').execute();
-    expect(audit).toHaveLength(1);
+    expect(audit).toHaveLength(race[1].statusCode === 200 ? 4 : 3);
   });
 });

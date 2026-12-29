@@ -142,12 +142,14 @@ describe('conference room', () => {
     await code(call('POST', S(w, `/bookings/${h3.id}/cancel`), O, { reason: 'Host cancelled' }), 409, 'BILL_HAS_PAYMENTS');
   });
 
-  it('booking needs the right to book; a stay that is over is refused; a company can be noted on a separate bill', async () => {
+  it('booking needs the right to book; a stay that is over is refused; someone who may see companies can note one on a separate bill', async () => {
     const w = await sunset(); at('2026-11-05', '10:00'); await setBd(w, '2026-11-05');
     const s = await hall(w); const clerk = await staff(w, 'cashier'); const desk = await staff(w, 'front_desk_agent');
     await code(hire(w, s, {}, clerk.h), 403, 'PERMISSION_DENIED');
     const co = await ok(call('POST', '/v1/companies', OM, { name: `Acme ${++n}`, creditLimit: '100000', termsDays: 30 }), 201);
-    expect(await ok(hire(w, s, { companyId: co.id }, desk.h), 201)).toMatchObject({ company: { id: co.id } });
+    await code(hire(w, s, { companyId: co.id }, desk.h), 403, 'PERMISSION_DENIED');                                  // the desk does not choose companies (it can bill a hire that has one)
+    expect(await ok(hire(w, s, { companyId: co.id }), 201)).toMatchObject({ company: { id: co.id } });
+    await ok(hire(w, s, { startTime: '19:00', endTime: '21:00', pricing: 'HOURLY' }, desk.h), 201);
     const b = await book(w, { arrival: '2026-11-05', departure: '2026-11-06' }); await checkIn(w, b, '102'); await ok(call('POST', u(w, `reservations/${b.id}/rooms/${b.line}/check-out`), OM, { reason: 'left early', balanceReason: 'test: settled elsewhere' }));
     await code(hire(w, s, { billTo: 'STAY', reservationId: b.id, startTime: '20:00', endTime: '21:00', pricing: 'HOURLY' }), 422, 'STAY_NOT_ACTIVE');
   });

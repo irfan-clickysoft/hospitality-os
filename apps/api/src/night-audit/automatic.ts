@@ -82,6 +82,9 @@ export class AutomaticNightRun {
     });
     if (last?.status === 'RUNNING' && now - new Date(last.updated_at).getTime() <= STALE_RUN_MS) return none;   // someone is closing the day right now
 
+    // the day is closed in the name of whoever switched this on: only while they still may switch it on here, not once they have left or lost the role (D-104)
+    const setter = await this.setter(p.id, s.set_by);
+    if (!setter.inCharge) return this.wait(p, s, [{ kind: 'SETTER_GONE', count: 1 }], [], today, setter.name);
     if (behind > 1) return this.wait(p, s, [{ kind: 'DAYS_BEHIND', count: behind }], [], today);                // yesterday cannot be closed before the days before it, and those had their night
     if (reopened) return this.wait(p, s, [{ kind: 'REOPENED', count: 1 }], [], today);                           // a manager is putting something right on that day
     if ((before?.failures ?? 0) >= MOST_FAILURES) return none;
@@ -107,11 +110,20 @@ export class AutomaticNightRun {
     }
   }
 
-  private async wait(p: Branch, s: AutoSchedule, reasons: AutoReason[], details: AuditException[], today: string): Promise<{ outcome: Outcome; emailed: number }> {
+  /** Whoever switched it on: an account not switched off, that may still switch it on at this branch? */
+  private async setter(propertyId: string, userId: string): Promise<{ inCharge: boolean; name: string }> {
+    const u = await this.tdb.tx((trx) => trx.selectFrom('staff_user').select(['full_name', 'status']).where('id', '=', userId).executeTakeFirst());
+    const inCharge = !!u && u.status !== 'DISABLED' && (await this.authz.check(userId, { permission: 'nightaudit.override', scope: { propertyId } })).effect === 'ALLOW';
+    return { inCharge, name: u?.full_name ?? '' };
+  }
+
+  private async wait(p: Branch, s: AutoSchedule, reasons: AutoReason[], details: AuditException[], today: string, setterName = ''): Promise<{ outcome: Outcome; emailed: number }> {
     const a = await this.note(p, { status: 'WAITING', reasons });
     const day = dayName(p.business_date), until = said(s.run_hour + KEEP_TRYING_HOURS), kinds = new Set(reasons.map((r) => r.kind));
     const lines = kinds.has('DAYS_BEHIND') ? [`${p.name} is ${reasons[0]!.count} days behind: ${day} was never closed. Stay360 closes only the day that has just ended by itself, so someone needs to close the days that were missed. After that it runs by itself again.`]
       : kinds.has('REOPENED') ? [`${day} at ${p.name} was closed and then reopened, so Stay360 leaves it to a person. When everything is put right, close it again.`]
+      : kinds.has('SETTER_GONE') ? [`Stay360 closes the day at ${p.name} by itself in the name of the manager who switched it on${setterName ? `, ${setterName}` : ''}. That account can no longer manage the night audit here (it was switched off, or its role changed), so ${day} was not closed.`, '',
+        'Close the day yourself. If it should go on closing by itself, a manager switches it on again on the same screen: from then on it runs in their name.']
       : [`Stay360 tried to close ${day} at ${p.name} by itself at ${said(s.run_hour)}, but something is in the way:`, '', ...details.flatMap((e) => inWords(e, p.timezone)), '',
         kinds.has('ARRIVAL_PENDING') ? 'Check in whoever is here, then close the day yourself: guests who have not come are marked as no-shows.'
           : `Put this right before ${until} and Stay360 closes the day by itself a few minutes later. After ${until}, close it yourself.`];

@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { sql } from 'kysely';
+import { sql, type Selectable } from 'kysely';
+import type { DB } from '@hos/db';
 import { z } from 'zod';
 import { Money } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
@@ -53,12 +54,23 @@ export class BillCorrectionsService {
     return r;
   }
 
+  /**
+   * Lines that have their own way off the bill, with its own right to decide it: a correction, which whoever approves refunds approves, is not that way.
+   * A line moved to another bill window is judged by the line it began as.
+   */
+  private async askable(trx: Trx, line: Selectable<DB['folio_posting']>) {
+    if (line.posting_type === 'TAX') throw err(422, 'ASK_FOR_THE_CHARGE', 'Tax goes with its charge. Ask for the charge it belongs to.');
+    const o = await this.folios.originOf(trx, line);
+    if (o.source_type === 'PENALTY') throw err(422, 'USE_WAIVE', 'A cancellation or no-show charge is waived by a manager, on the booking.');
+    if (o.source_type === 'TIMING_FEE') throw err(422, 'USE_TIMING_FEE', 'An early check-in or late check-out fee is decided by a manager, who may waive it. A manager takes a wrong one off the bill.');
+    if (o.source_type === 'DAMAGE') throw err(422, 'USE_DAMAGE_CASE', 'A damage charge is decided on its damage case. A manager takes a wrong one off the bill.');
+  }
+
   async ask(propertyId: string, folioId: string, postingId: string, userId: string, i: z.infer<typeof AskIn>) {
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId);
       const { f, orig, right } = await this.folios.wrongLineIn(trx, propertyId, folioId, postingId, i.rightAmount);      // everything that would stop the correction is said now, not after approval
-      if (orig.posting_type === 'TAX') throw err(422, 'ASK_FOR_THE_CHARGE', 'Tax goes with its charge. Ask for the charge it belongs to.');
-      if (orig.source_type === 'PENALTY') throw err(422, 'USE_WAIVE', 'A cancellation or no-show charge is waived by a manager, on the booking.');
+      await this.askable(trx, orig);
       await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`bill_correction:${currentTenant().tenantId}`}, 0))`.execute(trx);      // two desks asking in the same moment get two numbers
       const open = await trx.selectFrom('bill_correction').select('seq').where('posting_id', '=', postingId).where('status', '=', 'REQUESTED').executeTakeFirst();
       if (open) throw err(409, 'CORRECTION_OPEN', `${correctionNo(open.seq)} is already open for this line`, { no: correctionNo(open.seq) });
@@ -82,8 +94,9 @@ export class BillCorrectionsService {
       await this.scope.assert('refund.approve', [r.property_id]);
       if (r.status !== 'REQUESTED') throw err(409, 'REQUEST_DECIDED', 'This request is not waiting for approval');
       if (r.requested_by === userId) throw err(403, 'OWN_REQUEST', 'Someone else must approve a request you made');
+      await this.askable(trx, await trx.selectFrom('folio_posting').selectAll().where('id', '=', r.posting_id).executeTakeFirstOrThrow());      // asked for before these lines were kept out
       const f = await this.folios.folioRow(trx, r.property_id, r.folio_id);
-      const done = await this.folios.correctIn(trx, { propertyId: r.property_id, folioId: r.folio_id, postingId: r.posting_id, userId, reason: `${r.reason} (${correctionNo(r.seq)})`, rightAmount: r.right_minor === null ? null : Money.ofMinor(BigInt(r.right_minor), f.currency).toDecimalString() });
+      const done = await this.folios.correctIn(trx, { propertyId: r.property_id, folioId: r.folio_id, postingId: r.posting_id, userId, reason: `${r.reason} (${correctionNo(r.seq)})`, rightAmount: r.right_minor === null ? null : Money.ofMinor(BigInt(r.right_minor), f.currency).toDecimalString(), requestId: r.id });
       await trx.updateTable('bill_correction').set({ status: 'DONE', decided_by: userId, decided_at: new Date(this.clock.now()), decision_note: i.note || null, new_posting_id: done.postingId }).where('id', '=', r.id).execute();
       await this.audit.record(trx, { action: 'folio.correction_approved', resourceType: 'folio', resourceId: r.folio_id, propertyId: r.property_id, after: { request: correctionNo(r.seq), postingId: r.posting_id }, note: i.note });
       return this.one(trx, r.id, userId);

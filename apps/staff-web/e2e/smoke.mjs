@@ -26,8 +26,11 @@ async function login(ctx, email, tenant = 'sunset') {
   await page.waitForSelector('.task');
   check('lists two rooms, most urgent first', (await page.locator('.task .room-no').allTextContents()).length === 2);
   await page.screenshot({ path: `${OUT}/01-bilal-my-rooms.png` });
+  // a room's card is brought to the middle of the screen before its button is tapped, as a person scrolls: on a phone the bottom bar covers the foot of the screen
+  const tap = async (card, name) => { await card.evaluate((e) => e.scrollIntoView({ block: 'center' })); await card.getByRole('button', { name }).click(); };
+  const shown = (text) => page.getByText(text).first().waitFor({ timeout: 5000 }).then(() => true).catch(() => false);
   const first = page.locator('.task').first();
-  await first.getByRole('button', { name: 'Start cleaning' }).click();
+  await tap(first, 'Start cleaning');
   await page.waitForSelector('.task.active');
   check('start puts the room in "Cleaning now"', await page.locator('.task.active').getByText('Cleaning now').count() === 1);
   check('second room cannot be started meanwhile', await page.locator('.task:not(.active) button.primary').first().isDisabled());
@@ -35,12 +38,12 @@ async function login(ctx, email, tenant = 'sunset') {
   // offline: finish, then start the next, all on the phone
   await ctx.setOffline(true);
   await page.evaluate(() => window.dispatchEvent(new Event('offline')));
-  await page.locator('.task.active').getByRole('button', { name: 'Finished' }).click();
+  await tap(page.locator('.task.active'), 'Finished');
   await page.waitForSelector('.banner');
   check('offline banner shows', await page.getByText('No signal').count() > 0);
-  check('finished is shown immediately and queued', await page.getByText('1 waiting to send').count() > 0);
-  await page.locator('.task').filter({ hasText: /To do/ }).first().getByRole('button', { name: 'Start cleaning' }).click();
-  check('two actions waiting', await page.getByText('2 waiting to send').count() > 0);
+  check('finished is shown immediately and queued', await shown('1 waiting to send'));
+  await tap(page.locator('.task').filter({ hasText: /To do/ }).first(), 'Start cleaning');
+  check('two actions waiting', await shown('2 waiting to send'));
   await page.screenshot({ path: `${OUT}/03-bilal-offline.png` });
   await ctx.setOffline(false);
   await page.evaluate(() => window.dispatchEvent(new Event('online')));

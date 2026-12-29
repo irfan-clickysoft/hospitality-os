@@ -3,6 +3,7 @@ import { api } from '../api/client.js';
 import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
+import { useStepUp } from '../lib/stepup.js';
 import { addDays, money } from '../lib/format.js';
 import { navigate } from '../shell/router.js';
 import { useAuth } from '../state.js';
@@ -112,8 +113,8 @@ export function MoveBranchSheet({ r, onClose }: { r: ReservationDetail; onClose:
   const others = properties.filter((p) => p.id !== property!.id && p.status === 'LIVE');
   const live = r.lines.filter((l) => l.status === 'CONFIRMED' || l.status === 'OPTION');
   const [to, setTo] = useState(others[0]?.id ?? ''); const [opts, setOpts] = useState<Record<string, Option[]>>({}); const [pick, setPick] = useState<Record<string, string>>({});
-  const [reason, setReason] = useState(''); const [done, setDone] = useState<{ id: string; conf: string; deposit: Amount | null } | null>(null);
-  const load = useAction(); const a = useAction();
+  const [reason, setReason] = useState(''); const [done, setDone] = useState<{ id: string; conf: string; deposit: Amount | null; agentLeft: { name: string; amount: Amount } | null } | null>(null);
+  const load = useAction(); const a = useAction(); const withStepUp = useStepUp();
   useEffect(() => {
     if (!to) return; setOpts({}); setPick({});
     void load.run(async () => {
@@ -135,6 +136,7 @@ export function MoveBranchSheet({ r, onClose }: { r: ReservationDetail; onClose:
       {done ? (
         <div className="stack">
           <p className="okbox" role="status">{t('mb.done', { branch: branch?.name ?? '', conf: done.conf })}{done.deposit ? ` ${t('mb.depositMoved', { amount: money(done.deposit) })}` : ''}</p>
+          {done.agentLeft && <p className="warnbox" role="note">{t('mb.agentLeft', { name: done.agentLeft.name, amount: money(done.agentLeft.amount) })}</p>}
           <div className="actions"><button className="primary" onClick={() => openAt(to, done.id)}>{t('crs.open', { branch: branch?.name ?? '' })}</button><button onClick={onClose}>{t('common.close')}</button></div>
         </div>
       ) : others.length === 0 ? <p className="muted">{t('mb.noBranch')}</p> : (
@@ -152,8 +154,8 @@ export function MoveBranchSheet({ r, onClose }: { r: ReservationDetail; onClose:
           <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
           <div className="actions"><button className="primary" disabled={!ready || a.busy || load.busy} onClick={async () => {
             const lines = live.map((l) => ({ lineId: l.id, quoteToken: (opts[l.id] ?? []).find((o) => `${o.roomType.id}:${o.plan.id}` === pick[l.id])!.quoteToken! }));
-            const x = await a.run(() => api<{ to: { reservationId: string; confirmationNo: string }; deposit: Amount | null }>('POST', `/v1/properties/${property!.id}/reservations/${r.id}/move-branch`, { toPropertyId: to, lines, reason: reason.trim() }, ik()));
-            if (x) setDone({ id: x.to.reservationId, conf: x.to.confirmationNo, deposit: x.deposit });
+            const x = await a.run(() => withStepUp(() => api<{ to: { reservationId: string; confirmationNo: string }; deposit: Amount | null; agentLeft: { name: string; amount: Amount } | null }>('POST', `/v1/properties/${property!.id}/reservations/${r.id}/move-branch`, { toPropertyId: to, lines, reason: reason.trim() }, ik())));
+            if (x) setDone({ id: x.to.reservationId, conf: x.to.confirmationNo, deposit: x.deposit, agentLeft: x.agentLeft ?? null });
           }}>{t('mb.move', { branch: branch?.name ?? '' })}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
         </div>)}
     </Sheet>

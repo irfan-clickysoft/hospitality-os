@@ -36,7 +36,10 @@ Open it on your phone via your Mac's LAN address (`http://<mac-ip>:3001`) — "A
 ```bash
 pnpm --filter @hos/staff-web test        # translation parity, offline queue
 pnpm --filter @hos/staff-web build
-# browser tests against the running stack (need: npx playwright install chromium; the API allows 15 sign-ins per account per 10 minutes, so do not loop them)
+# browser tests (need: pnpm --filter @hos/staff-web exec playwright install chromium). The runner starts the staff app and the API itself, on the local demo, restarting the API before each test (it allows 15 sign-ins per account per 10 minutes):
+bash scripts/e2e-browser.sh smoke flows a11y                         # what CI runs, on a fresh demo
+bash scripts/e2e-browser.sh --reset books finance refundapproval     # tests that need the demo as the reset leaves it: rebuilds hos_dev before each one
+# or one at a time against a stack you started yourself:
 node apps/staff-web/e2e/smoke.mjs ./shots      # housekeeping: attendant, offline, Urdu, supervisor board
 node apps/staff-web/e2e/desk.mjs ./shots       # front office: book, check in, pay, check out, walk-in, rack, cashier, audit (run after scripts/reset-dev.sh)
 node apps/staff-web/e2e/flows.mjs ./shots      # the three workflows (late check-in, moving a guest, check-out with a balance) with their exceptions, plus roles, phone, Urdu, keyboard (run after scripts/reset-dev.sh)

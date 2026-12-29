@@ -142,7 +142,7 @@ describe('shared rooms', () => {
     await ok(call('POST', u(w, 'cashier/sessions'), O(), { openingFloat: '1000' }), 201);
     await ok(call('POST', u(w, `reservations/${r.id}/payments`), O(), { method: 'CASH', amount: '6000' }, key()), 201);
     await ok(call('POST', u(w, `folios/${s.bill.folioId}/payments`), O(), { method: 'CASH', amount: '6000' }, key()), 201);
-    const out = await ok(call('POST', u(w, `reservations/${r.id}/rooms/${line}/check-out`), O(), { leftOn: '2026-11-06', reason: 'Left early, both of them' }));
+    const out = await ok(call('POST', u(w, `reservations/${r.id}/rooms/${line}/check-out`), K.k.OM, { leftOn: '2026-11-06', reason: 'Left early, both of them' }));   // nights off the bill: a fresh second factor (D-24)
     expect(out.lines[0].status).toBe('CHECKED_OUT');
     const v = await windows(w, r.id);
     expect(roomCharges(v.windows[0])).toEqual([['2026-11-05', 'ROOM', '6000.00']]);

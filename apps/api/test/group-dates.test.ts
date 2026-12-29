@@ -234,6 +234,13 @@ describe('a guest who stays on after their group', () => {
     const folio = (await ok(call('GET', u(w, `reservations/${b.id}/folio`), O))).folio;
     await ok(call('POST', u(w, 'cashier/sessions'), O, { openingFloat: '0' }), 201);
     await ok(call('POST', u(w, `folios/${folio.id}/payments`), O, { method: 'CASH', amount: folio.balance.amount }, key()), 201);
+    // what the desk was asked to do as the guest leaves the group stay and as their own begins: the changeover waits for each, as check-out and check-in do
+    const alert = async (id: string, moment: string, message: string) => (await ok(call('POST', u(w, `reservations/${id}/alerts`), O, { moment, message }), 201)).items.at(-1).id as string;
+    const outAlert = await alert(b.id, 'CHECK_OUT', 'Take back the group lanyard'); const inAlert = await alert(own.id, 'CHECK_IN', 'New key card for the own booking');
+    expect((await code(call('POST', line('changeover'), O, {}), 409, 'ALERTS_OPEN')).alerts.map((a: any) => a.id)).toEqual([outAlert]);
+    await ok(call('POST', u(w, `reservations/${b.id}/alerts/${outAlert}/done`), O));
+    expect((await code(call('POST', line('changeover'), O, {}), 409, 'ALERTS_OPEN')).alerts.map((a: any) => a.id)).toEqual([inAlert]);
+    await ok(call('POST', u(w, `reservations/${own.id}/alerts/${inAlert}/done`), O));
     const hkBefore = await adminDb.selectFrom('room').select('hk_status').where('id', '=', w.room['101']!).executeTakeFirstOrThrow();
     const tasksBefore = await adminDb.selectFrom('housekeeping_task').select('id').where('room_id', '=', w.room['101']!).execute();
     const r = await ok(call('POST', line('changeover'), O, {}));

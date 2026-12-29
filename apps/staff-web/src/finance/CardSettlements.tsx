@@ -3,7 +3,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { money, houseCurrency } from '../lib/format.js';
+import { money, shortDate, houseCurrency } from '../lib/format.js';
 import { Link } from '../shell/router.js';
 import { useAuth } from '../state.js';
 import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
@@ -14,7 +14,7 @@ interface Acct { id: string; kind: string; name: string; currency: string; close
 interface Bank { id: string; label: string; name: string; currency: string; personal: string | null }
 interface Overview { today: string; companyWide: boolean; ledgerFrom: string | null; accounts: Acct[]; banks: Bank[] }
 interface OpenLine { key: string; source: string; id: string; date: string; branch: { id: string; name: string } | null; party: string | null; what: string; doc: string | null; receiptNo: string | null; reference: string | null; method: string | null; way: 'CARD' | 'WALLET'; amount: Amount; expectedFee: Amount | null; ageDays: number }
-interface OpenRes { account: { id: string; kind: string; name: string; currency: string }; rates: Rates; today: string; lines: OpenLine[] }
+interface OpenRes { account: { id: string; kind: string; name: string; currency: string }; rates: Rates; today: string; start: { from: string; why: 'OPENING' | 'BEFORE_SETTLEMENTS' } | null; lines: OpenLine[] }
 interface Item {
   id: string; number: string; date: string; from: { id: string; name: string }; bank: { id: string; label: string }; payments: number; gross: Amount; received: Amount; fee: Amount; expectedFee: Amount | null; difference: Amount | null; feePct: string | null;
   reference: string | null; note: string | null; by: string | null; at: string; undone: { at: string; reason: string } | null; ledger: { voucher: { id: string; number: string | null } | null; waiting: boolean };
@@ -34,7 +34,7 @@ const ageTone = (d: number | null) => (d === null ? 'neutral' : d > 7 ? 'urgent'
 
 /** Card settlements: what card machines, the online gateway and wallets took that the bank has not paid out yet, and recording each deposit when it arrives. */
 export function CardSettlements() {
-  const { t } = useT(); const { can } = useAuth(); const { problem, run } = useAction();
+  const { t, locale } = useT(); const { can } = useAuth(); const { problem, run } = useAction();
   const [ov, setOv] = useState<Overview | null>(null);
   const [sel, setSel] = useState('');
   const [open, setOpen] = useState<OpenRes | null>(null);
@@ -91,6 +91,7 @@ export function CardSettlements() {
         <div className="row between wrap"><h3>{t('stl.openFor', { a: acct.name })}</h3>
           <div className="row wrap">{(can('finance.setup') || can('paymentaccount.view')) && <button onClick={() => setSheet('fees')}>{t('stl.fees')}</button>}</div>
         </div>
+        {open.start && <p className="muted small">{t(open.start.why === 'OPENING' ? 'stl.startOpening' : 'stl.startBefore', { d: shortDate(open.start.from, locale) })}</p>}
         {open.lines.length === 0 ? <Empty text={t('stl.nothingOpen')} /> : (<>
           <div className="tablewrap"><table className="nighttable small">
             <thead><tr>

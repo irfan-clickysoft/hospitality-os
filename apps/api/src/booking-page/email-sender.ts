@@ -192,7 +192,7 @@ export class BookingEmails implements OnModuleInit {
     const paid = BigInt(r.deposit_paid_minor), due = BigInt(r.deposit_required_minor) - paid;
     const owed = row.kind === 'LAPSED' ? 0n : await this.folios.bookingOwedIn(trx, r.property_id, r.id, r.residency as 'RESIDENT' | 'NON_RESIDENT');
     const account = due > 0n && row.kind !== 'LAPSED' ? await transferAccountOf(trx, r.property_id) : null;
-    const token = row.kind === 'LAPSED' ? null : await guestTokenIn(trx, r.property_id, r.id);
+    const token = row.kind === 'LAPSED' ? null : await guestTokenIn(trx, r.property_id, r.id, now);
     const site = base();                // the guest's own page is part of the staff app's address (#/b/…)
     const page = pageLinks(await liveHostIn(trx), String(t.slug).toLowerCase());   // the hotel's own address once LIVE, else the page's
     const pol = (shown[0]!.policy ?? {}) as { cancellationRule?: CancellationRule | null; noShowRule?: NoShowRule | null; depositRule?: DepositRule | null };

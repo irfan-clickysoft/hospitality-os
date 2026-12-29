@@ -34,7 +34,7 @@ describe('the income audit', () => {
     const ch = await ok(call('POST', u(w, `folios/${folioA}/charges`), O(), { txnCode: 'LAUNDRY', amount: '800', description: 'Shirts' }), 201);
     await ok(call('POST', u(w, `folios/${folioA}/postings/${ch.postingId}/reverse`), OM(), { reason: 'Wrong room' }));
     const sess = await ok(call('POST', u(w, 'cashier/sessions'), desk, { openingFloat: '5000' }), 201);
-    await ok(call('POST', u(w, `reservations/${a.id}/paid-outs`), desk, { amount: '1500', payee: 'Rickshaw driver', reason: 'Taxi from the station' }), 201);
+    await ok(call('POST', u(w, `reservations/${a.id}/paid-outs`), desk, { amount: '1500', payee: 'Rickshaw driver', reason: 'Taxi from the station' }, key()), 201);
     await ok(call('POST', u(w, `cashier/sessions/${sess.id}/close`), desk, { counted: '3400' }));
     const bank = await ok(call('POST', '/v1/payment-accounts', OM(), { kind: 'BANK', name: `Bank ${w.pid.slice(0, 4)}`, bankName: 'Faysal Bank', accountTitle: 'Sunset BnB', accountNumber: '3456-7890123-4521', ownerType: 'COMPANY' }), 201);
     const trf = (await ok(call('POST', u(w, `reservations/${b.id}/payments`), O(), { method: 'BANK_TRANSFER', kind: 'PAYMENT', amount: '5000', reference: 'TRF-77', counterparty: 'Sender', paymentAccountId: bank.id }, key()), 201)).payment as { id: string };

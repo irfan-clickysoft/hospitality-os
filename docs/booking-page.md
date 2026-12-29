@@ -534,17 +534,22 @@ Next, the owner chose that each business may give its page a name under its own 
 - **Only a sub-name, by CNAME:** never a bare domain. The CNAME points to the page's own address (`BOOK_ADDRESS`), or the staff app's name
   where there is none; a TXT record at `_stay360.<name>` holds a proof made for this business when the name was typed.
 - **What was built:**
-  - **Table** `booking_domain` (migration `0148_booking_domain.sql`): one per business, the name unique across businesses, PENDING or
-    LIVE, what the last check did not find, and a lookup by name before the business is known (as for a business's slug).
+  - **Table** `booking_domain` (migration `0148_booking_domain.sql`): one per business, PENDING or LIVE, what the last check did not find,
+    and a lookup by name before the business is known (as for a business's slug). A name is LIVE for one business at most
+    (`0187_booking_domain_claims.sql`): any number may wait on it, so typing another hotel's name first holds nothing, and the one whose
+    proof is found turns LIVE.
   - **API** (`booking-page/hotel-address.ts`): `GET`, `PUT`, `DELETE /v1/booking-page-address` and `POST …/check`; the check asks DNS for
-    both records (a LIVE address whose records went missing stays LIVE and says so); audited. `GET /v1/public-domains/allowed?domain=` for
+    both records; audited. A LIVE address is checked again every hour (the `hotel-addresses` job, `jobs/platform-jobs.ts`): one whose name
+    no longer points to the system goes back to waiting for its records when two checks an hour apart find it so (`0188_booking_domain_lapse.sql`),
+    and links lead to the system's page address again; one whose TXT proof alone went missing stays LIVE and says so. A business may name at
+    most five different addresses in a week. `GET /v1/public-domains/allowed?domain=` for
     the web server. Off until `HOTEL_ADDRESSES=on`.
   - **Serving** (`page-html.ts`): on a LIVE name, `/`, `/<branch>` and `/stop-offers` are that business's pages; a `/book/…` address there
     goes on to the short one, and an old `/book/<business>/…` link anywhere goes on to the hotel's name (308, with what it carried), except a
     manager's preview. Link previews, the emails' *book again* and *stop offers* links, and the manager's screen (address, QR card, website
     button) use the hotel's name once it is LIVE.
   - **Guard** (`authz/permission.guard.ts`): on a hotel's name only the page's routes (`@HotelPage`) and only that business; its origin may
-    book there. Threat model: T17.
+    send to the page's routes only, not to sign-in or the other public routes. Threat model: T17.
   - **Web server** (`deploy/Caddyfile`): a site for hotels' names that gets each certificate when first asked, only for a LIVE name
     (`on_demand_tls`), and serves only the page there; `HOTEL_SITE` and `HOTEL_TLS` follow from `HOTEL_ADDRESSES` in `deploy/docker-compose.yml`.
     Not behind another proxy (`docker-compose.shared.yml`), which would have to get the certificates.

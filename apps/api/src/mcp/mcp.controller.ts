@@ -7,6 +7,7 @@ import { runWithTenant } from '../tenancy/tenant-context.js';
 import { CatalogService, normalisePhone } from './catalog.service.js';
 import { ConnectionsService } from './connections.service.js';
 import { buildServer } from './tools.js';
+import { baseUrl } from './base-url.js';
 
 const MAX_BODY = 64 * 1024;
 /** The address agents are told to connect to; also what OAuth tokens are bound to. */
@@ -15,7 +16,7 @@ const allowedOrigins = () => (process.env.MCP_ALLOWED_ORIGINS ?? '').split(',').
 const CORS_HEADERS = { 'Access-Control-Allow-Methods': 'POST, GET, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'authorization, content-type, accept, mcp-protocol-version, mcp-session-id, last-event-id',
   'Access-Control-Expose-Headers': 'Mcp-Session-Id, WWW-Authenticate', 'Access-Control-Max-Age': '600', Vary: 'Origin' };
 const corsFor = (origin: string | undefined): Record<string, string> => (origin && allowedOrigins().includes(origin) ? { 'Access-Control-Allow-Origin': origin, ...CORS_HEADERS } : {});
-export const mcpUrl = () => `${(process.env.PUBLIC_BASE_URL ?? 'https://stay360.sunsetbb.com').replace(/\/$/, '')}/v1/mcp`;
+export const mcpUrl = () => `${baseUrl()}/v1/mcp`;
 
 /**
  * The MCP server for outside apps (the voice agent). Stateless: every POST stands alone, so it runs on any number of servers.

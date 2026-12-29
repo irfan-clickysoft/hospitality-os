@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import type { z } from 'zod';
 import { Money, addDays, zonedToUtcMs } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
+import { AuthorizationService } from '../authz/authorization.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { fmt, type Trx } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -30,6 +31,7 @@ export class SpacesService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(OutboxService) private readonly outbox: OutboxService,
     @Inject(CLOCK) private readonly clock: ClockLike,
+    @Inject(AuthorizationService) private readonly authz: AuthorizationService,
   ) {}
 
   // ───────────── spaces ─────────────
@@ -184,6 +186,7 @@ export class SpacesService {
   }
 
   async book(propertyId: string, userId: string, i: z.infer<typeof S.CreateBooking>) {
+    if (i.companyId) await this.authz.requireCompanyChoice(userId);       // the hire's bill can then be put on that company's account
     return this.tdb.tx(async (trx) => this.bookIn(trx, propertyId, userId, i));
   }
   /** Books a hire inside the caller's transaction; with an event, as one of its functions, its charge going on the event's bill. */

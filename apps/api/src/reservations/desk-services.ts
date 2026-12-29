@@ -80,7 +80,7 @@ export class DeskServicesService {
       .select(sql<string | null>`(SELECT rm.number FROM room_assignment a JOIN room rm ON rm.tenant_id = a.tenant_id AND rm.id = a.room_id WHERE a.tenant_id = m.tenant_id AND a.assignment_ref = coalesce(m.reservation_room_id, (SELECT x.id FROM reservation_room x WHERE x.tenant_id = m.tenant_id AND x.reservation_id = m.reservation_id ORDER BY x.line_no LIMIT 1)) AND a.ended_at IS NULL ORDER BY a.created_at DESC LIMIT 1)`.as('room'))
       .where('m.property_id', '=', propertyId).orderBy('m.taken_at');
     if (where.reservationId) q = q.where('m.reservation_id', '=', where.reservationId);
-    if (where.waiting) q = q.where('m.delivered_at', 'is', null);
+    if (where.waiting) q = q.where('m.delivered_at', 'is', null).where('r.status', 'not in', ['CANCELLED', 'NO_SHOW']);        // no guest is coming to take it
     const rows = await q.execute();
     const who = await this.names(trx, rows.flatMap((r) => [r.taken_by, r.delivered_by]));
     return rows.map((r) => ({ id: r.id, reservationId: r.reservation_id, confirmationNo: r.confirmation_no, guest: r.guest, lineId: r.reservation_room_id, room: r.room, fromName: r.from_name, fromContact: r.from_contact, message: r.message,
@@ -121,7 +121,9 @@ export class DeskServicesService {
       .select(sql<string | null>`(SELECT rm.number FROM room_assignment a JOIN room rm ON rm.tenant_id = a.tenant_id AND rm.id = a.room_id WHERE a.tenant_id = c.tenant_id AND a.assignment_ref = c.reservation_room_id AND a.ended_at IS NULL ORDER BY a.created_at DESC LIMIT 1)`.as('room'))
       .where('c.property_id', '=', propertyId).orderBy('c.call_at').orderBy('c.id');
     if (where.reservationId) q = q.where('c.reservation_id', '=', where.reservationId);
-    if (where.since) q = q.where((e) => e.or([e('c.closed_at', 'is', null), e('c.closed_at', '>=', where.since!)]));
+    if (where.since) q = q.where((e) => e.or([e('c.closed_at', 'is', null), e('c.closed_at', '>=', where.since!)]))
+      // the desk's list: a call still open for a room that is no longer staying (cancelled, not taken up, gone early) has no one to wake
+      .where((e) => e.or([e('c.closed_at', 'is not', null), e.exists(e.selectFrom('reservation_room as l').select('l.id').whereRef('l.id', '=', 'c.reservation_room_id').whereRef('l.tenant_id', '=', 'c.tenant_id').where('l.status', 'in', ['OPTION', 'CONFIRMED', 'CHECKED_IN']))]));
     const rows = await q.execute(); const now = this.clock.now();
     const who = await this.names(trx, rows.flatMap((r) => [r.created_by, r.closed_by]));
     return rows.map((r) => ({ id: r.id, reservationId: r.reservation_id, lineId: r.reservation_room_id, confirmationNo: r.confirmation_no, guest: r.guest, room: r.room, at: r.call_at, note: r.note, bookedBy: who.get(r.created_by) ?? null,
@@ -166,6 +168,8 @@ export class DeskServicesService {
       .where('t.property_id', '=', propertyId).where('t.removed_at', 'is', null).orderBy('t.due_date').orderBy('t.created_at');
     if (where.department) q = q.where('t.department', '=', where.department);
     if (where.reservationId) q = q.where('t.reservation_id', '=', where.reservationId);
+    // a department's list leaves out the instructions of a booking that was cancelled or not taken up: nobody is coming to need them (the booking keeps them)
+    else if (where.department) q = q.where((e) => e.or([e('r.id', 'is', null), e('r.status', 'not in', ['CANCELLED', 'NO_SHOW'])]));
     // a department's day: what is due that day (done or not), and anything older still waiting
     if (where.upTo) q = q.where((e) => e.or([e('t.due_date', '=', where.on!), e.and([e('t.due_date', '<', where.upTo!), e('t.done_at', 'is', null)])]));
     const rows = await q.execute();

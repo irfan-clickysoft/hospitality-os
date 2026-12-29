@@ -252,7 +252,7 @@ function CaseSheet({ base, id, ota, onDone, onClose }: { base: string; id: strin
 }
 
 interface CaseRow { id: string; seq: number; kind: string; status: string; source: string; cardFailure: string | null; waitUntil: string | null; openedAt: string; reservationId: string; confirmationNo: string; externalRef: string | null; guest: string;
-  next: { step: string; who: 'STAFF' | 'MANAGER'; reference: boolean; outcomes: string[] } | null }
+  next: { step: string; who: 'STAFF' | 'MANAGER'; reference: boolean; outcomes: string[]; marksNoShow?: boolean } | null }
 /** One case's next step, as the person at the OTA's extranet records it. */
 function StepForm({ c, onDone }: { c: { id: string; next: NonNullable<CaseRow['next']>; waitUntil: string | null }; onDone: () => void }) {
   const { t } = useT(); const { property, can } = useAuth(); const stepUp = useStepUp(); const when = useWhen();
@@ -260,6 +260,7 @@ function StepForm({ c, onDone }: { c: { id: string; next: NonNullable<CaseRow['n
   const { busy, problem, run } = useAction();
   const manager = c.next.who === 'MANAGER';
   if (manager && !can('revenue_protect.ota_approve')) return <p className="muted small">{t('rvp.waitManager', { step: t(`rvp.step.${c.next.step}` as Key) })}</p>;
+  if (c.next.marksNoShow && !can('reservation.cancel')) return <p className="muted small">{t('rvp.waitNoShowRight', { step: t(`rvp.step.${c.next.step}` as Key) })}</p>;   // this step marks the booking a no-show
   const waiting = !!c.waitUntil && new Date(c.waitUntil).getTime() > Date.now();
   const go = async () => {
     const body = { step: c.next.step, ...(outcome ? { outcome } : {}), ...(reference.trim() ? { reference: reference.trim() } : {}), ...(note.trim() ? { note: note.trim() } : {}) };

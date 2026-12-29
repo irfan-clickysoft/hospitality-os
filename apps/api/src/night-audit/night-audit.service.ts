@@ -341,7 +341,7 @@ export class NightAuditService {
       SELECT p.txn_code, l.room_type_id, r.source, count(*)::int AS n, sum(p.amount_minor)::text AS amount
       FROM folio_posting p LEFT JOIN reservation_room l ON l.tenant_id = p.tenant_id AND l.id = p.reservation_room_id
         LEFT JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id LEFT JOIN reservation r ON r.tenant_id = f.tenant_id AND r.id = f.reservation_id
-      WHERE p.tenant_id = ${t} AND p.property_id = ${propertyId} AND p.business_date = ${bd}::date AND p.payment_id IS NULL AND p.txn_code NOT IN ('TAX','AR_TRANSFER','OTA_TRANSFER','GROUP_TRANSFER','GROUP_TRANSFER_IN','GROUP_TRANSFER_OUT','GROUP_TRANSFER_BACK','BRANCH_TRANSFER_IN','BRANCH_TRANSFER_OUT') AND p.posting_type IN ('CHARGE','DISCOUNT','REVERSAL','ADJUSTMENT')
+      WHERE p.tenant_id = ${t} AND p.property_id = ${propertyId} AND p.business_date = ${bd}::date AND p.payment_id IS NULL AND p.txn_code NOT IN ('TAX','AR_TRANSFER','OTA_TRANSFER','GROUP_TRANSFER','GROUP_TRANSFER_IN','GROUP_TRANSFER_OUT','GROUP_TRANSFER_BACK','BRANCH_TRANSFER_IN','BRANCH_TRANSFER_OUT','PAID_OUT') AND p.posting_type IN ('CHARGE','DISCOUNT','REVERSAL','ADJUSTMENT')
       GROUP BY p.txn_code, l.room_type_id, r.source ORDER BY p.txn_code`.execute(trx);
     let room = 0n, fees = 0n, other = 0n;
     for (const r of rev.rows) { const a = BigInt(r.amount); if (['ROOM', 'ROOM_EXTRAS', 'ROOM_DISCOUNT'].includes(r.txn_code)) room += a; else if (r.txn_code === 'CANCEL_FEE' || r.txn_code === 'NOSHOW_FEE') fees += a; else other += a; }
@@ -361,7 +361,7 @@ export class NightAuditService {
     const lists = {
       inHouse: (await sql`SELECT rm.number AS room, g.full_name AS guest, r.confirmation_no AS "confirmationNo", l.departure::text AS departure, f.balance_minor::text AS balance FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id
         LEFT JOIN room_assignment a ON a.assignment_ref = l.id AND a.status = 'IN_HOUSE' LEFT JOIN room rm ON rm.id = a.room_id LEFT JOIN folio f ON f.reservation_id = r.id AND f.folio_type = 'GUEST' AND f.status <> 'VOID'
-        WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.status = 'CHECKED_IN' ORDER BY rm.number`.execute(trx)).rows,
+        WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.status = 'CHECKED_IN' AND l.arrival <= ${bd}::date ORDER BY rm.number`.execute(trx)).rows,      // as counted: a guest whose stay starts after the day closed (the audit ran late) is not in house that night
       arrivals: (await sql`SELECT g.full_name AS guest, r.confirmation_no AS "confirmationNo", r.source FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.checked_in_business_date = ${bd}::date ORDER BY r.confirmation_no`.execute(trx)).rows,
       departures: (await sql`SELECT g.full_name AS guest, r.confirmation_no AS "confirmationNo" FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.checked_out_business_date = ${bd}::date ORDER BY r.confirmation_no`.execute(trx)).rows,
       noShows: (await sql`SELECT DISTINCT g.full_name AS guest, r.confirmation_no AS "confirmationNo" FROM reservation_history h JOIN reservation r ON r.id = h.reservation_id JOIN guest g ON g.id = r.guest_id WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.action = 'NO_SHOW' AND h.occurred_at > ${since} AND ${notUndone}`.execute(trx)).rows,
@@ -463,11 +463,15 @@ export class NightAuditService {
         await sql`SAVEPOINT reopen_line`.execute(trx);
         try {
           await this.res.transition(trx, propertyId, resId, 'REINSTATE', { reason: `Day ${day} reopened: ${i.reason}`, lineIds: ls.map((l) => l.lineId), userId });
+          // these rooms' no-show fees, also any since waived: those are off the bill, but still in the booking's fee and its waived part (D-105)
+          const standing = await this.res.noShowFeesStanding(trx, resId, ls.map((l) => l.lineId));
+          let onBill = 0n;
           for (const fee of await this.runFees(trx, propertyId, day, run, [resId])) {           // not already taken back by the reinstatement (another room on the booking may still be cancelled)
-            await this.folios.reversePostingIn(trx, propertyId, fee.id, userId, `Day ${day} reopened: ${i.reason}`, 'DAY_REOPENED');
-            await sql`UPDATE reservation SET penalty_minor = greatest(penalty_minor - ${fee.amount_minor}::bigint, 0) WHERE tenant_id = ${currentTenant().tenantId} AND id = ${resId}`.execute(trx);
+            await this.folios.reversePostingIn(trx, propertyId, fee.id, userId, `Day ${day} reopened: ${i.reason}`, 'DAY_REOPENED'); onBill += BigInt(fee.amount_minor);
           }
-          await sql`UPDATE reservation SET penalty_reason = NULL, penalty_waived = false WHERE tenant_id = ${currentTenant().tenantId} AND id = ${resId} AND penalty_minor = 0`.execute(trx);
+          await this.res.feesOff(trx, propertyId, resId, standing ? standing.total : onBill, standing ? standing.waived : 0n);
+          if (standing) await this.res.noteNoShowFeesOff(trx, propertyId, resId, standing.lines, `Day ${day} reopened: ${i.reason}`);
+          await sql`UPDATE reservation SET penalty_reason = NULL, penalty_waived = false, penalty_waived_minor = 0 WHERE tenant_id = ${currentTenant().tenantId} AND id = ${resId} AND penalty_minor = 0`.execute(trx);
           await sql`RELEASE SAVEPOINT reopen_line`.execute(trx);
           reinstated.push(ls[0]!.confirmationNo);
           feesTakenOff += Money.parse(ls[0]!.fee.amount, ls[0]!.fee.currency).minor;                    // the fee is the booking's, shown on each of its rooms

@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { sql } from 'kysely';
-import { addUser, adminDb, as, assignRole, createTestApp, provision } from './harness.js';
+import { addUser, adminDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
+// the books take today as up to 14 hours ahead of UTC (Pakistan's evening); the day after that is in the future, whenever this runs
+const pastToday = () => new Date(testClock.now() + 14 * 3600_000 + 86_400_000).toISOString().slice(0, 10);
 
 // the hotels' business date in the tests is 20 October 2026
 let app: NestFastifyApplication; let T: Awaited<ReturnType<typeof provision>>; let A: string; let B: string; let OM: Record<string, string>; let ACC: Record<string, string>; const emp: Record<string, string> = {};
@@ -36,7 +38,7 @@ describe('payroll: advances', () => {
     const cash = JSON.stringify(await ok(raw('GET', `books/cash?branchId=${A}&from=2026-10-01&to=2026-10-31`, ACC))); expect(cash).toContain('ADV-0001'); expect(cash).not.toMatch(/Ali|Wedding/);
     const e = await adminDb.selectFrom('payroll_advance').select('book_entry_id').where('id', '=', first).executeTakeFirstOrThrow(); await code(raw('POST', `books/entries/${e.book_entry_id}/void`, ACC, { reason: 'Mistake' }), 409, 'PAYROLL_PAYMENT');
     for (const bad of [{ amount: '0' }, { amount: '-5' }, { date: '2026-02-30' }]) expect((await give('Ali', '1', bad)).statusCode, JSON.stringify(bad)).toBe(400);
-    await code(give('Ali', '1', { date: '2026-12-30' }), 400, 'DATE_IN_FUTURE');
+    await code(give('Ali', '1', { date: pastToday() }), 400, 'DATE_IN_FUTURE');
     // owed since before the register: no money moves
     expect((await ok(call('POST', 'advances', ACC, { employeeId: emp.Chand, amount: '2000', date: '2026-09-15' }), 201)).entry).toBeNull(); expect(await books()).toEqual({ '1320:A': 10000, '1010:A': -10000 });
   });

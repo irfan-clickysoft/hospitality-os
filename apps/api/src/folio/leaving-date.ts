@@ -3,13 +3,22 @@ import type { DB } from '@hos/db';
 import { addDays, civilDateIn, diffDays } from '@hos/domain-types';
 
 type Trx = Transaction<DB>;
-const HOUR = 3_600_000;
 /** A guest who arrives before this hour (local time) takes the night that is ending, not the next one. */
 const NIGHT_ENDS_HOUR = 6;
 /** A branch further behind the calendar than this is not worked day by day (a training copy, a hotel not yet in daily use): there its own date counts for arrivals. */
 const MOST_DAYS_LATE = 7;
 
 interface Moment { businessDate: string; timezone: string; now: number }
+/**
+ * The night an instant belongs to at the hotel: the day before until 6 AM by the hotel's own clock, that day from then on. Read off the clock, not six hours
+ * back in time, so that on the days the clocks go forward or back the change-over is still at 6 AM (it moved to 7 AM or 5 AM before).
+ */
+export function nightAt(timeZone: string, ms: number): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit' })
+    .formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  const date = `${p.year}-${p.month}-${p.day}`;
+  return Number(p.hour) < NIGHT_ENDS_HOUR ? addDays(date, -1) : date;
+}
 const daysLate = (f: Moment) => diffDays(civilDateIn(f.timezone, f.now), f.businessDate);
 /** Whether the night audit is late, so that the calendar is ahead of the business date and decides which day it is. */
 export const auditLate = (f: Moment): boolean => daysLate(f) > 0 && daysLate(f) <= MOST_DAYS_LATE;
@@ -20,7 +29,7 @@ export const datedByCalendar = (f: Moment): boolean => daysLate(f) <= MOST_DAYS_
  * nothing to pay for a night that is over; until 6 AM a guest still takes the night that is ending, so it stays the date before.
  */
 export function arrivalDay(f: Moment): string {
-  const night = civilDateIn(f.timezone, f.now - NIGHT_ENDS_HOUR * HOUR);
+  const night = nightAt(f.timezone, f.now);
   return auditLate(f) && night > f.businessDate ? night : f.businessDate;
 }
 /** The first day of a stay that can still change: the open business date, or the day of arrival for a guest who came in while the audit was late (their stay starts after the open date). */
@@ -39,7 +48,7 @@ export interface LeavingFacts { businessDate: string; timezone: string; now: num
 export function leavingDate(f: LeavingFacts): string {
   const today = civilDateIn(f.timezone, f.now);
   if (today <= f.businessDate) return f.businessDate;
-  const nightOf = (at: Date | string) => civilDateIn(f.timezone, new Date(at).getTime() - NIGHT_ENDS_HOUR * HOUR);
+  const nightOf = (at: Date | string) => nightAt(f.timezone, new Date(at).getTime());
   const behind = !f.byCalendar && f.bookedAt && f.checkedInAt && f.checkedInBusinessDate ? Math.max(0, Math.min(diffDays(nightOf(f.bookedAt), f.arrival), diffDays(nightOf(f.checkedInAt), f.checkedInBusinessDate))) : 0;
   const date = addDays(today, -behind);
   return date > f.businessDate ? date : f.businessDate;

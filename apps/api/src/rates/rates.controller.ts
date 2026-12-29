@@ -48,5 +48,5 @@ export class RatesController {
 
   /** Availability + prices for a stay: every sellable room-type × rate-plan option, with a signed quote token for the bookable ones. */
   @Post('quotes') @RequirePermission('reservation.create', P) @HttpCode(200)
-  quote(@Param('propertyId', uuid()) id: string, @Body() body: unknown) { return this.svc.quote(id, currentTenant().actorId!, parse(S.QuoteRequest, body)); }
+  quote(@Param('propertyId', uuid()) id: string, @Body() body: unknown) { return this.svc.quoteAsked(id, currentTenant().actorId!, parse(S.QuoteRequest, body)); }
 }

@@ -70,8 +70,10 @@ async function branch() {
   const bar = (await call('POST', `/v1/properties/${pid}/rate-plans`, O, { code: 'BAR', name: 'BAR', residency: 'RESIDENT', ...rules })).json().id as string;
   await call('PUT', `/v1/properties/${pid}/rate-plans/${bar}/base-rates`, O, { items: [{ roomTypeId: rt, amount: '12000', extraAdult: '3000', extraChild: '1500' }] });
   const rooms = (await call('GET', `/v1/properties/${pid}/rooms`, O)).json().items as Array<{ id: string; number: string }>;
-  const person = async (role: string) => { const id = await addUser(T.tenantId, `${role}${++n}@morning.test`); await assignRole(T.tenantId, id, role, 'PROPERTY', pid); return as(T.tenantId, id); };
-  return { pid, room: Object.fromEntries(rooms.map((r) => [r.number, r.id])) as Record<string, string>, desk: await person('front_desk_agent'), gm: await person('general_manager') };
+  const person = async (role: string) => { const id = await addUser(T.tenantId, `${role}${++n}@morning.test`); await assignRole(T.tenantId, id, role, 'PROPERTY', pid); return id; };
+  const desk = await person('front_desk_agent'); const gm = await person('general_manager');
+  // the manager has just entered a code from their authenticator; gmNoCode is the same person without one
+  return { pid, room: Object.fromEntries(rooms.map((r) => [r.number, r.id])) as Record<string, string>, desk: as(T.tenantId, desk), gm: as(T.tenantId, gm, { mfa: true }), gmNoCode: as(T.tenantId, gm) };
 }
 type B = Awaited<ReturnType<typeof branch>>;
 const u = (b: B, tail: string) => `/v1/properties/${b.pid}/${tail}`;
@@ -108,7 +110,7 @@ describe('checking out in the morning before the night audit', () => {
     expect(out.checkOut).toMatchObject({ earlyDeparture: false, originalDeparture: null, overstayNights: 0, leftOn: '2026-11-08', folio: { closed: true, balance: { amount: '0.00' } } });
     expect(out.lines[0]).toMatchObject({ status: 'CHECKED_OUT', departure: '2026-11-08' });
     expect(nightsOn(await folio(b, g))).toEqual([['Room 2026-11-05', '2026-11-07'], ['Room 2026-11-06', '2026-11-07'], ['Room 2026-11-07', '2026-11-07']]);
-    const rep = await ok(call('GET', u(b, 'insights/checkouts?from=2026-11-07&to=2026-11-07'), O));
+    const rep = await ok(call('GET', u(b, 'insights/checkouts?from=2026-11-08&to=2026-11-08'), O));                          // the day they left, counted from 6 AM, as arrivals are
     expect(rep.rows).toEqual([expect.objectContaining({ how: 'On the day', change: '', nights: 3 })]);
   });
 
@@ -154,7 +156,7 @@ describe('checking out in the morning before the night audit', () => {
     expect(await ok(call('GET', `${fee}?kind=LATE_CHECKOUT`, b.desk))).toMatchObject({ applies: true, minutes: 120, suggested: { amount: '6000.00' } });
     await ok(call('POST', fee, b.desk, { kind: 'LATE_CHECKOUT', action: 'CHARGE' })); await pay(b, g, '6000');
     expect((await ok(checkOut(b, g))).checkOut.folio.closed).toBe(true);
-    const rep = await ok(call('GET', u(b, 'insights/early-late?from=2026-11-07&to=2026-11-07'), O));
+    const rep = await ok(call('GET', u(b, 'insights/early-late?from=2026-11-08&to=2026-11-08'), O));
     expect(rep.rows).toEqual([expect.objectContaining({ kind: 'Late checkout', mins: 120, status: 'Charged' })]);
   });
 
@@ -185,9 +187,11 @@ describe('checking out in the morning before the night audit', () => {
 });
 
 describe('a guest who had gone before last night', () => {
-  it('only somebody who may change prices can take last night off, with a reason, and it is on record', async () => {
+  it('only somebody who may change prices, with a fresh code, can take last night off, with a reason, and it is on record', async () => {
     const b = await branch(); const g = await guest(b, { paid: '24000' }); await morning(b, '07:00');
     await code(checkOut(b, g, { leftOn: '2026-11-07', reason: 'Left at 10 pm, recorded this morning' }), 403, 'PERMISSION_DENIED');
+    await code(checkOut(b, g, { leftOn: '2026-11-07', reason: 'Left at 10 pm, recorded this morning' }, b.gmNoCode), 403, 'MFA_REQUIRED');   // a night off the bill is a price change: it needs a fresh code
+    expect(await adminDb.selectFrom('reservation_history').select('id').where('reservation_id', '=', g.id).where('action', '=', 'CHECK_OUT_DETAILS').execute()).toHaveLength(0);   // nothing happened
     await code(checkOut(b, g, { leftOn: '2026-11-07' }, b.gm), 422, 'REASON_REQUIRED');
     await code(checkOut(b, g, { leftOn: '2026-11-06', reason: 'Left the day before' }, b.gm), 422, 'VALIDATION_FAILED');        // that day is closed
     await code(checkOut(b, g, { leftOn: '2026-11-09', reason: 'Tomorrow' }, b.gm), 422, 'VALIDATION_FAILED');

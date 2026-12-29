@@ -146,6 +146,18 @@ describe('sessions, CSRF and origin', () => {
     const good = await req('POST', '/v1/auth/login', { origin: ORIGIN, body: { tenant: T.slug, email: u.email, password: PW } });
     expect(good.statusCode).toBe(200);
   });
+  it('signs in only from JSON: a plain form post, which another site can send without an Origin header, gets no session', async () => {
+    const u = await makeUser();
+    const form = new URLSearchParams({ tenant: T.slug, email: u.email, password: PW }).toString();
+    for (const url of ['/v1/auth/login', '/v1/auth/accept-invite']) {
+      const r = await app.inject({ method: 'POST', url, headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: form });
+      expect(r.statusCode, url).toBe(415); expect(r.json().code).toBe('JSON_REQUIRED'); expect(r.headers['set-cookie']).toBeUndefined();
+    }
+    const text = await app.inject({ method: 'POST', url: '/v1/auth/login', headers: { 'content-type': 'text/plain' }, payload: JSON.stringify({ tenant: T.slug, email: u.email, password: PW }) });
+    expect(text.statusCode).toBe(415);
+    const json = await app.inject({ method: 'POST', url: '/v1/auth/login', headers: { 'content-type': 'application/json; charset=utf-8' }, payload: JSON.stringify({ tenant: T.slug, email: u.email, password: PW }) });
+    expect(json.statusCode).toBe(200);
+  });
   it('idle and absolute expiry end the session', async () => {
     const u = await makeUser();
     const a = await login(u.email), b = await login(u.email);
@@ -230,6 +242,47 @@ describe('two-factor authentication & step-up', () => {
     const after = await req('POST', '/v1/auth/mfa/verify', { cookie: p.cookie!, csrf: p.csrf, body: { code: '111111' } });
     expect(after.statusCode).toBe(401);
     expect(after.json().code).toBe('UNAUTHENTICATED'); // session itself is gone
+  });
+  it('wrong codes count on the account across sessions: signing in again gives no fresh guesses, and the fifth locks the account', async () => {
+    const u = await makeUser('group_owner');
+    const s = await login(u.email);
+    const { secret, usedStep } = await enrollMfa(s.cookie!, s.csrf!);
+    const failures = async () => (await adminDb.selectFrom('staff_user').select(['failed_login_count', 'locked_until']).where('id', '=', u.id).executeTakeFirstOrThrow());
+    const verify = (p: { cookie?: string; csrf?: string }, code: string) => req('POST', '/v1/auth/mfa/verify', { cookie: p.cookie!, csrf: p.csrf, body: { code } });
+
+    // a step-up typo on a signed-in session is that session's business, not the account's
+    expect((await verify(s, '222222')).statusCode).toBe(401);
+    expect((await failures()).failed_login_count).toBe(0);
+
+    // two wrong codes, then the right one: the count clears
+    const a = await login(u.email);
+    for (let i = 0; i < 2; i++) expect((await verify(a, '111111')).statusCode).toBe(401);
+    expect((await failures()).failed_login_count).toBe(2);
+    expect((await verify(a, totp.codeAtStep(secret, usedStep + 1))).statusCode).toBe(200);
+    expect((await failures()).failed_login_count).toBe(0);
+
+    // spread over several sign-ins, and the right password in between does not wipe the slate
+    const p1 = await login(u.email); const p2 = await login(u.email);
+    for (let i = 0; i < 2; i++) { await verify(p1, '111111'); await verify(p2, '111111'); }
+    const p3 = await login(u.email);
+    expect(p3.state).toBe('PENDING_MFA');
+    expect((await failures()).failed_login_count).toBe(4);
+    expect((await verify(p3, '111111')).statusCode).toBe(401);
+    expect((await failures()).locked_until).not.toBeNull();
+    // locked: every sign-in waiting for its code has ended, the right code is no use, and the right password is refused
+    for (const p of [p1, p2, p3]) expect((await verify(p, totp.codeAtStep(secret, usedStep + 2))).json().code).toBe('UNAUTHENTICATED');
+    expect((await login(u.email)).res.statusCode).toBe(401);
+    expect((await req('GET', '/v1/auth/me', { cookie: s.cookie! })).statusCode).toBe(200);      // the person's own signed-in session is left alone
+    const locked = await adminDb.selectFrom('audit_log').select(['action', 'note']).where('actor_id', '=', u.id).where('action', '=', 'auth.account_locked').execute();
+    expect(locked).toEqual([{ action: 'auth.account_locked', note: 'too many wrong second-factor codes' }]);
+  });
+  it('the sign-in allowance per account is the same whatever the case of the workspace name or email', async () => {
+    const u = await makeUser();
+    for (let i = 0; i < 15; i++) expect((await login(u.email)).res.statusCode).toBe(200);
+    for (const [tenant, email] of [[T.slug.toUpperCase(), u.email], [`${T.slug[0]!.toUpperCase()}${T.slug.slice(1)}`, u.email.toUpperCase()]]) {
+      const r = await req('POST', '/v1/auth/login', { body: { tenant, email, password: PW } });
+      expect(r.statusCode).toBe(429); expect(r.json().code).toBe('RATE_LIMITED');
+    }
   });
   it('a recovery code works exactly once', async () => {
     const u = await makeUser('group_owner');

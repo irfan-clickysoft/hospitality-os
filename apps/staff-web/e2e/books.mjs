@@ -5,7 +5,7 @@
 // Both books are also under Reports, read in Urdu, and fit a phone.
 // Run against the running stack:  node e2e/books.mjs [shots-dir]   (from apps/staff-web; owner@ and hira@sunset.local)
 import { chromium } from 'playwright';
-import { BASE, PASSWORD, addDays, book, session, setLang } from './lib.mjs';
+import { BASE, PASSWORD, addDays, authenticator, book, removeAuthenticator, session, setLang } from './lib.mjs';
 
 const shots = process.argv[2];
 const fail = []; const ok = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m}`); if (!c) fail.push(m); };
@@ -175,7 +175,9 @@ ok(/Cash · /.test(await page.locator('.books-table tbody tr').filter({ hasText:
   if (cs) await owner.post(`${P}/cashier/sessions/${cs.id}/close`, { counted: '1500', note: 'e2e: books test' }).catch((e) => console.log('     drawer close:', e.message)); }
 const safe = await owner.get(`/v1/properties/${blvd.id}/cash-safe`);
 const inSafe = Number(safe.balance.amount);
+if (inSafe >= 1) await authenticator(owner);                  // handing cash over asks for a fresh code
 if (inSafe >= 1) await owner.post(`/v1/properties/${blvd.id}/cash-safe/handovers`, { amount: String(Math.min(1000, Math.floor(inSafe))), safeBefore: safe.balance.amount, receivedByName: `CFO ${stamp}`, note: inSafe > 1000 ? 'The rest stays for change' : undefined });
+removeAuthenticator(owner.email);                                   // the owner signs in on a phone below, as the reset left them
 await go(page, '/finance?tab=cashbook'); await page.getByRole('heading', { name: 'Cash Book', level: 2 }).waitFor();
 const cashChoices = await page.getByLabel('Branch').first().locator('option').allTextContents();
 ok(cashChoices[0] === 'Head office', `head office has a Cash Book of its own (${cashChoices.join(' | ')})`);

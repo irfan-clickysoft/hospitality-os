@@ -89,7 +89,7 @@ services:
     ports: ["${HOS_BIND:-127.0.0.1}:${HOS_LOCAL_PORT:-8081}:80"]
     environment:
       SITE_ADDRESS: ":80"                                   # plain http inside; HTTPS is done by the proxy in front
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-private_ranges}   # the proxy in front reaches this container from a private network (deploy/Caddyfile)
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-private_ranges}   # keep the address the proxy in front passes on; it reaches this container from a private network, and only it can reach the port above (deploy/Caddyfile)
       BOOK_HOST: ${BOOK_ADDRESS:-}                          # the booking page's own name: the proxy in front sends it here too (deploy/Caddyfile)
       BOOK_ORIGIN: ${BOOK_ADDRESS:+https://${BOOK_ADDRESS}}
 

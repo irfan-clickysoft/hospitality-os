@@ -15,6 +15,7 @@ import { forGuests } from '../property-setup/features.js';
 import { readGuestInfo, rulesForGuests } from '../property-setup/guest-info.js';
 import { RatesService } from '../rates/rates.service.js';
 import { endOfDateIn } from '../reservations/reservations.service.js';
+import { TermsService } from '../revenue-protect/terms.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { WHY } from './emails.js';
 import type { ChangeSettingsT, OfferSearchT } from './schemas.js';
@@ -98,7 +99,16 @@ export function closedFor(p: { timezone: string; business_date: string }, s: Set
 
 /** Where a page is: the business, its branch and its settings. */
 /** A rate plan's rules in words: English, with the Urdu alongside for a guest reading in Urdu. */
-const bothWords = (r: Parameters<typeof policyWords>[0], currency: string) => ({ ...policyWords(r, currency), ur: policyWordsUr(r, currency) });
+const bothWords = (r: Parameters<typeof policyWords>[0], currency: string, byPolicy = false) => {
+  const en = policyWords(r, currency), ur = policyWordsUr(r, currency);
+  // the branch's payment policies (Revenue Protect) decide the advance of each booking, which the next step shows: a price's own rule alone
+  // would say "no deposit" where a policy asks for one, or name another amount (D-110)
+  return byPolicy ? { ...en, deposit: POLICY_DEPOSIT.en, ur: { ...ur, deposit: POLICY_DEPOSIT.ur } } : { ...en, ur };
+};
+const POLICY_DEPOSIT = {
+  en: 'Any advance this booking needs is shown on the next step, before you book.',
+  ur: 'اس بُکنگ کے لیے کوئی پیشگی رقم درکار ہو تو وہ اگلے مرحلے میں، بُکنگ سے پہلے دکھائی جاتی ہے۔',
+};
 
 export interface Place { tenantId: string; propertyId: string; slug: string; settings: Settings }
 /** One thing selling online needs (see `readiness`): its code, whether it is done, and how many things are missing and which. */
@@ -119,7 +129,13 @@ export class BookingPageService {
     @Inject(RatesService) private readonly rates: RatesService,
     @Inject(CLOCK) private readonly clock: ClockLike,
     @Inject(MailService) private readonly mail: MailService,
+    @Inject(TermsService) private readonly terms: TermsService,
   ) {}
+
+  /** Whether the branch's published payment policies decide each booking's advance (Revenue Protect), not only the price's own rule. */
+  private async advanceByPolicy(trx: Trx, propertyId: string): Promise<boolean> {
+    return (await this.terms.features(trx)).has('RP_POLICIES') && (await this.terms.publishedPolicies(trx, propertyId)).length > 0;
+  }
 
   // ───────── staff: the branch's settings ─────────
 
@@ -129,10 +145,10 @@ export class BookingPageService {
   }
   /** The prices the page shows: its public prices, less those the manager left off. */
   async shownPlans(trx: Trx, propertyId: string, s: Settings) { return (await this.publicPlans(trx, propertyId)).filter((x) => !s.hidden_plan_ids.includes(x.id)); }
-  /** The public prices a page can offer: active, for everyone, sold direct, not tied to a company. */
+  /** The public prices a page can offer: active, for everyone, sold direct, not tied to a company, and not one only a promotion code opens (the page has no box for a code). */
   private publicPlans(trx: Trx, propertyId: string) {
     return trx.selectFrom('rate_plan').select(['id', 'name', 'meal_plan', 'residency', 'cancellation_rule', 'no_show_rule', 'deposit_rule'])
-      .where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').where('audience', '=', 'PUBLIC').where(sql<boolean>`'DIRECT' = ANY(channels)`).where(sql<boolean>`cardinality(company_ids) = 0`)
+      .where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').where('audience', '=', 'PUBLIC').where(sql<boolean>`'DIRECT' = ANY(channels)`).where(sql<boolean>`cardinality(company_ids) = 0`).where('promo_only', '=', false)
       .orderBy('sort_order').orderBy('code').execute();
   }
   private async branchOf(trx: Trx, propertyId: string) {
@@ -382,7 +398,7 @@ export class BookingPageService {
         amenities: ams.filter((a) => a.room_type_id === t.id).map((a) => ({ en: a.name_en, ur: a.name_ur, category: a.category })),
         media: media.filter((m) => m.room_type_id === t.id).map((m) => ({ kind: m.kind, url: mediaUrl(tenantId, m.file_name, ''), caption: m.caption })) })),
       rules: { list: rules.list, text: rules.text }, terms: p.terms_text,
-      policy: usual ? bothWords({ cancellationRule: usual.cancellation_rule as CancellationRule | null, noShowRule: usual.no_show_rule as NoShowRule | null, depositRule: usual.deposit_rule as DepositRule | null }, p.currency) : null,
+      policy: usual ? bothWords({ cancellationRule: usual.cancellation_rule as CancellationRule | null, noShowRule: usual.no_show_rule as NoShowRule | null, depositRule: usual.deposit_rule as DepositRule | null }, p.currency, await this.advanceByPolicy(trx, propertyId)) : null,
       booking: { firstDate: today > p.business_date ? today : p.business_date, lastDate: addDays(today, BOOK_AHEAD_DAYS), maxRooms: s.max_rooms, maxNights: s.max_nights, holdMinutes: s.hold_minutes,
         sameDayUntil: hhmm(s.same_day_until), payAtHotel: s.pay_at_hotel, bankTransfer: s.bank_transfer && s.transfer_account ? { payWithinHours: s.transfer_hours, onlyIfArrivalInDays: s.transfer_min_days } : null },
     };
@@ -435,6 +451,7 @@ export class BookingPageService {
     const r = await this.rates.publicOffers(trx, propertyId, plans.map((x) => x.id), { arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, residency: i.abroad ? 'NON_RESIDENT' : 'RESIDENT' });
     const cur = r.currency; const types = new Map((await trx.selectFrom('room_type').select(['id', 'name']).where('property_id', '=', propertyId).execute()).map((t) => [t.id, t.name]));
     const transfer = transferOk(s, timezone, i.arrival, now);
+    const byPolicy = await this.advanceByPolicy(trx, propertyId);
     const offers = r.options.map((o) => {
       const plan = plans.find((x) => x.id === o.planId)!;
       const total = o.subtotalMinor + o.taxMinor;
@@ -443,8 +460,8 @@ export class BookingPageService {
         roomsLeft: Math.min(o.roomsLeft, s.max_rooms), fewLeft: o.roomsLeft <= 2,
         perNight: o.nights.map((n) => ({ date: n.date, amount: dec(n.totalMinor, cur) })),
         beforeTax: dec(o.subtotalMinor, cur), taxes: o.taxes.map((t) => ({ name: t.code, percent: t.rateBp / 100, amount: dec(t.taxMinor, cur) })), tax: dec(o.taxMinor, cur), total: dec(total, cur),
-        deposit: o.depositDueMinor > 0n ? dec(o.depositDueMinor, cur) : null,
-        policy: bothWords({ cancellationRule: o.policy.cancellationRule, noShowRule: o.policy.noShowRule, depositRule: o.policy.depositRule }, cur),
+        deposit: o.depositDueMinor > 0n && !byPolicy ? dec(o.depositDueMinor, cur) : null,
+        policy: bothWords({ cancellationRule: o.policy.cancellationRule, noShowRule: o.policy.noShowRule, depositRule: o.policy.depositRule }, cur, byPolicy),
         pay: { atHotel: s.pay_at_hotel, bankTransfer: transfer },
         priceToken: o.quoteToken, sort: total,
       };

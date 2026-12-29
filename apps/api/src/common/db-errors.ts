@@ -2,7 +2,10 @@ import { HttpException } from '@nestjs/common';
 
 /** Maps PostgreSQL integrity errors to stable API errors without leaking SQL details. */
 export function mapDbError(err: unknown): HttpException | null {
-  const e = err as { code?: string; constraint?: string; hint?: string };
+  const e = err as { code?: string; constraint?: string; hint?: string; message?: string };
+  // no free database connection in time (pool limits in @hos/db createDb), or a transaction the server ended for sitting idle: busy, not broken
+  if (e && typeof e.message === 'string' && e.code === undefined && /timeout exceeded when trying to connect/i.test(e.message)) return busy();
+  if (e?.code === '25P03') return busy();
   if (!e || typeof e.code !== 'string' || e.code.length !== 5) return null;
   const c = e.constraint ? ` (${e.constraint})` : '';
   switch (e.code) {
@@ -20,3 +23,5 @@ export function mapDbError(err: unknown): HttpException | null {
     default: return null;
   }
 }
+
+const busy = () => new HttpException({ code: 'BUSY', message: 'The system is busy. Try again in a moment.' }, 503);

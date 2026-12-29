@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { RevenueProtectScheduler } from '../src/revenue-protect/followup.service.js';
+import { OTA_MAY_NOT_ASK } from '../src/revenue-protect/terms.service.js';
+import { sql } from 'kysely';
 import { addUser, adminDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
 import { hotel, type Hotel } from './hotel.js';
 
@@ -82,6 +84,61 @@ describe('payment terms kept with each booking', () => {
     expect((await view((await h.book()).id)).terms[0].basis).toBe('RATE_PLAN');
   });
 
+  it('whoever changes a draft is one of its makers: a second manager cannot rewrite a colleague’s draft and publish it alone', async () => {
+    const agentRule = { key: 'agent-rule', name: 'Agents pay in full', conditions: { sources: ['TRAVEL_AGENT'] }, requirement: { method: 'FULL', due: { at: 'BOOKING', withinHours: 12 } } };
+    const d = await h.ok(h.call('POST', rp('policies'), agentRule, GM));
+    // the owner rewrites the general manager's draft completely, then tries to put it in force
+    await h.ok(h.call('PUT', rp(`policies/${d.id}`), { name: 'Agents pay the first night', priority: 50, conditions: { sources: ['TRAVEL_AGENT', 'WEBSITE'] }, requirement: { method: 'FIRST_NIGHT', due: { at: 'BOOKING', withinHours: 12 } } }, h.OM));
+    await h.refused(h.call('POST', rp(`policies/${d.id}/publish`), undefined, h.OM), 403, 'SAME_PERSON');
+    await h.refused(h.call('POST', rp(`policies/${d.id}/publish`), undefined, GMM), 403, 'SAME_PERSON');                      // nor its author
+    const listed = ((await h.ok(h.call('GET', rp('policies')))).items as Array<{ id: string; editedBy: string[]; mine: boolean }>).find((p) => p.id === d.id)!;
+    expect(listed.editedBy).toHaveLength(1);
+    expect(listed.mine).toBe(true);                                                                                          // the owner's screen offers no Publish button
+    // the database holds the same rule, whatever the service does
+    const owner = (await adminDb.selectFrom('payment_policy').select('edited_by').where('id', '=', d.id).executeTakeFirstOrThrow()).edited_by;
+    await expect(adminDb.updateTable('payment_policy').set({ status: 'PUBLISHED', published_by: owner[0]!, published_at: new Date() }).where('id', '=', d.id).execute()).rejects.toThrow(/payment_policy_checker_not_editor/);
+    // a third manager, who neither drafted nor changed it, publishes what it now says
+    const gm2 = await addUser(T.tenantId, 'gm2@rvp.test'); await assignRole(T.tenantId, gm2, 'general_manager', 'PROPERTY', h.pid);
+    await h.ok(h.call('POST', rp(`policies/${d.id}/publish`), undefined, as(T.tenantId, gm2, { mfa: true })));
+    const row = await adminDb.selectFrom('payment_policy').select(['status', 'name', 'published_by']).where('id', '=', d.id).executeTakeFirstOrThrow();
+    expect(row).toMatchObject({ status: 'PUBLISHED', name: 'Agents pay the first night', published_by: gm2 });
+    await h.ok(h.call('POST', rp(`policies/${d.id}/retire`), undefined, h.OM));
+  });
+
+  it('a booking made in the evening for that night is given the fair window, never a deadline before it was made', async () => {
+    const d = await h.ok(h.call('POST', rp('policies'), { key: 'crs-first-night', name: 'CRS first night', conditions: { sources: ['CRS'] }, requirement: { method: 'FIRST_NIGHT', due: { at: 'BOOKING', withinHours: 24 }, lateBookingHours: 3 } }, GM));
+    await h.ok(h.call('POST', rp(`policies/${d.id}/publish`), undefined, h.OM));
+    await h.businessDate('2026-11-05');
+    try {
+      testClock.set(Date.parse('2026-11-05T15:00:00Z'));                                                                // 20:00 in Karachi; check-in was at 14:00
+      const b = await h.book({ arrival: '2026-11-05', departure: '2026-11-06', body: { source: 'CRS' } });
+      const v = await view(b.id);
+      expect(v.deadline).toBe('2026-11-05T18:00:00.000Z');                                                               // three hours after booking
+      expect(v.assurance.status).not.toBe('OVERDUE');
+      expect(v.risk.factors.map((f: { factor: string }) => f.factor)).not.toContain('PAYMENT_OVERDUE');
+    } finally { await h.businessDate('2026-11-01'); testClock.set(T0); await h.ok(h.call('POST', rp(`policies/${d.id}/retire`), undefined, h.OM)); }
+  });
+
+  it('a deadline counted from the booking is kept as set, and a company-credit policy does not hold a booking that names no company', async () => {
+    const quick = await h.ok(h.call('POST', rp('policies'), { key: 'website-hour', name: 'Website, within the hour', conditions: { sources: ['WEBSITE'] }, requirement: { method: 'FIRST_NIGHT', due: { at: 'BOOKING', withinHours: 1 }, lateBookingHours: 24 } }, GM));
+    await h.ok(h.call('POST', rp(`policies/${quick.id}/publish`), undefined, h.OM));
+    const credit = await h.ok(h.call('POST', rp('policies'), { key: 'corporate-credit', name: 'Companies on credit', priority: 5, conditions: { sources: ['CORPORATE'] }, requirement: { method: 'CORPORATE_CREDIT', due: { at: 'BOOKING', withinHours: 24 } } }, GM));
+    await h.ok(h.call('POST', rp(`policies/${credit.id}/publish`), undefined, h.OM));
+    try {
+      const w = await h.book({ arrival: '2026-11-20', departure: '2026-11-21', body: { source: 'WEBSITE' } });
+      expect((await view(w.id)).deadline).toBe(new Date(T0 + HOUR).toISOString());                                     // within the hour, as the policy says: the booking was not late
+      // a corporate booking with no company named: the rate plan's advance applies and the guest is asked for it, not nobody
+      const c = await h.book({ arrival: '2026-11-20', departure: '2026-11-21', body: { source: 'CORPORATE' } });
+      const v = await view(c.id);
+      expect(v.required.amount).toBe('10000.00');
+      expect(v.terms[0]).toMatchObject({ basis: 'RATE_PLAN', responsibility: 'GUEST_PAYS_PROPERTY' });
+      expect(v.assurance.status).toBe('DEPOSIT_PENDING');
+      const stored = await adminDb.selectFrom('reservation_payment_terms').select('terms').where('reservation_id', '=', c.id).executeTakeFirstOrThrow();
+      expect((stored.terms as { explanation: Array<{ code: string }> }).explanation.map((e) => e.code)).toContain('CORPORATE_CREDIT_NEEDS_COMPANY');
+    } finally {
+      for (const id of [quick.id, credit.id]) await h.ok(h.call('POST', rp(`policies/${id}/retire`), undefined, h.OM));
+    }
+  });
   it('a change to the booking applies its own version of the policy again, never a newer one', async () => {
     const d = await h.ok(h.call('POST', rp('policies'), { ...FULL, key: 'half', requirement: { method: 'PERCENT', percentBp: 5000, due: { at: 'BOOKING', withinHours: 12 } } }, GM));
     await h.ok(h.call('POST', rp(`policies/${d.id}/publish`), undefined, h.OM));
@@ -128,6 +185,17 @@ describe('payment terms kept with each booking', () => {
     expect((await sim('2026-11-14')).terms.basis).toBe('RATE_PLAN');                                             // the draft is not in force
     expect(await adminDb.selectFrom('reservation_payment_terms').select('reservation_id').where('policy_id', '=', d.id).execute()).toEqual([]);
     await h.ok(h.call('DELETE', rp(`policies/${d.id}`), undefined, GM));
+  });
+
+  it('prices a company’s booking only for someone who may see companies: the desk can try a booking, but not at a company’s rates', async () => {
+    const plan = (await h.ok(h.call('GET', h.u('rate-plans')))).items[0].id;
+    const company = await h.ok(h.call('POST', '/v1/companies', { name: 'Simulated Ltd', ntn: '7654321-0', creditLimit: '100000', termsDays: 30 }, h.OM), 201);
+    const body = { roomTypeId: h.rt.STD, ratePlanId: plan, arrival: '2026-11-10', departure: '2026-11-12', source: 'CORPORATE', channel: 'CORPORATE' };
+    const refused = await h.call('POST', rp('policies/simulate'), { ...body, companyId: company.id }, DESK);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json()).toMatchObject({ code: 'PERMISSION_DENIED', permission: 'company.view' });
+    expect((await h.ok(h.call('POST', rp('policies/simulate'), body, DESK))).stayTotal).toBeDefined();
+    expect((await h.ok(h.call('POST', rp('policies/simulate'), { ...body, companyId: company.id }, GM))).stayTotal).toBeDefined();
   });
 });
 
@@ -177,6 +245,40 @@ describe('OTA bookings and payment requests', () => {
     expect((await h.call('PUT', rp('channels/OTA_BOOKING_COM'), { collection: 'OTA_COLLECTS', offPlatformRequests: 'UNCONFIRMED', cardReplacementHours: 24, noShowReportHours: 48 }, DESK)).statusCode).toBe(403);
     await h.ok(profile({}));
   });
+  it('never asks the guest of an OTA that pays the hotel with a virtual card, even where its terms allow asking', async () => {
+    await h.ok(h.call('PUT', rp('channels/OTA_AGODA'), { collection: 'VIRTUAL_CARD', offPlatformRequests: 'ALLOWED', termsNote: 'Agoda agreement: links allowed', cardReplacementHours: 24, noShowReportHours: 48 }, h.OM));
+    const b = await h.book({ body: { source: 'OTA_AGODA', externalRef: 'AG-500' } });
+    const v = await view(b.id);
+    expect(v.required.amount).toBe('0.00');
+    expect(v.assurance.status).toBe('OTA_COLLECTED');
+    expect(v.terms[0]).toMatchObject({ responsibility: 'OTA_COLLECTED' });
+    expect(v.mayAsk).toMatchObject({ ok: false, code: 'OTA_COLLECTS' });
+    testClock.set(Date.parse('2026-11-05T10:00:00Z'));                                                                  // free cancellation has ended
+    await h.refused(h.call('POST', h.u(`reservations/${b.id}/online-payments`), {}), 409, 'OTA_COLLECTS');
+    // the automatic deposit rule and follow-up use the same rule over many bookings
+    const r = await sql<{ no: boolean }>`SELECT ${OTA_MAY_NOT_ASK} AS no FROM reservation r WHERE r.id = ${b.id}`.execute(adminDb);
+    expect(r.rows[0]!.no).toBe(true);
+    await adminDb.deleteFrom('channel_payment_profile').where('property_id', '=', h.pid).where('source', '=', 'OTA_AGODA').execute();
+  });
+});
+
+describe('refundability as billing charges it', () => {
+  it('a rate free to cancel until check-in time is flexible: its OTA guest is not asked before then, and cancelling before arrival costs nothing', async () => {
+    const { id: plan, version } = (await h.ok(h.call('GET', h.u('rate-plans')))).items[0];
+    const changed = await h.ok(h.call('PATCH', h.u(`rate-plans/${plan}`), { cancellationRule: { freeUntilHoursBefore: 0, feeType: 'PERCENT', feeValue: 10000 }, version }));
+    try {
+      await h.ok(profile({ offPlatformRequests: 'ALLOWED', termsNote: 'Agreement clause 4.2: property may send payment links' }));
+      const b = await ota('BDC-0H', { arrival: '2026-11-20', departure: '2026-11-21' });
+      const stored = await adminDb.selectFrom('reservation_payment_terms').select(['terms', 'request_from']).where('reservation_id', '=', b.id).executeTakeFirstOrThrow();
+      expect((stored.terms as { refundability: string }).refundability).toBe('FLEXIBLE');
+      expect(new Date(stored.request_from!).toISOString()).toBe('2026-11-20T09:00:00.000Z');                            // 14:00 in Karachi on the day of arrival
+      expect((await view(b.id)).mayAsk).toMatchObject({ ok: false, code: 'NOT_BEFORE_FREE_CANCEL_END' });
+      // and billing agrees: cancelled the day before arrival, nothing is charged
+      testClock.set(Date.parse('2026-11-19T09:00:00Z'));
+      await h.ok(h.call('POST', h.u(`reservations/${b.id}/cancel`), { reason: 'Guest cancelled' }));
+      expect((await adminDb.selectFrom('reservation').select('penalty_minor').where('id', '=', b.id).executeTakeFirstOrThrow()).penalty_minor).toBe('0');
+    } finally { testClock.set(T0); await h.ok(h.call('PATCH', h.u(`rate-plans/${plan}`), { cancellationRule: null, version: changed.version })); await h.ok(profile({})); }
+  });
 });
 
 describe('a hold that confirms itself when its advance is paid', () => {
@@ -208,6 +310,11 @@ describe('the desk’s follow-up', () => {
     const b = await h.book();
     const q = await h.ok(h.call('GET', rp('attention'), undefined, DESK));
     expect(q.items.find((i: { reservationId: string }) => i.reservationId === b.id)).toMatchObject({ assurance: { status: 'DEPOSIT_PENDING' }, outstanding: { amount: '10000.00' } });
+    // the guest's phone goes only to those who may see guest details: the desk has it; the cashier, who may not open the guest or the booking, sees the name alone
+    const mine = (x: { items: Array<{ reservationId: string; guest: string; phone: string | null }> }) => x.items.find((i) => i.reservationId === b.id)!;
+    expect(mine(q).phone).toMatch(/^0300/);
+    expect(mine(await h.ok(h.call('GET', rp('attention'), undefined, CASHIER)))).toMatchObject({ guest: mine(q).guest, phone: null });
+    expect((await view(b.id, CASHIER)).phone).toBeNull(); expect((await view(b.id, DESK)).phone).toMatch(/^0300/);
     const scores = q.items.map((i: { risk: { score: number } }) => i.risk.score);
     expect(scores).toEqual([...scores].sort((a, z) => z - a));
     testClock.set(T0 + 25 * HOUR);
@@ -301,6 +408,10 @@ describe('staff-assisted OTA work', () => {
     // a card number typed into the evidence, a note or a reference is refused and nothing is kept (4111… is the well-known test number, not a card)
     await h.refused(h.call('POST', rp(`bookings/${b.id}/cases`), { ...evidence, evidence: 'Declined: 4111 1111 1111 1111' }, DESK), 422, 'CARD_NUMBER_IN_TEXT');
     await h.refused(h.call('POST', rp(`bookings/${b.id}/contacts`), { how: 'PHONE', outcome: 'NO_ANSWER', note: 'new card 4111-1111-1111-1111' }, DESK), 422, 'CARD_NUMBER_IN_TEXT');
+    // however it is written down: with its expiry or security code, with dots, after a room number; nothing is kept, the contact log being append-only
+    for (const note of ['card 4111111111111111 12/27', 'card 4111 1111 1111 1111 123', 'Visa 4111.1111.1111.1111', 'room 101 4111111111111111'])
+      await h.refused(h.call('POST', rp(`bookings/${b.id}/contacts`), { how: 'PHONE', outcome: 'NO_ANSWER', note }, DESK), 422, 'CARD_NUMBER_IN_TEXT');
+    expect(await adminDb.selectFrom('rp_contact_log').select('id').where('reservation_id', '=', b.id).where('note', 'like', '%4111%').execute()).toEqual([]);
     expect(await adminDb.selectFrom('rp_case').select('id').where('reservation_id', '=', b.id).execute()).toEqual([]);
     await h.refused(h.call('POST', rp(`bookings/${(await h.book()).id}/cases`), evidence, DESK), 422, 'NOT_AN_OTA_BOOKING');
     const c = await h.ok(h.call('POST', rp(`bookings/${b.id}/cases`), evidence, DESK));
@@ -390,6 +501,25 @@ describe('results', () => {
 });
 
 describe('no-shows (run last: moves the business date)', () => {
+  it('a cut-off or expected arrival after midnight is that night, never the morning of the arrival day', async () => {
+    await h.ok(h.call('PUT', rp('settings'), { noShow: { cutoffTime: '00:30', graceMinutes: 60 } }, h.OM));
+    const b = await h.book(); const late = await h.book(); const o = await ota('BDC-310');
+    await adminDb.updateTable('reservation').set({ expected_arrival: '01:00' }).where('id', '=', late.id).execute();      // the guest said they would come at 1 at night
+    await h.businessDate('2026-11-05');
+    const item = async (id: string) => ((await h.ok(h.call('GET', rp('no-shows')))).items as Array<{ reservationId: string; eligible: boolean; checks: Array<{ key: string; ok: boolean; params: { after?: string } }> }>).find((i) => i.reservationId === id)!;
+    try {
+      testClock.set(Date.parse('2026-11-05T10:00:00Z'));                                                                       // 15:00 in Karachi on the arrival day
+      const day = await item(b.id);
+      expect(day.eligible).toBe(false);
+      expect(day.checks.find((c) => c.key === 'EXPECTED_TIME_PASSED')).toMatchObject({ ok: false, params: { after: '2026-11-05T19:30:00.000Z' } });   // 00:30 that night
+      await h.refused(h.call('POST', rp(`bookings/${o.id}/cases`), { kind: 'OTA_NO_SHOW' }, DESK), 409, 'NOT_YET_A_NO_SHOW');      // nor can the OTA be told it is one
+      testClock.set(Date.parse('2026-11-05T19:45:00Z'));                                                                       // 00:45 that night
+      expect((await item(b.id)).eligible).toBe(true);
+      expect((await item(late.id)).checks.find((c) => c.key === 'EXPECTED_TIME_PASSED')).toMatchObject({ ok: false, params: { after: '2026-11-05T21:00:00.000Z' } });   // 01:00 that night, plus the hour of grace
+      testClock.set(Date.parse('2026-11-05T21:05:00Z'));
+      expect((await item(late.id)).eligible).toBe(true);
+    } finally { await h.businessDate('2026-11-01'); await h.ok(h.call('PUT', rp('settings'), { noShow: { cutoffTime: '22:00', graceMinutes: 60 } }, h.OM)); }
+  });
   it('is not a no-show before the expected time has passed; an OTA no-show is reported to the OTA before it is marked', async () => {
     const b = await ota('BDC-300');
     const direct = await h.book();
@@ -403,8 +533,16 @@ describe('no-shows (run last: moves the business date)', () => {
       testClock.set(Date.parse('2026-11-05T18:30:00Z'));                                                         // 23:30 in Karachi: past 22:00 and the hour of grace
       const late = (await h.ok(h.call('GET', rp('no-shows')))).items.find((i: { reservationId: string }) => i.reservationId === b.id);
       expect(late).toMatchObject({ eligible: true, ota: true, maxFee: { amount: expect.any(String) } });
+      expect(late.phone).toMatch(/^0300/);
+      expect((await h.ok(h.call('GET', rp('no-shows'), undefined, CASHIER))).items.find((i: { reservationId: string }) => i.reservationId === b.id)).toMatchObject({ guest: late.guest, phone: null });
       expect(late.otaReportBy).toBeTruthy();
       const c = await h.ok(h.call('POST', rp(`bookings/${b.id}/cases`), { kind: 'OTA_NO_SHOW' }, DESK));
+      // reporting it marks the booking a no-show: someone who may work OTA cases but not mark no-shows (a reservation agent) is refused, and nothing is recorded
+      const agent = await addUser(T.tenantId, 'agent@rvp.test'); await assignRole(T.tenantId, agent, 'reservation_agent', 'PROPERTY', h.pid); const AGENT = as(T.tenantId, agent, { mfa: true });
+      await h.refused(h.call('POST', h.u(`reservations/${b.id}/no-show`), { reason: 'Did not arrive' }, AGENT), 403, 'PERMISSION_DENIED');
+      await h.refused(h.call('POST', rp(`cases/${c.id}/steps`), { step: 'REPORTED_TO_OTA', reference: 'No-show reported in extranet' }, AGENT), 403, 'PERMISSION_DENIED');
+      expect(await h.status(b.id)).toBe('CONFIRMED');
+      expect(await adminDb.selectFrom('rp_case_event').select('id').where('case_id', '=', c.id).execute()).toEqual([]);
       const r = await h.ok(h.call('POST', rp(`cases/${c.id}/steps`), { step: 'REPORTED_TO_OTA', reference: 'No-show reported in extranet' }, DESK));
       expect(r.effect).toMatchObject({ status: 'NO_SHOW' });
       expect(await h.status(b.id)).toBe('NO_SHOW');

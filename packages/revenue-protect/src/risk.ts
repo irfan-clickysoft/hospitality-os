@@ -88,7 +88,7 @@ export function scoreRisk(i: RiskInput, s: RiskSettings = DEFAULT_RISK): Risk {
   const unsecured = OUTSTANDING.includes(i.assurance);
   const hit: RiskFactor[] = []; const params: Partial<Record<RiskFactor, Record<string, string | number>>> = {};
   if (i.assurance === 'OVERDUE') hit.push('PAYMENT_OVERDUE');
-  if (i.failedAttempts >= 2) hit.push('PAYMENT_FAILED_REPEATEDLY'); else if (i.failedAttempts === 1 && unsecured) hit.push('PAYMENT_FAILED');
+  if (unsecured && i.failedAttempts >= 2) hit.push('PAYMENT_FAILED_REPEATEDLY'); else if (unsecured && i.failedAttempts === 1) hit.push('PAYMENT_FAILED');   // failures count only while the advance is still owed
   if (unsecured && ((i.unansweredHours !== null && i.unansweredHours >= s.unansweredHours) || i.noAnswerCalls >= 2)) hit.push('UNRESPONSIVE');
   if (i.wrongContact) hit.push('WRONG_CONTACT');
   if (i.overlapping > 0) hit.push('OVERLAPPING_BOOKINGS');

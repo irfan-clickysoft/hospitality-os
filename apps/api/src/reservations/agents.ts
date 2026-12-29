@@ -116,12 +116,17 @@ export class AgentsService {
     if (source.startsWith('OTA_')) throw err(422, 'AGENT_NOT_FOR_OTA', 'A booking from an online travel agency cannot also have a commission agent');
   }
 
-  /** Puts an agent on a booking with the terms they have now, changes the agent, or (null) takes them off. Not once commission has been worked out for the stay. */
+  /** Puts an agent on a booking with the terms they have now, changes the agent, or (null) takes them off. Not once commission has been worked out for the stay,
+   *  nor once a room has checked out on a day that has since closed: commission is worked out for the day of check-out, so a stay that ended with none
+   *  (a direct booking) is not given an agent afterwards (D-100). */
   async setOn(trx: Trx, b: { propertyId: string; reservationId: string; source: string; currency: string }, agentId: string | null, userId: string | null) {
     const now = await this.onBooking(trx, b.reservationId);
     if ((now?.id ?? null) === agentId) return;
     const used = await trx.selectFrom('commission_accrual').select('id').where('reservation_id', '=', b.reservationId).limit(1).executeTakeFirst();
     if (used) throw err(409, 'AGENT_LOCKED', 'Commission has already been worked out for this stay, so its agent can no longer be changed');
+    const ended = await trx.selectFrom('reservation_room as l').innerJoin('property as p', (j) => j.onRef('p.tenant_id', '=', 'l.tenant_id').onRef('p.id', '=', 'l.property_id')).select('l.id')
+      .where('l.reservation_id', '=', b.reservationId).where('l.status', '=', 'CHECKED_OUT').whereRef('l.checked_out_business_date', '<', 'p.business_date').limit(1).executeTakeFirst();
+    if (ended) throw err(409, 'AGENT_STAY_CLOSED', 'A room of this booking checked out on a day that has since closed, so its agent can no longer be changed');
     await trx.deleteFrom('reservation_agent').where('reservation_id', '=', b.reservationId).execute();
     if (!agentId) return;
     this.checkSource(b.source);
@@ -132,10 +137,16 @@ export class AgentsService {
       settlement: a.settlement, on_fees: a.on_fees, set_by: userId } as never).execute();
   }
 
-  /** A booking that moves to another branch takes its agent along, on the terms already agreed (a fixed amount only where the money is the same). */
-  async carry(trx: Trx, fromReservationId: string, to: { propertyId: string; reservationId: string }, sameCurrency: boolean) {
+  /**
+   * A booking that moves to another branch takes its agent along, on the terms already agreed (a fixed amount only where the money is the same).
+   * The agent of a fixed amount that cannot go: who it was and the amount, for the move to say so (D-112); null when nothing was left behind.
+   */
+  async carry(trx: Trx, fromReservationId: string, to: { propertyId: string; reservationId: string }, sameCurrency: boolean): Promise<{ agentId: string; name: string; amount: { amount: string; currency: string } } | null> {
+    const left = sameCurrency ? undefined : await trx.selectFrom('reservation_agent as ra').innerJoin('booking_agent as a', (j) => j.onRef('a.tenant_id', '=', 'ra.tenant_id').onRef('a.id', '=', 'ra.agent_id'))
+      .select(['a.id', 'a.name', 'a.currency', 'ra.amount_minor']).where('ra.reservation_id', '=', fromReservationId).where('ra.kind', '<>', 'PERCENT').executeTakeFirst();
     await sql`INSERT INTO reservation_agent (tenant_id, reservation_id, property_id, agent_id, kind, pct, amount_minor, base, settlement, on_fees, set_by, set_at)
       SELECT tenant_id, ${to.reservationId}, ${to.propertyId}, agent_id, kind, pct, amount_minor, base, settlement, on_fees, set_by, set_at FROM reservation_agent WHERE tenant_id = ${currentTenant().tenantId} AND reservation_id = ${fromReservationId} AND (kind = 'PERCENT' OR ${sameCurrency})`.execute(trx);
+    return left?.amount_minor ? { agentId: left.id, name: left.name, amount: { amount: Money.ofMinor(BigInt(left.amount_minor), left.currency as never).toDecimalString(), currency: left.currency } } : null;
   }
 }
 

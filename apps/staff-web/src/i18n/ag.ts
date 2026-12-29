@@ -9,7 +9,7 @@ export const agEn = {
   'ag.termsNote': 'New terms are for bookings made from now. A booking that already has this agent keeps what was agreed.', 'ag.readOnly': 'Only someone who manages rates for the whole business can change this list.',
   'ag.see': 'See and pay', 'ag.statement': 'Statement',
   'err.AGENT_EXISTS': 'There is already an agent with this name. Add something to tell them apart.', 'err.AGENT_UNKNOWN': 'Choose an agent from the list. This one may have been switched off.', 'err.AGENT_NOT_FOR_OTA': 'A booking from an online travel agency cannot also have a commission agent. The travel agency already takes its commission.',
-  'err.AGENT_LOCKED': 'Commission has already been worked out for this stay, so its agent can no longer be changed.', 'err.AGENT_CURRENCY': 'This agent’s fixed amount is in another currency than the booking.', 'err.COMMISSION_MIXED_AGENTS': 'Pay each agent on their own: the stays chosen are not all for the same agent.',
+  'err.AGENT_LOCKED': 'Commission has already been worked out for this stay, so its agent can no longer be changed.', 'err.AGENT_STAY_CLOSED': 'A room of this booking checked out on a day that has since closed, so its agent can no longer be changed.', 'err.AGENT_CURRENCY': 'This agent’s fixed amount is in another currency than the booking.', 'err.COMMISSION_MIXED_AGENTS': 'Pay each agent on their own: the stays chosen are not all for the same agent.',
 };
 
 export const agUr: Record<keyof typeof agEn, string> = {
@@ -22,5 +22,5 @@ export const agUr: Record<keyof typeof agEn, string> = {
   'ag.termsNote': 'نئی شرائط اب سے بننے والی بکنگز کے لیے ہیں۔ جس بکنگ پر یہ ایجنٹ پہلے سے ہے، اس پر طے شدہ شرائط ہی رہیں گی۔', 'ag.readOnly': 'یہ فہرست صرف وہی بدل سکتا ہے جو پورے کاروبار کے ریٹس کا انتظام کرتا ہو۔',
   'ag.see': 'دیکھیں اور ادا کریں', 'ag.statement': 'اسٹیٹمنٹ',
   'err.AGENT_EXISTS': 'اس نام کا ایجنٹ پہلے سے موجود ہے۔ فرق کے لیے نام میں کچھ اضافہ کریں۔', 'err.AGENT_UNKNOWN': 'فہرست میں سے ایجنٹ منتخب کریں۔ ہو سکتا ہے اسے بند کر دیا گیا ہو۔', 'err.AGENT_NOT_FOR_OTA': 'آن لائن ٹریول ایجنسی کی بکنگ پر کمیشن ایجنٹ نہیں لگ سکتا۔ ایجنسی اپنا کمیشن پہلے ہی لیتی ہے۔',
-  'err.AGENT_LOCKED': 'اس قیام کا کمیشن پہلے ہی نکالا جا چکا ہے، اس لیے ایجنٹ اب تبدیل نہیں ہو سکتا۔', 'err.AGENT_CURRENCY': 'اس ایجنٹ کی مقررہ رقم بکنگ سے مختلف کرنسی میں ہے۔', 'err.COMMISSION_MIXED_AGENTS': 'ہر ایجنٹ کو الگ ادائیگی کریں: منتخب کردہ قیام ایک ہی ایجنٹ کے نہیں ہیں۔',
+  'err.AGENT_LOCKED': 'اس قیام کا کمیشن پہلے ہی نکالا جا چکا ہے، اس لیے ایجنٹ اب تبدیل نہیں ہو سکتا۔', 'err.AGENT_STAY_CLOSED': 'اس بکنگ کا ایک کمرہ ایسے دن چیک آؤٹ ہوا جو بند ہو چکا ہے، اس لیے ایجنٹ اب تبدیل نہیں ہو سکتا۔', 'err.AGENT_CURRENCY': 'اس ایجنٹ کی مقررہ رقم بکنگ سے مختلف کرنسی میں ہے۔', 'err.COMMISSION_MIXED_AGENTS': 'ہر ایجنٹ کو الگ ادائیگی کریں: منتخب کردہ قیام ایک ہی ایجنٹ کے نہیں ہیں۔',
 };

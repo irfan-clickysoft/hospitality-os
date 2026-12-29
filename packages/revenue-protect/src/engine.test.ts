@@ -97,6 +97,12 @@ describe('the booking\'s terms', () => {
     const p = policy({ requirement: { method: 'FULL', due: { at: 'BOOKING', withinHours: 1 } } });
     const t = decideTerms({ facts: facts({ source: 'OTA_AGODA', channel: 'OTA' }), policies: [p], channel: ota({ source: 'OTA_AGODA', collection: 'OTA_COLLECTS' }), hold: false });
     expect(t.responsibility).toBe('OTA_COLLECTED'); expect(t.requiredMinor).toBe('0'); expect(t.guarantee).toBe('OTA_PREPAID'); expect(t.needsGuarantee).toBe(false);
+    // a virtual card is the guest's money already taken by the OTA: nothing is asked, even where its terms allow asking, with or without a policy
+    for (const policies of [[p], []]) {
+      const v = decideTerms({ facts: facts({ source: 'OTA_AGODA', channel: 'OTA' }), policies, channel: ota({ source: 'OTA_AGODA', collection: 'VIRTUAL_CARD', offPlatformRequests: 'ALLOWED' }), hold: false });
+      expect(v.responsibility).toBe('OTA_COLLECTED'); expect(v.requiredMinor).toBe('0'); expect(v.needsGuarantee).toBe(false); expect(v.requestFrom).toBeNull();
+      expect(v.channel.restrictions).toContain('VIRTUAL_CARD_CHARGED_OUTSIDE');
+    }
   });
   it('a flexible OTA booking is never asked to pay before its free cancellation ends', () => {
     const p = policy({ requirement: { method: 'FIRST_NIGHT', due: { at: 'BOOKING', withinHours: 2 } } });
@@ -105,8 +111,11 @@ describe('the booking\'s terms', () => {
     expect(t.requestFrom).toBe(new Date(freeEnd).toISOString());
     expect(Date.parse(t.dueAt!)).toBeGreaterThan(freeEnd);
     expect(t.channel.restrictions).toContain('NOT_BEFORE_FREE_CANCEL_END');
-    const nonRef = decideTerms({ facts: facts({ source: 'OTA_BOOKING_COM', channel: 'OTA' }, [{ cancellation: { freeUntilHoursBefore: 0, feeType: 'PERCENT', feeValue: 10000 } }]), policies: [p], channel: ota(), hold: false });
+    const nonRef = decideTerms({ facts: facts({ source: 'OTA_BOOKING_COM', channel: 'OTA' }, [{ cancellation: { freeUntilHoursBefore: 720, feeType: 'PERCENT', feeValue: 10000 } }]), policies: [p], channel: ota(), hold: false });
     expect(nonRef.refundability).toBe('NON_REFUNDABLE'); expect(nonRef.requestFrom).toBe(new Date(NOW).toISOString());
+    // a rule of 0 hours is free until check-in time, as billing charges it: such an OTA booking waits until then
+    const untilArrival = decideTerms({ facts: facts({ source: 'OTA_BOOKING_COM', channel: 'OTA' }, [{ cancellation: { freeUntilHoursBefore: 0, feeType: 'PERCENT', feeValue: 10000 } }]), policies: [p], channel: ota(), hold: false });
+    expect(untilArrival.refundability).toBe('FLEXIBLE'); expect(untilArrival.requestFrom).toBe(new Date(CHECKIN).toISOString()); expect(untilArrival.channel.restrictions).toContain('NOT_BEFORE_FREE_CANCEL_END');
   });
   it('an OTA whose terms forbid payment links, or that nobody has confirmed, gets no link', () => {
     const p = policy({ requirement: { method: 'FIRST_NIGHT', due: { at: 'BOOKING', withinHours: 2 } } });
@@ -143,6 +152,13 @@ describe('the booking\'s terms', () => {
     expect(t.dueAt).toBe(new Date(NOW + 3 * H).toISOString());
     const soon = facts({ firstCheckInMs: NOW + H }, [{ checkInMs: NOW + H }]);
     expect(Date.parse(decideTerms({ facts: soon, policies: [p], channel: null, hold: false }).dueAt!)).toBe(NOW + H);
+    // booked after check-in time for tonight: due the fair window after booking, whatever the rule, never before it was made
+    const tonight = facts({ firstCheckInMs: NOW - 6 * H }, [{ checkInMs: NOW - 6 * H }]);
+    for (const due of [{ at: 'BOOKING', withinHours: 24 }, { at: 'BEFORE_ARRIVAL', days: 1 }, { at: 'FREE_CANCEL_END' }] as const) {
+      const t2 = decideTerms({ facts: tonight, policies: [policy({ requirement: { method: 'FIRST_NIGHT', due, lateBookingHours: 3 } })], channel: null, hold: false });
+      expect(Date.parse(t2.dueAt!), due.at).toBe(NOW + 3 * H);
+      expect(Date.parse(t2.requestFrom!)).toBeLessThan(Date.parse(t2.dueAt!));                                    // asked before it is due
+    }
   });
   it('a staged schedule: the first instalment guarantees, the last makes up the stay', () => {
     const p = policy({ requirement: { method: 'SCHEDULE', stages: [{ percentBp: 3000, due: { at: 'BOOKING', withinHours: 24 } }, { percentBp: 7000, due: { at: 'BEFORE_ARRIVAL', days: 2 } }], due: { at: 'BOOKING', withinHours: 24 } } });
@@ -157,9 +173,17 @@ describe('the booking\'s terms', () => {
     expect(reapplyTerms({ basis: 'RATE_PLAN', method: 'NIGHTS', responsibility: 'GUEST_PAYS_PROPERTY', requirement: null }, longer)).toBeNull();
     expect(reapplyTerms({ basis: 'POLICY', method: 'FULL', responsibility: 'OTA_COLLECTED', requirement: { method: 'FULL', due: { at: 'BOOKING', withinHours: 1 } } }, longer)).toEqual([0n]);
   });
-  it('refundability follows the rooms\' own cancellation rules', () => {
+  it('refundability follows the rooms\' own cancellation rules, as billing charges them (the API test checks billing itself)', () => {
     expect(refundability(facts())).toBe('FLEXIBLE');
-    expect(refundability(facts({}, [{ cancellation: { freeUntilHoursBefore: 0, feeType: 'PERCENT', feeValue: 10000 } }]))).toBe('NON_REFUNDABLE');
+    // non-refundable: free cancellation had already ended when the booking was made (30 days' notice, booked 9 days ahead)
+    expect(refundability(facts({}, [{ cancellation: { freeUntilHoursBefore: 720, feeType: 'PERCENT', feeValue: 10000 } }]))).toBe('NON_REFUNDABLE');
+    // 0 hours is free until check-in time: flexible
+    const zero = { freeUntilHoursBefore: 0, feeType: 'PERCENT' as const, feeValue: 10000 };
+    expect(refundability(facts({}, [{ cancellation: zero }]))).toBe('FLEXIBLE');
+    // booked after check-in time on the day of arrival under the same rule: already charged, so non-refundable
+    expect(refundability(facts({ bookedAtMs: CHECKIN + H }, [{ cancellation: zero }]))).toBe('NON_REFUNDABLE');
+    // every room counts: one room still free makes the booking flexible
+    expect(refundability(facts({}, [{ cancellation: { freeUntilHoursBefore: 720, feeType: 'NIGHTS', feeValue: 1 } }, {}]))).toBe('FLEXIBLE');
   });
 });
 
@@ -366,5 +390,93 @@ describe('card numbers in typed text', () => {
     for (const t of ['4111111111111112', 'call 03001234567', '+92 300 1234567', 'CNIC 35202-1234567-1', 'Booking.com 4123456789', 'receipt 000123', '2026-12-25 14:00', 'rooms 101 102 103 104 107', 'PKR 12000 12000 10000', ''] /* both pass the Luhn check if joined */) expect(looksLikeCardNumber(t)).toBe(false);
     expect(holdsCardNumber({ note: 'fine', nested: [{ evidence: 'terminal said 4111 1111 1111 1111' }] })).toBe(true);
     expect(holdsCardNumber({ note: 'Do not honour (05)', amount: 1200, ok: true, steps: [{ key: 'call-1' }] })).toBe(false);
+  });
+  it('finds a card number written with what usually comes next to it, or with other separators', async () => {
+    const { looksLikeCardNumber, holdsCardNumber } = await import('./cardtext.js');
+    for (const t of ['card 4111111111111111 12/27', '4111111111111111 0927 cvv 123', 'card 4111 1111 1111 1111 123', '5555 5555 5555 4444 12/27', 'room 101 4111111111111111', 'guest 2 4111 1111 1111 1111',
+      '03001234567 4111111111111111', 'Visa 4111.1111.1111.1111', '4111  1111  1111  1111', '4111 - 1111 - 1111 - 1111', '4111/1111/1111/1111', '4111\u00a01111\u00a01111\u00a01111', '4111\n1111\n1111\n1111',
+      '4111\t1111\t1111\t1111', '\u06f4\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1\u06f1', 'amex 3782 822463 10005 exp 01/29']) expect(looksLikeCardNumber(t), t).toBe(true);
+    expect(holdsCardNumber({ reference: 4111111111111111 })).toBe(true);
+    expect(holdsCardNumber({ '4111111111111111': 'x' })).toBe(true);
+    // still left alone: CNICs, phones, OTA references, and lists of numbers with commas, rooms or amounts that do not start as cards do
+    for (const t of ['CNIC 35202-1234567-1', '3520212345671', '+92 300 1234567', '0300-1234567', 'Expedia 7212345678901', 'Rooms 1202 1203 1204 1205 to be cleaned', '1000 1000 1000 2000',
+      'paid 2000, 3000, 2500, 4000, 2000']) expect(looksLikeCardNumber(t), t).toBe(false);
+    // a longer list of four-digit numbers is no more likely to be refused than its first four: these lists' later fours pass the Luhn check
+    const later = (k: number) => Array.from({ length: k }, (_, i) => String(2001 + i)).join(' ');
+    for (const k of [5, 6, 7, 8]) expect(looksLikeCardNumber(`rooms ${later(k)}`), later(k)).toBe(looksLikeCardNumber(later(4)));
+  });
+  it('knows each card network by its leading digits and length, and lets lists of rooms on one floor, round amounts and years through', async () => {
+    const { looksLikeCardNumber } = await import('./cardtext.js');
+    const luhnOf = (body: string) => { let s = 0; for (let i = 0; i < body.length; i++) { let d = body.charCodeAt(body.length - 1 - i) - 48; if (i % 2 === 0) { d *= 2; if (d > 9) d -= 9; } s += d; } return body + ((10 - (s % 10)) % 10); };
+    const card = (prefix: string, len: number) => luhnOf(prefix.padEnd(len - 1, '3'));
+    // Visa, Mastercard (both series), Amex, Discover, UnionPay, JCB, Diners (14 digits), Maestro (19), Mir, Troy, PayPak, RuPay: written together and in fours
+    for (const [p, len] of [['4', 16], ['4', 19], ['51', 16], ['2221', 16], ['2720', 16], ['34', 15], ['37', 15], ['6011', 16], ['65', 19], ['62', 18], ['3530', 16], ['36', 14], ['6759', 19], ['2200', 16], ['9792', 16], ['220600', 16], ['6521', 16]] as const) {
+      const d = card(p, len); expect(looksLikeCardNumber(d), d).toBe(true); expect(looksLikeCardNumber(d.match(/.{1,4}/g)!.join(' ')), d).toBe(true);
+    }
+    // a length the network does not issue, or digits no network starts with, are not a card even when the Luhn check passes
+    for (const [p, len] of [['37', 16], ['51', 19], ['4', 17], ['2100', 16], ['3100', 16], ['6600', 16]] as const) expect(looksLikeCardNumber(card(p, len)), card(p, len)).toBe(false);
+    // lists: rooms on one floor, round amounts and years (each passes the Luhn check as one 16-digit number)
+    for (const t of ['2023 2024 2025 2026', 'rooms 4501 4502 4503 4504', 'rooms 3501 3502 3503 3504 and 3505', 'paid 2500 3000 4000 5000', 'nights 6000 4500 4500 3500']) expect(looksLikeCardNumber(t), t).toBe(false);
+    for (let f = 10; f <= 69; f++) for (let a = 1; a <= 27; a++) { const t = Array.from({ length: 4 }, (_, i) => `${f}${String(a + i).padStart(2, '0')}`).join(' '); expect(looksLikeCardNumber(t), t).toBe(false); }
+    const round = [1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 6000, 7000, 8000, 9000];
+    for (const a of round) for (const b of round) for (const c of round) expect(looksLikeCardNumber(`${a} ${b} ${c} 2000`)).toBe(false);
+  });
+});
+
+describe('edge cases found in review', () => {
+  it('a deadline counted from the booking is kept as set: no booking is late for it (at least an hour); one set against arrival still gives the fair window', () => {
+    const f = facts();
+    for (const lateBookingHours of [undefined, 24]) {
+      const t = decideTerms({ facts: f, policies: [policy({ requirement: { method: 'FIRST_NIGHT', due: { at: 'BOOKING', withinHours: 1 }, lateBookingHours } })], channel: null, hold: false });
+      expect(Date.parse(t.dueAt!) - NOW, String(lateBookingHours)).toBe(H);
+    }
+    const now = decideTerms({ facts: f, policies: [policy({ requirement: { method: 'FIRST_NIGHT', due: { at: 'BOOKING', withinHours: 0 } } })], channel: null, hold: false });
+    expect(Date.parse(now.dueAt!) - NOW).toBe(H);
+    const close = decideTerms({ facts: f, policies: [policy({ requirement: { method: 'FIRST_NIGHT', due: { at: 'BEFORE_ARRIVAL', days: 9 }, lateBookingHours: 24 } })], channel: null, hold: false });
+    expect(Date.parse(close.dueAt!) - NOW).toBe(24 * H);
+  });
+  it('a company-credit policy does not hold a booking that names no company: the rate plan’s own advance (or the next policy) applies, and says why', () => {
+    const credit = policy({ priority: 5, conditions: { sources: ['CORPORATE'] }, requirement: { method: 'CORPORATE_CREDIT', due: { at: 'BOOKING', withinHours: 24 } } });
+    const none = decideTerms({ facts: facts({ source: 'CORPORATE', channel: 'CORPORATE' }), policies: [credit], channel: null, hold: false });
+    expect(none).toMatchObject({ basis: 'RATE_PLAN', requiredMinor: R(12000).toString(), responsibility: 'GUEST_PAYS_PROPERTY', needsGuarantee: true });
+    expect(none.explanation.map((e) => e.code)).toEqual(['RATE_PLAN_DEPOSIT', 'CORPORATE_CREDIT_NEEDS_COMPANY']);
+    const next = policy({ conditions: { sources: ['CORPORATE'] }, requirement: { method: 'PERCENT', percentBp: 5000, due: { at: 'BOOKING', withinHours: 24 } } });
+    const other = decideTerms({ facts: facts({ source: 'CORPORATE', channel: 'CORPORATE' }), policies: [credit, next], channel: null, hold: false });
+    expect(other).toMatchObject({ basis: 'POLICY', policy: { id: next.id }, requiredMinor: R(19000).toString() });
+    const named = decideTerms({ facts: facts({ source: 'CORPORATE', channel: 'CORPORATE', companyId: 'c1' }), policies: [credit, next], channel: null, hold: false });
+    expect(named).toMatchObject({ basis: 'POLICY', policy: { id: credit.id }, method: 'CORPORATE_CREDIT', responsibility: 'COMPANY_BILLED', requiredMinor: '0' });
+  });
+  it('a shared amount always adds up to what the policy asks, even when a room costs less than its share', () => {
+    expect(shareFixed(101n, [0n, 300n, 300n])).toEqual([0n, 51n, 50n]);
+    expect(shareFixed(100n, [1n, 1000n, 1000n])).toEqual([0n, 50n, 50n]);
+    expect(shareFixed(100n, [300n, 300n, 300n])).toEqual([34n, 33n, 33n]);
+    for (const [amount, totals] of [[101n, [0n, 300n, 300n]], [100n, [1n, 1000n, 1000n]], [997n, [1n, 2n, 3n, 5000n]], [7n, [1n, 1n, 1n, 1n, 1n, 1n, 1n, 1n]]] as const) {
+      const f = facts({}, totals.map((t) => ({ nights: [t], totalMinor: t })));
+      const a = amountsFor({ method: 'FIXED', amountMinor: amount.toString(), due: { at: 'BOOKING', withinHours: 24 } }, f);
+      const stay = totals.reduce((x, y) => x + y, 0n);
+      expect(a.reduce((x, y) => x + y, 0n)).toBe(amount < stay ? amount : stay);
+      a.forEach((x, k) => expect(x).toBeLessThanOrEqual(totals[k]!));
+    }
+  });
+  it('a schedule asks first for exactly its first instalment, and keeps no instalments where nothing may be asked', () => {
+    const p = policy({ requirement: { method: 'SCHEDULE', stages: [{ percentBp: 5000, due: { at: 'BOOKING', withinHours: 24 } }, { percentBp: 5000, due: { at: 'BEFORE_ARRIVAL', days: 2 } }], due: { at: 'BOOKING', withinHours: 24 } } });
+    const t = decideTerms({ facts: facts({}, [{ nights: [333n], totalMinor: 333n }, { nights: [333n], totalMinor: 333n }, { nights: [333n], totalMinor: 333n }]), policies: [p], channel: null, hold: false });
+    expect(t.requiredMinor).toBe('500'); expect(t.stages.map((s) => s.amountMinor)).toEqual(['500', '499']);
+    expect(t.perLineMinor.reduce((a, x) => a + BigInt(x), 0n)).toBe(500n);
+    const walkIn = decideTerms({ facts: facts({ channel: 'WALKIN', source: 'WALK_IN' }), policies: [p], channel: null, hold: false });
+    expect(walkIn.requiredMinor).toBe('0'); expect(walkIn.stages).toEqual([]);
+    const company = decideTerms({ facts: facts({ companyId: 'c1' }), policies: [p], channel: null, hold: false });
+    expect(company.responsibility).toBe('COMPANY_BILLED'); expect(company.stages).toEqual([]);
+    // a flexible OTA booking waits until free cancellation ends: no instalment falls due before the first
+    const o = decideTerms({ facts: facts({ source: 'OTA_BOOKING_COM', channel: 'OTA' }), policies: [p], channel: ota(), hold: false });
+    expect(Date.parse(o.stages[0]!.dueAt)).toBe(Date.parse(o.dueAt!)); expect(Date.parse(o.stages[0]!.dueAt)).toBeGreaterThan(Date.parse(o.requestFrom!));
+    for (const s of o.stages) expect(Date.parse(s.dueAt)).toBeGreaterThanOrEqual(Date.parse(o.dueAt!));
+  });
+  it('failed payment attempts count only while the advance is owed', () => {
+    const base: RiskInput = { assurance: 'FULLY_PAID', hoursToArrival: 200, nights: 3, rooms: 1, valueMinor: R(38000), failedAttempts: 0, unansweredHours: null, noAnswerCalls: 0, wrongContact: false, overlapping: 0, priorNoShows: 0,
+      cancellationRequested: false, arrivalConfirmed: false, lateArrivalConfirmed: false, paymentPromised: false };
+    for (const assurance of ['FULLY_PAID', 'SECURED'] as const) for (const failedAttempts of [1, 2, 5]) expect(scoreRisk({ ...base, assurance, failedAttempts }).factors.map((f) => f.factor), `${assurance} ${failedAttempts}`).toEqual(['VERIFIED_ADVANCE_PAYMENT']);
+    expect(scoreRisk({ ...base, assurance: 'DEPOSIT_PENDING', failedAttempts: 2 }).factors.map((f) => f.factor)).toEqual(['PAYMENT_FAILED_REPEATEDLY']);
+    expect(scoreRisk({ ...base, assurance: 'PAYMENT_FAILED', failedAttempts: 1 }).factors.map((f) => f.factor)).toEqual(['PAYMENT_FAILED']);
   });
 });

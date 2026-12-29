@@ -15,6 +15,7 @@ import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { CompaniesService } from '../companies/companies.service.js';
 import { TaxService } from '../tax/tax.service.js';
+import { arrivalDay } from '../folio/leaving-date.js';
 import { QuoteSigner } from './quote-signer.js';
 import { SalesControlsService } from './sales-controls.js';
 import { planPackageSnaps } from './packages.js';
@@ -52,9 +53,17 @@ export class RatesService {
   ) {}
 
   private async prop(trx: Trx, id: string) {
-    const p = await trx.selectFrom('property').select(['id', 'currency', 'business_date', 'weekend_days', 'status']).where('id', '=', id).executeTakeFirst();
+    const p = await trx.selectFrom('property').select(['id', 'currency', 'business_date', 'weekend_days', 'status', 'timezone']).where('id', '=', id).executeTakeFirst();
     if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Property not found' });
     return p;
+  }
+  /**
+   * The day a booking for `arrival` is made on, for its plan's booking-ahead limits: the branch's today. While last night's audit has not been run that is the
+   * calendar's day (from 6 AM), not the business date still open; a guest who came in last night booked on that night, so its arrival counts as same-day.
+   */
+  private bookedOn(p: { business_date: string; timezone: string }, arrival: string): string {
+    const today = arrivalDay({ businessDate: p.business_date, timezone: p.timezone, now: this.clock.now() });
+    return arrival >= p.business_date && arrival < today ? arrival : today;
   }
   private async planRow(trx: Trx, propertyId: string, id: string) {
     const r = await trx.selectFrom('rate_plan').selectAll().where('id', '=', id).where('property_id', '=', propertyId).executeTakeFirst();
@@ -318,7 +327,9 @@ export class RatesService {
     /** The guest the stay is for: a rate sold to members only (D9) is priced for them only while they are a member. */
     guestId?: string | null;
     /** A booking line priced again (its dates or room changed): its own nights are not counted in the occupancy its pricing rules read (D6). */
-    exceptLineId?: string | null }) {
+    exceptLineId?: string | null;
+    /** for a sell limit: the room being changed, and rooms of the same request on this plan */
+    sell?: { line?: string; more?: Array<{ arrival: string; departure: string }> } }) {
     const p = await this.prop(trx, propertyId);
     const row = await this.planRow(trx, propertyId, planId);
     const baseId = row.kind === 'DERIVED' ? row.parent_rate_plan_id! : row.id;
@@ -331,10 +342,10 @@ export class RatesService {
     const quote = this.beforeTax(priceStay({ plan: this.toDef(row, p.currency), book: books.get(baseId)!, restrictions: restr.get(planId) ?? [], rules,
       limits: { maxAdults: rt.max_adults, maxChildren: rt.max_children, maxOccupancy: rt.max_occupancy, baseOccupancy: rt.base_occupancy },
       req: { roomTypeId: r.roomTypeId, arrival: r.arrival, departure: r.departure, adults: r.adults, children: r.children, extraBeds: r.extraBeds, channel: r.channel as never, residency: r.residency,
-        companyId: r.companyId, agentId: r.agentId ?? null, member: row.audience === 'MEMBER' && (await isMember(trx, r.guestId)), occupancyBp: occ, today: p.business_date, weekendDays: p.weekend_days } }),
+        companyId: r.companyId, agentId: r.agentId ?? null, member: row.audience === 'MEMBER' && (await isMember(trx, r.guestId)), occupancyBp: occ, today: this.bookedOn(p, r.arrival), weekendDays: p.weekend_days } }),
       incl ? await this.tax.rulesFor(trx, propertyId) : null, { adults: r.adults, children: r.children, arrival: r.arrival, residency: r.residency },
       incl ? (await planPackageSnaps(trx, [planId], p.business_date)).get(planId) : null);
-    const limit = (await this.sales.limitReasons(trx, propertyId, [planId], r.channel, r.arrival, r.departure, true)).get(planId);       // a sell limit reached since the quote (A7)
+    const limit = (await this.sales.limitReasons(trx, propertyId, [planId], r.channel, r.arrival, r.departure, true, r.sell ?? {})).get(planId);       // a sell limit reached since the quote (A7)
     if (limit?.length) { quote.reasons.push(...(limit as typeof quote.reasons)); (quote as { sellable: boolean }).sellable = false; }
     return { quote, currency: p.currency, businessDate: p.business_date };
   }
@@ -345,6 +356,8 @@ export class RatesService {
   /** A signed quote for exactly one room/plan with no discount — used by flows that price and book in one step (walk-ins). */
   async issueQuoteToken(trx: Trx, propertyId: string, planId: string, r: Parameters<RatesService['priceOne']>[3]): Promise<string> {
     if (r.companyId) await this.companies.assertBookable(trx, r.companyId);
+    // a plan only a promotion code opens is sold through a quote made with the code, never priced here without one
+    if ((await this.planRow(trx, propertyId, planId)).promo_only) throw new HttpException({ code: 'PROMO_CODE_NEEDED', message: 'This rate is sold only with its promotion code. Search with the code and book from that price.' }, 422);
     if (r.agentId) await assertAgent(trx, r.agentId);
     const { quote, currency } = await this.priceOne(trx, propertyId, planId, r);
     if (!quote.sellable) throw new HttpException({ code: 'NOT_SELLABLE', message: 'This rate is not available for these dates', reasons: quote.reasons }, 409);
@@ -448,8 +461,9 @@ export class RatesService {
       const limits: RoomTypeLimits = { maxAdults: t.max_adults, maxChildren: t.max_children, maxOccupancy: t.max_occupancy, baseOccupancy: t.base_occupancy };
       for (const pr of planRows) {
         const baseId = pr.kind === 'DERIVED' ? pr.parent_rate_plan_id! : pr.id;
+        // how far ahead it is booked counts from the day the hold and the booking count it from, also while the night audit is late (D-109)
         const q = this.beforeTax(priceStay({ plan: this.toDef(pr, cur), book: books.get(baseId)!, restrictions: restr.get(pr.id) ?? [], limits, rules: rulesFor(ruleRows, pr),
-          req: { roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: 0, channel: 'DIRECT', residency: i.residency, companyId: null, occupancyBp: occ, today: p.business_date, weekendDays: p.weekend_days } }),
+          req: { roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: 0, channel: 'DIRECT', residency: i.residency, companyId: null, occupancyBp: occ, today: this.bookedOn(p, i.arrival), weekendDays: p.weekend_days } }),
           inclusive.has(baseId) ? taxRules : null, { adults: i.adults, children: i.children, arrival: i.arrival, residency: i.residency }, snaps.get(pr.id));
         if (q.reasons.length || limited.has(pr.id)) continue;
         const tax = await this.taxOfStay(trx, propertyId, i.residency, q.nights, q.nights.map(() => 0n), { snap: snaps.get(pr.id), adults: i.adults, children: i.children, arrival: i.arrival });
@@ -471,6 +485,8 @@ export class RatesService {
    * signed token, as publicOffers gives it, but without counting rooms (the page's hold already has them). Not sellable: the reasons.
    */
   async pagePrice(trx: Trx, propertyId: string, planId: string, r: { roomTypeId: string; arrival: string; departure: string; adults: number; children: number; residency: 'RESIDENT' | 'NON_RESIDENT' }) {
+    // the page has no box for a promotion code: a price made code-only after a guest chose it is not sold on the page (D-99)
+    if ((await this.planRow(trx, propertyId, planId)).promo_only) return { sellable: false as const, reasons: ['PROMO_CODE_NEEDED'] };
     const { quote: q, currency } = await this.priceOne(trx, propertyId, planId, { ...r, extraBeds: 0, channel: 'DIRECT', companyId: null });
     if (q.reasons.length || !q.sellable) return { sellable: false as const, reasons: q.reasons.map((x) => x.code) };
     const today = (await this.prop(trx, propertyId)).business_date;
@@ -485,6 +501,12 @@ export class RatesService {
   }
 
   // ───────── quotes (search) ─────────
+  /** A quote somebody asked for. A company they name must be one they may choose; re-pricing what a booking or quotation already has calls quote() directly. */
+  async quoteAsked(propertyId: string, userId: string, i: z.infer<typeof S.QuoteRequest>) {
+    if (i.companyId) await this.authz.requireCompanyChoice(userId);
+    return this.quote(propertyId, userId, i);
+  }
+
   async quote(propertyId: string, userId: string, i: z.infer<typeof S.QuoteRequest>) {
     const stayDates = nightsOf(i.arrival, i.departure, 90);
     const nightPrices = i.nightPrices ?? [];
@@ -545,7 +567,7 @@ export class RatesService {
           if (pr.promo_only && !promoHere) continue;                                    // a plan only a promotion code opens
           const baseId = pr.kind === 'DERIVED' ? pr.parent_rate_plan_id! : pr.id;
           const q = this.beforeTax(priceStay({ plan: this.toDef(pr, cur), book: books.get(baseId)!, restrictions: restr.get(pr.id) ?? [], limits, rules: rulesFor(ruleRows, pr),
-            req: { roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: i.extraBeds, channel: i.channel, residency: i.residency, companyId: i.companyId ?? null, agentId: i.agentId ?? null, member: !!member, occupancyBp: occ, today: p.business_date, weekendDays: p.weekend_days } }),
+            req: { roomTypeId: t.id, arrival: i.arrival, departure: i.departure, adults: i.adults, children: i.children, extraBeds: i.extraBeds, channel: i.channel, residency: i.residency, companyId: i.companyId ?? null, agentId: i.agentId ?? null, member: !!member, occupancyBp: occ, today: this.bookedOn(p, i.arrival), weekendDays: p.weekend_days } }),
             inclusive.has(baseId) ? rules : null, { adults: i.adults, children: i.children, arrival: i.arrival, residency: i.residency }, snaps.get(pr.id));
           const reasons: Array<{ code: string; message: string }> = [...q.reasons, ...(limited.get(pr.id) ?? [])];
           const eligible = reasons.length === 0;

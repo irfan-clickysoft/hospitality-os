@@ -20,7 +20,7 @@ export type Pricing = { billedTo: 'COMPANY'; company: string | null } | {
   /** extras booked with the stay (Phase 2, D1): an airport pick-up, a cake, late check-out */
   extras?: Array<{ name: string; kind: string; on: string; time: string | null; quantity: number; transfer?: { direction: 'ARRIVAL' | 'DEPARTURE'; flight: string | null; place: string | null }; amount: Amt }>; extrasTotal?: Amt;
   taxes: Array<{ name: string; ratePercent: number; amount: Amt }>; taxTotal: Amt; total: Amt; other: Amt | null; paid: Amt; checking: Amt | null; balance: Amt;
-  deposit: { required: Amt; outstanding: Amt | null; received: boolean; dueBy: string | null } | null;
+  deposit: { required: Amt; outstanding: Amt | null; received: boolean; dueBy: string | null; /** Held until it arrives: the booking lapses at dueBy without it. */ lapses?: boolean } | null;
 };
 export type PayState = 'RECEIVED' | 'CHECKING' | 'NOT_RECEIVED' | 'PAID_BACK' | 'PAYING_BACK' | 'NOT_ACCEPTED';
 export interface PayItem {

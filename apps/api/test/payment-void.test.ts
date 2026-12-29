@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { sql } from 'kysely';
 import { addUser, adminDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
 
 // Cancelling a payment entered by mistake: cash until the night run (its closed drawer is corrected), a finance manager's own right, and a bill that is already closed.
@@ -142,6 +143,19 @@ describe('cancelling a payment', () => {
     expect((await inbox(c, c.finance.h)).some((i) => i.kind === 'REFUND_TO_APPROVE')).toBe(false);
   });
 
+  it('a refund finance approved may already be on its way: the payment cannot be cancelled until it is recorded as sent or turned down', async () => {
+    const c = await branch(); const g = await guestPaidInFull(c, CARD());
+    const r = await ok(ask(c, g.paymentId, { kind: 'REFUND', amount: '1000', method: 'WALLET', counterparty: '0300 0000000', reason: 'Goodwill' }), 201);
+    await ok(call('POST', `/v1/refund-requests/${r.id}/approve`, c.finance.hm, {}));
+    await code(voidIt(c, g.paymentId, c.bfm.hm, 'Never went through'), 409, 'REFUND_APPROVED');
+    expect((await folio(c, g.id)).payments[0]).toMatchObject({ status: 'CAPTURED' });
+    expect((await folio(c, g.id)).requests.find((x: any) => x.id === r.id)).toMatchObject({ status: 'APPROVED' });
+    // turned down (finance had not sent it): the payment can go
+    await ok(call('POST', `/v1/refund-requests/${r.id}/reject`, c.bfm.hm, { note: 'Not sent: the card payment never went through' }));
+    await ok(voidIt(c, g.paymentId, c.bfm.hm, 'Never went through'));
+    expect((await folio(c, g.id)).payments[0]).toMatchObject({ status: 'VOIDED' });
+  });
+
   it('finance approves while a manager cancels the same payment: it comes off the bill once, and the drawer is corrected once', async () => {
     const b = await branch(); const s = await openDrawer(b); const g = await guestPaidInFull(b);
     const q = await ok(ask(b, g.paymentId, { kind: 'VOID', reason: 'Guest had no cash' }), 201);
@@ -169,6 +183,58 @@ describe('cancelling a payment', () => {
     expect((await ok(call('GET', '/v1/refund-requests', b.gm.hm))).items.find((x: any) => x.id === q.id).cancel).toMatchObject({ can: false, why: 'OWN_DRAWER' });
     expect(await ok(call('POST', `/v1/refund-requests/${q.id}/approve`, b.finance.hm, {}))).toMatchObject({ status: 'DONE' });
     await clean(b);
+  });
+
+  it('whoever cancels cash in another cashier\'s open drawer does not count that drawer: someone else does, and finds the cash (D-102)', async () => {
+    const b = await branch(); await setBd(b, '2026-11-05');
+    const drawerId = await openDrawer(b);                                                       // the desk's drawer, 1,000 float
+    const g = await guestPaidInFull(b, { method: 'CASH', amount: '10000' });                   // the guest pays 10,000 cash at the desk
+    // the cashier has gone home; a branch finance manager cancels the guest's cash while the drawer is still open (allowed)
+    await ok(voidIt(b, g.paymentId, b.bfm.hm, 'Entered twice'));
+    // and may then not count it: the count would leave out the 10,000 and match
+    await code(call('POST', u(b, `cashier/sessions/${drawerId}/close`), b.bfm.h, { counted: '1000', note: 'Cashier went home' }), 403, 'CANCELLED_IN_DRAWER');
+    expect((await drawer(b, drawerId, b.gm.h)).status).toBe('OPEN');
+    // the general manager counts it instead and finds the cash still there: the difference is for the reviewer to explain
+    expect(await ok(call('POST', u(b, `cashier/sessions/${drawerId}/close`), b.gm.h, { counted: '11000', note: 'Cashier went home' })))
+      .toMatchObject({ status: 'CLOSED', closedBy: b.gm.id, variance: { amount: '10000.00' } });
+    await code(call('POST', u(b, `cashier/sessions/${drawerId}/review`), b.finance.h, {}), 422, 'NOTE_REQUIRED');
+    // the cashier may still close their own drawer after a manager cancelled cash in it
+    const own = await openDrawer(b);
+    const p2 = await ok(call('POST', u(b, `reservations/${g.id}/payments`), b.desk.h, { method: 'CASH', amount: '500' }, key()), 201);
+    await ok(voidIt(b, p2.payment.id, b.bfm.hm, 'Entered twice'));
+    expect(await closeDrawer(b, own, '1000')).toMatchObject({ status: 'CLOSED', variance: { amount: '0.00' } });
+  });
+
+  it('cash taken while someone else closes the drawer waits for the count, then finds the drawer closed: it never lands in a counted drawer (D-111)', async () => {
+    const b = await branch(); await setBd(b, '2026-11-05');
+    const drawerId = await openDrawer(b);                                                       // the desk's drawer, 1,000 float
+    const g = await guestPaidInFull(b, { method: 'CASH', amount: '5000' });
+    /** Requests of this test waiting on a lock, as the database sees them. */
+    const waiting = async (n: number) => {
+      for (let i = 0; i < 100; i++) {
+        const r = await sql<{ n: number }>`SELECT count(DISTINCT pid)::int AS n FROM pg_locks WHERE NOT granted AND pid <> pg_backend_pid()`.execute(adminDb);
+        if (r.rows[0]!.n >= n) return;
+        await new Promise((x) => setTimeout(x, 50));
+      }
+      throw new Error(`expected ${n} requests waiting on a lock`);
+    };
+    let both: Promise<Array<Awaited<ReturnType<typeof call>>>> = Promise.resolve([]);
+    // the general manager's close is held inside its transaction once it has locked and counted the drawer: its audit entry waits for this lock
+    await adminDb.transaction().execute(async (t) => {
+      await sql`LOCK TABLE audit_log IN SHARE MODE`.execute(t);
+      const closing = Promise.resolve(call('POST', u(b, `cashier/sessions/${drawerId}/close`), b.gm.h, { counted: '6000', note: 'Cashier went home' }));   // sent now, not when awaited
+      await waiting(1);
+      // the cashier, still at the desk, takes 10,000 more cash into the drawer being counted
+      const paying = Promise.resolve(call('POST', u(b, `reservations/${g.id}/payments`), b.desk.h, { method: 'CASH', amount: '10000' }, key()));
+      await waiting(2);
+      both = Promise.all([closing, paying]);
+    });
+    const [closed, paid] = await both;
+    expect(closed!.statusCode, closed!.body).toBe(200);
+    expect(paid!.statusCode, paid!.body).toBe(409); expect(paid!.json().code).toBe('NO_OPEN_SESSION');
+    const cash = await sql<{ s: string }>`SELECT coalesce(sum(amount_minor), 0)::text AS s FROM payment WHERE cashier_session_id = ${drawerId} AND status = 'CAPTURED' AND method = 'CASH'`.execute(adminDb);
+    expect(cash.rows[0]!.s).toBe('500000');                                                   // only the 5,000 counted
+    expect(await drawer(b, drawerId, b.gm.h)).toMatchObject({ status: 'CLOSED', variance: { amount: '0.00' } });
   });
 
   it('paid twice: the second payment is cancelled while its refund was waiting, and the bill closes', async () => {

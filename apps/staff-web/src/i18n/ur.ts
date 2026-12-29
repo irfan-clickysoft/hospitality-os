@@ -111,6 +111,7 @@ export const ur: Record<Key, string> = {
   'rs.optionUntil': 'تک روکی گئی',
   'rs.feeCancel': 'منسوخی کا چارج', 'rs.feeNoShow': 'نو شو کا چارج',
   'rs.waived': 'معاف',
+  'rs.partlyWaived': 'اس میں سے {amount} معاف',
   'rs.confirmOption': 'روکی ہوئی بکنگ کی تصدیق کریں',
   'src.WALK_IN': 'واک اِن',
   'src.PHONE': 'فون',

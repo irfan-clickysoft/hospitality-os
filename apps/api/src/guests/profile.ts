@@ -7,6 +7,7 @@ import { businessCurrency } from '../companies/companies.service.js';
 import { z } from 'zod';
 import type { DB, RoomMatch } from '@hos/db';
 import { AuditService } from '../audit/audit.service.js';
+import { AuthorizationService } from '../authz/authorization.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { parse } from '../common/validate.js';
@@ -14,6 +15,7 @@ import { TenantDb } from '../db/tenant-db.js';
 import { fmt } from '../folio/folio.service.js';
 import { NOT_SPEND, SPEND } from './spend.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { residencyOf } from './schemas.js';
 
 type Trx = Transaction<DB>;
 const err = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
@@ -130,11 +132,12 @@ export async function followVipArrival(trx: Trx, reservationId: string) {
 }
 
 /** Bookings, bills and records that belong to a guest, by table: all of them move to the profile kept in a merge. */
-const OWNED = ['reservation', 'folio', 'quotation', 'case_record', 'damage_case', 'gate_visit', 'lost_found', 'room_share'] as const;   // room_share: a room they shared (D4)
+const OWNED = ['reservation', 'folio', 'quotation', 'case_record', 'damage_case', 'gate_visit', 'lost_found', 'waitlist_entry', 'room_share'] as const;   // room_share: a room they shared (D4)
 
 @Injectable()
 export class GuestProfileService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(CLOCK) private readonly clock: ClockLike) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(CLOCK) private readonly clock: ClockLike,
+    @Inject(AuthorizationService) private readonly authz: AuthorizationService) {}
 
   private async guest(trx: Trx, id: string) {
     const g = await trx.selectFrom('guest').selectAll().where('id', '=', id).executeTakeFirst();
@@ -195,12 +198,16 @@ export class GuestProfileService {
   }
 
   // ───────────── one guest ─────────────
+  /** A branch-scoped user sees the stays and the spending at the branches whose bookings and bills they may see; null: every branch. */
+  private async seen(permission: string) { const b = await this.authz.allowedBranches(me(), permission); return b.all ? null : b.ids; }
   private async summaryIn(trx: Trx, id: string) {
+    const [stayAt, spendAt] = [await this.seen('reservation.view'), await this.seen('folio.view')];
+    const only = (col: ReturnType<typeof sql.ref>, ids: string[] | null) => (ids ? sql`AND ${col} = ANY(${ids}::uuid[])` : sql``);
     const st = await sql<{ stays: number; nights: number; first: string | null; last: string | null }>`
       SELECT count(DISTINCT r.id)::int AS stays, coalesce(sum(CASE WHEN l.status = 'CHECKED_OUT' THEN (l.departure - l.arrival) ELSE greatest(0, (SELECT p.business_date FROM property p WHERE p.tenant_id = r.tenant_id AND p.id = r.property_id) - l.arrival) END), 0)::int AS nights,
              min(l.arrival)::text AS first, max(l.arrival)::text AS last
       FROM reservation r JOIN reservation_room l ON l.tenant_id = r.tenant_id AND l.reservation_id = r.id
-      WHERE r.tenant_id = ${currentTenant().tenantId} AND l.status IN ('CHECKED_IN','CHECKED_OUT')
+      WHERE r.tenant_id = ${currentTenant().tenantId} AND l.status IN ('CHECKED_IN','CHECKED_OUT') ${only(sql.ref('r.property_id'), stayAt)}
         AND (r.guest_id = ${id} OR EXISTS (SELECT 1 FROM room_share s WHERE s.tenant_id = l.tenant_id AND s.reservation_room_id = l.id AND s.guest_id = ${id}))`.execute(trx);   // a room they shared (D4) is a stay of theirs
     const spend = await sql<{ txn_code: string; currency: string; minor: string }>`
       SELECT fp.txn_code, fp.currency, sum(fp.amount_minor)::text AS minor
@@ -209,11 +216,12 @@ export class GuestProfileService {
         AND ((r.guest_id = ${id} AND NOT EXISTS (SELECT 1 FROM room_share s WHERE s.tenant_id = f.tenant_id AND s.folio_id = f.id))      -- a sharer's own bill (D4) is their spend, not the booker's
           OR EXISTS (SELECT 1 FROM room_share s WHERE s.tenant_id = f.tenant_id AND s.folio_id = f.id AND s.guest_id = ${id}))
         AND fp.posting_type IN ('CHARGE','DISCOUNT','ADJUSTMENT','REVERSAL') AND NOT (fp.txn_code = ANY(${NOT_SPEND}::text[])) AND fp.txn_code NOT LIKE 'PAY\\_%'
+        ${only(sql.ref('f.property_id'), spendAt)}
       GROUP BY fp.txn_code, fp.currency`.execute(trx);
     const by = new Map<string, bigint>(); let cur = spend.rows[0]?.currency ?? await businessCurrency(trx); let total = 0n;
     for (const s of spend.rows) { const k = SPEND[s.txn_code] ?? 'OTHER'; by.set(k, (by.get(k) ?? 0n) + BigInt(s.minor)); total += BigInt(s.minor); cur = s.currency; }
     const row = st.rows[0]!;
-    return { stays: row.stays, nights: row.nights, firstStay: row.first, lastStay: row.last, spend: { total: fmt(total, cur), byType: ['ROOM', 'FOOD', 'LAUNDRY', 'TRANSPORT', 'HALL', 'OTHER'].filter((k) => by.has(k)).map((k) => ({ type: k, amount: fmt(by.get(k)!, cur) })) } };
+    return { stays: row.stays, nights: row.nights, firstStay: row.first, lastStay: row.last, spend: { total: fmt(total, cur), byType: ['ROOM', 'FOOD', 'LAUNDRY', 'TRANSPORT', 'HALL', 'OTHER'].filter((k) => by.has(k)).map((k) => ({ type: k, amount: fmt(by.get(k)!, cur) })) } , onlyBranches: stayAt !== null || spendAt !== null };
   }
   /** What the guest ate and drank, from the kitchen's orders on their bookings at every branch: what they order most, and the orders of the last stay that had any. Orders are kept by room, so a companion's are among them. */
   private async foodIn(trx: Trx, id: string) {
@@ -324,7 +332,7 @@ export class GuestProfileService {
   };
   merges(status?: string) {
     return this.tdb.tx(async (trx) => {
-      const ids = await trx.selectFrom('guest_merge').select('id').where('status', '=', (status === 'DONE' || status === 'REJECTED' ? status : 'PENDING')).orderBy('requested_at', 'desc').limit(100).execute();
+      const ids = await trx.selectFrom('guest_merge').select('id').where('status', '=', (status === 'DONE' || status === 'REJECTED' || status === 'WITHDRAWN' ? status : 'PENDING')).orderBy('requested_at', 'desc').limit(100).execute();
       return { items: await Promise.all(ids.map((x) => this.mergeView(trx, x.id))) };
     });
   }
@@ -348,20 +356,30 @@ export class GuestProfileService {
       if (m.status !== 'PENDING') throw err(409, 'MERGE_DECIDED', 'This request has already been decided');
       if (m.requested_by === me()) throw err(403, 'MERGE_SECOND_PERSON', 'Someone other than the person who asked must check and approve a merge');
       const keep = await this.live(trx, m.keep_id); const gone = await this.live(trx, m.merge_id);
-      const moved: Record<string, number> = {};
+      // a merge moves the bookings, bills and records of both profiles at every branch they have any: the approver must be allowed to merge guests at each
+      const at = (await sql<{ id: string; name: string }>`SELECT p.id, p.name FROM property p WHERE p.tenant_id = ${currentTenant().tenantId} AND p.id IN (
+        ${sql.join(OWNED.map((t) => sql`SELECT property_id FROM ${sql.table(t)} WHERE tenant_id = ${currentTenant().tenantId} AND guest_id IN (${keep.id}, ${gone.id})`), sql` UNION `)}) ORDER BY p.name`.execute(trx)).rows;
+      const refused = [];
+      for (const b of at) if ((await this.authz.check(me(), { permission: 'guest.merge', scope: { propertyId: b.id } })).effect !== 'ALLOW') refused.push(b.name);
+      if (refused.length) throw new HttpException({ code: 'MERGE_NOT_ALLOWED_THERE', message: `These guests have bookings or records at ${refused.join(', ')}, where you may not merge guests. Ask someone who may.`, branches: refused }, 403);
+      const moved: Record<string, number> = {}; const ids: Record<string, string[]> = {};
       for (const t of OWNED) {
-        const r = await trx.updateTable(t as 'reservation').set({ guest_id: keep.id } as never).where('guest_id', '=', gone.id).executeTakeFirst();
-        moved[t] = Number(r.numUpdatedRows ?? 0);
+        const r = await trx.updateTable(t as 'reservation').set({ guest_id: keep.id } as never).where('guest_id', '=', gone.id).returning('id').execute();
+        moved[t] = r.length; if (r.length) ids[t] = r.map((x) => x.id);                 // which rows moved, so a mistaken merge can be put right by hand
       }
       const prefs = await trx.selectFrom('guest_preference').selectAll().where('guest_id', '=', gone.id).execute();
       if (prefs.length) await trx.insertInto('guest_preference').values(prefs.map((p) => ({ tenant_id: p.tenant_id, guest_id: keep.id, option_id: p.option_id, note: p.note, added_by: p.added_by, source: p.source, added_at: p.added_at }))).onConflict((oc) => oc.doNothing()).execute();
       await trx.deleteFrom('guest_preference').where('guest_id', '=', gone.id).execute();
       const consents = await trx.selectFrom('guest_consent').selectAll().where('guest_id', '=', gone.id).execute();
-      if (consents.length) await trx.insertInto('guest_consent').values(consents.map((c) => ({ ...c, guest_id: keep.id }))).onConflict((oc) => oc.doNothing()).execute();      // the kept profile's own answers win
+      // the guest's latest answer wins, whichever profile it was given on: a newer opt-out is never lost to an older consent
+      if (consents.length) await trx.insertInto('guest_consent').values(consents.map((c) => ({ ...c, guest_id: keep.id })))
+        .onConflict((oc) => oc.columns(['tenant_id', 'guest_id', 'channel', 'purpose']).doUpdateSet((eb) => ({ granted: eb.ref('excluded.granted'), source: eb.ref('excluded.source'), recorded_by: eb.ref('excluded.recorded_by'), recorded_at: eb.ref('excluded.recorded_at') }))
+          .where((eb) => eb('guest_consent.recorded_at', '<', eb.ref('excluded.recorded_at')))).execute();
       const levels = await trx.selectFrom('vip_level').select(['id', 'rank']).where('id', 'in', [keep.vip_level_id, gone.vip_level_id].filter((x): x is string => !!x).concat(['00000000-0000-0000-0000-000000000000'])).execute();
       const top = levels.sort((a, b) => b.rank - a.rank)[0]?.id ?? null;
       await trx.updateTable('guest').set({
         phone: keep.phone ?? gone.phone, phone_norm: keep.phone_norm ?? gone.phone_norm, email: keep.email ?? gone.email, nationality: keep.nationality ?? gone.nationality,
+        residency: keep.nationality ? keep.residency : gone.nationality ? residencyOf(gone.nationality) : keep.residency,            // set with the nationality, as everywhere else
         company_id: keep.company_id ?? gone.company_id, designation: keep.company_id || !gone.company_id ? keep.designation ?? gone.designation : gone.designation ?? keep.designation,
         notes: [keep.notes, gone.notes].filter(Boolean).join('\n').slice(0, 2000) || null, vip_level_id: top, vip: keep.vip || gone.vip || !!top, do_not_rent: keep.do_not_rent || gone.do_not_rent, version: sql`version + 1`,
       } as never).where('id', '=', keep.id).execute();
@@ -370,8 +388,10 @@ export class GuestProfileService {
       moved.occasions = await moveOccasions(trx, gone.id, keep.id);                               // D3: their dates follow, unless the kept profile has the same one
       moved.links = await moveGuestLinks(trx, gone.id, keep.id, me());                          // D2: the company they work for and their family follow the kept profile
       moved.loyalty = await moveMembership(trx, gone.id, keep.id, me());                         // D9: the membership and its points follow the kept profile
+      await trx.updateTable('guest').set({ merged_into: keep.id } as never).where('merged_into', '=', gone.id).execute();        // profiles merged into this one before now point to the one kept
       await trx.updateTable('guest_merge').set({ status: 'DONE', decided_by: me(), decided_at: new Date(this.clock.now()), decision_note: i.note || null, moved: JSON.stringify({ ...moved, preferences: prefs.length, consents: consents.length }) } as never).where('id', '=', id).execute();
-      await this.audit.record(trx, { action: 'guest.merge', resourceType: 'guest', resourceId: keep.id, before: { merged: { id: gone.id, fullName: gone.full_name, phone: gone.phone, email: gone.email } }, after: { requestId: id, moved } });
+      const card = (g: typeof keep) => ({ id: g.id, fullName: g.full_name, phone: g.phone, email: g.email, nationality: g.nationality, residency: g.residency, companyId: g.company_id, designation: g.designation, vipLevelId: g.vip_level_id, vip: g.vip, doNotRent: g.do_not_rent, notes: g.notes });
+      await this.audit.record(trx, { action: 'guest.merge', resourceType: 'guest', resourceId: keep.id, before: { kept: card(keep), merged: card(gone), consents: consents.map((c) => ({ channel: c.channel, purpose: c.purpose, granted: c.granted, at: c.recorded_at })) }, after: { requestId: id, moved, ids } });
       return this.mergeView(trx, id);
     });
   }
@@ -382,8 +402,9 @@ export class GuestProfileService {
       if (!m) throw err(404, 'NOT_FOUND', 'No such merge request');
       if (m.status !== 'PENDING') throw err(409, 'MERGE_DECIDED', 'This request has already been decided');
       // the person who asked may withdraw it; anyone else turns it down as a second check
-      await trx.updateTable('guest_merge').set({ status: 'REJECTED', decided_by: m.requested_by === me() ? null : me(), decided_at: new Date(this.clock.now()), decision_note: i.note || (m.requested_by === me() ? 'Withdrawn' : null) } as never).where('id', '=', id).execute();
-      await this.audit.record(trx, { action: 'guest.merge.reject', resourceType: 'guest', resourceId: m.keep_id, after: { requestId: id, note: i.note ?? null } });
+      const mine = m.requested_by === me();
+      await trx.updateTable('guest_merge').set({ status: mine ? 'WITHDRAWN' : 'REJECTED', decided_by: mine ? null : me(), decided_at: new Date(this.clock.now()), decision_note: i.note || (mine ? 'Withdrawn' : null) } as never).where('id', '=', id).execute();
+      await this.audit.record(trx, { action: mine ? 'guest.merge.withdraw' : 'guest.merge.reject', resourceType: 'guest', resourceId: m.keep_id, after: { requestId: id, note: i.note ?? null } });
       return this.mergeView(trx, id);
     });
   }
@@ -400,7 +421,7 @@ export class GuestProfileController {
   @Get('guest-duplicates') @RequirePermission('guest.manage', ANY) duplicates() { return this.svc.duplicates(); }
   @Get('guest-merges') @RequirePermission('guest.manage', ANY) merges(@Query('status') s?: string) { return this.svc.merges(s); }
   @Post('guest-merges') @RequirePermission('guest.manage', ANY) askMerge(@Body() b: unknown) { return this.svc.askMerge(b); }
-  @Post('guest-merges/:id/approve') @HttpCode(200) @RequirePermission('guest.manage', ANY) approve(@Param('id', uuid()) id: string, @Body() b: unknown) { return this.svc.approveMerge(id, b); }
+  @Post('guest-merges/:id/approve') @HttpCode(200) @RequirePermission('guest.merge', ANY) approve(@Param('id', uuid()) id: string, @Body() b: unknown) { return this.svc.approveMerge(id, b); }
   @Post('guest-merges/:id/reject') @HttpCode(200) @RequirePermission('guest.manage', ANY) reject(@Param('id', uuid()) id: string, @Body() b: unknown) { return this.svc.rejectMerge(id, b); }
   @Get('guests/:id/profile') @RequirePermission('guest.view', ANY) profile(@Param('id', uuid()) id: string) { return this.svc.profile(id); }
   @Put('guests/:id/preferences') @RequirePermission('guest.manage', ANY) prefs(@Param('id', uuid()) id: string, @Body() b: unknown) { return this.svc.setPreferences(id, b); }

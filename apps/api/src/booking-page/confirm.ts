@@ -255,7 +255,7 @@ export class BookingConfirmService {
     const due = BigInt(r.deposit_required_minor) - BigInt(r.deposit_paid_minor);
     const waiting = r.status === 'OPTION' && r.confirm_on_payment;
     const account = due > 0n ? await transferAccountOf(trx, at.propertyId) : null;
-    const token = await guestTokenIn(trx, at.propertyId, reservationId);
+    const token = await guestTokenIn(trx, at.propertyId, reservationId, new Date(this.clock.now()));
     return {
       status: r.status === 'OPTION' ? 'AWAITING_TRANSFER' : r.status, confirmationNo: r.confirmation_no, currency: r.currency,
       rooms: lines.map((l) => ({ roomType: l.name, arrival: l.arrival, departure: l.departure, adults: l.adults, children: l.children, beforeTax: dec(l.total_minor) })),

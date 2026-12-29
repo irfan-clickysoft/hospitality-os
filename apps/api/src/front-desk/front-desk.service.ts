@@ -18,9 +18,11 @@ import { HousekeepingService } from '../housekeeping/housekeeping.service.js';
 import { IdempotencyService, hashRequest } from '../idempotency/idempotency.service.js';
 import { AvailabilityError, InventoryService } from '../inventory/inventory.service.js';
 import { OutboxService } from '../outbox/outbox.service.js';
+import { promoNights } from '../rates/sales-controls.js';
 import { RatesService } from '../rates/rates.service.js';
 import { QuoteRequest } from '../rates/schemas.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
+import { assertNoOpenAlerts } from '../reservations/alerts.js';
 import { agentIdOn } from '../reservations/agents.js';
 import { nextStatus } from '../reservations/state-machine.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
@@ -125,6 +127,11 @@ export class FrontDeskService {
     const occupied = (await sql<{ no: string }>`SELECT r.confirmation_no AS no FROM room_assignment a JOIN reservation_room l ON l.tenant_id = a.tenant_id AND l.id = a.assignment_ref JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id
       WHERE a.tenant_id = ${currentTenant().tenantId} AND a.room_id = ${roomId} AND a.status = 'IN_HOUSE' AND a.assignment_ref <> ${lineId} LIMIT 1`.execute(trx)).rows[0];
     if (occupied) throw fail(409, 'ROOM_OCCUPIED', `Room ${room.number} still has a guest in it (booking ${occupied.no}). Check that guest out first.`);
+    // a guest who came last night while the audit is late: the room must not be one that another guest slept in last night and left this morning
+    const slept = (await sql<{ no: string }>`SELECT r.confirmation_no AS no FROM room_assignment a JOIN reservation_room l ON l.tenant_id = a.tenant_id AND l.id = a.assignment_ref JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id
+      WHERE a.tenant_id = ${currentTenant().tenantId} AND a.room_id = ${roomId} AND a.status = 'ENDED' AND a.end_reason = 'CHECK_OUT' AND a.assignment_ref <> ${lineId}
+        AND l.status = 'CHECKED_OUT' AND l.kept_from < ${departure}::date AND l.kept_to > ${bd}::date LIMIT 1`.execute(trx)).rows[0];
+    if (slept) throw fail(409, 'ROOM_SLEPT_IN', `A guest of booking ${slept.no} slept in room ${room.number} on the night of ${bd}, which the night audit has not closed yet. Choose another room.`);
     if (!continuing && notReady(room.hk_status)) {
       if (!allowNotReady) throw fail(409, 'ROOM_NOT_READY', `Room ${room.number} has not been cleaned yet`, { roomId, hkStatus: room.hk_status });
       await this.needOverride(staffOnly(userId), propertyId);
@@ -147,9 +154,13 @@ export class FrontDeskService {
     const line = lines.find((l) => l.id === lineId);
     if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
     nextStatus(line.status, 'CHECK_IN');                                                  // 409 INVALID_STATE_TRANSITION unless CONFIRMED
+    await assertNoOpenAlerts(trx, id, 'CHECK_IN');
     if (!i.walkIn && !i.continuing) await this.timing.require(trx, propertyId, line as never, 'EARLY_CHECKIN');          // an early arrival the property charges for is charged or waived first (a same-day walk-in is booked as arriving now)
-    // a booking for today can be checked in although last night's audit has not been run: the stay then starts today, and last night is not charged
-    const bd = line.arrival <= p.business_date ? p.business_date : i.continuing ?? this.arrivalDay(p);
+    // a booking for today can be checked in although last night's audit has not been run: the stay then starts today, and last night is not charged.
+    // A stay whose first night is a day the audit has not reached yet (two or more audits late: a guest who came on a day still open) starts on its own arrival,
+    // so that the audit of that day charges it and its check-in can no longer be undone once that day is closed
+    const today = i.continuing ?? this.arrivalDay(p);
+    const bd = line.arrival <= p.business_date ? p.business_date : !i.continuing && line.arrival < today ? line.arrival : today;
     if (bd < line.arrival) throw fail(422, 'TOO_EARLY', `This booking arrives on ${line.arrival}. Change the arrival date first.`);
     const held = bd > line.arrival && await heldLastNight(trx, lineId, bd);                // the night audit kept the room for this late arrival and charged last night
     if (bd > line.departure || (bd === line.departure && !held)) throw fail(422, 'STAY_ENDED', `This booking's departure date (${line.departure}) has passed. Extend the stay first.`);
@@ -198,8 +209,8 @@ export class FrontDeskService {
 
     const early = bd === line.arrival && hoursBeforeArrival(line.arrival, p.check_in_time, p.timezone, this.clock.now()) > 0;
     const lateArrival = bd > line.arrival;
-    await this.res.history(trx, propertyId, id, { lineId, action: 'CHECK_IN_DETAILS', details: { room: room.number, occupants: occupants.length, early, lateArrival, byCalendar: datedByCalendar({ businessDate: p.business_date, timezone: p.timezone, now: this.clock.now() }), ...(held ? { heldNight: true } : {}), ...(bd !== p.business_date ? { arrivedOn: bd, businessDate: p.business_date } : {}) } });
-    await this.audit.record(trx, { action: 'frontdesk.check_in', resourceType: 'reservation', resourceId: id, propertyId, after: { room: room.number, occupants: occupants.length, early, lateArrival, ...(held ? { heldNight: true } : {}), notReadyOverride: !i.continuing && room.hk_status === 'DIRTY', ...(i.continuing ? { continuing: true } : {}), ...(bd !== p.business_date ? { arrivedOn: bd, businessDate: p.business_date } : {}) } });
+    await this.res.history(trx, propertyId, id, { lineId, action: 'CHECK_IN_DETAILS', details: { room: room.number, occupants: occupants.length, early, lateArrival, byCalendar: datedByCalendar({ businessDate: p.business_date, timezone: p.timezone, now: this.clock.now() }), ...(held ? { heldNight: true } : {}), ...(bd !== p.business_date || bd !== today ? { arrivedOn: bd, businessDate: p.business_date, today } : {}) } });
+    await this.audit.record(trx, { action: 'frontdesk.check_in', resourceType: 'reservation', resourceId: id, propertyId, after: { room: room.number, occupants: occupants.length, early, lateArrival, ...(held ? { heldNight: true } : {}), notReadyOverride: !i.continuing && room.hk_status === 'DIRTY', ...(i.continuing ? { continuing: true } : {}), ...(bd !== p.business_date || bd !== today ? { arrivedOn: bd, businessDate: p.business_date, today } : {}) } });
     const complianceHits = await this.compliance.record(trx, cctx, userId, id, enforced);
     return { room: { id: room.id, number: room.number }, earlyCheckIn: early, lateArrival, occupants: occupants.length, compliance: complianceHits, registration };
   }
@@ -274,11 +285,14 @@ export class FrontDeskService {
   // ───────────── short stay ─────────────
   /** A guest who checks in and leaves on the same day, before the booked departure, has had a short stay rather than a night: what that costs under the property's rule. The day they came in may be ahead of the open business date (the audit was late). */
   private async shortStay(trx: Trx, propertyId: string, line: { id: string; arrival: string; departure: string; status: string; checked_in_at: Date | string | null; checked_in_business_date: string | null }, bd: string, leaves: string) {
-    const p = await trx.selectFrom('property').select(['short_stay_rule', 'currency']).where('id', '=', propertyId).executeTakeFirstOrThrow();
+    const p = await trx.selectFrom('property').select(['short_stay_rule', 'currency', 'timezone']).where('id', '=', propertyId).executeTakeFirstOrThrow();
     const rule = parseRule(p.short_stay_rule);
     const came = line.checked_in_business_date;
     const eligible = line.status === 'CHECKED_IN' && !!line.checked_in_at && !!came && came >= bd && came === line.arrival && came < line.departure;
     if (!eligible) return { eligible: false as const, rule, currency: p.currency };
+    // a guest the desk entered after their first night was over (came last night, entered this morning while the audit was late): the hours since they were
+    // entered are not the hours they stayed, and the walk-in was told the night is charged
+    if (arrivalDay({ businessDate: String(came).slice(0, 10), timezone: p.timezone, now: new Date(line.checked_in_at!).getTime() }) > line.arrival) return { eligible: false as const, rule, currency: p.currency };
     const night = await trx.selectFrom('stay_night').select(['room_minor', 'extras_minor', 'discount_minor', 'total_minor']).where('reservation_room_id', '=', line.id).where('business_date', '=', line.arrival).executeTakeFirst();
     if (!night) return { eligible: false as const, rule, currency: p.currency };
     const hours = Math.max(0, (this.clock.now() - new Date(line.checked_in_at!).getTime()) / 3_600_000);
@@ -316,16 +330,29 @@ export class FrontDeskService {
       const line = lines.find((l) => l.id === lineId);
       if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
       nextStatus(line.status, 'CHECK_OUT');
+      await assertNoOpenAlerts(trx, id, 'CHECK_OUT');
       // food goes on the bill when it is handed over; once the guest has left and the bill is closed, nobody can put it there
       const food = await openFood(trx, id, lines.some((l) => l.id !== lineId && l.status === 'CHECKED_IN') ? lineId : null, true);
       if (food.toApprove.length) throw fail(409, 'FOOD_TO_APPROVE', `${foodList(food.toApprove)} from the kitchen still waits for approval. The head chef or a manager approves or refuses it first, or it is cancelled under Kitchen.`, { food: food.toApprove });
       if (food.open.length && !continuing) throw fail(409, 'FOOD_OPEN', `${foodList(food.open)} from the kitchen is not on the bill yet. Say at check-out whether the guest had it, or cancel it under Kitchen.`, { food: food.open });
+      // a correction the desk asked for is decided before the guest pays and goes: afterwards the bill is closed and the guest has paid the wrong amount.
+      // The bills are locked first, so that a correction asked for in the same moment is either seen here or finds the bill closed.
+      if (!continuing) {
+        const bills = (await trx.selectFrom('folio').select('id').where('reservation_id', '=', id).where('status', '<>', 'VOID').forUpdate().execute()).map((x) => x.id);
+        const others = lines.some((l) => l.id !== lineId && l.status === 'CHECKED_IN');
+        const waiting = bills.length ? await trx.selectFrom('bill_correction as c').innerJoin('folio_posting as p', 'p.id', 'c.posting_id').select('c.seq')
+          .where('c.folio_id', 'in', bills).where('c.status', '=', 'REQUESTED').$if(others, (q) => q.where('p.reservation_room_id', '=', lineId)).orderBy('c.seq').execute() : [];
+        if (waiting.length) {
+          const nos = waiting.map((x) => `BCR-${String(x.seq).padStart(4, '0')}`);
+          throw fail(409, 'CORRECTION_WAITING', `${nos.join(', ')} on this bill still ${nos.length > 1 ? 'wait' : 'waits'} for a decision. Branch finance or a manager approves or refuses ${nos.length > 1 ? 'them' : 'it'} first, or the desk withdraws ${nos.length > 1 ? 'them' : 'it'}, so that the guest pays the right amount.`, { corrections: nos });
+        }
+      }
       // the day the guest leaves: until the night audit is run the business date is still yesterday's, and last night belongs on the bill all the same
       let leaves = continuing ? line.departure : (await leavingDates(trx, propertyId, [lineId], this.clock.now())).get(lineId)!;
       const lastNight = leaves; const choices = leavingChoices(leaves, bd, line);
       if (i.leftOn && i.leftOn !== choices[0]) {
         if (!choices.includes(i.leftOn)) throw fail(422, 'VALIDATION_FAILED', choices.length > 1 ? `The guest can have left between ${choices.at(-1)} and ${choices[0]}.` : 'There is no other date this guest can have left on: the nights before it are closed, or are the first night of the stay.', { field: 'leftOn' });
-        await this.res.requirePermission(staffOnly(userId), 'reservation.override_rate', propertyId);
+        await this.res.requirePermission(staffOnly(userId), 'reservation.override_rate', propertyId); await this.res.requireFreshMfa();      // a night off the bill is a price change, as everywhere else
         leaves = i.leftOn;
       }
       if (!continuing) await this.timing.require(trx, propertyId, line as never, 'LATE_CHECKOUT', leaves);
@@ -338,6 +365,17 @@ export class FrontDeskService {
       const assignment = await this.liveAssignment(trx, lineId);
 
       await this.res.transition(trx, propertyId, id, 'CHECK_OUT', { reason: i.reason ?? (dayUse ? 'Day use over' : 'Checked out'), lineIds: [lineId], userId });   // releases the whole booked range, so unused nights become sellable again
+      // but not the nights the guest slept that the night audit has not closed yet (the audit is late, and last night is still the open day): they were sold,
+      // and a guest who says they came last night must not be sold them again. Only nights that are over by the calendar: a guest who leaves before the
+      // night is over (a short stay, that evening) gives it back to be sold again, as before
+      // the day of this check-out is the day the guest leaves, by the same rule as a check-in: the calendar day from 6 AM while the audit is late. A morning check-out
+      // before a late audit is then still this morning's departure once that audit has run, on Today and in the Day Review, and can be undone today like a check-in
+      const over = this.arrivalDay(p);
+      const inDay = line.checked_in_business_date ? String(line.checked_in_business_date).slice(0, 10) : null;
+      const outDay = inDay && inDay > over ? inDay : over;
+      const keptFrom = inDay && inDay > bd ? inDay : bd, keptTo = newDeparture < over ? newDeparture : over;
+      const kept = keptFrom < keptTo ? { from: keptFrom, to: keptTo } : null;
+      if (kept) await this.inv.reserve(trx, { propertyId, roomTypeId: line.room_type_id, arrival: kept.from, departure: kept.to, ref: { type: 'reservation', id } });
       const early = newDeparture < line.departure;
       let shortInfo: { mode: string; percent: number; hours: number; charged: string; waived: string } | null = null;
       if (early) {
@@ -349,7 +387,7 @@ export class FrontDeskService {
         const mode = i.shortStay?.mode ?? (ss.rule ? 'RULE' : 'FULL_NIGHT');
         let target = mode === 'RULE' ? share(ss.total, ss.percent) : ss.total;
         if (mode === 'CUSTOM') {
-          await this.res.requirePermission(staffOnly(userId), 'reservation.override_rate', propertyId);
+          await this.res.requirePermission(staffOnly(userId), 'reservation.override_rate', propertyId); await this.res.requireFreshMfa();
           target = Money.parse(i.shortStay!.amount!, ss.currency).minor;
           if (target < 0n || target > ss.total) throw fail(422, 'VALIDATION_FAILED', 'The charge cannot be more than the night', { field: 'amount' });
         }
@@ -364,7 +402,7 @@ export class FrontDeskService {
         const s = sums.rows[0]!;
         await trx.updateTable('reservation_room').set({ ...(early ? { departure: newDeparture, original_departure: line.departure } : {}), subtotal_minor: s.gross, discount_minor: s.disc, total_minor: s.total }).where('id', '=', lineId).execute();
       }
-      await trx.updateTable('reservation_room').set({ checked_out_at: new Date(this.clock.now()), checked_out_business_date: line.checked_in_business_date && line.checked_in_business_date > bd ? line.checked_in_business_date : bd }).where('id', '=', lineId).execute();
+      await trx.updateTable('reservation_room').set({ checked_out_at: new Date(this.clock.now()), checked_out_business_date: outDay, kept_from: kept?.from ?? null, kept_to: kept?.to ?? null }).where('id', '=', lineId).execute();
       // bring the folio up to date, then the money must agree before the guest leaves
       await this.folios.postRoomNights(trx, propertyId, { id: lineId, reservation_id: id }, addDays(newDeparture, -1), userId ?? undefined);
       const after = await this.res.load(trx, propertyId, id);
@@ -482,7 +520,7 @@ export class FrontDeskService {
       let rates: Map<string, bigint> | null = null;
       if (room.typeId !== line.room_type_id) {
         try {
-          const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: room.typeId, arrival: line.arrival, departure: line.departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds, channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: await agentIdOn(trx, res.id), guestId: res.guest_id, exceptLineId: line.id });
+          const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: room.typeId, arrival: line.arrival, departure: line.departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds, channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: await agentIdOn(trx, res.id), guestId: res.guest_id, exceptLineId: line.id, sell: { line: line.id } });
           rates = new Map(quote.nights.map((n) => [n.date, n.totalMinor] as const));
         } catch { rates = null; }
       }
@@ -494,6 +532,7 @@ export class FrontDeskService {
   // ───────────── walk-in: price → book → check in, in one transaction ─────────────
   async walkIn(propertyId: string, userId: string, key: string, i: z.infer<typeof S.WalkIn>) {
     await this.res.requirePermission(userId, 'reservation.create', propertyId);
+    if (i.companyId) await this.authz.requireCompanyChoice(userId);
     const hash = hashRequest('POST', `/v1/properties/${propertyId}/front-desk/walk-ins`, i);
     return this.tdb.tx(async (trx) => {
       const r = await this.idem.run(trx, key, hash, async () => ({ statusCode: 201, body: await this.walkInIn(trx, propertyId, userId, i) }));
@@ -503,8 +542,10 @@ export class FrontDeskService {
   private async walkInIn(trx: Trx, propertyId: string, userId: string, i: z.infer<typeof S.WalkIn>) {
     const p = await this.res.prop(trx, propertyId);
     // booked from today, also while last night's audit has not been run. Then the desk may still say the guest came in last night (it was busy, or the guest came at 4 AM): the days since the open date are offered
+    // last night at the earliest, however many audits are still to be run: a guest who came before that is booked as a booking, by someone who may date one
     const today = this.arrivalDay(p); const arrival = i.arrival ?? today, departure = addDays(arrival, i.nights);
-    if (arrival < p.business_date || arrival > today) throw fail(422, 'WALK_IN_DATE', today === p.business_date ? `A walk-in arrives today, ${today}. For another date, make a booking.` : `This guest can have arrived between ${p.business_date} and ${today}.`, { field: 'arrival' });
+    const earliest = addDays(today, -1) > p.business_date ? addDays(today, -1) : p.business_date;
+    if (arrival < earliest || arrival > today) throw fail(422, 'WALK_IN_DATE', today === p.business_date ? `A walk-in arrives today, ${today}. For another date, make a booking.` : `This guest can have arrived last night (${earliest}) or today (${today}). For another date, make a booking.`, { field: 'arrival' });
     let residency: 'RESIDENT' | 'NON_RESIDENT';
     if (i.guestId) { const g = await trx.selectFrom('guest').select(['residency']).where('id', '=', i.guestId).executeTakeFirst(); if (!g) throw fail(422, 'REFERENCE_INVALID', 'Guest not found'); residency = g.residency; }
     else residency = residencyOf(i.guest!.nationality);
@@ -515,7 +556,7 @@ export class FrontDeskService {
       negotiated = i.quoteToken; planId = c.planId;
     }
     if (!planId) {                                                                         // the walk-in rack rate: the cheapest-sorted public plan that matches the guest's residency
-      const plans = await trx.selectFrom('rate_plan').select(['id', 'residency', 'audience', 'channels']).where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').orderBy('sort_order').orderBy('code').execute();
+      const plans = await trx.selectFrom('rate_plan').select(['id', 'residency', 'audience', 'channels']).where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').where('promo_only', '=', false).orderBy('sort_order').orderBy('code').execute();   // never a plan only a promotion code opens
       planId = plans.find((x) => x.audience === 'PUBLIC' && (x.residency === 'ANY' || x.residency === residency) && x.channels.includes('WALKIN'))?.id;
       if (!planId) throw fail(422, 'NO_RATE_PLAN', 'No public rate plan is set up for walk-ins');
     }
@@ -525,6 +566,8 @@ export class FrontDeskService {
       const free = await sql<{ id: string }>`SELECT r.id FROM room r
         WHERE r.tenant_id = ${currentTenant().tenantId} AND r.property_id = ${propertyId} AND r.room_type_id = ${i.roomTypeId} AND r.status = 'ACTIVE' AND r.hk_status NOT IN ('DIRTY', 'CLEANING', 'PICKUP')
           AND NOT EXISTS (SELECT 1 FROM room_assignment a WHERE a.room_id = r.id AND (a.status = 'IN_HOUSE' OR (a.status = 'ASSIGNED' AND a.stay_range && daterange(${arrival}::date, ${departure}::date))))
+          AND NOT EXISTS (SELECT 1 FROM room_assignment a JOIN reservation_room l ON l.tenant_id = a.tenant_id AND l.id = a.assignment_ref
+            WHERE a.room_id = r.id AND a.status = 'ENDED' AND a.end_reason = 'CHECK_OUT' AND l.status = 'CHECKED_OUT' AND l.kept_from < ${departure}::date AND l.kept_to > ${arrival}::date)
           AND NOT EXISTS (SELECT 1 FROM room_block b WHERE b.room_id = r.id AND b.cancelled_at IS NULL AND b.start_date < ${departure}::date AND b.end_date > ${arrival}::date)
         ORDER BY lpad(regexp_replace(r.number, '\\D', '', 'g'), 8, '0'), r.number LIMIT 1`.execute(trx);
       roomId = free.rows[0]?.id;
@@ -561,7 +604,7 @@ export class FrontDeskService {
     let newRate: Map<string, bigint> | null = null;       // the new room type's own price for each night, when the guest is charged that
     if (i.kind === 'NEW_RATE' || i.kind === 'NEW_RATE_OFF') {
       try {
-        const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: line.room_type_id, arrival: line.arrival, departure: line.departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds, channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: await agentIdOn(trx, res.id), guestId: res.guest_id, exceptLineId: line.id });
+        const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: line.room_type_id, arrival: line.arrival, departure: line.departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds, channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: await agentIdOn(trx, res.id), guestId: res.guest_id, exceptLineId: line.id, sell: { line: line.id } });
         newRate = new Map(quote.nights.map((n) => [n.date, n.totalMinor] as const));
       } catch { throw fail(422, 'NO_RATE_FOR_ROOM_TYPE', 'This room type has no price on the guest\'s rate plan. Give an amount on or off the price instead.'); }
       if (rows.some((n) => !newRate!.has(n.business_date))) throw fail(422, 'NO_RATE_FOR_ROOM_TYPE', 'This room type has no price for some of these nights. Give an amount on or off the price instead.');
@@ -638,7 +681,7 @@ export class FrontDeskService {
     nightsOf(line.arrival, departure);
     const from = line.departure;
     const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: line.room_type_id, arrival: line.arrival, departure, adults: line.adults, children: line.children, extraBeds: line.extra_beds,
-      channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: await agentIdOn(trx, res.id), guestId: res.guest_id, exceptLineId: line.id });
+      channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: await agentIdOn(trx, res.id), guestId: res.guest_id, exceptLineId: line.id, sell: { line: line.id } });
     // The guest is already here, so the rules about booking ahead, arrival days and minimum stay (met already) do not apply to the extra nights; closed nights, the longest stay and the rate's own limits still do.
     const real = quote.reasons.filter((r) => !['BOOK_TOO_LATE', 'BOOK_TOO_EARLY', 'CLOSED_TO_ARRIVAL', 'MIN_LOS'].includes(r.code));
     if (real.length) throw new HttpException({ code: 'NOT_SELLABLE', message: 'These nights cannot be sold on this rate', reasons: real }, 409);
@@ -648,7 +691,8 @@ export class FrontDeskService {
     const last = await trx.selectFrom('stay_night').select(['room_minor', 'extras_minor', 'discount_minor']).where('reservation_room_id', '=', lineId).where('business_date', '<', from).orderBy('business_date', 'desc').limit(1).executeTakeFirst();
     const lastGross = last ? BigInt(last.room_minor) + BigInt(last.extras_minor) : 0n, lastCut = last ? BigInt(last.discount_minor) : 0n;
     const carry = lastGross > 0n && lastCut > 0n ? { gross: lastGross, cut: lastCut, pct: Number((lastCut * 10000n) / lastGross) / 100 } : null;
-    const guestCuts = added.map((n) => (carry ? ((n.room + n.extras) * carry.cut) / carry.gross : 0n));
+    const promo = await promoNights(trx, res.promo_code_id, line);          // a promotion's share off is for its own nights only
+    const guestCuts = added.map((n) => (carry && !(promo && (n.date < promo.from || n.date > promo.to)) ? ((n.room + n.extras) * carry.cut) / carry.gross : 0n));
     // the guest's own room: free for the extra nights?
     const cur = await this.liveAssignment(trx, lineId);
     let roomFree = true; let blocked = false;

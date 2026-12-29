@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { BookingHoldService } from '../src/booking-page/holds.js';
 import { PlatformJobs } from '../src/jobs/platform-jobs.js';
+import { currentTenant } from '../src/tenancy/tenant-context.js';
 import { adminDb, createTestApp, provision, testClock } from './harness.js';
 import { hotel, type Hotel } from './hotel.js';
 
@@ -28,11 +30,16 @@ const release = (token: string, at = page) => app.inject({ method: 'DELETE', url
 const night = async (type: string, d: string) => { const n = await H.day(type, d); return { held: n.held, available: n.physical - n.out_of_order - n.out_of_service - n.blocked - n.reserved - n.held + n.overbook_limit }; };
 const clean = async () => expect((await H.check()).issues).toEqual([]);
 const setPage = async (h: Hotel, change: Record<string, unknown>) => { const s = await h.ok(h.call('GET', h.u('booking-page'))); return h.ok(h.call('PUT', h.u('booking-page'), { ...change, version: s.version })); };
-const job = () => app.get(PlatformJobs).expireWebHolds();
+// the job ends the due holds of every business, and other test files hold rooms in this same database at the same test time:
+// what it ends in this file's two businesses is counted apart, so a count here is exact
+let endedHere = 0;
+const job = async () => { const before = endedHere; await app.get(PlatformJobs).expireWebHolds(); return { expired: endedHere - before }; };
 
 beforeAll(async () => {
   app = await createTestApp();
   T = await provision(app, 'bh-sunset'); X = await provision(app, 'bh-other');
+  const holds = app.get(BookingHoldService); const expire = holds.expire.bind(holds);
+  holds.expire = async () => { const r = await expire(); if ([T.tenantId, X.tenantId].includes(currentTenant().tenantId)) endedHere += r.expired; return r; };
   H = await hotel(app, T, { std: 15, dlx: 2 }); other = await hotel(app, X);
   const codeOf = async (h: Hotel) => (await adminDb.selectFrom('property').select('code').where('id', '=', h.pid).executeTakeFirstOrThrow()).code.toLowerCase();
   page = `/v1/public/bh-sunset/${await codeOf(H)}`; otherPage = `/v1/public/bh-other/${await codeOf(other)}`;
@@ -82,8 +89,9 @@ describe('a hold', () => {
     expect((await night('STD', '2026-11-12')).held).toBe(before.held + 1);
     testClock.set(MORNING + 15 * 60_000);
     expect((await get(`${page}/holds/${h.token}`)).json()).toMatchObject({ status: 'EXPIRED', secondsLeft: 0 });         // the page says so at once
-    const runs = await Promise.all([job(), job(), job()]);                                                                // three servers at once end it once
-    expect(runs.reduce((n, r) => n + r.expired, 0)).toBe(1);
+    const endedBefore = endedHere;
+    await Promise.all([job(), job(), job()]);                                                                              // three servers at once end it once
+    expect(endedHere - endedBefore).toBe(1);
     expect(await night('STD', '2026-11-12')).toEqual(before);
     expect((await get(`${page}/holds/${h.token}`)).json().status).toBe('EXPIRED');
     expect((await release(h.token)).statusCode).toBe(204);

@@ -21,11 +21,11 @@ What Revenue Protect may and may not do for each booking source. For OTAs, **the
 | Payment requests outside the OTA | Partner terms restrict contacting guests outside Booking.com's tools. **Off until the contract is read** (founder decision N-14) | Not allowed: Airbnb collects | Read the contract | Read the contract |
 | Stay360 with no profile saved | **No payment request** (decision D-1): staff are refused, the automatic rule skips the booking, follow-up plans nothing. The rate plan's advance is still shown, taken at the hotel. **Save the profile on day one** ([15](15-staff-sops.md)) | Same | Same | Same |
 | Profile saved as *not checked* or *not allowed* | No payment request, manual or automatic (`OTA_TERMS_UNCONFIRMED`, `OTA_FORBIDS_REQUESTS`) | — | Same | Same |
-| Profile saved as *OTA collects* | No advance, no request, no invalid-card case (`OTA_COLLECTS`) | Set this for Airbnb | Agoda Collect | |
+| Profile saved as *OTA collects* (or *virtual card*) | No advance, no request (`OTA_COLLECTS`). No invalid-card case where the OTA collects | Set this for Airbnb | Agoda Collect | |
 | Invalid card | Staff-assisted case. Reported in the extranet only after a real card failure | Not applicable (Airbnb collects) | Staff-assisted where the property collects | Staff-assisted |
 | Cancellation | Only after a manager's approval and the OTA's own confirmation, recorded with its reference | Through Airbnb | Through Agoda | Through the OTA |
 | No-show | Reported in the extranet before it is marked; by the profile's deadline | Through Airbnb | Through Agoda | Through the OTA |
-| Virtual card | If the profile says *virtual card*: charged outside Stay360 at the card terminal, by the hotel's own process. Stay360 does not see or store it | — | Same | Same |
+| Virtual card | If the profile says *virtual card*: the OTA has the guest's money, so it is treated like *OTA collects*: no advance and no request (`OTA_COLLECTS`), whatever the terms say about asking. The card is charged outside Stay360 at the card terminal, by the hotel's own process. Stay360 does not see or store it | — | Same | Same |
 
 ### Booking.com: what we could confirm
 

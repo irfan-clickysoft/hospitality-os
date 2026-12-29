@@ -7,8 +7,19 @@ pg.types.setTypeParser(1082, (v: string) => v);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export function createDb(connectionString: string, max = 10): Kysely<DB> {
-  return new Kysely<DB>({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString, max }) }) });
+export interface PoolLimits {
+  /** How long a request may wait for a free connection before it fails (instead of waiting for ever). */
+  acquireTimeoutMs?: number;
+  /** The server ends a session left idle inside an open transaction this long, releasing its locks. */
+  idleInTransactionMs?: number;
+}
+
+/**
+ * A connection pool that cannot hang for ever: a request that cannot get a connection fails after `acquireTimeoutMs`,
+ * and a transaction left open and idle (its holder stuck or gone) is ended by the server after `idleInTransactionMs`.
+ */
+export function createDb(connectionString: string, max = 10, { acquireTimeoutMs = 15_000, idleInTransactionMs = 60_000 }: PoolLimits = {}): Kysely<DB> {
+  return new Kysely<DB>({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString, max, connectionTimeoutMillis: acquireTimeoutMs, idle_in_transaction_session_timeout: idleInTransactionMs }) }) });
 }
 
 /**
