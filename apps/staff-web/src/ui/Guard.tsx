@@ -2,7 +2,19 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 /** The part of the app this screen needs is gone from the server: Stay360 was updated while the page was open. Reloading fixes it. */
 export const isStaleChunk = (e: unknown): boolean =>
-  /dynamically imported module|Importing a module script failed|error loading dynamically imported|ChunkLoadError|Loading chunk \S+ failed/i.test(String((e as Error)?.message ?? e));
+  /dynamically imported module|Importing a module script failed|error loading dynamically imported|not a valid JavaScript MIME type|ChunkLoadError|Loading chunk \S+ failed/i.test(String((e as Error)?.message ?? e));
+
+const RELOADED = 'hos.reloaded-at';
+/**
+ * Whether to reload by itself after an update: the screen asked for never opened, so nothing typed is lost. Once in a while only, so that a part
+ * that is still missing after the reload shows the message, not a page that reloads for ever.
+ */
+export function mayReload(now = Date.now(), store: Pick<Storage, 'getItem' | 'setItem'> | null = typeof sessionStorage === 'undefined' ? null : sessionStorage): boolean {
+  try {
+    if (!store || now - Number(store.getItem(RELOADED) ?? 0) < 60_000) return false;
+    store.setItem(RELOADED, String(now)); return true;
+  } catch { return false; }
+}
 
 type Props = { resetKey: string; children: ReactNode; fallback: (error: Error, retry: () => void) => ReactNode };
 type State = { error: Error | null; key: string };
