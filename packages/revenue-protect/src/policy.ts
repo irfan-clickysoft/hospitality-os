@@ -46,6 +46,7 @@ export function checkConditions(c: PolicyConditions, f: BookingFacts): Array<{ c
   if (c.arrivalTo !== undefined) t('arrivalTo', f.arrival <= c.arrivalTo);
   if (c.companyIds?.length) t('companyIds', !!f.companyId && c.companyIds.includes(f.companyId));
   if (c.guestClasses?.length) t('guestClasses', c.guestClasses.some((g) => f.guestClasses.includes(g)));
+  if (c.riskLevels?.length) t('riskLevels', !!f.risk && c.riskLevels.includes(f.risk.level));
   return out;
 }
 /** How narrowly a policy is aimed: one point per condition, a date window counts once, a branch's own policy one more. */
@@ -174,6 +175,7 @@ export function decideTerms(i: { facts: BookingFacts; policies: readonly Payment
     basis = 'POLICY'; policy = { id: p.id, key: p.key, version: p.version, name: p.name }; method = r.method;
     perLine = amountsFor(r, f);
     why.push({ code: 'POLICY_APPLIED', params: { name: p.name, version: p.version, priority: p.priority } });
+    if (p.conditions.riskLevels?.length && f.risk) why.push({ code: 'RISK_AT_BOOKING', params: { level: f.risk.level, score: f.risk.score } });
     if (res.conflict.length) why.push({ code: 'POLICY_TIE', params: { with: res.conflict.filter((c) => c !== res.winner).map((c) => c.policy.name).join(', ') } });
     if (CARD_METHODS.includes(r.method)) { perLine = f.lines.map(() => ZERO); why.push({ code: 'CARD_METHOD_NOT_APPROVED', params: { method: r.method } }); method = 'NONE'; }
     const total = perLine.reduce((a, b) => a + b, ZERO);
@@ -237,7 +239,7 @@ export function decideTerms(i: { facts: BookingFacts; policies: readonly Payment
     dueAt: iso(due), requestFrom: iso(from), stages: stages.map((s) => ({ amountMinor: s.amountMinor.toString(), dueAt: iso(s.dueAtMs)! })),
     refundability: refundability(f), freeCancelUntil: iso(freeEnd), maxNoShowFeeMinor: maxNoShow.toString(),
     channel: { source: f.source, collection: i.channel?.collection ?? null, offPlatformRequests: i.channel?.offPlatformRequests ?? null, restrictions },
-    explanation: why, evaluatedAt: new Date(f.bookedAtMs).toISOString(),
+    explanation: why, evaluatedAt: new Date(f.bookedAtMs).toISOString(), ...(f.risk ? { risk: f.risk } : {}),
   };
 }
 
@@ -283,7 +285,7 @@ export function overlapping(p: Pick<PaymentPolicy, 'key' | 'priority' | 'conditi
   return published.filter((o) => o.key !== p.key && o.priority === p.priority && specificity(o) === specificity(p) && (o.propertyId === null || p.propertyId === null || o.propertyId === p.propertyId) && mayOverlap(o.conditions, p.conditions));
 }
 function mayOverlap(a: PolicyConditions, b: PolicyConditions): boolean {
-  const lists: Array<'sources' | 'roomTypeIds' | 'ratePlanIds' | 'companyIds' | 'guestClasses'> = ['sources', 'roomTypeIds', 'ratePlanIds', 'companyIds', 'guestClasses'];
+  const lists: Array<'sources' | 'roomTypeIds' | 'ratePlanIds' | 'companyIds' | 'guestClasses' | 'riskLevels'> = ['sources', 'roomTypeIds', 'ratePlanIds', 'companyIds', 'guestClasses', 'riskLevels'];
   for (const k of lists) { const x = a[k] as string[] | undefined, y = b[k] as string[] | undefined; if (x?.length && y?.length && !x.some((v) => y.includes(v))) return false; }
   if (a.refundability && b.refundability && a.refundability !== b.refundability) return false;
   const apart = (lo1?: number, hi1?: number, lo2?: number, hi2?: number) => (hi1 !== undefined && lo2 !== undefined && hi1 < lo2) || (hi2 !== undefined && lo1 !== undefined && hi2 < lo1);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, type Locale } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { clock12 } from '../lib/confirmation.js';
@@ -37,7 +37,7 @@ export function GuestRequests() {
 
 }
 
-function Row({ q, base: b, canAnswer, onDone, onApplied, here, locale: loc }: { q: Item; base: string; canAnswer: boolean; onDone: () => void; onApplied: (x: Applied) => void; here: boolean; locale: 'en' | 'ur' }) {
+function Row({ q, base: b, canAnswer, onDone, onApplied, here, locale: loc }: { q: Item; base: string; canAnswer: boolean; onDone: () => void; onApplied: (x: Applied) => void; here: boolean; locale: Locale }) {
   const { t } = useT(); const [note, setNote] = useState(q.staffNote ?? ''); const { busy, problem, run } = useAction(); const el = useRef<HTMLLIElement>(null); const c = q.change ?? null;
   useEffect(() => { if (here) el.current?.scrollIntoView({ block: 'center' }); }, [here]);
   const act = async (status: 'ACKNOWLEDGED' | 'DONE' | 'DECLINED') => { if (await run(() => api('PATCH', `${b}/guest-requests/${q.id}`, { status, ...(note.trim() ? { staffNote: note.trim() } : {}) }))) onDone(); };
@@ -66,7 +66,7 @@ function Row({ q, base: b, canAnswer, onDone, onApplied, here, locale: loc }: { 
 
 type T = ReturnType<typeof useT>['t'];
 /** What the guest wants, in the words the front desk uses: which dates, which room. */
-function changeText(t: T, loc: 'en' | 'ur', kind: string, c: Change): string {
+function changeText(t: T, loc: Locale, kind: string, c: Change): string {
   const rooms = c.rooms.map((r) => `${t('gk.roomN', { n: r.no })} (${[r.type, r.number].filter(Boolean).join(', ')})`).join(', '); const a = c.ask;
   if (a.kind === 'CHANGE_DATES') return `${t('gr.toDates', { from: shortDate(a.arrival, loc), to: shortDate(a.departure, loc) })}${rooms ? `, ${rooms}` : ''}`;
   if (a.kind === 'ADD_ROOM') return [c.roomType, t(a.adults === 1 ? 'gk.adult1' : 'gk.adults', { n: a.adults }), a.children ? t(a.children === 1 ? 'gk.child1' : 'gk.children', { n: a.children }) : null].filter(Boolean).join(', ');

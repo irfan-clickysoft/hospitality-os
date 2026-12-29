@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { money } from '../lib/format.js';
 import { useFacts, useTags } from '../desk/Menus.js';
@@ -73,7 +73,7 @@ export function RoomServiceBlock({ token, rs, upcoming, onChange }: { token: str
 function Orders({ base, orders, onChange }: { base: string; orders: GuestOrder[]; onChange: (o: GuestOrder) => void }) {
   const { t, locale } = useT();
   const [busy, setBusy] = useState(''); const [err, setErr] = useState<string | null>(null);
-  const time = (iso: string) => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK' : 'en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+  const time = (iso: string) => new Intl.DateTimeFormat(intlTag(locale), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
   const cancel = async (o: GuestOrder) => {
     if (!window.confirm(t('rs.cancelSure', { n: o.number }))) return;
     setBusy(o.id); setErr(null);

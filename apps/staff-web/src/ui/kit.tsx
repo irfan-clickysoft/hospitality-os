@@ -16,7 +16,9 @@ export function Chip({ active, onClick, children }: { active?: boolean; onClick?
 export function Badge({ tone, children }: { tone: 'dirty' | 'cleaning' | 'clean' | 'inspected' | 'urgent' | 'high' | 'neutral' | 'warn'; children: ReactNode }) {
   return <span className={`badge ${tone}`}>{children}</span>;
 }
-export const hkTone = (s: string) => (s === 'DIRTY' ? 'dirty' : s === 'CLEANING' ? 'cleaning' : s === 'INSPECTED' ? 'inspected' : 'clean') as 'dirty' | 'cleaning' | 'inspected' | 'clean';
+export const hkTone = (s: string) => (s === 'DIRTY' ? 'dirty' : s === 'CLEANING' || s === 'PICKUP' ? 'cleaning' : s === 'INSPECTED' ? 'inspected' : 'clean') as 'dirty' | 'cleaning' | 'inspected' | 'clean';
+/** A room that is not ready for a guest: dirty, being cleaned, or waiting for a touch-up. */
+export const hkNotReady = (s: string | null | undefined) => s === 'DIRTY' || s === 'CLEANING' || s === 'PICKUP';
 export const HkBadge = ({ status }: { status: string }) => { const { t } = useT(); return <Badge tone={hkTone(status)}>{t(`hk.${status}` as Key)}</Badge>; };
 export const PriorityBadge = ({ p }: { p: number }) => { const { t } = useT(); return p <= 2 ? <Badge tone={p === 1 ? 'urgent' : 'high'}>{t(`priority.${p}` as Key)}</Badge> : null; };
 

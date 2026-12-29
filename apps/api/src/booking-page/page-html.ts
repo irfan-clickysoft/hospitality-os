@@ -179,7 +179,7 @@ export class BookPageWriter {
       return reply.status(503).type('text/plain; charset=utf-8').header('Cache-Control', 'no-store').send('The booking page is not available right now. Please call the hotel to book.');
     }
     const lang = q.lang === 'ur' ? 'ur' : 'en';
-    const mark = hotel?.live ? hotelMeta(hotel) : '';                     // a name only waiting for its records names no business (0156)
+    const mark = hotel?.live ? hotelMeta(hotel) : '';                     // a name only waiting for its records names no business (0187)
     const send = (status: number, title: string | null, head: string, robots: 'index' | 'noindex') => {
       reply.status(status).type('text/html; charset=utf-8').header('Cache-Control', 'no-cache');
       if (robots === 'noindex') reply.header('X-Robots-Tag', 'noindex');

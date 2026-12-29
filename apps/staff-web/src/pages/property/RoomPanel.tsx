@@ -6,20 +6,22 @@ import { Field, SidePanel, StatusBadge } from '../../ui/ds.js';
 import { Icon } from '../../ui/icons.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { Pictures } from './Pictures.js';
+import type { Key } from '../../i18n/en.js';
+import { BedTypeSelect } from '../../desk/RoomChoice.js';
 
-export interface RoomRow { id: string; number: string; roomTypeId: string; floorId: string | null; bedConfig: string | null; sizeSqm: number | null; description: string | null; smoking: boolean; accessible: boolean; status: 'ACTIVE' | 'INACTIVE'; notes: string | null; version: number; pictures: number }
-export interface TypeRow { id: string; code: string; name: string; status: string; bedConfig?: string | null; sizeSqm?: number | null }
+export interface RoomRow { id: string; number: string; roomTypeId: string; floorId: string | null; bedConfig: string | null; bedType?: string | null; sizeSqm: number | null; description: string | null; smoking: boolean; accessible: boolean; status: 'ACTIVE' | 'INACTIVE'; notes: string | null; version: number; pictures: number }
+export interface TypeRow { id: string; code: string; name: string; status: string; bedConfig?: string | null; bedType?: string | null; sizeSqm?: number | null }
 export interface FloorRow { id: string; name: string }
 const NUMBER = /^[A-Za-z0-9][A-Za-z0-9 -]{0,11}$/;
 
 /** One room: its number, type and floor, and what sets it apart from others of its type — its own beds, size, words and pictures. What is left empty is taken from the room type. */
 export function RoomPanel({ base, room, types, floors, onSaved, onClose, onPictures }: { base: string; room: RoomRow | null; types: TypeRow[]; floors: FloorRow[]; onSaved: (made: RoomRow | null) => void; onClose: () => void; onPictures: () => void }) {
   const { t } = useT(); const { busy, problem, run } = useAction();
-  const [f, setF] = useState({ number: room?.number ?? '', roomTypeId: room?.roomTypeId ?? types.find((x) => x.status === 'ACTIVE')?.id ?? '', floorId: room?.floorId ?? '', beds: room?.bedConfig ?? '', size: room?.sizeSqm ? String(room.sizeSqm) : '', about: room?.description ?? '', notes: room?.notes ?? '', accessible: room?.accessible ?? false, smoking: room?.smoking ?? false, active: (room?.status ?? 'ACTIVE') === 'ACTIVE' });
+  const [f, setF] = useState({ number: room?.number ?? '', roomTypeId: room?.roomTypeId ?? types.find((x) => x.status === 'ACTIVE')?.id ?? '', floorId: room?.floorId ?? '', beds: room?.bedConfig ?? '', bedType: room?.bedType ?? '', size: room?.sizeSqm ? String(room.sizeSqm) : '', about: room?.description ?? '', notes: room?.notes ?? '', accessible: room?.accessible ?? false, smoking: room?.smoking ?? false, active: (room?.status ?? 'ACTIVE') === 'ACTIVE' });
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
   const type = types.find((x) => x.id === f.roomTypeId); const size = f.size.trim() ? Number(f.size) : null; const badSize = size !== null && !(size > 0 && size <= 10000);
   const save = async () => {
-    const body = { number: f.number.trim(), roomTypeId: f.roomTypeId, floorId: f.floorId || null, bedConfig: f.beds.trim() || null, sizeSqm: size, description: f.about.trim() || null, notes: f.notes.trim() || null, accessible: f.accessible, smoking: f.smoking };
+    const body = { number: f.number.trim(), roomTypeId: f.roomTypeId, floorId: f.floorId || null, bedConfig: f.beds.trim() || null, bedType: f.bedType || null, sizeSqm: size, description: f.about.trim() || null, notes: f.notes.trim() || null, accessible: f.accessible, smoking: f.smoking };
     const r = await run(() => room ? api<RoomRow>('PATCH', `${base}/rooms/${room.id}`, { ...body, status: f.active ? 'ACTIVE' : 'INACTIVE', version: room.version }) : api<RoomRow>('POST', `${base}/rooms`, body));
     if (r) onSaved(room ? null : { ...r, pictures: 0 });
   };
@@ -34,6 +36,7 @@ export function RoomPanel({ base, room, types, floors, onSaved, onClose, onPictu
       <fieldset className="guestcard"><legend>{t('ps.roomOwn')}</legend>
         <p className="muted small">{t('ps.roomOwnHint')}</p>
         <div className="grid2">
+          <Field label={t('bed.type')} hint={type?.bedType ? t('ps.asType', { v: t(`bed.${type.bedType}` as Key) }) : t('bed.typeHint')}>{(p) => <BedTypeSelect {...p} value={f.bedType} sameAsType={!!type?.bedType} onChange={(v) => set({ bedType: v })} />}</Field>
           <Field label={t('ps.bed')} hint={type?.bedConfig ? t('ps.asType', { v: type.bedConfig }) : undefined}>{(p) => <input {...p} maxLength={200} value={f.beds} placeholder={type?.bedConfig ?? t('ps.bedEx')} onChange={(e) => set({ beds: e.target.value })} />}</Field>
           <Field label={t('ps.size')} hint={type?.sizeSqm ? t('ps.asType', { v: type.sizeSqm }) : undefined} error={badSize ? t('ps.sizeErr') : undefined}>{(p) => <input {...p} inputMode="decimal" dir="ltr" value={f.size} placeholder={type?.sizeSqm ? String(type.sizeSqm) : ''} onChange={(e) => set({ size: e.target.value })} />}</Field>
         </div>

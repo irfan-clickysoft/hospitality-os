@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useT } from '../i18n/index.js';
+import { useT, LOCALES, LANGUAGE_NAMES } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAuth, useLive } from '../state.js';
 import { useFocusTrap } from '../ui/ds.js';
@@ -33,7 +33,7 @@ export function CommandPalette({ onClose, onHelp }: { onClose: () => void; onHel
     ]);
     const other: Entry[] = [
       ...(onHelp ? [{ id: 'help', group: t('cp.other'), label: t('sc.title'), icon: 'info' as IconName, keys: '?', run: done(onHelp) }] : []),
-      { id: 'lang', group: t('cp.other'), label: t('nav.language'), icon: 'chevron', run: done(() => setLocale(locale === 'ur' ? 'en' : 'ur')) },
+      ...LOCALES.filter((l) => l !== locale).map((l) => ({ id: `lang-${l}`, group: t('cp.other'), label: LANGUAGE_NAMES[l], icon: 'chevron' as const, run: done(() => setLocale(l)) })),
       ...properties.filter((p) => p.id !== property?.id).map((p) => ({ id: `prop-${p.id}`, group: t('cp.other'), label: t('cp.switchTo', { name: p.name }), icon: 'rooms' as IconName, run: done(() => switchBranch(p.id)) })),
       { id: 'out', group: t('cp.other'), label: t('nav.logout'), icon: 'lock', run: done(() => void logout()) },
     ];

@@ -1,5 +1,5 @@
 import { addDays, diffDays, isoWeekday, nightsOf } from '@hos/domain-types';
-import type { BaseRate, DepositRule, NightPrice, PriceBook, Quote, RatePlanDef, Reason, Restriction, RoomTypeLimits, StayRequest } from './types.js';
+import type { BaseRate, DepositRule, NightPrice, PriceBook, PricingRule, Quote, RatePlanDef, Reason, Restriction, RoomTypeLimits, StayRequest } from './types.js';
 
 const ZERO = 0n;
 const key = (rt: string, d: string) => `${rt}|${d}`;
@@ -57,6 +57,34 @@ function combineRestrictions(rows: Restriction[], plan: RatePlanDef, roomTypeId:
   };
 }
 
+/** The rule of one kind reached on a night: the highest threshold among those that cover it and are reached. */
+function reached(rules: readonly PricingRule[], kind: PricingRule['kind'], date: string, measure: number): PricingRule | null {
+  let best: PricingRule | null = null;
+  for (const r of rules) {
+    if (r.kind !== kind || (r.validFrom && date < r.validFrom) || (r.validTo && date > r.validTo)) continue;
+    if ((kind === 'OCCUPANCY' ? r.threshold * 100 : r.threshold) > measure) continue;
+    if (!best || r.threshold > best.threshold) best = r;
+  }
+  return best;
+}
+function moveBy(rule: PricingRule, v: bigint): bigint {
+  if (rule.adjustType === 'FIXED') { const out = v + rule.adjustValue; return out < ZERO ? ZERO : out; }
+  return roundTo((v * (10000n + rule.adjustValue)) / 10000n, rule.roundToMinor);
+}
+/** Moves a night's room charge by the pricing rules reached (D6): occupancy first, then length of stay. */
+export function applyRules(rules: readonly PricingRule[], date: string, room: bigint, occupancyBp: number, nights: number): { room: bigint; applied: NonNullable<NightPrice['rules']> } {
+  const applied: NonNullable<NightPrice['rules']> = [];
+  let v = room;
+  for (const [kind, measure] of [['OCCUPANCY', occupancyBp], ['LENGTH_OF_STAY', nights]] as const) {
+    const r = reached(rules, kind, date, measure);
+    if (!r) continue;
+    const next = moveBy(r, v);
+    if (next !== v) applied.push({ id: r.id, name: r.name, kind, deltaMinor: next - v });
+    v = next;
+  }
+  return { room: v, applied };
+}
+
 export function depositFor(rule: DepositRule | null, nights: NightPrice[], total: bigint): bigint {
   if (!rule || total <= ZERO) return ZERO;
   let v: bigint;
@@ -69,8 +97,11 @@ export function depositFor(rule: DepositRule | null, nights: NightPrice[], total
 /** Prices one stay on one plan for one room type and evaluates every eligibility rule, returning reasons instead of throwing. */
 export function priceStay(args: {
   plan: RatePlanDef; book: PriceBook; restrictions: Restriction[]; limits: RoomTypeLimits; req: StayRequest;
+  /** The pricing rules that apply to this plan (D6). */
+  rules?: readonly PricingRule[];
 }): Quote {
   const { plan, book, restrictions, limits, req } = args;
+  const rules = args.rules ?? [];
   const reasons: Reason[] = [];
   const bad = (code: Reason['code'], message: string) => reasons.push({ code, message });
   const nightDates = nightsOf(req.arrival, req.departure);
@@ -79,7 +110,8 @@ export function priceStay(args: {
   if (nightDates.some((d) => (plan.validFrom && d < plan.validFrom) || (plan.validTo && d > plan.validTo))) bad('OUTSIDE_VALIDITY', 'The stay falls outside this rate plan\'s validity dates');
   if (!plan.channels.includes(req.channel)) bad('CHANNEL_NOT_ALLOWED', `Not sold through ${req.channel}`);
   if (plan.residency !== 'ANY' && plan.residency !== req.residency) bad('RESIDENCY_MISMATCH', plan.residency === 'RESIDENT' ? 'Rate is for resident (local) guests' : 'Rate is for non-resident (foreign) guests');
-  if (plan.audience !== 'PUBLIC' && !(req.companyId && plan.companyIds.includes(req.companyId))) bad('COMPANY_REQUIRED', 'This rate is available only to the contracted company or agent');
+  if ((plan.audience === 'CORPORATE' || plan.audience === 'AGENT') && ![req.companyId, req.agentId].some((id) => id && plan.companyIds.includes(id))) bad('COMPANY_REQUIRED', 'This rate is available only to the contracted company or agent');
+  if (plan.audience === 'MEMBER' && !req.member) bad('MEMBERS_ONLY', 'This rate is for members of the loyalty programme only');
   // An extra bed is how a room takes one more person than its usual limit, so each one raises the room's capacity (for children as well as the total) by one.
   if (req.adults < 1 || req.adults > limits.maxAdults || req.children > limits.maxChildren + req.extraBeds || req.adults + req.children > limits.maxOccupancy + req.extraBeds) {
     bad('OCCUPANCY_EXCEEDED', `Room type allows up to ${limits.maxAdults} adults, ${limits.maxChildren} children and ${limits.maxOccupancy} guests in total, and one more person for each extra bed`);
@@ -108,15 +140,19 @@ export function priceStay(args: {
     const r = resolveBaseNight(book, req.roomTypeId, date, req.weekendDays);
     if (!r) { missing = true; continue; }
     const derived = plan.kind === 'DERIVED';
-    const room = derived ? applyDerive(plan, r.amount) : r.amount;
+    const priced = derived ? applyDerive(plan, r.amount) : r.amount;
+    const moved = rules.length ? applyRules(rules, date, priced, req.occupancyBp?.[date] ?? 0, nightDates.length) : null;
+    const room = moved ? moved.room : priced;
     const exA = derived && plan.derive!.type === 'PERCENT' ? applyDerive(plan, r.rate.extraAdult) : r.rate.extraAdult;
     const exC = derived && plan.derive!.type === 'PERCENT' ? applyDerive(plan, r.rate.extraChild) : r.rate.extraChild;
     const extraAdultMinor = BigInt(extraAdults) * exA;
     const extraChildMinor = BigInt(chargeableChildren) * exC;
     const extraBedMinor = BigInt(req.extraBeds) * plan.extraBedMinor;
     const mealMinor = mealed ? BigInt(extraAdults) * plan.extraAdultMealMinor + BigInt(chargeableChildren) * plan.extraChildMealMinor : ZERO;
-    nights.push({ date, source: derived ? `DERIVED(${plan.derive!.type === 'PERCENT' ? `${Number(plan.derive!.value) / 100}%` : 'FIXED'}) ← ${r.source}` : r.source,
-      roomMinor: room, extraAdultMinor, extraChildMinor, extraBedMinor, mealMinor, totalMinor: room + extraAdultMinor + extraChildMinor + extraBedMinor + mealMinor });
+    const source = derived ? `DERIVED(${plan.derive!.type === 'PERCENT' ? `${Number(plan.derive!.value) / 100}%` : 'FIXED'}) ← ${r.source}` : r.source;
+    nights.push({ date, source: moved?.applied.length ? `${source} + ${moved.applied.map((x) => `RULE:${x.name}`).join(' + ')}` : source,
+      roomMinor: room, extraAdultMinor, extraChildMinor, extraBedMinor, mealMinor, totalMinor: room + extraAdultMinor + extraChildMinor + extraBedMinor + mealMinor,
+      ...(moved?.applied.length ? { rules: moved.applied } : {}) });
   }
   if (missing) bad('NO_PRICE', 'No price is set for one or more nights');
 

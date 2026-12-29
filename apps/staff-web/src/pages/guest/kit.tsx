@@ -1,21 +1,22 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError } from '../../api/client.js';
-import { useT, type Locale } from '../../i18n/index.js';
+import { useT, type Locale, intlTag } from '../../i18n/index.js';
 import type { Key } from '../../i18n/en.js';
 import { clock12 } from '../../lib/confirmation.js';
 import { dirOf, inUrdu, isUrdu, type OwnWords } from '../../lib/own-words.js';
 import { GIcon, type GuestIcon } from './icons.js';
 
 type T = (k: Key, v?: Record<string, string | number>) => string;
-const tag = (l: Locale) => (l === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB');
+const tag = (l: Locale) => (intlTag(l));
 export const fullDate = (d: string, l: Locale) => new Intl.DateTimeFormat(tag(l), { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
 export const dayMonth = (d: string, l: Locale) => new Intl.DateTimeFormat(tag(l), { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
 export const datePart = (d: string, l: Locale, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(tag(l), { ...o, timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
 export const moment = (iso: string, l: Locale) => new Intl.DateTimeFormat(tag(l), { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
 /** What stands between the items of a list: Urdu has its own comma. */
-export const comma = (l: Locale): string => (l === 'ur' ? '، ' : ', ');
-/** A time of day as people say it: "2:00 PM", in Urdu with the part of the day first and "o'clock" after it. */
+export const comma = (l: Locale): string => (l === 'ur' || l === 'ar' ? '، ' : ', ');
+/** A time of day as people say it: "2:00 PM"; in Arabic "2:00 م" (ص before noon); in Urdu with the part of the day first and "o'clock" after it. */
 export function clock(hhmm: string, l: Locale): string {
+  if (l === 'ar') { const [h = 0, m = 0] = hhmm.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'ص' : 'م'}`; }
   if (l !== 'ur') return clock12(hhmm);
   const [h = 0, m = 0] = hhmm.split(':').map(Number); const part = h < 4 ? 'رات' : h < 12 ? 'صبح' : h < 16 ? 'دوپہر' : h < 20 ? 'شام' : 'رات';
   return `${part} ${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''} بجے`;

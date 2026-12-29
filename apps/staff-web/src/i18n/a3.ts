@@ -14,7 +14,6 @@ export const a3En = {
   'hist.REOPEN': 'Check-out undone', 'hist.ROLLED_ON': 'Did not arrive: room kept, night charged, arrival moved on',
   'err.NOT_IN_GROUP': 'A booking given is not one of this group\'s bookings.', 'err.LEFT_EARLY': 'This guest left before the booked date. Book the guest again instead.', 'err.ROOM_TAKEN': 'The room has a new guest in it.',
   'err.STAYED_ON': 'The guest stayed on in this room on a booking of their own. Make any change on that booking instead.', 'err.NO_ROOM': 'This room line has no room to go back to. Check the guest in again instead.',
-  'err.DATE_PAST': 'Choose today or a later day.',
 };
 
 export const a3Ur: Record<keyof typeof a3En, string> = {
@@ -32,5 +31,4 @@ export const a3Ur: Record<keyof typeof a3En, string> = {
   'hist.REOPEN': 'چیک آؤٹ واپس لیا گیا', 'hist.ROLLED_ON': 'مہمان نہیں آیا: کمرہ رکھا، رات کا چارج لگا، آمد آگے کی گئی',
   'err.NOT_IN_GROUP': 'دی گئی ایک بکنگ اس گروپ کی نہیں ہے۔', 'err.LEFT_EARLY': 'یہ مہمان مقررہ تاریخ سے پہلے چلا گیا۔ اس کے بجائے دوبارہ بکنگ کریں۔', 'err.ROOM_TAKEN': 'اس کمرے میں نیا مہمان ہے۔',
   'err.STAYED_ON': 'مہمان اسی کمرے میں اپنی الگ بکنگ پر ٹھہرا ہوا ہے۔ جو بھی تبدیلی کرنی ہو اسی بکنگ پر کریں۔', 'err.NO_ROOM': 'اس کمرے کی لائن کے لیے واپس جانے کو کوئی کمرہ نہیں۔ مہمان کو دوبارہ چیک اِن کریں۔',
-  'err.DATE_PAST': 'آج یا بعد کی تاریخ چنیں۔',
 };

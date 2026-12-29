@@ -36,6 +36,7 @@ export const Risk = z.object({
   weights: z.partialRecord(z.enum(RISK_FACTORS as [string, ...string[]]), z.number().int().min(-100).max(100)).default({}),
   thresholds: z.object({ medium: z.number().int().min(1).max(500), high: z.number().int().min(1).max(500), critical: z.number().int().min(1).max(500) }).strict().refine((t) => t.medium < t.high && t.high < t.critical, 'Each level starts above the one before'),
   highValueMinor: minor, extendedStayNights: z.number().int().min(2).max(60), soonHours: z.number().int().min(1).max(168), unansweredHours: z.number().int().min(1).max(168),
+  historyDays: z.number().int().min(30).max(1095).optional(), minSample: z.number().int().min(5).max(1000).optional(), highRatePct: z.number().int().min(1).max(100).optional(),
 }).strict();
 export const NoShow = z.object({ cutoffTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), graceMinutes: z.number().int().min(0).max(720) }).strict();
 export const Settings = z.object({ followUp: FollowUp.optional(), risk: Risk.optional(), noShow: NoShow.optional() }).strict();
@@ -69,6 +70,7 @@ export const Conditions = z.object({
   arrivalFrom: date.optional(), arrivalTo: date.optional(),
   companyIds: z.array(z.string().uuid()).max(50).optional(),
   guestClasses: z.array(z.enum(['NEW', 'RETURNING', 'VIP', 'CORPORATE', 'PRIOR_NO_SHOW'])).max(5).optional(),
+  riskLevels: z.array(z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'])).min(1).max(3).optional(),
 }).strict();
 export const Policy = z.object({
   key: z.string().regex(/^[a-z0-9-]{2,40}$/, 'a short name of letters, digits and dashes'), name: z.string().trim().min(2).max(80),

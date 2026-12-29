@@ -536,11 +536,11 @@ Next, the owner chose that each business may give its page a name under its own 
 - **What was built:**
   - **Table** `booking_domain` (migration `0148_booking_domain.sql`): one per business, PENDING or LIVE, what the last check did not find,
     and a lookup by name before the business is known (as for a business's slug). A name is LIVE for one business at most
-    (`0156_booking_domain_claims.sql`): any number may wait on it, so typing another hotel's name first holds nothing, and the one whose
+    (`0187_booking_domain_claims.sql`): any number may wait on it, so typing another hotel's name first holds nothing, and the one whose
     proof is found turns LIVE.
   - **API** (`booking-page/hotel-address.ts`): `GET`, `PUT`, `DELETE /v1/booking-page-address` and `POST …/check`; the check asks DNS for
     both records; audited. A LIVE address is checked again every hour (the `hotel-addresses` job, `jobs/platform-jobs.ts`): one whose name
-    no longer points to the system goes back to waiting for its records when two checks an hour apart find it so (`0157_booking_domain_lapse.sql`),
+    no longer points to the system goes back to waiting for its records when two checks an hour apart find it so (`0188_booking_domain_lapse.sql`),
     and links lead to the system's page address again; one whose TXT proof alone went missing stays LIVE and says so. A business may name at
     most five different addresses in a week. `GET /v1/public-domains/allowed?domain=` for
     the web server. Off until `HOTEL_ADDRESSES=on`.

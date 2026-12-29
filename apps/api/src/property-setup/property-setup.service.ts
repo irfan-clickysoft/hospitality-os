@@ -33,7 +33,7 @@ export class PropertySetupService {
     return p;
   }
   private propDto(p: Awaited<ReturnType<PropertySetupService['prop']>>) {
-    return { id: p.id, code: p.code, name: p.name, legalEntityId: p.legal_entity_id, brandId: p.brand_id, timezone: p.timezone, currency: p.currency, businessDate: p.business_date, weekendDays: p.weekend_days, city: p.city, mapsUrl: p.maps_url, registrationStrict: p.registration_strict, nicopAloneOk: p.nicop_alone_ok, terms: p.terms_text, registrationRules: p.registration_rules, shortStayRule: p.short_stay_rule ?? null, timingFeeRule: p.timing_fee_rule ?? null, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5), status: p.status, version: p.version, address: p.address, phone: p.phone, landline: p.landline, receiptFooter: p.receipt_footer, brandColor: p.brand_color, logoUrl: p.logo_file ? mediaUrl(currentTenant().tenantId, p.logo_file, '') : null };
+    return { id: p.id, code: p.code, name: p.name, defaultLocale: p.default_locale, legalEntityId: p.legal_entity_id, brandId: p.brand_id, timezone: p.timezone, currency: p.currency, businessDate: p.business_date, weekendDays: p.weekend_days, city: p.city, mapsUrl: p.maps_url, registrationStrict: p.registration_strict, nicopAloneOk: p.nicop_alone_ok, terms: p.terms_text, registrationRules: p.registration_rules, shortStayRule: p.short_stay_rule ?? null, timingFeeRule: p.timing_fee_rule ?? null, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5), status: p.status, version: p.version, address: p.address, phone: p.phone, landline: p.landline, receiptFooter: p.receipt_footer, brandColor: p.brand_color, logoUrl: p.logo_file ? mediaUrl(currentTenant().tenantId, p.logo_file, '') : null };
   }
 
   /** Properties the current user may view (property-scoped users see only theirs). */
@@ -53,7 +53,9 @@ export class PropertySetupService {
     const rows = await this.tdb.tx((trx) => trx.selectFrom('property').selectAll().where('status', '<>', 'ARCHIVED' as never).orderBy('name').execute());
     const { decide } = await import('@hos/auth');
     return rows.filter((p) => grants.some((g) => decide([g], { permission: g.permission, scope: { propertyId: p.id, legalEntityId: p.legal_entity_id } }).effect === 'ALLOW'))
-      .map((p) => ({ id: p.id, code: p.code, name: p.name, businessDate: p.business_date, timezone: p.timezone, currency: p.currency, status: p.status, city: p.city, mapsUrl: p.maps_url, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5) }));
+      .map((p) => ({ id: p.id, code: p.code, name: p.name, defaultLocale: p.default_locale, businessDate: p.business_date, timezone: p.timezone, currency: p.currency, status: p.status, city: p.city, mapsUrl: p.maps_url, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5),
+        // what a printed report carries at its head (D7, 26.07): the same look as the branch's receipts
+        letterhead: { color: p.brand_color ?? '#1d4e5f', logoUrl: p.logo_file ? mediaUrl(currentTenant().tenantId, p.logo_file, '') : null, address: p.address, phone: [p.phone, p.landline].filter(Boolean).join(' / ') || null } }));
   }
 
   async createProperty(i: z.infer<typeof S.CreateProperty>) {
@@ -88,6 +90,7 @@ export class PropertySetupService {
       if (i.shortStayRule !== undefined) set.short_stay_rule = i.shortStayRule === null ? null : JSON.stringify(i.shortStayRule);
       if (i.address !== undefined) set.address = i.address || null; if (i.phone !== undefined) set.phone = i.phone || null; if (i.landline !== undefined) set.landline = i.landline || null; if (i.receiptFooter !== undefined) set.receipt_footer = i.receiptFooter || null; if (i.brandColor !== undefined) set.brand_color = i.brandColor || null;
       if (i.mapsUrl !== undefined) set.maps_url = i.mapsUrl;
+      if (i.defaultLocale !== undefined) set.default_locale = i.defaultLocale;
       if (i.checkInTime !== undefined) set.check_in_time = i.checkInTime;
       if (i.checkOutTime !== undefined) set.check_out_time = i.checkOutTime;
       if (i.weekendDays !== undefined) set.weekend_days = [...new Set(i.weekendDays)].sort();
@@ -165,7 +168,7 @@ export class PropertySetupService {
   // ───────────────────────── room types ─────────────────────────
   private rtDto(r: any) {
     return { id: r.id, code: r.code, name: r.name, description: r.description, maxAdults: r.max_adults, maxChildren: r.max_children, maxOccupancy: r.max_occupancy,
-      baseOccupancy: r.base_occupancy, bedConfig: r.bed_config, sizeSqm: r.size_sqm === null ? null : Number(r.size_sqm), defaultOverbookLimit: r.default_overbook_limit,
+      baseOccupancy: r.base_occupancy, bedConfig: r.bed_config, bedType: r.bed_type ?? null, sizeSqm: r.size_sqm === null ? null : Number(r.size_sqm), defaultOverbookLimit: r.default_overbook_limit,
       status: r.status, sortOrder: r.sort_order, version: r.version };
   }
   async createRoomType(propertyId: string, i: z.infer<typeof S.CreateRoomType>) {
@@ -173,7 +176,7 @@ export class PropertySetupService {
       const p = await this.prop(trx, propertyId);
       const r = await trx.insertInto('room_type').values({
         tenant_id: currentTenant().tenantId, property_id: propertyId, code: i.code, name: i.name, description: i.description ?? null, max_adults: i.maxAdults, max_children: i.maxChildren,
-        max_occupancy: i.maxOccupancy, base_occupancy: i.baseOccupancy, bed_config: i.bedConfig ?? null, size_sqm: i.sizeSqm === undefined || i.sizeSqm === null ? null : String(i.sizeSqm),
+        max_occupancy: i.maxOccupancy, base_occupancy: i.baseOccupancy, bed_config: i.bedConfig ?? null, bed_type: i.bedType ?? null, size_sqm: i.sizeSqm === undefined || i.sizeSqm === null ? null : String(i.sizeSqm),
         default_overbook_limit: i.defaultOverbookLimit, sort_order: i.sortOrder,
       }).returningAll().executeTakeFirstOrThrow();
       if (p.status === 'LIVE') await this.inv.ensureHorizon(trx, propertyId, p.business_date, addDays(p.business_date, HORIZON_DAYS), r.id);
@@ -199,7 +202,7 @@ export class PropertySetupService {
       }
       const m: Record<string, unknown> = { version: sql`version + 1` };
       const map: Record<string, string> = { code: 'code', name: 'name', description: 'description', maxAdults: 'max_adults', maxChildren: 'max_children', maxOccupancy: 'max_occupancy', baseOccupancy: 'base_occupancy',
-        bedConfig: 'bed_config', defaultOverbookLimit: 'default_overbook_limit', sortOrder: 'sort_order', status: 'status' };
+        bedConfig: 'bed_config', bedType: 'bed_type', defaultOverbookLimit: 'default_overbook_limit', sortOrder: 'sort_order', status: 'status' };
       for (const [k, col] of Object.entries(map)) if ((i as Record<string, unknown>)[k] !== undefined) m[col] = (i as Record<string, unknown>)[k];
       if (i.sizeSqm !== undefined) m.size_sqm = i.sizeSqm === null ? null : String(i.sizeSqm);
       const after = await trx.updateTable('room_type').set(m as never).where('id', '=', id).where('version', '=', i.version).returningAll().executeTakeFirst();
@@ -235,7 +238,7 @@ export class PropertySetupService {
 
   // ───────────────────────── rooms ─────────────────────────
   private roomDto(r: any) {
-    return { id: r.id, number: r.number, roomTypeId: r.room_type_id, floorId: r.floor_id, capacityOverride: r.capacity_override, bedConfig: r.bed_config, smoking: r.smoking,
+    return { id: r.id, number: r.number, roomTypeId: r.room_type_id, floorId: r.floor_id, capacityOverride: r.capacity_override, bedConfig: r.bed_config, bedType: r.bed_type ?? null, smoking: r.smoking,
       accessible: r.accessible, connectingRoomId: r.connecting_room_id, status: r.status, notes: r.notes, sizeSqm: r.size_sqm === null || r.size_sqm === undefined ? null : Number(r.size_sqm), description: r.description ?? null, version: r.version };
   }
   /** Keeps availability in step with the room list. No-op before go-live (the horizon is built at go-live). */
@@ -258,7 +261,7 @@ export class PropertySetupService {
     return this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId);
       const r = await trx.insertInto('room').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, room_type_id: i.roomTypeId, floor_id: i.floorId ?? null, number: i.number,
-        capacity_override: i.capacityOverride ?? null, bed_config: i.bedConfig ?? null, smoking: i.smoking, accessible: i.accessible, connecting_room_id: null, notes: i.notes ?? null, size_sqm: i.sizeSqm ?? null, description: i.description || null }).returningAll().executeTakeFirstOrThrow();
+        capacity_override: i.capacityOverride ?? null, bed_config: i.bedConfig ?? null, bed_type: i.bedType ?? null, smoking: i.smoking, accessible: i.accessible, connecting_room_id: null, notes: i.notes ?? null, size_sqm: i.sizeSqm ?? null, description: i.description || null }).returningAll().executeTakeFirstOrThrow();
       if (i.connectingRoomId) {
         await this.linkConnecting(trx, propertyId, r.id, i.connectingRoomId);
         await trx.updateTable('room').set({ connecting_room_id: i.connectingRoomId }).where('id', '=', r.id).execute();
@@ -300,7 +303,7 @@ export class PropertySetupService {
       const before = await trx.selectFrom('room').selectAll().where('id', '=', id).where('property_id', '=', propertyId).executeTakeFirst();
       if (!before) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room not found' });
       const m: Record<string, unknown> = { version: sql`version + 1` };
-      const map: Record<string, string> = { number: 'number', roomTypeId: 'room_type_id', floorId: 'floor_id', capacityOverride: 'capacity_override', bedConfig: 'bed_config', smoking: 'smoking', accessible: 'accessible', notes: 'notes', status: 'status', sizeSqm: 'size_sqm', description: 'description' };
+      const map: Record<string, string> = { number: 'number', roomTypeId: 'room_type_id', floorId: 'floor_id', capacityOverride: 'capacity_override', bedConfig: 'bed_config', bedType: 'bed_type', smoking: 'smoking', accessible: 'accessible', notes: 'notes', status: 'status', sizeSqm: 'size_sqm', description: 'description' };
       for (const [k, col] of Object.entries(map)) if ((i as Record<string, unknown>)[k] !== undefined) m[col] = (i as Record<string, unknown>)[k];
       if (i.status === 'INACTIVE' && before.status === 'ACTIVE') {
         const open = await trx.selectFrom('room_block').select('id').where('room_id', '=', id).where('cancelled_at', 'is', null).where('end_date', '>', p.business_date).executeTakeFirst();

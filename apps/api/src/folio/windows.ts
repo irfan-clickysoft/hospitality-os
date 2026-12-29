@@ -29,6 +29,20 @@ const money = z.string().trim().regex(/^\d{1,9}(\.\d{1,2})?$/, 'amount like 2500
 const reason = z.string().trim().min(3).max(300);
 export const ROUTE_KEYS = ['ROOM', 'FNB', 'LAUNDRY', 'MINIBAR', 'TRANSPORT', 'PAID_OUT', 'OTHER'] as const satisfies readonly RouteKey[];
 
+/** Opens the next free window (2 to 8) of a stay, paid by whoever the fields name. The caller holds the stay's row lock and has opened its own bill. */
+export async function openWindowIn(trx: Trx, folios: FolioService, propertyId: string, r: { id: string; currency: string }, label: string | null,
+  payer: { guest_id: string | null; company_id: string | null; payer_name: string | null }) {
+  const taken = new Set((await folios.stayFolios(trx, r.id)).map((b) => b.window_no ?? 1));
+  const no = [2, 3, 4, 5, 6, 7, 8].find((n) => !taken.has(n));
+  if (!no) throw fail(422, 'WINDOWS_FULL', 'A stay has at most 8 windows');
+  const p = await folios.property(trx, propertyId);
+  const seq = (await sql<{ v: string }>`INSERT INTO property_counter (tenant_id, property_id, name, value) VALUES (${currentTenant().tenantId}, ${propertyId}, 'folio', 1)
+    ON CONFLICT (tenant_id, property_id, name) DO UPDATE SET value = property_counter.value + 1 RETURNING value::text AS v`.execute(trx)).rows[0]!.v;
+  const w = await trx.insertInto('folio').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, folio_no: `${p.code}-F${seq.padStart(6, '0')}`, folio_type: 'WINDOW', window_no: no,
+    reservation_id: r.id, currency: r.currency, label, ...payer } as never).returning(['id', 'folio_no']).executeTakeFirstOrThrow();
+  return { id: w.id, no, folioNo: w.folio_no };
+}
+
 const Payer = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('GUEST') }),
   z.object({ kind: z.literal('COMPANY'), companyId: uuidS }),
@@ -91,13 +105,17 @@ export class BillWindowsService {
       const coIds = [...new Set(bills.filter((b) => b.folio_type === 'WINDOW').map((b) => b.company_id).filter((x): x is string => !!x))];
       const companies = new Map((coIds.length ? await trx.selectFrom('company').select(['id', 'name']).where('id', 'in', coIds).execute() : []).map((c) => [c.id, c.name]));
       const routes = await trx.selectFrom('folio_route').select(['route_key', 'folio_id']).where('reservation_id', '=', id).execute();
-      const fixed = await trx.selectFrom('fixed_charge as f').innerJoin('reservation_room as l', 'l.id', 'f.reservation_room_id').select(['f.id', 'f.reservation_room_id', 'l.line_no', 'f.txn_code', 'f.description', 'f.amount_minor', 'f.quantity', 'f.frequency', 'f.start_date', 'f.end_date', 'f.stopped_at'])
+      const fixed = await trx.selectFrom('fixed_charge as f').innerJoin('reservation_room as l', 'l.id', 'f.reservation_room_id').select(['f.id', 'f.reservation_room_id', 'l.line_no', 'f.txn_code', 'f.description', 'f.amount_minor', 'f.quantity', 'f.frequency', 'f.start_date', 'f.end_date', 'f.stopped_at', 'f.stay_extra_id'])
         .where('f.reservation_id', '=', id).orderBy('f.created_at').execute();
       const paidOuts = await trx.selectFrom('paid_out').select(['id', 'folio_id', 'posting_id', 'amount_minor', 'payee', 'reason', 'receipt_ref', 'created_at']).where('folio_id', 'in', ids).orderBy('created_at').execute();
       const total = bills.reduce((a, b) => a + BigInt(b.balance_minor), 0n);
       const limit = r.credit_limit_minor === null ? null : BigInt(r.credit_limit_minor);
       const cur = r.currency;
-      const payerOf = (b: (typeof bills)[number]) => b.company_id ? { kind: 'COMPANY', name: companies.get(b.company_id) ?? '', companyId: b.company_id } : b.payer_name ? { kind: 'OTHER', name: b.payer_name } : { kind: 'GUEST', name: r.full_name };
+      // a guest sharing the room (D4) pays their own window: it is in their name, not the booker's
+      const gIds = [...new Set(bills.filter((b) => b.folio_type === 'WINDOW' && b.guest_id && b.guest_id !== r.guest_id).map((b) => b.guest_id!))];
+      const others = new Map((gIds.length ? await trx.selectFrom('guest').select(['id', 'full_name']).where('id', 'in', gIds).execute() : []).map((g) => [g.id, g.full_name]));
+      const payerOf = (b: (typeof bills)[number]) => b.company_id ? { kind: 'COMPANY', name: companies.get(b.company_id) ?? '', companyId: b.company_id } : b.payer_name ? { kind: 'OTHER', name: b.payer_name }
+        : b.guest_id && others.has(b.guest_id) ? { kind: 'GUEST', name: others.get(b.guest_id)!, guestId: b.guest_id } : { kind: 'GUEST', name: r.full_name };
       return {
         reservationId: id, confirmationNo: r.confirmation_no, currency: cur,
         windows: bills.map((b) => ({
@@ -108,9 +126,13 @@ export class BillWindowsService {
           }),
         })),
         routes: routes.map((x) => ({ key: x.route_key, folioId: x.folio_id })),
-        fixedCharges: fixed.map((f) => ({ id: f.id, lineId: f.reservation_room_id, lineNo: f.line_no, txnCode: f.txn_code, description: f.description, amount: fmt(f.amount_minor, cur), quantity: f.quantity, frequency: f.frequency, startDate: f.start_date, endDate: f.end_date, stopped: !!f.stopped_at })),
+        fixedCharges: fixed.map((f) => ({ id: f.id, lineId: f.reservation_room_id, lineNo: f.line_no, txnCode: f.txn_code, description: f.description, amount: fmt(f.amount_minor, cur), quantity: f.quantity, frequency: f.frequency, startDate: f.start_date, endDate: f.end_date, stopped: !!f.stopped_at, extraId: f.stay_extra_id })),
         paidOuts: paidOuts.map((x) => ({ id: x.id, folioId: x.folio_id, postingId: x.posting_id, amount: fmt(x.amount_minor, cur), payee: x.payee, reason: x.reason, receiptRef: x.receipt_ref, at: x.created_at })),
         total: fmt(total, cur),
+        companyBilling: r.company_id ? await (async () => {
+          const c = await trx.selectFrom('company').select(['id', 'name', 'billing_pays', 'billing_note']).where('id', '=', r.company_id!).executeTakeFirst();
+          return c && (c.billing_pays.length || c.billing_note) ? { companyId: c.id, company: c.name, pays: c.billing_pays, note: c.billing_note, applied: bills.some((b) => b.folio_type === 'WINDOW' && b.company_id === c.id && b.status !== 'VOID') } : null;
+        })() : null,
         credit: { limit: limit === null ? null : fmt(limit, cur), over: limit !== null && total > limit, by: limit !== null && total > limit ? fmt(total - limit, cur) : null },
       };
     });
@@ -123,16 +145,9 @@ export class BillWindowsService {
       const main = await this.folios.ensureGuestFolio(trx, propertyId, id);
       if (main.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'The stay\'s bill is closed');
       await trx.selectFrom('reservation').select('id').where('id', '=', id).forUpdate().executeTakeFirst();      // one new window at a time per stay
-      const taken = new Set((await this.folios.stayFolios(trx, id)).map((b) => b.window_no ?? 1));
-      const no = [2, 3, 4, 5, 6, 7, 8].find((n) => !taken.has(n));
-      if (!no) throw fail(422, 'WINDOWS_FULL', 'A stay has at most 8 windows');
-      const p = await this.folios.property(trx, propertyId);
-      const seq = (await sql<{ v: string }>`INSERT INTO property_counter (tenant_id, property_id, name, value) VALUES (${currentTenant().tenantId}, ${propertyId}, 'folio', 1)
-        ON CONFLICT (tenant_id, property_id, name) DO UPDATE SET value = property_counter.value + 1 RETURNING value::text AS v`.execute(trx)).rows[0]!.v;
-      const w = await trx.insertInto('folio').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, folio_no: `${p.code}-F${seq.padStart(6, '0')}`, folio_type: 'WINDOW', window_no: no,
-        reservation_id: id, currency: r.currency, label: i.label ?? null, ...(await this.payerFields(trx, i.payer, r)) } as never).returning(['id', 'folio_no']).executeTakeFirstOrThrow();
-      await this.audit.record(trx, { action: 'folio.window_added', resourceType: 'reservation', resourceId: id, propertyId, after: { window: no, folioNo: w.folio_no, payer: i.payer.kind, label: i.label ?? null } });
-      return { id: w.id, no, folioNo: w.folio_no };
+      const w = await openWindowIn(trx, this.folios, propertyId, { id, currency: r.currency }, i.label ?? null, await this.payerFields(trx, i.payer, r));
+      await this.audit.record(trx, { action: 'folio.window_added', resourceType: 'reservation', resourceId: id, propertyId, after: { window: w.no, folioNo: w.folioNo, payer: i.payer.kind, label: i.label ?? null } });
+      return w;
     });
   }
 
@@ -297,8 +312,9 @@ export class BillWindowsService {
   async stopFixed(propertyId: string, id: string, fcId: string) {
     return this.tdb.tx(async (trx) => {
       await this.stay(trx, propertyId, id);
-      const fc = await trx.selectFrom('fixed_charge').select(['id', 'stopped_at']).where('id', '=', fcId).where('reservation_id', '=', id).executeTakeFirst();
+      const fc = await trx.selectFrom('fixed_charge').select(['id', 'stopped_at', 'stay_extra_id']).where('id', '=', fcId).where('reservation_id', '=', id).executeTakeFirst();
       if (!fc) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Charge not found' });
+      if (fc.stay_extra_id && !fc.stopped_at) throw fail(409, 'EXTRA_CHARGE', 'This charge is an extra booked with the stay: cancel the extra under Extras');
       if (fc.stopped_at) return { id: fc.id, stopped: true };
       await trx.updateTable('fixed_charge').set({ stopped_at: new Date(), stopped_by: me() }).where('id', '=', fc.id).execute();
       await this.audit.record(trx, { action: 'folio.fixed_charge_stopped', resourceType: 'reservation', resourceId: id, propertyId, after: { fixedChargeId: fc.id } });

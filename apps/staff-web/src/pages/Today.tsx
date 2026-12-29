@@ -1,6 +1,8 @@
 import { lazy, useMemo } from 'react';
 import { WakeUpDue } from '../desk/DeskServices.js';
 import { CreditWatch } from '../desk/BillWindows.js';
+import { ExtrasDue } from '../desk/Extras.js';
+import { MovesDue } from '../desk/RoomChoice.js';
 import { WaitlistDue } from '../desk/Waitlist.js';
 import { Welcome } from './Help.js';
 import { useT } from '../i18n/index.js';
@@ -25,8 +27,8 @@ const Gate = lazy(() => import('../desk/Gate.js').then((m) => ({ default: m.Gate
 const Maintenance = lazy(() => import('../desk/Maintenance.js').then((m) => ({ default: m.Maintenance })));
 
 export interface Blocker { code: string; level: Level; amount?: Amount }
-interface Arrival { expectedArrival: string | null; reservationId: string; lineId: string; confirmationNo: string; status: string; guest: { name: string; vip: boolean }; roomType: { code: string; name: string }; adults: number; children: number; room: { id: string; number: string; hkStatus: string } | null; specialRequests: string | null; blockers: Blocker[]; nights: number; arrival?: string }
-interface Departure { reservationId: string; lineId: string; confirmationNo: string; status: string; guest: { name: string; vip: boolean }; roomType: { code: string }; room: string | null; departure: string; balance: Amount; blockers: Blocker[] }
+interface Arrival { dayUse?: { from: string; to: string } | null; expectedArrival: string | null; reservationId: string; lineId: string; confirmationNo: string; status: string; guest: { name: string; vip: boolean }; roomType: { code: string; name: string }; adults: number; children: number; room: { id: string; number: string; hkStatus: string } | null; specialRequests: string | null; blockers: Blocker[]; nights: number; arrival?: string }
+interface Departure { dayUse?: { from: string; to: string } | null; reservationId: string; lineId: string; confirmationNo: string; status: string; guest: { name: string; vip: boolean }; roomType: { code: string }; room: string | null; departure: string; balance: Amount; blockers: Blocker[] }
 interface TodayData { businessDate: string; arrivalDate?: string; closing?: { localDate: string; daysBehind: number; due: boolean; stopped: boolean; running: boolean; automatic?: { time: string; until: string; trying: boolean; waitingFor: string[] } | null }; summary: { arrivalsPending: number; arrivalsDone: number; departuresPending: number; departuresDone: number; inHouse: number; noShowCandidates: number; arrivalsWithProblems: number; departuresWithProblems: number }; arrivals: Arrival[]; departures: Departure[] }
 
 const RANK: Record<Level, number> = { BLOCKER: 0, ACTION: 1, INFO: 2 };
@@ -157,7 +159,7 @@ function DeskToday() {
   const arrivalRow = (a: Arrival) => (
     
             <QueueRow key={a.lineId} to={bookingLink(a.reservationId, a.lineId)} name={a.guest.name} vip={a.guest.vip} done={a.status === 'CHECKED_IN'} status={a.status} blockers={a.blockers} next={nextFor(a)} room={a.room?.number}
-      sub={`${a.expectedArrival ? `${t('eta.at', { time: a.expectedArrival })} · ` : ''}${a.confirmationNo} · ${a.roomType.name} · ${a.room ? `${t('d.room')} ${a.room.number}` : t('d.noRoom')} · ${t('d.nights', { n: a.nights })}${late && a.arrival ? ` · ${t('today.arrives', { date: shortDate(a.arrival, locale) })}` : ''}`} />
+      sub={`${a.expectedArrival ? `${t('eta.at', { time: a.expectedArrival })} · ` : ''}${a.confirmationNo} · ${a.roomType.name} · ${a.room ? `${t('d.room')} ${a.room.number}` : t('d.noRoom')} · ${a.dayUse ? t('du.set', a.dayUse) : t('d.nights', { n: a.nights })}${late && a.arrival ? ` · ${t('today.arrives', { date: shortDate(a.arrival, locale) })}` : ''}`} />
   );
 
   return (
@@ -176,6 +178,8 @@ function DeskToday() {
       {stale && <Banner level="ACTION" title={t('state.staleTitle')}>{t('state.staleText')}</Banner>}
       {d?.closing && <ClosingBanner businessDate={d.businessDate} arrivalDate={d.arrivalDate ?? d.businessDate} c={d.closing} />}
       <WakeUpDue />
+      <MovesDue />
+      <ExtrasDue />
       <CreditWatch />
       <WaitlistDue />
       {inbox.data && inbox.data.summary.blockers > 0 && can('management.view') && <Banner level="BLOCKER" title={t('today.mgrBlockers', { n: inbox.data.summary.blockers })} action={<Link className="button" to="/inbox">{t('shell.openInbox')}</Link>} />}
@@ -212,7 +216,7 @@ function DeskToday() {
         {view === 'departures' && (departures.length === 0 ? <Empty text={q ? t('d.nothing') : t('today.noDepartures')} /> : (
           <Grouped rows={departures} group={(x) => (x.status === 'CHECKED_OUT' ? 'done' : worst(x.blockers) < 2 ? 'attention' : 'ready')} render={(x) => (
             <QueueRow key={x.lineId} to={bookingLink(x.reservationId, x.lineId, x.status === 'CHECKED_IN' ? '/check-out' : '')} name={x.guest.name} vip={x.guest.vip} done={x.status === 'CHECKED_OUT'} status={x.status} blockers={x.blockers} next={nextOut(x)} room={x.room}
-              sub={`${x.confirmationNo} · ${x.room ? `${t('d.room')} ${x.room}` : t('d.noRoom')} · ${t('today.leaves', { date: shortDate(x.departure, locale) })}`} />)} />))}
+              sub={`${x.confirmationNo} · ${x.room ? `${t('d.room')} ${x.room}` : t('d.noRoom')} · ${x.dayUse ? t('du.set', x.dayUse) : t('today.leaves', { date: shortDate(x.departure, locale) })}`} />)} />))}
         {view === 'inhouse' && (!inhouse.data ? <Waiting on={inhouse} rows={3} /> : (() => {
           const rows = inhouse.data.items.filter((i) => !q || `${i.guest.fullName} ${i.confirmationNo} ${i.assignedRoom ?? ''}`.toLowerCase().includes(q.toLowerCase()));
           return rows.length === 0 ? <Empty text={t('d.nothing')} /> : (

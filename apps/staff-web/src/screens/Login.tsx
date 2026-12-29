@@ -1,13 +1,13 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, NetworkError } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, OtherLanguages } from '../i18n/index.js';
 import { useAuth } from '../state.js';
 import { ErrorLine } from '../ui/kit.js';
 import { Logo } from '../ui/Logo.js';
 import { ThemeToggle } from '../shell/DisplaySettings.js';
 
 export function Login() {
-  const { t, locale, setLocale } = useT();
+  const { t } = useT();
   const { status, login, verifyMfa } = useAuth();
   const [tenant, setTenant] = useState(() => { try { return localStorage.getItem('hos.tenant') ?? ''; } catch { return ''; } });
   const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [code, setCode] = useState('');
@@ -22,7 +22,7 @@ export function Login() {
   };
   return (
     <main className="login">
-      <button className="link lang" onClick={() => setLocale(locale === 'ur' ? 'en' : 'ur')}>{t('nav.language')}</button>
+      <div className="lang row" role="group" aria-label={t('lang.label')}><OtherLanguages className="link" /></div>
       <div className="login-theme"><ThemeToggle /></div>
       <h1 className="login-logo"><Logo height={92} title={t('app.name')} /></h1>
       <form onSubmit={submit} className="card stack">

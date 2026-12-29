@@ -1,3 +1,4 @@
+import { applyCompanyBilling } from '../companies/billing.js';
 import { randomUUID } from 'node:crypto';
 import { CANCEL_REASONS, type CancelCode, type Initiator } from './cancel-reasons.js';
 import { consumeApproval } from '../discounts/approval-store.js';
@@ -22,7 +23,7 @@ import { InventoryService } from '../inventory/inventory.service.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { holdHasMoney } from './hold-money.js';
 import { AlertsService } from './alerts.js';
-import { AgentsService } from './agents.js';
+import { AgentsService, agentIdOn, assertAgent } from './agents.js';
 import { SegmentsService } from './segments.js';
 import { QuoteSigner } from '../rates/quote-signer.js';
 import { RatesService } from '../rates/rates.service.js';
@@ -36,6 +37,9 @@ import { resolveHolds } from '../night-audit/late-arrivals.js';
 import { followVipArrival, matchRoom, prepareVip, roomFactsAt, roomWantsOf } from '../guests/profile.js';
 import type * as S from './schemas.js';
 import { allowedActions, deriveStatus, holdsInventory, isActive, nextStatus, type ResAction } from './state-machine.js';
+import { callOffMoves } from '../front-desk/move-calloff.js';
+import { rankRooms, type BedWish } from '../front-desk/room-choice.js';
+import { fxById, fxOut } from '../rates/currencies.js';
 
 type Trx = Transaction<DB>;
 /** What a booking line's rate includes, as it was booked (D1): each package with its parts and what it leaves out. */
@@ -126,6 +130,7 @@ export class ReservationsService {
     await trx.updateTable('reservation').set({ deposit_required_minor: total.d }).where('id', '=', res.id).execute();
   }
   async endAssignment(trx: Trx, lineId: string, reason: string) {
+    await callOffMoves(trx, lineId, reason === 'CANCEL' ? 'The booking was cancelled' : reason === 'NO_SHOW' ? 'The guest did not arrive' : 'The room or dates of the booking changed');
     await trx.updateTable('room_assignment').set({ status: 'ENDED', ended_at: sql`now()` as never, end_reason: reason }).where('assignment_ref', '=', lineId).where('status', 'in', ['ASSIGNED', 'IN_HOUSE']).execute();
   }
   private invArgs(propertyId: string, id: string, l: { room_type_id: string; arrival: string; departure: string }) { return { propertyId, roomTypeId: l.room_type_id, arrival: l.arrival, departure: l.departure, ref: { type: 'reservation' as const, id } }; }
@@ -140,6 +145,7 @@ export class ReservationsService {
    * One OTA booking is entered once: a second entry would take a second room out of sale for the same guest. Only for OTA bookings; elsewhere the field holds
    * a purchase order or quotation number that several bookings may share. Two people entering it at the same moment are stopped by the unique index.
    */
+
   private async otaReferenceFree(trx: Trx, propertyId: string, source: string, ref: string | null, exceptId?: string) {
     if (!ref || !source.startsWith('OTA_')) return;
     let q = trx.selectFrom('reservation as r').innerJoin('guest as g', 'g.id', 'r.guest_id').select(['r.id', 'r.confirmation_no', 'g.full_name']).where('r.property_id', '=', propertyId).where('r.source', '=', source as never)
@@ -176,9 +182,9 @@ export class ReservationsService {
       if (claims.propertyId !== propertyId) throw new UnprocessableEntityException({ code: 'QUOTE_INVALID', message: 'This quote belongs to another property' });
       if (claims.discountPct > 0 && !claims.discountApproved) throw new ForbiddenException({ code: 'APPROVAL_REQUIRED', message: 'This discount needs approval before it can be booked' });
       const { quote } = await this.rates.priceOne(trx, propertyId, claims.planId, { roomTypeId: claims.roomTypeId, arrival: claims.arrival, departure: claims.departure, adults: claims.adults,
-        children: claims.children, extraBeds: claims.extraBeds, channel: claims.channel, residency: claims.residency as 'RESIDENT' | 'NON_RESIDENT', companyId: claims.companyId,
-        sell: { more: verified.filter((v) => v.claims.planId === claims.planId && v.claims.channel === claims.channel).map((v) => ({ arrival: v.claims.arrival, departure: v.claims.departure })) } });     // the rooms before it in this booking count too
-      if (!quote.sellable) throw new HttpException({ code: 'NOT_SELLABLE', message: 'This rate is no longer available for these dates', reasons: quote.reasons }, 409);
+        children: claims.children, extraBeds: claims.extraBeds, channel: claims.channel, residency: claims.residency as 'RESIDENT' | 'NON_RESIDENT', companyId: claims.companyId, agentId: claims.agentId ?? null, guestId: i.guestId ?? null,
+        sell: { more: verified.filter((v) => v.claims.planId === claims.planId && v.claims.channel === claims.channel).map((v) => ({ arrival: v.claims.arrival, departure: v.claims.departure })) } });     // the rooms before it in this booking count too   // a rate for members only: the booking's guest must be one (D9)
+      if (!quote.sellable) throw new HttpException({ code: 'NOT_SELLABLE', message: quote.reasons.some((x) => x.code === 'MEMBERS_ONLY') ? 'This rate is for members of the loyalty programme: book it for the member' : 'This rate is no longer available for these dates', reasons: quote.reasons }, 409);
       const exact = claims.nightCutsMinor && claims.nightCutsMinor.length === quote.nights.length ? claims.nightCutsMinor.map((c, k) => (BigInt(c) > quote.nights[k]!.totalMinor ? quote.nights[k]!.totalMinor : BigInt(c))) : null;
       const nightCuts = exact ?? (claims.nightBp && claims.nightBp.length === quote.nights.length ? perNightDiscounts(quote.nights.map((n) => n.totalMinor), claims.nightBp) : null);
       const fixedCut = claims.discountAmountMinor ? (BigInt(claims.discountAmountMinor) > quote.subtotalMinor ? quote.subtotalMinor : BigInt(claims.discountAmountMinor)) : 0n;
@@ -190,8 +196,8 @@ export class ReservationsService {
     }
     if (verified.some((v) => v.discountMinor > 0n && !v.claims.approvalId && !v.claims.promoId) && !i.discountReason) throw new UnprocessableEntityException({ code: 'DISCOUNT_REASON_REQUIRED', message: 'Say why the discount is given.' });
     const first = verified[0]!.claims;
-    if (verified.some((v) => v.claims.channel !== first.channel || v.claims.residency !== first.residency || (v.claims.companyId ?? null) !== (first.companyId ?? null))) {
-      throw new UnprocessableEntityException({ code: 'MIXED_QUOTES', message: 'All rooms in one reservation must come from the same channel, residency and company' });
+    if (verified.some((v) => v.claims.channel !== first.channel || v.claims.residency !== first.residency || (v.claims.companyId ?? null) !== (first.companyId ?? null) || (v.claims.agentId ?? null) !== (first.agentId ?? null))) {
+      throw new UnprocessableEntityException({ code: 'MIXED_QUOTES', message: 'All rooms in one reservation must come from the same channel, residency, company and travel agent' });
     }
 
     // 2. the guest (existing or created in this transaction) — local/foreign rate must match the guest
@@ -247,9 +253,13 @@ export class ReservationsService {
       guarantee_type: guaranteeType, at_risk: needsGuarantee, guarantee_deadline: needsGuarantee && terms.dueAt ? new Date(terms.dueAt) : confirmOnPayment ? optionExpiresAt : null,
       deposit_required_minor: needsGuarantee || guaranteeType === 'COMPANY' || confirmOnPayment ? depositTotal.toString() : '0', confirm_on_payment: confirmOnPayment, notes_internal: i.notesInternal ?? null, notes_guest: i.notesGuest ?? null,
       special_requests: i.specialRequests ?? null, expected_arrival: i.expectedArrival ?? null, created_by: userId, promo_code_id: promo?.id ?? null,
+      guest_fx_rate_id: verified.find((v) => v.claims.fxRateId)?.claims.fxRateId ?? null,          // the rate the guest was shown the price at (D6)
     } as never).returningAll().executeTakeFirstOrThrow();
 
-    if (i.agentId) await this.agents.setOn(trx, { propertyId, reservationId: res.id, source: i.source, currency: p.currency }, i.agentId, userId);
+    // the agent the booking came through: the one named, or the one its rooms were priced for (an agent's own rate, D5); never two different ones
+    if (i.agentId && first.agentId && i.agentId !== first.agentId) throw new UnprocessableEntityException({ code: 'MIXED_QUOTES', message: 'These rooms were priced for another agent than the one named' });
+    const agentId = i.agentId ?? first.agentId ?? null;
+    if (agentId) await this.agents.setOn(trx, { propertyId, reservationId: res.id, source: i.source, currency: p.currency }, agentId, userId);
     await this.terms.record(trx, { propertyId, reservationId: res.id, reason: 'BOOKED', terms, requirement, userId });
     let lineNo = 0;
     for (const [k, v] of verified.entries()) {
@@ -280,9 +290,10 @@ export class ReservationsService {
       await this.history(trx, propertyId, res.id, { action: 'COPIED_FROM', details: { reservationId: copiedFrom.id, confirmationNo: copiedFrom.confirmation_no } });
       await this.history(trx, propertyId, copiedFrom.id, { action: 'COPIED_TO', details: { reservationId: res.id, confirmationNo } });
     }
+    const billing = res.company_id && !opts.group ? await applyCompanyBilling(trx, this.folios, propertyId, res.id) : null;   // D2: the company's standing billing instructions
     // the amenity for housekeeping and the alert for the desk. A booking with no staff member is the booking page's, made for a new guest record, never a VIP
     const vip = userId ? await prepareVip(trx, propertyId, res.id, guest!.id, verified.map((v) => v.claims.arrival).sort()[0]!, userId) : null;
-    await this.audit.record(trx, { action: 'reservation.create', resourceType: 'reservation', resourceId: res.id, propertyId, after: { confirmationNo, status, source: i.source, lines: verified.length, vip, guestId: guest!.id, ...(i.agentId ? { agentId: i.agentId } : {}), ...(copiedFrom ? { copiedFrom: copiedFrom.confirmation_no } : {}) } });
+    await this.audit.record(trx, { action: 'reservation.create', resourceType: 'reservation', resourceId: res.id, propertyId, after: { confirmationNo, status, source: i.source, lines: verified.length, vip, guestId: guest!.id, ...(agentId ? { agentId } : {}), ...(billing ? { companyBilling: { window: billing.window.no, routed: billing.routed } } : {}), ...(copiedFrom ? { copiedFrom: copiedFrom.confirmation_no } : {}) } });
     await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationCreated', propertyId, businessDate: p.business_date, payload: {
       reservationId: res.id, confirmationNo, status, channel: first.channel, source: i.source, guestId: guest!.id, atRisk: needsGuarantee, depositRequiredMinor: res.deposit_required_minor, guaranteeDeadline: res.guarantee_deadline, currency: p.currency } });
     if (status === 'CONFIRMED') await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: res.id, eventType: 'ReservationConfirmed', propertyId, payload: { reservationId: res.id, confirmationNo } });
@@ -299,6 +310,12 @@ export class ReservationsService {
   }
 
   // ───────────── read ─────────────
+  /** The booking's total shown in the guest's currency at the rate they were told (D6); the bill stays in the branch's currency. */
+  private async guestFx(trx: Trx, rateId: string | null, cur: string, totalMinor: bigint, depositMinor: bigint) {
+    const fx = await fxById(trx, rateId);
+    return fx ? fxOut(fx, cur, { totalExTax: totalMinor, depositRequired: depositMinor }) : null;
+  }
+
   async detail(trx: Trx, propertyId: string, id: string) {
     const { res, lines } = await this.load(trx, propertyId, id);
     const cur = res.currency;
@@ -331,12 +348,12 @@ export class ReservationsService {
       guarantee: { type: res.guarantee_type, atRisk: res.at_risk, deadline: res.guarantee_deadline, depositRequired: fmt(res.deposit_required_minor, cur), depositPaid: fmt(res.deposit_paid_minor, cur), reconfirmedAt: res.reconfirmed_at },
       optionExpiresAt: res.option_expires_at, penalty: { amount: fmt(res.penalty_minor, cur), reason: res.penalty_reason, waived: res.penalty_waived, waivedAmount: fmt(res.penalty_waived_minor, cur), charged: fmt(BigInt(res.penalty_minor) - BigInt(res.penalty_waived_minor), cur),
         onBill: fmt(BigInt(res.penalty_minor) > 0n ? await this.folios.penaltyOnBill(trx, id) : 0n, cur) },
-      notes: { internal: res.notes_internal, guest: res.notes_guest, specialRequests: res.special_requests }, expectedArrival: res.expected_arrival ? String(res.expected_arrival).slice(0, 5) : null, totalExTax: fmt(total, cur), version: res.version, createdAt: res.created_at, cancelledAt: res.cancelled_at, cancelReason: res.cancel_reason,
+      notes: { internal: res.notes_internal, guest: res.notes_guest, specialRequests: res.special_requests }, expectedArrival: res.expected_arrival ? String(res.expected_arrival).slice(0, 5) : null, totalExTax: fmt(total, cur), guestCurrency: await this.guestFx(trx, res.guest_fx_rate_id, cur, total, BigInt(res.deposit_required_minor)), version: res.version, createdAt: res.created_at, cancelledAt: res.cancelled_at, cancelReason: res.cancel_reason,
       lines: lines.map((l) => {
         const a = assigns.filter((x) => x.assignment_ref === l.id);
         const live = a.find((x) => x.status === 'ASSIGNED' || x.status === 'IN_HOUSE');
         return { id: l.id, lineNo: l.line_no, status: l.status, roomType: types.find((t) => t.id === l.room_type_id), ratePlan: plan.find((p) => p.id === l.rate_plan_id), arrival: l.arrival, departure: l.departure,
-          nights: nightsOf(l.arrival, l.departure).length, adults: l.adults, children: l.children, extraBeds: l.extra_beds, subtotal: fmt(l.subtotal_minor, cur), discount: { pct: Number(l.discount_pct), amount: fmt(l.discount_minor, cur) },
+          nights: nightsOf(l.arrival, l.departure).length, adults: l.adults, children: l.children, extraBeds: l.extra_beds, bedWish: l.bed_wish ?? null, dayUse: l.day_use_from ? { from: String(l.day_use_from).slice(0, 5), to: String(l.day_use_to).slice(0, 5) } : null, subtotal: fmt(l.subtotal_minor, cur), discount: { pct: Number(l.discount_pct), amount: fmt(l.discount_minor, cur) },
           total: fmt(l.total_minor, cur), depositDue: fmt(l.deposit_due_minor, cur), policy: l.policy, version: l.version, assignedRoom: live ? { id: live.room_id, number: live.number } : null,
           stayOn: link(l.id, 'NEXT'), continues: link(l.id, 'PREV'), ...(l.package_parts ? { packages: packagesView(readSnap(l.package_parts), cur) } : {}),
           assignmentHistory: a.map((x) => ({ roomNumber: x.number, status: x.status, endedAt: x.ended_at, endReason: x.end_reason })), allowedActions: allowedActions(l.status),
@@ -364,7 +381,9 @@ export class ReservationsService {
       if (q.arrivalFrom) qb = qb.where('rr.arrival', '>=', q.arrivalFrom);
       if (q.arrivalTo) qb = qb.where('rr.arrival', '<=', q.arrivalTo);
       if (q.source) qb = qb.where('r.source', '=', q.source);
+      if (q.segment) qb = qb.where('r.market_segment', '=', q.segment);
       if (q.atRisk) qb = qb.where('r.at_risk', '=', q.atRisk === 'true');
+      if (q.agentId) qb = qb.where((eb) => eb.exists(eb.selectFrom('reservation_agent as ra').select('ra.agent_id').whereRef('ra.reservation_id', '=', 'r.id').where('ra.agent_id', '=', q.agentId!)));
       if (q.q) {
         const t = q.q.trim(); const digits = t.replace(/\D/g, '');
         qb = qb.where((eb) => eb.or([eb('r.confirmation_no', 'ilike', `${t.replace(/[%_]/g, '')}%`), eb('g.full_name', 'ilike', `%${t.replace(/[%_]/g, '')}%`), eb('r.external_ref', '=', t),
@@ -379,11 +398,13 @@ export class ReservationsService {
       const page = rows.slice(0, q.limit);
       const types = await trx.selectFrom('room_type').select(['id', 'code', 'name']).where('property_id', '=', propertyId).execute();
       const assigns = page.length ? await trx.selectFrom('room_assignment as a').innerJoin('room as r', 'r.id', 'a.room_id').select(['a.assignment_ref', 'r.number']).where('a.assignment_ref', 'in', page.map((r) => r.line_id)).where('a.status', 'in', ['ASSIGNED', 'IN_HOUSE']).execute() : [];
+      const agents = page.length ? new Map((await trx.selectFrom('reservation_agent as ra').innerJoin('booking_agent as a', 'a.id', 'ra.agent_id').select(['ra.reservation_id', 'a.id', 'a.name'])
+        .where('ra.reservation_id', 'in', [...new Set(page.map((r) => r.id))]).execute()).map((a) => [a.reservation_id, { id: a.id, name: a.name }])) : new Map<string, { id: string; name: string }>();
       const last = page[page.length - 1];
       return {
         date, items: page.map((r) => ({ reservationId: r.id, lineId: r.line_id, confirmationNo: r.confirmation_no, status: r.status, reservationStatus: r.res_status, guest: { fullName: r.full_name, phone: r.phone, vip: r.vip },
           roomType: types.find((t) => t.id === r.room_type_id), arrival: r.arrival, departure: r.departure, nights: nightsOf(r.arrival, r.departure).length, adults: r.adults, children: r.children,
-          assignedRoom: assigns.find((a) => a.assignment_ref === r.line_id)?.number ?? null, source: r.source, atRisk: r.at_risk, externalRef: r.external_ref, total: fmt(r.total_minor, r.currency),
+          assignedRoom: assigns.find((a) => a.assignment_ref === r.line_id)?.number ?? null, source: r.source, atRisk: r.at_risk, externalRef: r.external_ref, total: fmt(r.total_minor, r.currency), agent: agents.get(r.id) ?? null,
           deposit: { required: fmt(r.deposit_required_minor, r.currency), paid: fmt(r.deposit_paid_minor, r.currency) } })),
         nextCursor: rows.length > q.limit && last ? Buffer.from(`${last.arrival}|${last.line_id}`).toString('base64url') : null,
       };
@@ -402,6 +423,13 @@ export class ReservationsService {
         m.source = i.source;
       }
       const agentBefore = await this.agents.onBooking(trx, id);
+      if (i.agentId !== undefined && (i.agentId ?? null) !== (agentBefore?.id ?? null)) {   // D5: a room on a rate contracted with an agent or company keeps them
+        if (i.agentId) await assertAgent(trx, i.agentId);
+        const tied = await sql<{ name: string; ids: string[] }>`SELECT DISTINCT p.name, p.company_ids AS ids FROM reservation_room l JOIN rate_plan p ON p.tenant_id = l.tenant_id AND p.id = l.rate_plan_id
+          WHERE l.tenant_id = ${currentTenant().tenantId} AND l.reservation_id = ${id} AND l.status NOT IN ('CANCELLED', 'NO_SHOW') AND p.audience IN ('CORPORATE', 'AGENT')`.execute(trx);
+        const lost = tied.rows.filter((r) => ![res.company_id, i.agentId].some((x) => x && r.ids.includes(x)));
+        if (lost.length) throw new HttpException({ code: 'RATE_NEEDS_AGENT', message: `A room is on ${lost[0]!.name}, a rate for its contracted agent or company only: change the rate first`, plans: lost.map((r) => r.name) }, 409);
+      }
       if (i.agentId !== undefined) await this.agents.setOn(trx, { propertyId, reservationId: id, source: i.source ?? res.source, currency: res.currency }, i.agentId, currentTenant().actorId ?? null);
       if (m.source && (i.agentId === undefined ? agentBefore : i.agentId)) this.agents.checkSource(i.source!);
       const ref = i.externalRef === undefined ? res.external_ref : i.externalRef, source = i.source ?? res.source;
@@ -644,6 +672,7 @@ export class ReservationsService {
       const { res, lines } = await this.load(trx, propertyId, id, true);
       const line = lines.find((l) => l.id === lineId);
       if (!line) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room line not found on this reservation' });
+      if (line.day_use_from) throw new ConflictException({ code: 'DAY_USE_SET', message: 'This is a day-use booking. Take day use off first, then change it.' });   // D4: the day price is cut from the night; repricing would lose it
       if (line.status !== 'OPTION' && line.status !== 'CONFIRMED') throw new ConflictException({ code: 'NOT_MODIFIABLE', message: `A ${line.status.toLowerCase().replace('_', ' ')} room cannot be changed here` });
       if (line.version !== i.version) throw stale();
       const next = { arrival: i.arrival ?? line.arrival, departure: i.departure ?? line.departure, roomTypeId: i.roomTypeId ?? line.room_type_id, adults: i.adults ?? line.adults, children: i.children ?? line.children, extraBeds: i.extraBeds ?? line.extra_beds };
@@ -657,7 +686,7 @@ export class ReservationsService {
       await this.inv.lockNights(trx, propertyId, [line.room_type_id, next.roomTypeId], from, to);
 
       const { quote } = await this.rates.priceOne(trx, propertyId, line.rate_plan_id, { roomTypeId: next.roomTypeId, arrival: next.arrival, departure: next.departure, adults: next.adults, children: next.children, extraBeds: next.extraBeds,
-        channel: res.channel, residency: res.residency, companyId: res.company_id, sell: { line: line.id } });
+        channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: await agentIdOn(trx, res.id), guestId: res.guest_id, exceptLineId: line.id, sell: { line: line.id } });
       if (!quote.sellable) throw new HttpException({ code: 'NOT_SELLABLE', message: 'The new dates or room cannot be sold on this rate', reasons: quote.reasons }, 409);
 
       // kept nights keep their original price unless the room type / occupancy changed (or the rate is explicitly kept)
@@ -739,7 +768,7 @@ export class ReservationsService {
     const arrival = live.map((l) => l.arrival).sort()[0]!, departure = live.map((l) => l.departure).sort().slice(-1)[0]!, status = live[0]!.status;
     let found: { planId: string; quote: Awaited<ReturnType<RatesService['priceOne']>>['quote'] } | null = null; let why: unknown[] = [];
     for (const planId of [...new Set(live.map((l) => l.rate_plan_id))]) {
-      const { quote } = await this.rates.priceOne(trx, propertyId, planId, { roomTypeId: i.roomTypeId, arrival, departure, adults: i.adults, children: i.children, extraBeds: 0, channel: res.channel, residency: res.residency, companyId: res.company_id });
+      const { quote } = await this.rates.priceOne(trx, propertyId, planId, { roomTypeId: i.roomTypeId, arrival, departure, adults: i.adults, children: i.children, extraBeds: 0, channel: res.channel, residency: res.residency, companyId: res.company_id, agentId: await agentIdOn(trx, res.id), guestId: res.guest_id });
       if (quote.sellable) { found = { planId, quote }; break; }
       why = quote.reasons;
     }
@@ -808,25 +837,26 @@ export class ReservationsService {
       return this.detail(trx, propertyId, id);
     });
   }
-  /** Physical rooms of the type that are free (no overlapping assignment, no block) for the whole stay. */
-  /** Free rooms for the dates. Given a guest, each room says which of the guest's room preferences it meets, and the rooms that meet most come first (07.12). */
-  async availableRooms(propertyId: string, roomTypeId: string | undefined, arrival: string, departure: string, guestId?: string) {
+  /**
+   * Free rooms for the dates: no stay overlaps them and no block. Best first (D4, 05.15): the beds the booking asks for, then the guest's room
+   * preferences (07.12), then for an arrival today a room that is clean and empty, then the room whose other bookings the stay fits between with no
+   * night left empty. Each room says why (`rank`); `fits` keeps the preferences it meets.
+   */
+  async availableRooms(propertyId: string, roomTypeId: string | undefined, arrival: string, departure: string, guestId?: string, bedWish?: BedWish | null) {
     nightsOf(arrival, departure);
     return this.tdb.tx(async (trx) => {
-      await this.prop(trx, propertyId);
+      const p = await this.prop(trx, propertyId);
       const rows = await sql<{ id: string; number: string; floor_id: string | null; room_type_id: string }>`
         SELECT r.id, r.number, r.floor_id, r.room_type_id FROM room r
         WHERE r.tenant_id = ${currentTenant().tenantId} AND r.property_id = ${propertyId} AND (${roomTypeId ?? null}::uuid IS NULL OR r.room_type_id = ${roomTypeId ?? null}::uuid) AND r.status = 'ACTIVE'
           AND NOT EXISTS (SELECT 1 FROM room_assignment a WHERE a.room_id = r.id AND a.status IN ('ASSIGNED','IN_HOUSE') AND a.stay_range && daterange(${arrival}::date, ${departure}::date))
           AND NOT EXISTS (SELECT 1 FROM room_block b WHERE b.room_id = r.id AND b.cancelled_at IS NULL AND b.start_date < ${departure}::date AND b.end_date > ${arrival}::date)
         ORDER BY lpad(regexp_replace(r.number, '\\D', '', 'g'), 8, '0'), r.number`.execute(trx);
-      const items = rows.rows.map((r) => ({ id: r.id, number: r.number, floorId: r.floor_id, roomTypeId: r.room_type_id, fits: [] as RoomMatch[] }));
-      if (!guestId) return { items, wants: [] };
-      const wants = await roomWantsOf(trx, guestId);
-      if (!wants.length) return { items, wants };
+      const wants = guestId ? await roomWantsOf(trx, guestId) : [];
       const facts = await roomFactsAt(trx, propertyId);
-      for (const it of items) it.fits = matchRoom(facts.get(it.id)!, wants.map((w) => w.match));
-      return { items: [...items].sort((a, b) => b.fits.length - a.fits.length), wants };
+      const ranks = await rankRooms(trx, propertyId, rows.rows.map((r) => r.id), arrival, departure, { bd: p.business_date, wish: bedWish ?? null, wants: wants.map((w) => w.match), facts });
+      const items = rows.rows.map((r) => { const k = ranks.get(r.id)!; return { id: r.id, number: r.number, floorId: r.floor_id, roomTypeId: r.room_type_id, fits: k.fits, rank: k }; });
+      return { items: [...items].sort((a, b) => b.rank.score - a.rank.score), wants, bedWish: bedWish ?? null };      // stable: equal rooms keep the room order
     });
   }
 }

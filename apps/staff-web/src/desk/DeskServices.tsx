@@ -140,7 +140,7 @@ function TraceLine({ x, dept, showBooking, onDone }: { x: Trace; dept?: Dept; sh
     <div className="row between"><span><StatusBadge tone="info" icon="info">{t(`tr.d.${x.department}` as Key)}</StatusBadge> <span className="muted small">{shortDate(x.dueDate, locale)}</span>{showBooking && x.reservationId && <> · {x.room ? t('gm.room', { room: x.room }) : ''} <Link to={`/reservations/${x.reservationId}`} dir="ltr">{x.confirmationNo}</Link> {x.guest}</>}</span>
       {x.done ? <StatusBadge tone="ok" icon="check">{t('tr.done')}</StatusBadge> : null}</div>
     <p>{x.message}</p>
-    <p className="muted small">{t('tr.addedBy', { name: x.addedBy ?? '—' })}{x.done && <> · {t('tr.doneBy', { name: x.done.by ?? '—' })}{x.done.note ? `: ${x.done.note}` : ''}</>}</p>
+    <p className="muted small">{x.addedBy ? t('tr.addedBy', { name: x.addedBy }) : t('tr.addedAuto')}{x.done && <> · {t('tr.doneBy', { name: x.done.by ?? '—' })}{x.done.note ? `: ${x.done.note}` : ''}</>}</p>
     {!x.done && (work || (!dept && can('reservation.modify'))) && <div className="actions wrap">
       {work && <><input aria-label={t('tr.doneNote')} placeholder={t('tr.doneNote')} value={note} onChange={(e) => setNote(e.target.value)} /><button className="primary" disabled={a.busy} onClick={async () => { if (await a.run(() => api('POST', `/v1/properties/${pid}/traces/${DEPT[dept].slug}/${x.id}/done`, note.trim() ? { note: note.trim() } : {}))) onDone(); }}>{t('tr.markDone')}</button></>}
       {!dept && can('reservation.modify') && <button disabled={a.busy} onClick={async () => { if (await a.run(() => api('POST', `/v1/properties/${pid}/traces/${x.id}/remove`, {}))) onDone(); }}>{t('alert.remove')}</button>}

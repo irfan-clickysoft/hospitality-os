@@ -21,7 +21,7 @@ export const a5En = {
   'fc.code.MISC': 'Other', 'fc.code.LAUNDRY': 'Laundry', 'fc.code.FNB': 'Food and drink', 'fc.code.MINIBAR': 'Minibar', 'fc.code.TRANSPORT_OWNED': 'Transport (our vehicle)', 'fc.code.TRANSPORT_THIRDPARTY': 'Transport (hired)',
   'err.WINDOWS_FULL': 'A stay has at most 8 windows.', 'err.WINDOW_UNKNOWN': 'That is not one of this stay\'s windows.', 'err.WINDOW_BALANCE_DUE': 'Another window of this bill still has something to pay. Settle it, send it to its company, or move its charges, then check out.',
   'err.NOT_A_CHARGE': 'Only a charge can be moved; its tax and discounts go with it.', 'err.SAME_WINDOW': 'It is already on that window.', 'err.SAME_STAY': 'Choose one of this stay\'s windows instead.',
-  'err.STAY_NOT_OPEN': 'That stay is over or cancelled.', 'err.DATE_OUTSIDE_STAY': 'Choose a night of the stay.', 'err.LINE_UNKNOWN': 'That room is not on this booking.', 'err.COMPANY_UNKNOWN': 'Choose a company that is in use.',
+  'err.STAY_NOT_OPEN': 'That stay is over or cancelled.', 'err.LINE_UNKNOWN': 'That room is not on this booking.', 'err.COMPANY_UNKNOWN': 'Choose a company that is in use.',
 };
 
 export const a5Ur: Record<keyof typeof a5En, string> = {
@@ -46,5 +46,5 @@ export const a5Ur: Record<keyof typeof a5En, string> = {
   'fc.code.MISC': 'دیگر', 'fc.code.LAUNDRY': 'لانڈری', 'fc.code.FNB': 'کھانا پینا', 'fc.code.MINIBAR': 'منی بار', 'fc.code.TRANSPORT_OWNED': 'ٹرانسپورٹ (اپنی گاڑی)', 'fc.code.TRANSPORT_THIRDPARTY': 'ٹرانسپورٹ (کرائے کی)',
   'err.WINDOWS_FULL': 'ایک قیام کی زیادہ سے زیادہ 8 ونڈوز ہوتی ہیں۔', 'err.WINDOW_UNKNOWN': 'یہ اس قیام کی ونڈو نہیں۔', 'err.WINDOW_BALANCE_DUE': 'اس بل کی کسی اور ونڈو پر ابھی ادائیگی باقی ہے۔ اسے ادا کریں، کمپنی کو بھیجیں یا چارج منتقل کریں، پھر چیک آؤٹ کریں۔',
   'err.NOT_A_CHARGE': 'صرف چارج منتقل ہو سکتا ہے؛ اس کا ٹیکس اور رعایت ساتھ جاتے ہیں۔', 'err.SAME_WINDOW': 'یہ پہلے سے اسی ونڈو پر ہے۔', 'err.SAME_STAY': 'اس کے بجائے اسی قیام کی کوئی ونڈو چنیں۔',
-  'err.STAY_NOT_OPEN': 'وہ قیام ختم یا منسوخ ہو چکا ہے۔', 'err.DATE_OUTSIDE_STAY': 'قیام کی کوئی رات چنیں۔', 'err.LINE_UNKNOWN': 'یہ کمرہ اس بکنگ میں نہیں۔', 'err.COMPANY_UNKNOWN': 'زیرِ استعمال کمپنی چنیں۔',
+  'err.STAY_NOT_OPEN': 'وہ قیام ختم یا منسوخ ہو چکا ہے۔', 'err.LINE_UNKNOWN': 'یہ کمرہ اس بکنگ میں نہیں۔', 'err.COMPANY_UNKNOWN': 'زیرِ استعمال کمپنی چنیں۔',
 };

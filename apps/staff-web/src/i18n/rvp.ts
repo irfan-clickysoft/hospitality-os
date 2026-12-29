@@ -89,7 +89,7 @@ export const rvpEn = {
   'rvp.set.notSet': 'not saved: its guests are not asked to pay us', 'rvp.set.collection': 'Who takes the money', 'rvp.set.offPlatform': 'May we ask its guests to pay us?', 'rvp.set.replaceHours': 'Hours to replace an invalid card', 'rvp.set.reportHours': 'Hours to report a no-show',
   'rvp.set.termsNote': 'Where the contract says so', 'rvp.set.termsNoteHint': 'clause, page or message from the OTA', 'rvp.set.checkedBy': 'Terms checked by {who}, {when}',
   'rvp.set.noShowRisk': 'No-shows and risk', 'rvp.set.cutoff': 'No-show after (local time)', 'rvp.set.cutoffHelp': 'A time earlier than check-in, such as 00:30, means that night: after midnight following the arrival day.', 'rvp.set.grace': 'Grace minutes',
-  'rvp.set.riskHelp': 'A booking’s risk is the sum of the points of what applies to it. It only orders the work: it never cancels, charges or refuses anyone, and uses only payment and contact history.',
+  'rvp.set.riskHelp': 'A booking’s risk is the sum of the points of what applies to it: its payment and contact history, the guest’s record at this branch, and how bookings with its source and lead time have ended here. It orders the work, and a payment policy can be aimed at it; it never cancels, charges or refuses anyone.',
   'rvp.tier.ALL': 'everything (no plan limits set)', 'rvp.tier.BASIC': 'Basic', 'rvp.tier.PROFESSIONAL': 'Professional', 'rvp.tier.ENTERPRISE': 'Enterprise',
 
   // assurance status
@@ -273,7 +273,7 @@ export const rvpUr: Record<keyof typeof rvpEn, string> = {
   'rvp.set.notSet': 'محفوظ نہیں: اس کے مہمانوں سے ادائیگی نہیں مانگی جاتی', 'rvp.set.collection': 'رقم کون لیتا ہے', 'rvp.set.offPlatform': 'کیا ہم اس کے مہمانوں سے ادائیگی مانگ سکتے ہیں؟', 'rvp.set.replaceHours': 'غلط کارڈ بدلنے کے گھنٹے', 'rvp.set.reportHours': 'نو شو کی اطلاع کے گھنٹے',
   'rvp.set.termsNote': 'معاہدے میں کہاں لکھا ہے', 'rvp.set.termsNoteHint': 'شق، صفحہ یا او ٹی اے کا پیغام', 'rvp.set.checkedBy': 'شرائط جانچیں از {who}، {when}',
   'rvp.set.noShowRisk': 'نو شو اور خطرہ', 'rvp.set.cutoff': 'نو شو اس کے بعد (مقامی وقت)', 'rvp.set.cutoffHelp': 'چیک اِن سے پہلے کا وقت، جیسے 00:30، اسی رات کا ہے: آمد کے دن کے بعد آدھی رات کے بعد۔', 'rvp.set.grace': 'رعایتی منٹ',
-  'rvp.set.riskHelp': 'بکنگ کا خطرہ اس پر لاگو باتوں کے پوائنٹس کا مجموعہ ہے۔ یہ صرف کام کی ترتیب بناتا ہے: کبھی منسوخ، چارج یا کسی کو انکار نہیں کرتا، اور صرف ادائیگی اور رابطے کی تاریخ استعمال کرتا ہے۔',
+  'rvp.set.riskHelp': 'بکنگ کا خطرہ اس پر لاگو باتوں کے پوائنٹس کا مجموعہ ہے: ادائیگی اور رابطے کی تاریخ، اس برانچ میں مہمان کا ریکارڈ، اور یہاں اسی ذریعے اور پیشگی وقت کی بکنگز کا انجام۔ یہ کام کی ترتیب بناتا ہے اور ادائیگی کی پالیسی اس پر رکھی جا سکتی ہے؛ کبھی منسوخ، چارج یا کسی کو انکار نہیں کرتا۔',
   'rvp.tier.ALL': 'سب کچھ (پلان کی کوئی حد طے نہیں)', 'rvp.tier.BASIC': 'بنیادی', 'rvp.tier.PROFESSIONAL': 'پروفیشنل', 'rvp.tier.ENTERPRISE': 'انٹرپرائز',
 
   'rvp.as.NOT_REQUIRED': 'ایڈوانس درکار نہیں', 'rvp.as.SCHEDULED': 'ابھی نہیں مانگا', 'rvp.as.DEPOSIT_PENDING': 'ایڈوانس باقی', 'rvp.as.LINK_SENT': 'لنک بھیجا گیا', 'rvp.as.PAYMENT_IN_PROGRESS': 'ادائیگی جاری',

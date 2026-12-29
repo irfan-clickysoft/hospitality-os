@@ -2,19 +2,23 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import '@fontsource-variable/bricolage-grotesque/wght.css';
 import '../guest.css';
 import { api, ApiError } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, OtherLanguages } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { brandShades } from '../lib/brand-color.js';
 import { isNegative, isZero, nightsBetween } from '../lib/format.js';
 import { setHomeScreenName } from '../lib/guest-install.js';
 import { mapLink } from '../lib/maps.js';
 import { isUrdu, type OwnWords } from '../lib/own-words.js';
+import { AboutSection, DepartureSection } from './guest/About.js';
 import { ChangeSection, openChange } from './guest/Changes.js';
 import { GIcon, type GuestIcon } from './guest/icons.js';
 import { clock, comma, datePart, HotelWords, Own, scrollToId } from './guest/kit.js';
 import { HotelSection } from './guest/Hotel.js';
 import { srcSet } from './guest/Media.js';
 import { M, MoneySummary, PaymentSection, useMoney } from './guest/Payments.js';
+import { OffersSection } from './guest/Offers.js';
+import { LoyaltySection } from './guest/Loyalty.js';
+import { SelfServiceSection } from './guest/SelfService.js';
 import { contacts, FindUs, hasRules, placeOf, RulesSection, TermsSection } from './guest/Place.js';
 import { arrivedSince, awaitingGateway, useReturned } from './guest/PayOnline.js';
 import { RoomsSection } from './guest/Rooms.js';
@@ -31,9 +35,9 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 
 /** The guest's own booking page, opened from the link in the WhatsApp message. No sign-in; everything on it belongs to this one booking. */
 export function GuestBooking({ token }: { token: string }) {
-  const { t, locale } = useT(); const [words, setWords] = useState<OwnWords | null>(null); const shown = useRef(false); const [page, setPage] = useState<Page | null>(null); const [failed, setFailed] = useState<'gone' | 'expired' | 'offline' | null>(null);
+  const { t, locale, suggest } = useT(); const [words, setWords] = useState<OwnWords | null>(null); const shown = useRef(false); const [page, setPage] = useState<Page | null>(null); const [failed, setFailed] = useState<'gone' | 'expired' | 'offline' | null>(null);
   const load = useCallback(() => {
-    api<Page>('GET', `/v1/guest/booking/${token}`).then((p) => { setPage(p); setFailed(null); }).catch((e) => setFailed((f) => f ?? (e instanceof ApiError && e.status === 404 ? 'gone' : e instanceof ApiError && e.status === 410 ? 'expired' : 'offline')));
+    api<Page>('GET', `/v1/guest/booking/${token}`).then((p) => { suggest(p.property.locale); setPage(p); setFailed(null); }).catch((e) => setFailed((f) => f ?? (e instanceof ApiError && e.status === 404 ? 'gone' : e instanceof ApiError && e.status === 410 ? 'expired' : 'offline')));
   }, [token]);
   useEffect(load, [load]);
   // the hotel answers while the guest is elsewhere: look again when they come back, and every half minute while they wait for an answer
@@ -66,7 +70,7 @@ function Skeleton() {
 }
 
 function Booking({ page, token, had, setPage, load }: { page: Page; token: string; had: number | null; setPage: (f: (p: Page | null) => Page | null) => void; load: () => void }) {
-  const { t, locale, setLocale } = useT(); const { property: p, booking: b } = page; const stage = stageOf(b.status); const c = brandShades(p.color); const money = useMoney(page); const owes = !!money && !isZero(money.left) && !isNegative(money.left);
+  const { t, locale } = useT(); const { property: p, booking: b } = page; const stage = stageOf(b.status); const c = brandShades(p.color); const money = useMoney(page); const owes = !!money && !isZero(money.left) && !isNegative(money.left);
   const where = p.city && !p.name.toLowerCase().includes(p.city.toLowerCase()) ? `${p.name}, ${p.city}` : p.name; const patch = (x: Partial<Page>) => setPage((q) => (q ? { ...q, ...x } : q));
   const photo = [...p.photos, ...page.rooms.flatMap((r) => r.media)].find((m) => m.kind === 'IMAGE'); const live = stage !== 'cancelled'; const pre = page.preCheckin; const canAsk = b.canRequest || page.requests.some((q) => !q.change);
 
@@ -75,6 +79,11 @@ function Booking({ page, token, had, setPage, load }: { page: Page; token: strin
   /** Every part of the page once, with the tab it stands under in the section bar. Parts that answer the same question share a tab, and what is already in sight has none. A part with nothing to show is left out of both. */
   const parts: Record<string, { id: string; tab: Key | null; node: ReactNode } | null> = {
     pre: live && pre && !pre.checkedIn && (pre.canSend || pre.sent) ? { id: 'bk-pre', tab: stage === 'before' ? null : 'gk.n.pre', node: <PreCheckinBlock token={token} pre={pre} guestName={b.guestName} onChange={(x) => patch({ preCheckin: x })} onReadRules={() => scrollToId(hasRules(page) ? 'bk-rules' : 'bk-terms')} /> } : null,
+    self: live && page.selfService ? { id: 'bk-self', tab: null, node: <SelfServiceSection token={token} s={page.selfService} onDone={load} /> } : null,
+    offers: live && page.offers ? { id: 'bk-upsell', tab: null, node: <OffersSection token={token} offers={page.offers} onDone={load} /> } : null,
+    loyalty: page.loyalty && (page.loyalty.member || page.loyalty.canJoin) ? { id: 'bk-loyalty', tab: null, node: <LoyaltySection token={token} loyalty={page.loyalty} onDone={load} /> } : null,
+    leave: live && page.departure ? { id: 'bk-leave', tab: null, node: <DepartureSection d={page.departure} page={page} owes={owes} /> } : null,
+    about: live && page.about ? { id: 'bk-about', tab: 'gk.n.about', node: <AboutSection token={token} about={page.about} onChange={(x) => patch({ about: x })} /> } : null,
     stay: live && hasStayInfo(page.stay) ? { id: 'bk-stay', tab: 'gk.n.stay', node: <StaySection s={page.stay} /> } : null,
     food: live && page.roomService && (page.roomService.offered || page.roomService.orders.length) ? { id: 'bk-food', tab: 'gk.n.food', node: <RoomServiceBlock token={token} rs={page.roomService} upcoming={stage === 'before'} onChange={(x) => patch({ roomService: x })} /> } : null,
     help: live && page.problems ? { id: 'bk-help', tab: 'gk.n.help', node: <ProblemsBlock token={token} data={page.problems} onChange={(x) => patch({ problems: x })} /> } : null,
@@ -89,8 +98,8 @@ function Booking({ page, token, had, setPage, load }: { page: Page; token: strin
     fb: page.feedback.canGive || page.feedback.given ? { id: 'bk-fb', tab: 'gk.n.fb', node: <FeedbackSection token={token} given={page.feedback.given} onDone={load} /> } : null,
   };
   const ORDER: Record<Stage, string[]> = {
-    before: ['pre', 'pay', 'rooms', 'find', 'stay', 'hotel', 'change', 'ask', 'food', 'help', 'rules', 'terms'], here: ['stay', 'food', 'help', 'ask', 'change', 'pay', 'rooms', 'hotel', 'pre', 'find', 'rules', 'terms'],
-    after: ['fb', 'pay', 'food', 'help', 'ask', 'change', 'rooms', 'find', 'stay', 'hotel', 'rules', 'terms'], cancelled: ['pay', 'rooms', 'change', 'find', 'rules', 'terms'],
+    before: ['self', 'pre', 'pay', 'offers', 'loyalty', 'about', 'rooms', 'find', 'stay', 'hotel', 'change', 'ask', 'food', 'help', 'rules', 'terms'], here: ['self', 'leave', 'stay', 'food', 'offers', 'loyalty', 'help', 'ask', 'about', 'change', 'pay', 'rooms', 'hotel', 'pre', 'find', 'rules', 'terms'],
+    after: ['fb', 'loyalty', 'pay', 'food', 'help', 'ask', 'change', 'rooms', 'find', 'stay', 'hotel', 'rules', 'terms'], cancelled: ['pay', 'rooms', 'change', 'find', 'rules', 'terms'],
   };
   const shown = ORDER[stage].map((k) => parts[k]).filter((x): x is NonNullable<typeof x> => !!x);
   const status: [GuestIcon, string, string] = stage === 'cancelled' ? ['calendarX', t('gp.cancelled'), 'bad'] : b.status === 'OPTION' ? ['hourglass', t('gp.option'), 'warn'] : stage === 'here' ? ['key', t('gk.checkedIn'), 'ok'] : stage === 'after' ? ['tick', t('gk.stayOver'), 'ok'] : ['tick', t('gp.confirmed'), 'ok'];
@@ -98,7 +107,7 @@ function Booking({ page, token, had, setPage, load }: { page: Page; token: strin
     <main className="bk" style={{ '--bk': c.solid, '--on-bk': c.onSolid, '--bk-light': c.text, '--bk-dark': c.textDark } as CSSProperties}>
       <header className="bk-top">
         <p className="bk-brand">{p.logoUrl ? <img src={p.logoUrl} alt={page.account?.business ?? p.name} /> : <strong>{page.account?.business ?? p.name}</strong>}</p>
-        <div className="noprint"><button type="button" onClick={() => setLocale(locale === 'ur' ? 'en' : 'ur')}><GIcon name="globe" size={20} />{t('nav.language')}</button><button type="button" onClick={() => window.print()} aria-label={t('gp.download')}><GIcon name="print" size={20} /><span className="bk-wide">{t('gp.download')}</span></button></div>
+        <div className="noprint"><span className="bk-langs" role="group" aria-label={t('lang.label')}><GIcon name="globe" size={20} /><OtherLanguages /></span><button type="button" onClick={() => window.print()} aria-label={t('gp.download')}><GIcon name="print" size={20} /><span className="bk-wide">{t('gp.download')}</span></button></div>
       </header>
       <div className={`bk-hero${photo ? '' : ' plain'}`}>
         {photo && <img src={`${photo.url}?w=1600`} srcSet={srcSet(photo.url)} sizes="(min-width: 1240px) 1200px, 100vw" alt="" fetchPriority="high" />}

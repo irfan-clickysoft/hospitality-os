@@ -18,7 +18,7 @@ interface Merge { id: string; keepId: string; keepName: string; mergeId: string;
 interface Food { most: Array<{ name: string; quantity: number; orders: number; last: string }>; lastStay: { reservationId: string; branch: string; items: Array<{ on: string; name: string; variant: string | null; quantity: number; extras: string[]; without: string[]; note: string | null }> } | null }
 interface Profile {
   guestId: string; mergedInto: string | null; vipLevel: Level | null; company: { id: string; name: string } | null; designation: string | null; food: Food;
-  preferences: Array<{ optionId: string; category: string; code: string; name: string; nameUr: string | null; roomMatch: string | null; note: string | null }>;
+  preferences: Array<{ optionId: string; category: string; code: string; name: string; nameUr: string | null; roomMatch: string | null; note: string | null; source?: 'STAFF' | 'GUEST' }>;
   consent: Array<{ channel: string; purpose: string; granted: boolean; source: string; at: string; by: string | null }>;
   summary: { stays: number; nights: number; firstStay: string | null; lastStay: string | null; spend: { total: Amount; byType: Array<{ type: string; amount: Amount }> }; onlyBranches?: boolean };
   duplicates: Array<{ id: string; fullName: string; phone: string | null; email: string | null; reasons: string[] }>;
@@ -130,6 +130,8 @@ export function GuestExtras({ id, saves = 0, editable, onChanged, onOpen }: { id
               {opts.filter((o) => chosen.has(o.id)).map((o) => <PrefNote key={`${o.id}:${chosen.get(o.id)}`} label={nameIn(o, locale)} value={chosen.get(o.id)!} disabled={!editable} onSave={(v) => void setPrefs(new Map(chosen).set(o.id, v))} />)}
             </fieldset>);
         })}
+        {d.preferences.some((x) => x.source === 'GUEST') && <p className="muted small">{t('gx.fromGuest', { list: d.preferences.filter((x) => x.source === 'GUEST').map((x) => nameIn(x, locale)).join(', ') })}</p>}
+        {d.preferences.some((x) => x.note) && <ul className="plain small">{d.preferences.filter((x) => x.note).map((x) => <li key={x.optionId}>{nameIn(x, locale)}: {x.note}</li>)}</ul>}
       </section>
 
       <section className="card inner stack" aria-labelledby={`gx-c-${id}`}>

@@ -10,7 +10,7 @@ import type { Amount, RackRoom } from '../desk/types.js';
 import { DiscountReasonField, noWhy, whyBody, type DiscountWhy } from '../desk/DiscountApproval.js';
 import { Banner, Field, RoomState, SidePanel } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
-import { ErrorLine } from '../ui/kit.js';
+import { ErrorLine, hkNotReady } from '../ui/kit.js';
 import type { Stay } from './useStay.js';
 
 type Group = 'ready' | 'cleaning' | 'unavailable';
@@ -46,7 +46,7 @@ export function MovePanel({ stay, onClose, onDone }: { stay: Stay; onClose: () =
     return (rack.data?.rooms ?? []).filter((x) => (other || x.roomTypeId === ln.roomType.id) && x.id !== ln.assignedRoom?.id).map((room): Option => {
       if (room.blocks.some((b) => b.from < ln.departure && b.to > from)) return { room, group: 'unavailable', why: 'mv.w.outOfService' };
       if (!ids.has(room.id)) return { room, group: 'unavailable', why: room.occupancy === 'OCCUPIED' ? 'mv.w.occupied' : 'mv.w.booked', who: room.occupancy === 'OCCUPIED' ? room.inHouse?.guestName : room.stays.find((s) => s.status === 'CONFIRMED')?.guestName };
-      return { room, group: room.hkStatus === 'DIRTY' || room.hkStatus === 'CLEANING' ? 'cleaning' : 'ready' };
+      return { room, group: hkNotReady(room.hkStatus) ? 'cleaning' : 'ready' };
     }).sort((a, b) => a.room.number.localeCompare(b.room.number, undefined, { numeric: true }));
   }, [free.data, freeAll.data, other, rack.data, ln, from]);
   const chosen = options.find((o) => o.room.id === pick) ?? null;

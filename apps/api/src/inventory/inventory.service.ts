@@ -268,7 +268,8 @@ export class InventoryService {
         SELECT i.room_type_id, i.business_date AS d, i.blocked AS have, 0 AS want FROM inventory_day i WHERE i.tenant_id = ${t} AND i.property_id = ${propertyId}
         UNION ALL
         SELECT b.room_type_id, n.business_date, NULL, n.rooms - n.picked FROM group_block b JOIN group_block_night n ON n.tenant_id = b.tenant_id AND n.block_id = b.id
-        WHERE b.tenant_id = ${t} AND b.property_id = ${propertyId} AND b.released_at IS NULL) u
+        JOIN reservation_group g ON g.tenant_id = b.tenant_id AND g.id = b.group_id                      -- only a group whose status holds rooms has them out of sale (19.22)
+        WHERE b.tenant_id = ${t} AND b.property_id = ${propertyId} AND b.released_at IS NULL AND g.holds_rooms) u
       GROUP BY u.room_type_id, u.d HAVING max(u.have) <> sum(u.want) ORDER BY u.d LIMIT 100`.execute(trx);
     for (const r of grp.rows) issues.push({ kind: 'BLOCK_MISMATCH', roomTypeId: r.room_type_id, date: r.d, detail: `group blocks: counter=${r.have}, unused block rooms=${r.want}` });
 
@@ -304,14 +305,19 @@ export class InventoryService {
       WHERE x.have <> x.want ORDER BY n.d LIMIT 100`.execute(trx);
     for (const r of resv.rows) issues.push({ kind: r.col === 'reserved' ? 'RESERVED_MISMATCH' : 'HELD_MISMATCH', roomTypeId: r.room_type_id, date: r.d, detail: `${r.col} counter=${r.have}, reservation lines=${r.want}` });
 
-    // every live assignment must belong to a live reservation line of the same room type, and cover its dates (an in-house guest who moved rooms holds the new room only for the rest of the stay)
+    // every live assignment must belong to a live reservation line of the same room type, and cover its dates (an in-house guest who moved rooms holds the new room only for the rest of the stay),
+    // or hold a room for a planned move
     const orphans = await sql<{ id: string; room_type_id: string }>`
       SELECT a.id, r.room_type_id FROM room_assignment a JOIN room r ON r.tenant_id = a.tenant_id AND r.id = a.room_id
       WHERE a.tenant_id = ${t} AND a.property_id = ${propertyId} AND a.status IN ('ASSIGNED','IN_HOUSE')
         AND NOT EXISTS (SELECT 1 FROM reservation_room rr WHERE rr.tenant_id = a.tenant_id AND rr.id = a.assignment_ref AND rr.status IN ('CONFIRMED','CHECKED_IN','OPTION')
                         AND rr.room_type_id = r.room_type_id
                         AND ((a.status = 'ASSIGNED' AND daterange(rr.arrival, rr.departure) = a.stay_range)
-                          OR (a.status = 'IN_HOUSE' AND upper(a.stay_range) = rr.departure AND a.stay_range <@ daterange(rr.arrival, rr.departure)))) LIMIT 100`.execute(trx);
+                          OR (a.status = 'IN_HOUSE' AND upper(a.stay_range) = rr.departure AND a.stay_range <@ daterange(rr.arrival, rr.departure))))
+        -- a room held for a move planned for a later night of a live stay (D4): from that night to the stay's end
+        AND NOT EXISTS (SELECT 1 FROM room_move m JOIN reservation_room rr ON rr.tenant_id = m.tenant_id AND rr.id = m.reservation_room_id
+                        WHERE m.tenant_id = a.tenant_id AND m.id = a.assignment_ref AND m.hold_id = a.id AND m.status = 'PLANNED' AND a.status = 'ASSIGNED'
+                          AND rr.status IN ('CONFIRMED','CHECKED_IN') AND a.stay_range = daterange(m.move_date, rr.departure)) LIMIT 100`.execute(trx);
     for (const o of orphans.rows) issues.push({ kind: 'ORPHAN_ASSIGNMENT', roomTypeId: o.room_type_id, detail: `assignment ${o.id} has no matching live reservation line` });
     return issues;
   }

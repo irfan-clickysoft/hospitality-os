@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { LANGUAGE_NAMES, LOCALES, useT, type Locale } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useStepUp } from '../lib/stepup.js';
@@ -54,16 +54,17 @@ function LinkSheet({ name, url, onClose }: { name: string; url: string; onClose:
 }
 
 function AddSheet({ onDone, onClose }: { onDone: (name: string, url: string) => void; onClose: () => void }) {
-  const { t, locale } = useT();
+  const { t, locale } = useT(); const { property } = useAuth();
   const withStepUp = useStepUp();
-  const [email, setEmail] = useState(''); const [name, setName] = useState(''); const [lang, setLang] = useState(locale);
+  // a new person starts in the branch's default language (D7, 03.16); they can change it on their profile
+  const [email, setEmail] = useState(''); const [name, setName] = useState(''); const [lang, setLang] = useState<Locale>(property?.defaultLocale ?? locale);
   const { busy, problem, run } = useAction();
   const go = async () => { const r = await run(() => withStepUp(() => api<{ fullName: string; invite: { token: string } }>('POST', '/v1/users', { email: email.trim(), fullName: name.trim(), locale: lang }))); if (r) onDone(r.fullName, linkFor(r.invite.token)); };
   return (
     <Sheet title={t('st.add')} onClose={onClose}>
       <label>{t('ci.name')}<input value={name} onChange={(e) => setName(e.target.value)} autoFocus /></label>
       <label>{t('login.email')}<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} dir="ltr" /></label>
-      <label>{t('st.lang')}<select value={lang} onChange={(e) => setLang(e.target.value as 'en' | 'ur')}><option value="en">English</option><option value="ur">اردو</option></select></label>
+      <label>{t('st.lang')}<select value={lang} onChange={(e) => setLang(e.target.value as Locale)}>{LOCALES.map((l) => <option key={l} value={l} lang={l}>{LANGUAGE_NAMES[l]}</option>)}</select></label>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       <div className="actions"><button className="primary" disabled={busy || name.trim().length < 2 || !email.includes('@')} onClick={go}>{t('st.createLink')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
     </Sheet>

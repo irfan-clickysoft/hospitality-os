@@ -44,7 +44,7 @@ export class OtaStatementsService {
     const refs = [...new Set(parsed.filter((p) => p.r.ref).map((p) => p.r.ref.toLowerCase()))];
     const res = refs.length ? await trx.selectFrom('reservation').select(['id', 'external_ref', 'confirmation_no']).where('property_id', '=', propertyId).where('source', '=', i.source)
       .where((eb) => eb.or([eb(sql<string>`lower(external_ref)`, 'in', refs), eb(sql<string>`lower(confirmation_no)`, 'in', refs)])).execute() : [];
-    const accs = res.length ? await trx.selectFrom('commission_accrual').select(['id', 'reservation_id', 'amount_minor', 'status', 'settlement', 'agent_id']).where('reservation_id', 'in', res.map((x) => x.id)).execute() : [];
+    const accs = res.length ? await trx.selectFrom('commission_accrual').select(['id', 'reservation_id', 'amount_minor', 'status', 'settlement', 'agent_id']).where('reservation_id', 'in', res.map((x) => x.id)).where("status", "<>", "CANCELLED").execute() : [];
     const seen = new Set<string>(); const lines: Line[] = []; let how: 'PAID' | 'DEDUCTED' | null = null;
     // a statement is one agent's (or one OTA's): its first stay names the agent, as it names the kind; another agent's stays are left (D-103)
     let agentOf: string | null | undefined;

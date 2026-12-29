@@ -4,7 +4,8 @@ import type { z } from 'zod';
 import type { DB } from '@hos/db';
 import { Money, addDays, zonedToUtcMs } from '@hos/domain-types';
 import { noShowFee } from '@hos/rates';
-import { CAPABILITIES, DEFAULT_RISK, DEFAULT_WORKFLOWS, FEATURES, OUTSTANDING, TIERS, assess, isGuaranteed, followUpSettings, reviewNoShow, riskSettings, scoreRisk, segmentOf, validateSteps, type AssuranceInput, type FollowUpSettings, type RiskSettings, type TermsSnapshot } from '@hos/revenue-protect';
+import { CAPABILITIES, DEFAULT_RISK, DEFAULT_WORKFLOWS, FEATURES, LEAD_BANDS, OUTSTANDING, TIERS, assess, isGuaranteed, followUpSettings, leadBand, noShowRate, reviewNoShow, riskSettings, scoreRisk, segmentOf, validateSteps,
+  type AssuranceInput, type FollowUpSettings, type History, type Risk, type RiskSettings, type TermsSnapshot } from '@hos/revenue-protect';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
@@ -12,7 +13,7 @@ import { TenantDb } from '../db/tenant-db.js';
 import { GatewayMerchantsService } from '../online-payments/merchants.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
-import { TermsService } from './terms.service.js';
+import { TermsService, type NoShowHistory } from './terms.service.js';
 
 type Trx = Transaction<DB>;
 const HOUR = 3_600_000;
@@ -29,7 +30,7 @@ interface Row {
   responsibility: AssuranceInput['responsibility']; request_from: Date | null; due_at: Date | null; basis: string | null; restrictions: string[] | null;
   q_status: 'OPEN' | 'PAID' | 'CANCELLED' | 'EXPIRED' | null; told_at: Date | null; started_at: Date | null; last_result: 'PAID' | 'FAILED' | 'PENDING' | null; under_review: boolean | null; q_expires: Date | null;
   failed: number; no_answer: number; wrong_contact: boolean | null; cancel_req: boolean | null; arrival_confirmed: boolean | null; late_until: Date | null; promised_until: Date | null; last_contact_at: Date | null; last_outcome: string | null;
-  exc_kind: 'WAIVE' | 'EXTEND' | 'REVOKE' | null; exc_until: Date | null; open_cases: number; next_task_at: Date | null; tasks_due: number; overlapping: number; prior_no_shows: number; refunded: string;
+  exc_kind: 'WAIVE' | 'EXTEND' | 'REVOKE' | null; exc_until: Date | null; open_cases: number; next_task_at: Date | null; tasks_due: number; overlapping: number; prior_no_shows: number; prior_stays: number; lead_days: number | null; booked_risk: Risk | null; refunded: string;
 }
 
 /**
@@ -56,7 +57,7 @@ export class RevenueProtectService {
   }
 
   // ───────────── the bookings and their money ─────────────
-  private async rows(trx: Trx, propertyId: string, o: { reservationId?: string; arrivingFrom?: string }) {
+  private async rows(trx: Trx, propertyId: string, timezone: string, o: { reservationId?: string; arrivingFrom?: string }) {
     const t = currentTenant().tenantId;
     return (await sql<Row>`
       SELECT r.id, r.confirmation_no, r.status, r.source, r.channel, r.company_id, r.guarantee_type, r.at_risk, r.guarantee_deadline, r.deposit_required_minor::text AS required, r.deposit_paid_minor::text AS paid, r.currency,
@@ -74,12 +75,14 @@ export class RevenueProtectService {
           WHERE o.tenant_id = r.tenant_id AND o.property_id = r.property_id AND o.guest_id = r.guest_id AND o.id <> r.id AND o.status IN ('OPTION','CONFIRMED','CHECKED_IN') AND ol.status IN ('OPTION','CONFIRMED','CHECKED_IN')
             AND ol.arrival < l.departure::date AND ol.departure > l.arrival::date)::int AS overlapping,
         (SELECT count(*) FROM reservation o WHERE o.tenant_id = r.tenant_id AND o.property_id = r.property_id AND o.guest_id = r.guest_id AND o.id <> r.id AND o.status = 'NO_SHOW')::int AS prior_no_shows,
+        (SELECT count(*) FROM reservation o WHERE o.tenant_id = r.tenant_id AND o.property_id = r.property_id AND o.guest_id = r.guest_id AND o.id <> r.id AND o.status = 'CHECKED_OUT')::int AS prior_stays,
+        greatest(0, l.arrival::date - (coalesce((SELECT (t.terms ->> 'evaluatedAt')::timestamptz FROM reservation_payment_terms t WHERE t.tenant_id = r.tenant_id AND t.reservation_id = r.id AND t.version = 1), r.created_at) AT TIME ZONE ${timezone})::date)::int AS lead_days, tm.booked_risk,
         (SELECT coalesce(sum(y.amount_minor), 0) FROM payment y JOIN folio f ON f.tenant_id = y.tenant_id AND f.id = y.folio_id WHERE f.tenant_id = r.tenant_id AND f.reservation_id = r.id AND y.kind = 'REFUND' AND y.status = 'CAPTURED')::text AS refunded
       FROM reservation r
       JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
       LEFT JOIN LATERAL (SELECT min(arrival)::text AS arrival, max(departure)::text AS departure, max(departure - arrival)::int AS nights, count(*)::int AS rooms, sum(total_minor)::text AS value
         FROM reservation_room WHERE tenant_id = r.tenant_id AND reservation_id = r.id AND status IN ('OPTION','CONFIRMED','CHECKED_IN')) l ON true
-      LEFT JOIN LATERAL (SELECT responsibility, request_from, due_at, basis, ARRAY(SELECT jsonb_array_elements_text(terms -> 'channel' -> 'restrictions')) AS restrictions
+      LEFT JOIN LATERAL (SELECT responsibility, request_from, due_at, basis, ARRAY(SELECT jsonb_array_elements_text(terms -> 'channel' -> 'restrictions')) AS restrictions, terms -> 'risk' AS booked_risk
         FROM reservation_payment_terms WHERE tenant_id = r.tenant_id AND reservation_id = r.id ORDER BY version DESC LIMIT 1) tm ON true
       LEFT JOIN LATERAL (SELECT status, told_at, started_at, last_result, (review_reason IS NOT NULL AND reviewed_at IS NULL) AS under_review, expires_at
         FROM online_payment_request WHERE tenant_id = r.tenant_id AND reservation_id = r.id ORDER BY created_at DESC LIMIT 1) q ON true
@@ -94,7 +97,7 @@ export class RevenueProtectService {
   }
 
   /** How safe the booking's money is, and how much a person should look at it, with the reasons. */
-  private judge(r: Row, p: { timezone: string; check_in_time: string }, risk: RiskSettings) {
+  private judge(r: Row, p: { timezone: string; check_in_time: string }, risk: RiskSettings, history: NoShowHistory | null) {
     const now = this.now();
     const exception = r.exc_kind === 'WAIVE';
     const input: AssuranceInput = {
@@ -110,7 +113,8 @@ export class RevenueProtectService {
     const k = scoreRisk({ assurance: a.status, hoursToArrival: (checkIn - now) / HOUR, nights: r.nights, rooms: r.rooms, valueMinor: BigInt(r.value), failedAttempts: r.failed,
       unansweredHours: r.told_at && !r.started_at && r.q_status === 'OPEN' ? (now - new Date(r.told_at).getTime()) / HOUR : null, noAnswerCalls: r.no_answer, wrongContact: !!r.wrong_contact, overlapping: r.overlapping,
       priorNoShows: r.prior_no_shows, cancellationRequested: !!r.cancel_req, arrivalConfirmed: !!r.arrival_confirmed, lateArrivalConfirmed: !!r.late_until && new Date(r.late_until).getTime() > now,
-      paymentPromised: !!r.promised_until && new Date(r.promised_until).getTime() > now }, risk);
+      paymentPromised: !!r.promised_until && new Date(r.promised_until).getTime() > now, priorStays: r.prior_stays,
+      source: r.source, sourceHistory: history?.bySource[r.source] ?? null, leadDays: r.lead_days ?? 0, leadHistory: history && r.lead_days !== null ? history.byLead[leadBand(r.lead_days)] : null }, risk);
     return { assurance: a, risk: k, checkInMs: checkIn };
   }
   /** Without RP_RISK in the plan the risk level is left out: the queue is then ordered by deadline. */
@@ -122,6 +126,8 @@ export class RevenueProtectService {
       deadline: r.guarantee_deadline, requestFrom: r.request_from, confirmOnPayment: r.confirm_on_payment, holdUntil: r.option_expires_at, terms: r.basis ? { basis: r.basis, responsibility: r.responsibility, restrictions: r.restrictions ?? [] } : null,
       assurance: { status: j.assurance.status, tone: j.assurance.tone, reasons: j.assurance.reasons },
       risk: withRisk ? { level: j.risk.level, score: j.risk.score, factors: j.risk.factors } : null,
+      /** The risk it carried when it was made, which chose its terms and its follow-up; null for bookings made before that was scored. */
+      bookedRisk: withRisk ? r.booked_risk ?? null : null,
       request: r.q_status ? { status: r.q_status, toldAt: r.told_at, startedAt: r.started_at, lastResult: r.last_result, expiresAt: r.q_expires, underReview: !!r.under_review } : null,
       lastContact: r.last_contact_at ? { at: r.last_contact_at, outcome: r.last_outcome } : null, promisedUntil: r.promised_until, lateArrivalUntil: r.late_until,
       exception: r.exc_kind && r.exc_kind !== 'REVOKE' ? { kind: r.exc_kind, until: r.exc_until } : null, openCases: r.open_cases, nextTaskAt: r.next_task_at, tasksDue: r.tasks_due,
@@ -133,9 +139,10 @@ export class RevenueProtectService {
     const contact = await this.maySeeContact(userId, propertyId);
     return this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId); const s = await this.settings(trx, propertyId);
-      const rows = await this.rows(trx, propertyId, { arrivingFrom: p.business_date });
+      const rows = await this.rows(trx, propertyId, p.timezone, { arrivingFrom: p.business_date });
       const withRisk = (await this.terms.features(trx)).has('RP_RISK');
-      const items = rows.map((r) => ({ r, j: this.judge(r, p, s.risk) }))
+      const history = withRisk ? await this.terms.noShowHistory(trx, propertyId, p, s.risk.historyDays) : null;
+      const items = rows.map((r) => ({ r, j: this.judge(r, p, s.risk, history) }))
         .filter(({ r, j }) => OUTSTANDING.includes(j.assurance.status) || j.assurance.status === 'UNDER_REVIEW' || r.open_cases > 0 || r.tasks_due > 0)
         .sort((a, b) => (withRisk ? b.j.risk.score - a.j.risk.score : 0) || (a.r.guarantee_deadline ? new Date(a.r.guarantee_deadline).getTime() : Infinity) - (b.r.guarantee_deadline ? new Date(b.r.guarantee_deadline).getTime() : Infinity) || (a.r.arrival ?? '').localeCompare(b.r.arrival ?? ''))
         .map(({ r, j }) => this.view(r, j, withRisk, contact));
@@ -150,9 +157,10 @@ export class RevenueProtectService {
     const contact = await this.maySeeContact(userId, propertyId);
     return this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId); const s = await this.settings(trx, propertyId);
-      const [r] = await this.rows(trx, propertyId, { reservationId });
+      const [r] = await this.rows(trx, propertyId, p.timezone, { reservationId });
       if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' });
-      const j = this.judge(r, p, s.risk);
+      const withRisk = (await this.terms.features(trx)).has('RP_RISK');
+      const j = this.judge(r, p, s.risk, withRisk ? await this.terms.noShowHistory(trx, propertyId, p, s.risk.historyDays) : null);
       const terms = await trx.selectFrom('reservation_payment_terms').selectAll().where('reservation_id', '=', reservationId).orderBy('version', 'desc').execute();
       const tasks = await trx.selectFrom('rp_task').selectAll().where('reservation_id', '=', reservationId).orderBy('due_at').execute();
       const contacts = await trx.selectFrom('rp_contact_log').selectAll().where('reservation_id', '=', reservationId).orderBy('created_at', 'desc').execute();
@@ -163,9 +171,9 @@ export class RevenueProtectService {
       const staff = ids.length ? await trx.selectFrom('staff_user').select(['id', 'full_name']).where('id', 'in', ids).execute() : [];
       const who = (id: string | null) => (id ? staff.find((x) => x.id === id)?.full_name ?? null : null);
       const may = await this.terms.mayAsk(trx, reservationId);
-      const segment = r.arrival ? segmentOf({ arrival: r.arrival, businessDate: p.business_date, nights: r.nights, rooms: r.rooms, valueMinor: BigInt(r.value), companyId: r.company_id }, s.followUp) : null;
+      const segment = r.arrival ? segmentOf({ arrival: r.arrival, businessDate: p.business_date, nights: r.nights, rooms: r.rooms, valueMinor: BigInt(r.value), companyId: r.company_id, riskLevel: r.booked_risk?.level }, s.followUp) : null;
       return {
-        ...this.view(r, j, (await this.terms.features(trx)).has('RP_RISK'), contact), segment, mayAsk: may.ok ? { ok: true } : { ok: false, code: may.code, from: may.from ?? null },
+        ...this.view(r, j, withRisk, contact), segment, mayAsk: may.ok ? { ok: true } : { ok: false, code: may.code, from: may.from ?? null },
         terms: terms.map((t) => ({ version: t.version, reason: t.reason, basis: t.basis, responsibility: t.responsibility, required: fmt(t.required_minor, r.currency), dueAt: t.due_at, requestFrom: t.request_from, createdAt: t.created_at, createdBy: who(t.created_by),
           detail: t.terms as unknown as TermsSnapshot })),
         tasks: tasks.map((x) => ({ id: x.id, stepKey: x.step_key, action: x.action, segment: x.segment, dueAt: x.due_at, forManager: x.for_manager, status: x.status, doneHow: x.done_how, doneBy: who(x.done_by), doneAt: x.done_at, skipReason: x.skip_reason, note: x.note })),
@@ -173,6 +181,26 @@ export class RevenueProtectService {
         exceptions: exceptions.map((x) => ({ id: x.id, kind: x.kind, untilAt: x.until_at, reasonCode: x.reason_code, note: x.note, by: who(x.created_by), at: x.created_at })),
         cases: cases.map((c) => ({ id: c.id, seq: c.seq, kind: c.kind, status: c.status, cardFailure: c.card_failure, validatedVia: c.validated_via, evidence: c.evidence, reason: c.reason, waitUntil: c.wait_until, openedBy: who(c.opened_by), openedAt: c.opened_at, closedAt: c.closed_at,
           steps: events.filter((e) => e.case_id === c.id).map((e) => ({ step: e.step, outcome: e.outcome, reference: e.reference, note: e.note, by: who(e.created_by), at: e.created_at })) })),
+      };
+    });
+  }
+
+  /**
+   * How the branch's bookings have ended, per source and per lead-time band, over the risk settings' window: the rates the risk score uses, with the sample each rests on
+   * and whether it counts. Read from the branch's own bookings only.
+   */
+  async noShowRates(propertyId: string) {
+    return this.tdb.tx(async (trx) => {
+      await this.terms.requireFeature(trx, 'RP_RISK');
+      const p = await this.prop(trx, propertyId); const { risk } = await this.settings(trx, propertyId);
+      const h = await this.terms.noShowHistory(trx, propertyId, p, risk.historyDays);
+      const line = (key: string, x: History) => { const rate = noShowRate(x, risk); return { key, noShows: x.noShows, total: x.total, rate, counts: rate !== null && rate >= risk.highRatePct }; };
+      return {
+        from: h.from, to: h.to, historyDays: risk.historyDays, minSample: risk.minSample, highRatePct: risk.highRatePct,
+        points: { source: risk.weights.NO_SHOW_PRONE_SOURCE, leadTime: risk.weights.NO_SHOW_PRONE_LEAD_TIME },
+        overall: { noShows: h.overall.noShows, total: h.overall.total, rate: h.overall.total ? Math.round((h.overall.noShows * 100) / h.overall.total) : null },
+        bySource: Object.entries(h.bySource).map(([k, x]) => line(k, x)).sort((a, b) => b.total - a.total || a.key.localeCompare(b.key)),
+        byLead: LEAD_BANDS.map((b) => line(b, h.byLead[b])),
       };
     });
   }

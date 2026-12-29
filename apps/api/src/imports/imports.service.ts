@@ -3,7 +3,7 @@ import { sql } from 'kysely';
 import type { z } from 'zod';
 import { Money } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
-import { CompaniesService, type Trx } from '../companies/companies.service.js';
+import { CompaniesService, type NewCompanyInput, type Trx } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { normalizePhone } from '../guests/phone.js';
 import { GuestsService } from '../guests/guests.service.js';
@@ -119,7 +119,7 @@ export class ImportsService {
       return { i, errors, name, r, limit, terms };
     });
     const existing = names.size ? await sql<{ id: string; name: string; key: string }>`SELECT id, name, lower(btrim(name)) AS key FROM company WHERE tenant_id = ${currentTenant().tenantId} AND status <> 'ARCHIVED' AND lower(btrim(name)) = ANY(${[...names]}::text[])`.execute(trx).then((x) => x.rows) : [];
-    const seen = new Map<string, number>(); const out: Array<RowResult & { clean?: z.infer<typeof CS.CreateCompany> }> = [];
+    const seen = new Map<string, number>(); const out: Array<RowResult & { clean?: NewCompanyInput }> = [];
     for (const p of parsed) {
       if (p.errors.length) { out.push({ row: p.i + 1, status: 'INVALID', errors: p.errors }); continue; }
       const key = p.name.toLowerCase();

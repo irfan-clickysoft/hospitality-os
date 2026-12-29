@@ -38,6 +38,8 @@ export class RevenueProtectController {
   exception(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string, @Body() b: unknown) { return this.svc.exception(p, r, me(), read(S.Exception, b)); }
   @Get('no-shows') @RequirePermission('revenue_protect.view', P)
   noShows(@Param('propertyId', uuid()) p: string) { return this.svc.noShows(p, me()); }
+  @Get('no-show-rates') @RequirePermission('revenue_protect.view', P)
+  noShowRates(@Param('propertyId', uuid()) p: string) { return this.svc.noShowRates(p); }
 
   // OTA work done by a person at the OTA, recorded here
   @Get('cases') @RequirePermission('revenue_protect.view', P)

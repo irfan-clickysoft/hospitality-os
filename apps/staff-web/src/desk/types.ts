@@ -1,11 +1,11 @@
 export interface Amount { amount: string; currency: string }
 export interface ListItem {
   reservationId: string; lineId: string; confirmationNo: string; status: string; reservationStatus: string; guest: { fullName: string; phone: string | null; vip: boolean };
-  roomType?: { id: string; code: string; name: string }; arrival: string; departure: string; nights: number; adults: number; children: number; assignedRoom: string | null; source: string; atRisk: boolean;
+  roomType?: { id: string; code: string; name: string }; arrival: string; departure: string; nights: number; adults: number; children: number; assignedRoom: string | null; agent?: { id: string; name: string } | null; source: string; atRisk: boolean;
   externalRef: string | null; total: Amount; deposit: { required: Amount; paid: Amount };
 }
 export interface Line {
-  id: string; lineNo: number; status: string; roomType: { id: string; code: string; name: string }; ratePlan: { id: string; code: string; name: string }; arrival: string; departure: string; nights: number; adults: number; children: number; extraBeds: number;
+  id: string; lineNo: number; status: string; roomType: { id: string; code: string; name: string }; ratePlan: { id: string; code: string; name: string }; arrival: string; departure: string; nights: number; adults: number; children: number; extraBeds: number; bedWish?: 'TWIN' | 'DOUBLE' | null; dayUse?: { from: string; to: string } | null;
   total: Amount; assignedRoom: { id: string; number: string } | null; allowedActions: string[]; version: number; nightPrices: Array<{ date: string; total: string; gross?: string; discount?: string }>;
   /** a group guest's booking of their own that carries on after the group (stayOn), or the group booking this one carries on from (continues) */
   stayOn?: LineLink | null; continues?: LineLink | null;
@@ -30,7 +30,7 @@ export interface ReservationDetail {
   history: Array<{ at: string; action: string; from: string | null; to: string | null; reason: string | null; details?: { reservationId?: string; confirmationNo?: string; propertyId?: string; branch?: string; deposit?: string | null } | null }>;
 }
 export interface Posting { id: string; /** the room of the booking it is for; none for a charge on the booking as a whole */ lineId?: string | null; type: string; txnCode: string; description: string | null; amount: Amount; businessDate: string; reversed: boolean; paymentId: string | null; sourceType: string; /** what a line moved from another bill window began as; the same as sourceType otherwise */ origin?: string; parentId?: string | null; reversesId?: string | null; reason?: string | null }
-export interface PaymentRow { id: string; kind: string; method: string; status: string; amount: Amount; /** finance rejected it and somebody still has to act: the same rule as the bell */ needsAction?: boolean; /** the guest paid it through a payment gateway: it can be refunded, not cancelled */ online?: boolean; reference: string | null; businessDate: string; refundOf: string | null; note?: string | null; voidReason?: string | null; voidedByName?: string | null; createdBy?: string; verifiedBy?: string | null; createdAt?: string; account?: { name: string; bankName: string | null; last4: string | null } | null }
+export interface PaymentRow { id: string; kind: string; method: string; status: string; amount: Amount; /** paid in foreign cash (D6): what was handed over, the rate and the change given back */ foreign?: { currency: string; amount: Amount; rate: string; change: Amount } | null; /** finance rejected it and somebody still has to act: the same rule as the bell */ needsAction?: boolean; /** the guest paid it through a payment gateway: it can be refunded, not cancelled */ online?: boolean; reference: string | null; businessDate: string; refundOf: string | null; note?: string | null; voidReason?: string | null; voidedByName?: string | null; createdBy?: string; verifiedBy?: string | null; createdAt?: string; account?: { name: string; bankName: string | null; last4: string | null } | null }
 export interface FolioView {
   reservationId: string; folio: { id: string; folioNo: string; status: string; closedAt?: string | null; balance: Amount } | null;
   projection: { unpostedDue: Amount; unpostedRemainingStay: Amount; balanceAfterDue: Amount; balanceAtEndOfStay: Amount; unpostedNights: number;

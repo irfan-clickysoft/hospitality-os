@@ -1,4 +1,5 @@
 /** Plain data for the Revenue Protect engine. The API loads it; nothing here touches I/O. Money is bigint minor units; in stored JSON, decimal strings of minor units. */
+import type { Risk, RiskLevel } from './risk.js';
 
 export type Source = 'WALK_IN' | 'PHONE' | 'WHATSAPP' | 'WEBSITE' | 'OTA_BOOKING_COM' | 'OTA_AIRBNB' | 'OTA_AGODA' | 'OTA_OTHER' | 'CORPORATE' | 'TRAVEL_AGENT' | 'CRS' | 'OTHER';
 export type Channel = 'DIRECT' | 'PHONE' | 'WALKIN' | 'OTA' | 'CORPORATE' | 'AGENT';
@@ -23,6 +24,8 @@ export interface PolicyConditions {
   arrivalFrom?: string; arrivalTo?: string;
   companyIds?: string[];
   guestClasses?: GuestClass[];
+  /** The booking's risk when it is made (see bookingRisk): a policy for risky bookings, such as a deposit at once. */
+  riskLevels?: RiskLevel[];
 }
 
 export type GuaranteeMethod = 'NONE' | 'FIRST_NIGHT' | 'NIGHTS' | 'FIXED' | 'PERCENT' | 'FULL' | 'PER_ROOM' | 'SCHEDULE' | 'CARD_GUARANTEE' | 'CARD_PREAUTH' | 'CORPORATE_CREDIT';
@@ -88,6 +91,8 @@ export interface BookingFacts {
   arrival: string; firstCheckInMs: number;
   leadDays: number;
   lines: LineFacts[];
+  /** The booking's risk when it is made; absent where the plan has no risk levels (a policy aimed at risk levels then never applies). */
+  risk?: Risk;
 }
 
 export interface Explanation { code: string; params?: Record<string, string | number | null> }
@@ -114,4 +119,6 @@ export interface TermsSnapshot {
   channel: { source: Source; collection: ChannelProfile['collection'] | null; offPlatformRequests: ChannelProfile['offPlatformRequests'] | null; restrictions: string[] };
   explanation: Explanation[];
   evaluatedAt: string;
+  /** The risk the booking carried when it was made, with its reasons. Absent for bookings made before risk was scored, or without risk levels in the plan. */
+  risk?: Risk;
 }

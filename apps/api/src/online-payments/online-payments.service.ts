@@ -29,7 +29,7 @@ interface ReviewItem { reason: Review; providerRef: string; amountMinor: string;
 /** What a gateway's answer led to. SEEN: this very payment was already dealt with. */
 export type Outcome = 'RECORDED' | 'SEEN' | 'REVIEW' | 'FAILED' | 'PENDING' | 'UNKNOWN';
 export type How = 'EMAIL' | 'WHATSAPP' | 'OTHER';
-interface NewRequest { userId: string; amount?: string; expiresAt?: Date; /** Made by the branch's rule, not by a person. */ automatic?: { remindHours: number | null } }
+interface NewRequest { userId: string; amount?: string; expiresAt?: Date; /** Made by the branch's rule, not by a person. */ automatic?: { remindHours: number | null }; /** Asked of many guests at once: the message waits in the staff inbox for the desk to send. */ batch?: boolean }
 
 /**
  * Deposits paid online. Staff ask for the deposit; the guest pays it from their private booking page; the gateway confirms it to our server; the deposit goes on the bill and the booking is guaranteed.
@@ -108,6 +108,10 @@ export class OnlinePaymentsService {
   async createAutomatic(propertyId: string, reservationId: string, userId: string, remindHours: number | null) {
     return this.tdb.tx((trx) => this.createIn(trx, propertyId, reservationId, { userId, automatic: { remindHours } }));
   }
+  /** Many bookings at once (D4 slice 4): a person's request like any other, whose message waits in the staff inbox with the others to be sent. */
+  async createForBatch(propertyId: string, reservationId: string, userId: string, amount?: string) {
+    return this.tdb.tx((trx) => this.createIn(trx, propertyId, reservationId, { userId, amount, batch: true }));
+  }
   private async createIn(trx: Trx, propertyId: string, reservationId: string, i: NewRequest) {
     const res = await this.booking(trx, reservationId, propertyId);
     if (!(i.automatic ? ['CONFIRMED'] : OPEN).includes(res.status)) throw fail(409, 'BOOKING_CLOSED', 'This booking is no longer open');
@@ -128,7 +132,7 @@ export class OnlinePaymentsService {
     if (amount > owed) throw fail(422, 'AMOUNT_TOO_LARGE', `The guest only owes ${fmt(owed, res.currency).amount} on this booking`);
     const expires = i.expiresAt ?? deadline ?? new Date(this.clock.now() + 24 * HOUR);
     const remind = i.automatic?.remindHours ? new Date(expires.getTime() - i.automatic.remindHours * HOUR) : null;
-    const auto = i.automatic ? { automatic: true, waiting_for: 'SEND' as const, remind_at: remind && remind.getTime() > this.clock.now() + HOUR ? remind : null } : {};      // a reminder within the hour of asking would only be a nuisance
+    const auto = i.automatic ? { automatic: true, waiting_for: 'SEND' as const, remind_at: remind && remind.getTime() > this.clock.now() + HOUR ? remind : null } : i.batch ? { waiting_for: 'SEND' as const } : {};      // a reminder within the hour of asking would only be a nuisance
     const r = await trx.insertInto('online_payment_request').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, reservation_id: reservationId, gateway_merchant_id: gw.id, ref: newRef(), amount_minor: amount.toString(), currency: res.currency, expires_at: expires, created_by: i.userId, ...auto } as never).returningAll().executeTakeFirstOrThrow();
     await this.audit.record(trx, { action: 'online_payment.request', resourceType: 'reservation', resourceId: reservationId, propertyId, after: { requestId: r.id, ref: r.ref, amount: r.amount_minor, expiresAt: expires, ...(i.automatic ? { automatic: true } : {}) } });
     await this.outbox.publish(trx, { aggregateType: 'reservation', aggregateId: reservationId, eventType: 'OnlinePaymentRequested', propertyId, payload: { requestId: r.id, confirmationNo: res.confirmation_no, amountMinor: r.amount_minor, currency: r.currency, expiresAt: expires, automatic: r.automatic } });

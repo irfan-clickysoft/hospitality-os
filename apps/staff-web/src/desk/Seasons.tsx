@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { addDays, money, shortDate } from '../lib/format.js';
@@ -153,7 +153,7 @@ function RateCalendar({ base, plan, types, canEdit, onProposed }: { base: string
       : api('POST', `${plansBase}/restrictions`, { roomTypeId: chosenType, startDate: from, endDate: addDays(end, 1), ...(what === 'STOP' ? { stopSell: true } : { minLos: Number(val) }) }));
     if (r) { setSent(true); setFrom(''); setLast(''); setVal(''); onProposed(); }
   };
-  const monthLabel = new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${month}T00:00:00Z`));
+  const monthLabel = new Intl.DateTimeFormat(intlTag(locale), { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${month}T00:00:00Z`));
   const cell = useMemo(() => (n: CalNight) => ({ cls: n.stopSell ? 'cal-stop' : n.source?.startsWith('OVERRIDE') ? 'cal-ovr' : n.source?.startsWith('SEASON') ? 'cal-season' : '' }), []);
   return (
     <div className="stack">
@@ -191,7 +191,7 @@ function WaitingChanges({ base, changes, meId, canApprove, canEdit, onDone }: { 
   const pending = changes.filter((c) => c.status === 'PENDING'); const done = changes.filter((c) => c.status !== 'PENDING').slice(0, 15);
   const decide = async (c: Change, approve: boolean) => { if (await run(() => api('POST', `${base}/rate-changes/${c.id}/decision`, { approve, ...(note[c.id]?.trim() ? { note: note[c.id]!.trim() } : {}) }))) onDone(); };
   const withdraw = async (c: Change) => { if (await run(() => api('POST', `${base}/rate-changes/${c.id}/cancel`))) onDone(); };
-  const when = (iso: string) => new Date(iso).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' });
+  const when = (iso: string) => new Date(iso).toLocaleString(intlTag(locale), { dateStyle: 'short', timeStyle: 'short' });
   return (
     <div className="stack">
       {pending.length === 0 && <p className="muted center">{t('sea.nothingWaiting')}</p>}

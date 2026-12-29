@@ -96,7 +96,7 @@ export function Rack() {
                     {r.stays.map((s) => {
                       const a = col(s.from), z = col(s.to);
                       if (z <= a) return null;
-                      return <button key={`${s.lineId}-${s.from}`} className={`bar st-${s.status.toLowerCase()}${s.atRisk ? ' risk' : ''}`} style={{ gridColumn: `${a + 1} / ${z + 1}` }} onClick={() => open(s.reservationId, s.lineId)} title={`${s.guestName} · ${s.confirmationNo}`} dir="auto">{s.vip ? '★ ' : ''}{s.guestName}</button>;
+                      return <button key={`${s.lineId}-${s.from}`} className={`bar st-${s.status.toLowerCase()}${s.atRisk ? ' risk' : ''}`} style={{ gridColumn: `${a + 1} / ${z + 1}` }} onClick={() => open(s.reservationId, s.lineId)} title={`${s.status === 'MOVE_IN' ? `${t('pm.rackHold')}: ` : ''}${s.guestName} · ${s.confirmationNo}`} dir="auto">{s.status === 'MOVE_IN' ? '→ ' : ''}{s.vip ? '★ ' : ''}{s.guestName}</button>;
                     })}
                   </div>
                 </div>

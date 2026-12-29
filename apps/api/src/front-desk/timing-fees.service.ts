@@ -32,7 +32,10 @@ export class TimingFeesService {
     const late = { businessDate: p.business_date, timezone: p.timezone, now: this.clock.now() };
     const eligible = kind === 'EARLY_CHECKIN' ? line.status === 'CONFIRMED' && arrivalDay(late) === line.arrival && !(auditLate(late) && civilDateIn(p.timezone, late.now) > line.arrival)
       : line.status === 'CHECKED_IN' && (leftOn ?? (await leavingDates(trx, line.property_id, [line.id], this.clock.now())).get(line.id)) === line.departure;
-    const standard = (kind === 'EARLY_CHECKIN' ? p.check_in_time : p.check_out_time).slice(0, 5); const now = localHM(this.clock.now(), p.timezone);
+    // a late check-out the guest bought (an offer, D3 slice 3) moves the time from which the fee applies
+    const bought = kind === 'LATE_CHECKOUT' ? (await trx.selectFrom('reservation_room').select('late_until').where('id', '=', line.id).executeTakeFirst())?.late_until : null;
+    const usual = (kind === 'EARLY_CHECKIN' ? p.check_in_time : p.check_out_time).slice(0, 5);
+    const standard = bought && String(bought).slice(0, 5) > usual ? String(bought).slice(0, 5) : usual; const now = localHM(this.clock.now(), p.timezone);
     const minutes = kind === 'EARLY_CHECKIN' ? toMinutes(standard) - toMinutes(now) : toMinutes(now) - toMinutes(standard);
     const base = { kind, standardTime: standard, localTime: now, minutes: Math.max(0, minutes), applies: eligible && minutes > 0 };
     const decided = await trx.selectFrom('timing_fee_event').selectAll().where('reservation_room_id', '=', line.id).where('kind', '=', kind).executeTakeFirst();

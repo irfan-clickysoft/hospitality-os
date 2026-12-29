@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import { useAction } from '../lib/action.js';
 import { useAuth } from '../state.js';
 import { ErrorLine, Spinner } from '../ui/kit.js';
@@ -25,7 +25,7 @@ export function Roster() {
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
   const load = () => api<Week>('GET', `/v1/properties/${pid}/roster?from=${start}&to=${addDays(start, 6)}`).then((r) => { setData(r); setRules(r.rules); }).catch((e) => setErr(String(e?.message ?? e)));
   useEffect(() => { setData(null); setErr(null); void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [pid, start]);
-  const dayName = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const dayName = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString(intlTag(locale), { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
   const add = async () => { if (adding && await run(() => api('POST', `/v1/properties/${pid}/roster/shifts`, { userId: adding.userId, date: adding.date, department: form.department, start: form.start, end: form.end }))) { setAdding(null); void load(); } };
   const remove = async (id: string) => { if (await run(() => api('DELETE', `/v1/properties/${pid}/roster/shifts/${id}`))) void load(); };
   const saveRule = async (r: Rule) => { if (await run(() => api('PUT', `/v1/properties/${pid}/roster/rules/${r.department}`, { roomsPerStaff: r.roomsPerStaff ?? 1, minStaff: r.minStaff ?? 0 }))) { setSavedRule(r.department); void load(); } };

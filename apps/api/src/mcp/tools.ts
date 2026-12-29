@@ -49,7 +49,7 @@ export function toolDefs(catalog: CatalogService) {
         topic: z.string().trim().min(2).max(500).describe('What the guest wants, in one or two sentences (e.g. a booking for 3 rooms on 12 to 14 March)'),
         preferredTime: z.string().trim().max(120).optional().describe('When to call, in the guest\'s words (e.g. "after 5 pm")'),
         arrival: date.optional().describe('Arrival date if the guest is asking about a stay'), departure: date.optional().describe('Departure date if known'),
-        guests: z.number().int().min(1).max(50).optional().describe('Number of guests if known'), language: z.enum(['en', 'ur']).optional().describe('Language the guest prefers') },
+        guests: z.number().int().min(1).max(50).optional().describe('Number of guests if known'), language: z.enum(['en', 'ur', 'ar']).optional().describe('Language the guest prefers') },
       description: 'Leave a request for the hotel team to call the guest back, for bookings, groups, long stays, or anything you cannot answer. Confirm the name with the guest, and either the number they give or that they want a call back on the number they are calling from. Returns a reference and the last four digits of the number to read back.',
       run: async (r, a, call) => { const d = await catalog.callback(r, call, a); return { say: `Done. ${d.branch} will call ${a.name} back on the number ending ${d.phoneEnding}${a.preferredTime ? `, ${a.preferredTime}` : ''}. Reference ${d.reference}.`, data: d }; } }),
   ];

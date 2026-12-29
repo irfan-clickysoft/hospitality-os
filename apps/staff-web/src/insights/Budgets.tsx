@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import { useAction } from '../lib/action.js';
 import { useAuth } from '../state.js';
 import { ErrorLine, Spinner } from '../ui/kit.js';
@@ -43,7 +43,7 @@ export function Budgets() {
   useEffect(() => { setData(null); setErr(null); void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [pid, year]);
   const edit = (m: string, p: Partial<Item>) => { setSaved(null); setRows(rows.map((x) => (x.month === m ? { ...x, ...p } : x))); };
   const save = async (x: Item) => { if (await run(() => api('PUT', `/v1/properties/${pid}/budgets/${x.month}`, { roomRevenue: x.roomRevenue || '0', fnbRevenue: x.fnbRevenue || '0', occupancyPct: x.occupancyPct, note: x.note }))) { setSaved(x.month); void load(); } };
-  const name = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { month: 'long', timeZone: 'UTC' });
+  const name = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString(intlTag(locale), { month: 'long', timeZone: 'UTC' });
   if (err) return <p className="warnbox" role="alert">{err}</p>;
   if (!data) return <Spinner />;
   return (

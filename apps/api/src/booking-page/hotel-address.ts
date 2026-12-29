@@ -90,7 +90,7 @@ export const hotelHosts = {
   forget() { byHost.clear(); bySlug.clear(); },
   /**
    * The business a request's name belongs to, if it is a hotel's address; null for the system's own names. Only a LIVE address names its
-   * business: several businesses may wait on one name (0156), and none of them is the name's until its proof is found, so a name that is
+   * business: several businesses may wait on one name (0187), and none of them is the name's until its proof is found, so a name that is
    * only waiting answers as a hotel's address that is not open, belonging to nobody.
    */
   async of(hostHeader: string | undefined): Promise<HotelHost | null> {

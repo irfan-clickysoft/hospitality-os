@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag, type Locale } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { shortDate } from '../lib/format.js';
@@ -8,7 +8,7 @@ import { useAuth } from '../state.js';
 import { ErrorLine } from '../ui/kit.js';
 
 export interface Event { id: string; action: string; note: string | null; at: string; by: string | null }
-export const stamp = (iso: string | null, locale: 'en' | 'ur') => (iso ? `${shortDate(iso.slice(0, 10), locale)} ${new Date(iso).toLocaleTimeString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { hour: '2-digit', minute: '2-digit' })}` : '');
+export const stamp = (iso: string | null, locale: Locale) => (iso ? `${shortDate(iso.slice(0, 10), locale)} ${new Date(iso).toLocaleTimeString(intlTag(locale), { hour: '2-digit', minute: '2-digit' })}` : '');
 
 /** Finds a booking by its number or the guest's name, so a case can be tied to a stay. Optional: leave it empty for something not tied to a guest. */
 export function BookingPick({ value, onChange }: { value: { id: string; label: string } | null; onChange: (v: { id: string; label: string } | null) => void }) {

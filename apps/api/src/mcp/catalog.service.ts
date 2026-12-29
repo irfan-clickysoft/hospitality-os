@@ -162,7 +162,7 @@ export class CatalogService {
 
   /** A guest asks to be called back. The number they say wins; otherwise the number they are calling from, when the platform shows it.
    *  The same phone at the same branch within 15 minutes is the same request. */
-  async callback(reach: Reach, call: CallInfo, i: { branch?: string | null; name: string; phone?: string | null; topic: string; preferredTime?: string | null; arrival?: string | null; departure?: string | null; guests?: number | null; language?: 'en' | 'ur' | null }) {
+  async callback(reach: Reach, call: CallInfo, i: { branch?: string | null; name: string; phone?: string | null; topic: string; preferredTime?: string | null; arrival?: string | null; departure?: string | null; guests?: number | null; language?: 'en' | 'ur' | 'ar' | null }) {
     const b = await this.branch(reach, i.branch);
     const given = i.phone?.trim() ? normalisePhone(i.phone) : null;
     if (i.phone?.trim() && !given) throw new GuestFacingError('That number does not look right. Please give a phone number with the area or country code, for example 0300 1234567.');

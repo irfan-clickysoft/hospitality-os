@@ -14,7 +14,7 @@ export function statementLines(postings: StatementPosting[]): { lines: Statement
   const byId = new Map(postings.map((p) => [p.id, p]));
   /** The entry a correction is about; any other entry is about itself. */
   const origin = (p: StatementPosting): StatementPosting => { let x = p; for (let k = 0; k < 20 && x.reverses_posting_id; k++) { const o = byId.get(x.reverses_posting_id); if (!o) break; x = o; } return x; };
-  const night = (p: StatementPosting) => (p.source_type === 'ROOM_NIGHT' && p.source_ref ? p.source_ref : null);
+  const night = (p: StatementPosting) => ((p.source_type === 'ROOM_NIGHT' || p.source_type === 'ROOM_SHARE') && p.source_ref ? p.source_ref : null);   // a sharer's part of a night (D4) is a night on their bill
   const nights = new Map<string, StatementPosting[]>(); for (const p of postings) { const k = night(p); if (k && p.posting_type === 'CHARGE') nights.set(k, [...(nights.get(k) ?? []), p]); }
   /** The charge a discount was given on: the one it names, or the room of its night. */
   const charged = (d: StatementPosting) => (d.parent_posting_id ? byId.get(d.parent_posting_id) : undefined) ?? nights.get(night(d) ?? '')?.[0];

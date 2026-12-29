@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { Chip } from '../ui/kit.js';
 import { Section } from './guest/kit.js';
@@ -99,7 +99,7 @@ function ReportCard({ base, x, onChange }: { base: string; x: ProblemItem; onCha
     const form = new FormData(); form.append('file', f);
     try { onChange((await api<{ items: ProblemItem[] }>('POST', `${base}/${x.id}/photos`, form)).items, 'photo'); } catch (e) { setErr(errText(t, e)); } finally { setBusy(false); if (pick.current) pick.current.value = ''; }
   };
-  const when = (iso: string) => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK' : 'en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+  const when = (iso: string) => new Intl.DateTimeFormat(intlTag(locale), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
   const tone = x.status === 'RESOLVED' ? 'ok' : 'badge warn';
   const send = async () => {
     if (again === null) return;

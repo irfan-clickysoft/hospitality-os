@@ -5,9 +5,11 @@
  */
 export type PartBasis = 'PER_ROOM' | 'PER_ADULT' | 'PER_CHILD' | 'PER_PERSON';
 export type PartRhythm = 'EACH_NIGHT' | 'ARRIVAL_NIGHT';
+/** When a part is used, for counting it (slice 3): the day of its night, the next morning (breakfast), or not counted. */
+export type UsedOn = 'SAME_DAY' | 'NEXT_DAY' | 'NOT_COUNTED';
 
 /** One part of an included package, as a booking line keeps it from the day it was booked. Amounts are strings of minor units (JSON has no bigint). */
-export interface PartSnap { packageId: string; packageName: string; partId: string; name: string; txnCode: string; priceMinor: string; basis: PartBasis; rhythm: PartRhythm }
+export interface PartSnap { packageId: string; packageName: string; partId: string; name: string; txnCode: string; priceMinor: string; basis: PartBasis; rhythm: PartRhythm; usedOn?: UsedOn }
 /** What a booking line's rate included when it was booked. */
 export interface PackageSnap { packages: Array<{ id: string; code: string; name: string; exclusions: string[] }>; parts: PartSnap[] }
 

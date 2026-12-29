@@ -42,7 +42,7 @@ export function PreCheckinBlock({ token, pre, guestName, onChange, onReadRules }
 
 function PreForm({ token, pre, guestName, onSaved, onCancel, onReadRules }: { token: string; pre: PreState; guestName: string; onSaved: (p: PreState) => void; onCancel?: () => void; onReadRules?: () => void }) {
   const { t, locale } = useT();
-  const names = useMemo(() => { try { return new Intl.DisplayNames([locale === 'ur' ? 'ur' : 'en'], { type: 'region' }); } catch { return null; } }, [locale]);
+  const names = useMemo(() => { try { return new Intl.DisplayNames([locale], { type: 'region' }); } catch { return null; } }, [locale]);
   const country = (c: string) => names?.of(c) ?? c;
   const fromSent = (g: PreGuestView): Row => ({ fullName: g.fullName, ageGroup: g.ageGroup, nationality: g.nationality ?? '', idType: g.idType ?? 'CNIC', idNumber: '', keepId: !!g.idMasked, idMasked: g.idMasked, relationship: g.relationship ?? '' });
   const blank = (name = ''): Row => ({ fullName: name, ageGroup: 'ADULT', nationality: 'PK', idType: 'CNIC', idNumber: '', keepId: false, idMasked: null, relationship: '' });

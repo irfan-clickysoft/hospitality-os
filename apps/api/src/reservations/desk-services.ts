@@ -175,7 +175,7 @@ export class DeskServicesService {
     const rows = await q.execute();
     const who = await this.names(trx, rows.flatMap((r) => [r.created_by, r.done_by]));
     return rows.map((r) => ({ id: r.id, department: r.department, dueDate: String(r.due_date), message: r.message, reservationId: r.reservation_id, confirmationNo: r.confirmation_no, guest: r.guest, room: r.room,
-      addedBy: who.get(r.created_by) ?? null, addedAt: r.created_at, done: r.done_at ? { by: who.get(r.done_by!) ?? null, at: r.done_at, note: r.done_note } : null }));
+      addedBy: r.created_by ? who.get(r.created_by) ?? null : null, addedAt: r.created_at, done: r.done_at ? { by: who.get(r.done_by!) ?? null, at: r.done_at, note: r.done_note } : null }));
   }
   /** A department's list for a business date (the property's own by default). */
   departmentTraces(propertyId: string, department: Department, on?: string) {

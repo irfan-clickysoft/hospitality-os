@@ -97,6 +97,7 @@ export class MessagesService {
       booking_reference: r.confirmation_no, secure_link: `${(i.origin ?? process.env.PUBLIC_BASE_URL ?? '').replace(/\/$/, '')}/#/b/${token}`,
       check_in_date_time: arrival ? `${date(arrival)} at ${clock(String(p.check_in_time))}` : null, check_out_date_time: departure ? `${date(departure)} at ${clock(String(p.check_out_time))}` : null, maps_link: p.maps_url,
       wifi: i.event === 'CHECK_IN' && lines.some((l) => l.status === 'CHECKED_IN') ? wifiLine(readGuestInfo(p.guest_info)) : null,   // only to a guest who is in the house
+      departure_instructions: readGuestInfo(p.guest_info).departure,                                                                  // what the branch writes for guests about to leave (D3)
       currency: cur, balance: bal > 0n ? amt(bal, cur) : null, document_link: null, room_number: rooms.length ? rooms.join(', ') : null, payment_description: null, paid_by: null, amount: null, payment_method: null, payment_date: null, receipt_number: null,
       ...i.extra,
     };

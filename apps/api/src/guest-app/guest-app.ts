@@ -74,7 +74,9 @@ export class GuestAppService {
     const t = await this.tenantOf(code);
     return this.within(t.id, undefined, async (trx) => {
       const name = (await trx.selectFrom('tenant').select('name').where('id', '=', t.id).executeTakeFirstOrThrow()).name;
-      return { business: name, channels: this.senders.filter((s) => s.available()).map((s) => s.channel) };
+      // The page covers every branch, so it opens in the branches' own language only when they all have the same one (D7, 03.16).
+      const langs = await trx.selectFrom('property').select('default_locale').distinct().where('status', '<>', 'ARCHIVED' as never).execute();
+      return { business: name, locale: langs.length === 1 ? langs[0]!.default_locale : null, channels: this.senders.filter((s) => s.available()).map((s) => s.channel) };
     });
   }
 

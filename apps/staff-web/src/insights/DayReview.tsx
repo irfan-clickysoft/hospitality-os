@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { addDays, money, shortDate } from '../lib/format.js';
 import { Link } from '../shell/router.js';
@@ -7,6 +7,7 @@ import { useAuth, useLive } from '../state.js';
 import { ErrorLine, Spinner } from '../ui/kit.js';
 import type { Amount } from '../desk/types.js';
 import { SalesCard, type Sales } from './SalesCard.js';
+import { PrintButton, Printable } from '../ui/Printable.js';
 
 interface Line { reservationId: string; confirmationNo: string; guest: string; roomType: string; room: string | null; arrival: string; departure: string; source: string; early?: boolean }
 interface Day extends Sales {
@@ -23,7 +24,7 @@ export function DayReview() {
   const bd = property!.businessDate;
   const [date, setDate] = useState(addDays(bd, -1));
   const d = useLive<Day>(`/v1/properties/${property!.id}/day-review?date=${date}`, 120_000);
-  const day = (x: string) => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${x}T00:00:00Z`));
+  const day = (x: string) => new Intl.DateTimeFormat(intlTag(locale), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${x}T00:00:00Z`));
   const list = (title: string, rows: Line[], extra?: (l: Line) => string | null) => (
     <section className="stack" aria-label={title}><h3>{title} <span className="muted">({rows.length})</span></h3>
       {rows.length === 0 ? <p className="muted small">{t('dy.none')}</p> : <ul className="plain rows">{rows.map((l) => (
@@ -32,13 +33,15 @@ export function DayReview() {
     </section>);
   const k = d.data?.counts;
   return (
+    <Printable title={`${t('dy.title')} · ${date}`}>
     <section className="stack">
       <h2>{t('dy.title')}</h2>
-      <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'end' }}>
+      <div className="row no-print" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'end' }}>
         <button onClick={() => setDate(addDays(date, -1))} aria-label={t('dy.prev')}>‹</button>
         <label>{t('dy.date')}<input type="date" max={bd} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} dir="ltr" /></label>
         <button disabled={date >= bd} onClick={() => setDate(addDays(date, 1))} aria-label={t('dy.next')}>›</button>
         {date !== bd && <button onClick={() => setDate(bd)}>{t('dy.today')}</button>}
+        {d.data?.date === date && <PrintButton />}
       </div>
       <p className="muted">{day(date)}{d.data && !d.data.closed ? ` · ${t('dy.open')}` : ''}</p>
       {d.error ? <ErrorLine code={d.error.code} detail={d.error.message} /> : !d.data || d.data.date !== date ? <Spinner /> : (<>
@@ -65,5 +68,6 @@ export function DayReview() {
         </section>
       </>)}
     </section>
+    </Printable>
   );
 }

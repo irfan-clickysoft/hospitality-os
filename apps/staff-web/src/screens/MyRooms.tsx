@@ -65,8 +65,8 @@ export function MyRooms() {
                 {i.status === 'PENDING' && <button className="primary" disabled={!!cleaningNow} onClick={() => act(i, 'start')}>{t('act.start')}</button>}
                 {i.status === 'IN_PROGRESS' && <button className="primary" onClick={() => act(i, 'finish')}>{t('act.finish')}</button>}
                 {i.status === 'IN_PROGRESS' && <button onClick={() => act(i, 'release')}>{t('act.release')}</button>}
-                {(i.type === 'STAYOVER' || i.type === 'ON_DEMAND') && (i.status === 'PENDING' || i.status === 'IN_PROGRESS') && <button onClick={() => { setSkipFor(i); setErr(undefined); }}>{t('act.skip')}</button>}
-                {(i.status === 'PENDING' || i.status === 'IN_PROGRESS') && i.type === 'STAYOVER' && <button onClick={() => toggleDnd(i)}>{i.dnd ? t('act.dndOff') : t('act.dndOn')}</button>}
+                {(i.type === 'STAYOVER' || i.type === 'ON_DEMAND' || i.type === 'TURNDOWN') && (i.status === 'PENDING' || i.status === 'IN_PROGRESS') && <button onClick={() => { setSkipFor(i); setErr(undefined); }}>{t('act.skip')}</button>}
+                {(i.status === 'PENDING' || i.status === 'IN_PROGRESS') && (i.type === 'STAYOVER' || i.type === 'TURNDOWN') && <button onClick={() => toggleDnd(i)}>{i.dnd ? t('act.dndOff') : t('act.dndOn')}</button>}
                 {can('housekeeping.update') && <button className="link" onClick={() => setReportFor(i)}>{t('act.report')}</button>}
               </div>
               {(i.status === 'PENDING' || i.status === 'IN_PROGRESS') && (i.type === 'STAYOVER' || i.type === 'ON_DEMAND') && <FoundButtons base={base} roomId={i.roomId} roomNumber={i.roomNumber} />}
@@ -83,7 +83,7 @@ export function MyRooms() {
       )}
       {reportFor && <ReportIssueSheet roomId={reportFor.roomId} roomNumber={reportFor.roomNumber} onClose={() => setReportFor(null)} />}
       {live.error && <ErrorLine code={live.error.code} />}
-      <p className="muted small legend">{['DIRTY', 'CLEANING', 'CLEAN', 'INSPECTED'].map((s) => <HkBadge key={s} status={s} />)}</p>
+      <p className="muted small legend">{['DIRTY', 'PICKUP', 'CLEANING', 'CLEAN', 'INSPECTED'].map((s) => <HkBadge key={s} status={s} />)}</p>
     </section>
   );
 }

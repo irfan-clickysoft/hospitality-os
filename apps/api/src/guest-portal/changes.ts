@@ -173,11 +173,11 @@ export class GuestChangesService {
         const days = avail.find((a) => a.roomTypeId === t.id)?.nights ?? [];
         if (days.length !== nights || days.some((n) => n.available < 1)) continue;
         for (const planId of plans) {
-          const { quote } = await this.rates.priceOne(trx, r.property_id, planId, { roomTypeId: t.id, arrival, departure, adults: q.adults, children: q.children, extraBeds: 0, channel: r.channel, residency: r.residency, companyId: null });
+          const { quote } = await this.rates.priceOne(trx, r.property_id, planId, { roomTypeId: t.id, arrival, departure, adults: q.adults, children: q.children, extraBeds: 0, channel: r.channel, residency: r.residency, companyId: null, guestId: r.guest_id });
           if (!quote.sellable) continue;
           let total = 0n;
           for (const n of quote.nights) { const nt = { roomMinor: n.roomMinor, extrasMinor: n.totalMinor - n.roomMinor, discountMinor: 0n };
-            total += n.totalMinor + (await this.tax.previewIn(trx, r.property_id, { date: n.date, residency: r.residency, lines: nightTaxLines(nightParts(snaps.get(planId), { adults: q.adults, children: q.children, arrival }, { date: n.date, ...nt }), nt) })).taxMinor; }
+            total += n.totalMinor + (await this.tax.previewIn(trx, r.property_id, { date: n.date, residency: r.residency, reservationId: r.id, lines: nightTaxLines(nightParts(snaps.get(planId), { adults: q.adults, children: q.children, arrival }, { date: n.date, ...nt }), nt) })).taxMinor; }
           const photo = media.find((m) => m.room_type_id === t.id);
           items.push({ id: t.id, name: t.name, description: t.description, bedConfig: t.bed_config, sizeSqm: t.size_sqm, maxOccupancy: t.max_occupancy, photo: photo ? mediaUrl(tenantId, photo.file_name, '') : null, total: fmt(total, r.currency) });
           break;

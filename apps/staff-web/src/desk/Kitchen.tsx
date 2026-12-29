@@ -13,6 +13,7 @@ import { DocButtons } from './Documents.js';
 import { Waiting } from '../ui/Waiting.js';
 import { kitchenOnly } from '../shell/sections.js';
 import { Welcome } from '../pages/Help.js';
+import { PackageUseDay } from './PackageUse.js';
 
 interface OrderLine { id: string; menuItemId: string | null; name: string; variant: string | null; modifiers: Array<{ name: string }>; removed: string[]; quantity: number; unitPrice: Amount; total: Amount; note: string | null }
 interface Order { id: string; number: string; source?: 'STAFF' | 'GUEST'; payDigitally: boolean; status: string; room: string; movedFrom?: string | null; guest: string; note: string | null; total: Amount; createdAt: string; cancelReason: string | null; alreadyGiven: boolean; lines: OrderLine[];
@@ -49,6 +50,7 @@ export function Kitchen() {
   return (
     <section className="stack">
       {!mine && <h2>{t('nav.kitchen')}</h2>}
+      <PackageUseDay />
       <div className="actions">
         <button className="primary" onClick={() => { setNotice(''); setSheet('order'); }}>{t('kt.newOrder')}</button>
         {manage && <button onClick={() => { setNotice(''); setSheet('charge'); }}>{t('kt.addCharge')}</button>}

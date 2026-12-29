@@ -1,5 +1,5 @@
 /** Currency exponents (minor-unit digits). Extend via reference data; PKR=2. */
-const EXPONENT: Record<string, number> = { PKR: 2, USD: 2, EUR: 2, GBP: 2, AED: 2, SAR: 2, JPY: 0, KWD: 3, BHD: 3 };
+const EXPONENT: Record<string, number> = { PKR: 2, USD: 2, EUR: 2, GBP: 2, AED: 2, SAR: 2, QAR: 2, OMR: 3, KWD: 3, BHD: 3, CAD: 2, AUD: 2, CHF: 2, CNY: 2, MYR: 2, TRY: 2, JPY: 0 };
 
 export type RoundingMode = 'HALF_UP' | 'HALF_EVEN' | 'DOWN' | 'UP';
 
@@ -27,6 +27,8 @@ export class Money {
   }
 
   static zero(currency: string): Money { return Money.ofMinor(0n, currency); }
+  /** The currencies amounts can be kept and shown in. */
+  static currencies(): string[] { return Object.keys(EXPONENT); }
   static exponent(currency: string): number {
     const e = EXPONENT[currency];
     if (e === undefined) throw new RangeError(`Unsupported currency ${currency}`);
@@ -64,6 +66,25 @@ export class Money {
     return base.map((b) => new Money(b * sign, this.currency));
   }
 
+  /**
+   * This amount in another currency at a stated rate: `rate` is how many units of this currency one unit of the other buys
+   * (e.g. "278.50" rupees for a dollar), up to 6 decimals. Exact, rounded half up to the other currency's smallest unit.
+   */
+  atRate(to: string, rate: string): Money {
+    const micro = rateMicro(rate);
+    const n = this.minor * 10n ** BigInt(Money.exponent(to)) * 1_000_000n;
+    return Money.ofMinor(divRound(n, micro * 10n ** BigInt(Money.exponent(this.currency)), 'HALF_UP'), to);
+  }
+
+  /**
+   * The other way: this foreign amount in `to`, the currency the rate is stated in. `rate` is units of `to` per 1 unit of this currency, as
+   * `atRate` takes it: USD 100 at 278.50 is PKR 27,850. Rounded half up to `to`'s smallest unit.
+   */
+  byRate(to: string, rate: string): Money {
+    const micro = rateMicro(rate);
+    return Money.ofMinor(divRound(this.minor * micro * 10n ** BigInt(Money.exponent(to)), 1_000_000n * 10n ** BigInt(Money.exponent(this.currency)), 'HALF_UP'), to);
+  }
+
   toDecimalString(): string {
     const exp = Money.exponent(this.currency);
     const neg = this.minor < 0n;
@@ -74,6 +95,15 @@ export class Money {
   toJSON(): { amount: string; currency: string } { return { amount: this.toDecimalString(), currency: this.currency }; }
 
   private same(o: Money): void { if (o.currency !== this.currency) throw new CurrencyMismatchError(`${this.currency} vs ${o.currency}`); }
+}
+
+/** A rate written as up to 9 digits and 6 decimals, above zero, in millionths. */
+function rateMicro(rate: string): bigint {
+  const m = /^(\d{1,9})(?:\.(\d{1,6}))?$/.exec(rate);
+  if (!m) throw new RangeError(`Bad rate ${rate}`);
+  const micro = BigInt(m[1]!) * 1_000_000n + BigInt((m[2] ?? '').padEnd(6, '0'));
+  if (micro <= 0n) throw new RangeError('The rate must be above zero');
+  return micro;
 }
 
 function divRound(n: bigint, d: bigint, mode: RoundingMode): bigint {

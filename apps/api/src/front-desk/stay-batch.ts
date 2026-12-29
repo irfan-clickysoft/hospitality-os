@@ -180,8 +180,8 @@ export class StayBatchService {
     const plan = await this.tdb.tx(async (trx) => {
       const p = await this.res.prop(trx, propertyId);
       if (i.date < p.business_date) throw fail(422, 'DATE_PAST', 'Choose today or a later day');
-      const todo = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; guest_id: string; guest: string; vip: boolean; room_type_id: string; arrival: string; departure: string; rooms_in_booking: number }>`
-        SELECT r.id AS reservation_id, l.id AS line_id, r.confirmation_no, r.guest_id, g.full_name AS guest, g.vip, l.room_type_id, l.arrival::text, l.departure::text,
+      const todo = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; guest_id: string; guest: string; vip: boolean; room_type_id: string; arrival: string; departure: string; rooms_in_booking: number; bed_wish: 'TWIN' | 'DOUBLE' | null }>`
+        SELECT r.id AS reservation_id, l.id AS line_id, r.confirmation_no, r.guest_id, g.full_name AS guest, g.vip, l.room_type_id, l.arrival::text, l.departure::text, l.bed_wish,
                (SELECT count(*)::int FROM reservation_room x WHERE x.tenant_id = l.tenant_id AND x.reservation_id = l.reservation_id AND x.status IN ('OPTION','CONFIRMED')) AS rooms_in_booking
         FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
         WHERE l.tenant_id = ${currentTenant().tenantId} AND l.property_id = ${propertyId} AND l.arrival = ${i.date}::date AND l.status IN ('OPTION','CONFIRMED')
@@ -199,15 +199,16 @@ export class StayBatchService {
     const assigned: Array<{ reservationId: string; lineId: string; confirmationNo: string; guest: string; room: string; fits: string[] }> = [];
     const unassigned: Array<{ reservationId: string; lineId: string; confirmationNo: string; guest: string; code: string; message: string }> = [];
     for (const t of plan.todo) {
-      const free = (await this.res.availableRooms(propertyId, t.room_type_id, t.arrival, t.departure)).items.filter((r) => !taken.has(r.id));
+      const free = (await this.res.availableRooms(propertyId, t.room_type_id, t.arrival, t.departure, undefined, t.bed_wish)).items.filter((r) => !taken.has(r.id));      // best first (D4): beds, ready, no night left empty
       if (!free.length) { unassigned.push({ reservationId: t.reservation_id, lineId: t.line_id, confirmationNo: t.confirmation_no, guest: t.guest, code: 'NO_ROOM_FREE', message: 'No room of the booked type is free for the whole stay' }); continue; }
       const w = (plan.wants.get(t.guest_id) ?? []).map((x) => x.match);
       const mates = (chosenFor.get(t.reservation_id) ?? []).map((id) => byId.get(id)!);
+      const bedOk = new Set(free.filter((x) => x.rank.bed).map((x) => x.id));
       const score = (id: string) => {
         const r = byId.get(id)!; const fits = matchRoom(plan.facts.get(id)!, w).length;
         const linked = mates.some((m) => m.connecting_room_id === id || r.connecting_room_id === m.id) ? 2 : mates.some((m) => m.floor_id && m.floor_id === r.floor_id) ? 1 : 0;
         const clean = r.hk_status === 'CLEAN' || r.hk_status === 'INSPECTED' ? 1 : 0;
-        return fits * 100 + linked * 10 + clean;
+        return (bedOk.has(id) ? 1000 : 0) + fits * 100 + linked * 10 + clean;
       };
       const best = [...free].sort((a, b) => score(b.id) - score(a.id))[0]!;      // stable: ties keep the room order
       const fits = matchRoom(plan.facts.get(best.id)!, w);

@@ -32,7 +32,7 @@ export const MOMENTS = ['CHECK_IN', 'CHECK_OUT'] as const;
 export const AddAlert = z.object({ moment: z.enum(MOMENTS), message: z.string().trim().min(2).max(500) }).strict();
 export const RemoveAlert = z.object({ reason: z.string().trim().max(200).optional() }).strict();
 
-type Row = { id: string; moment: 'CHECK_IN' | 'CHECK_OUT'; message: string; created_at: Date; created_by: string; by_name: string | null; done_at: Date | null; done_name: string | null; removed_at: Date | null };
+type Row = { id: string; moment: 'CHECK_IN' | 'CHECK_OUT'; message: string; created_at: Date; created_by: string | null; by_name: string | null; done_at: Date | null; done_name: string | null; removed_at: Date | null };
 const view = (a: Row) => ({ id: a.id, moment: a.moment, message: a.message, createdAt: a.created_at, createdBy: a.by_name, doneAt: a.done_at, doneBy: a.done_name, removedAt: a.removed_at,
   state: a.done_at ? 'DONE' as const : a.removed_at ? 'REMOVED' as const : 'OPEN' as const });
 

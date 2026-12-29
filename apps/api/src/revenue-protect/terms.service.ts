@@ -1,8 +1,8 @@
 import { HttpException, Inject, Injectable } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
 import type { DB } from '@hos/db';
-import { Money, diffDays, nightsOf, zonedToUtcMs } from '@hos/domain-types';
-import { FEATURES, TIERS, decideTerms, freeCancelEndsMs, isOtaSource, reapplyTerms, refundability, type BookingFacts, type ChannelProfile, type Feature, type GuestClass, type PaymentPolicy, type PolicyRequirement, type TermsSnapshot } from '@hos/revenue-protect';
+import { Money, addDays, diffDays, nightsOf, zonedToUtcMs } from '@hos/domain-types';
+import { FEATURES, LEAD_BANDS, TIERS, bookingRisk, decideTerms, freeCancelEndsMs, isOtaSource, leadBand, reapplyTerms, refundability, riskSettings, type BookingFacts, type History, type LeadBand, type Risk, type RiskSettings, type ChannelProfile, type Feature, type GuestClass, type PaymentPolicy, type PolicyRequirement, type TermsSnapshot } from '@hos/revenue-protect';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 
@@ -20,6 +20,8 @@ export interface LineInput {
   noShowFeeMinor: bigint;
 }
 interface Prop { business_date: string; timezone: string; check_in_time: string; currency: string }
+/** How bookings that reached their arrival day at a branch ended, per source and per lead-time band. */
+export interface NoShowHistory { from: string; to: string; overall: History; bySource: Record<string, History>; byLead: Record<LeadBand, History> }
 
 /**
  * Each booking's payment terms (Revenue Protect): worked out once when it is booked, from the branch's published payment policies and its OTA payment profiles,
@@ -51,16 +53,56 @@ export class TermsService {
     const r = await trx.selectFrom('channel_payment_profile').selectAll().where('property_id', '=', propertyId).where('source', '=', source).executeTakeFirst();
     return r ? toProfile(r) : null;
   }
-  /** How the hotel knows this guest at this branch: never who they are. */
-  async guestClasses(trx: Trx, propertyId: string, guestId: string, vip: boolean, companyId: string | null, exceptId?: string): Promise<GuestClass[]> {
+  /** The guest's own record at this branch: completed stays and documented no-shows. */
+  async guestRecord(trx: Trx, propertyId: string, guestId: string, exceptId?: string): Promise<{ stays: number; noShows: number }> {
     const h = (await sql<{ stays: number; no_shows: number }>`
       SELECT count(*) FILTER (WHERE status = 'CHECKED_OUT')::int AS stays, count(*) FILTER (WHERE status = 'NO_SHOW')::int AS no_shows FROM reservation
       WHERE tenant_id = ${currentTenant().tenantId} AND property_id = ${propertyId} AND guest_id = ${guestId} ${exceptId ? sql`AND id <> ${exceptId}` : sql``}`.execute(trx)).rows[0]!;
-    const out: GuestClass[] = [h.stays > 0 ? 'RETURNING' : 'NEW'];
-    if (vip) out.push('VIP');
-    if (companyId) out.push('CORPORATE');
-    if (h.no_shows > 0) out.push('PRIOR_NO_SHOW');
+    return { stays: h.stays, noShows: h.no_shows };
+  }
+
+  async riskSettings(trx: Trx, propertyId: string): Promise<RiskSettings> {
+    const r = await trx.selectFrom('rp_settings').select('risk').where('property_id', '=', propertyId).executeTakeFirst();
+    return riskSettings(r?.risk as never);
+  }
+  /**
+   * How the branch's bookings whose arrival day came in the window (the last `days` days, today included) ended: per source and per lead-time band, counted from the
+   * branch's own bookings that are settled (checked in, checked out or a no-show); one still expected today is not counted yet. A walk-in cannot fail to arrive, so
+   * walk-ins are left out; so are cancelled bookings, which never reached the day. Lead time runs from when it was booked by the
+   * application's clock (its first terms), else from when it was stored.
+   */
+  async noShowHistory(trx: Trx, propertyId: string, p: Pick<Prop, 'business_date' | 'timezone'>, days: number): Promise<NoShowHistory> {
+    const from = addDays(p.business_date, 1 - days);
+    const rows = (await sql<{ source: string; lead: number; total: number; no_shows: number }>`
+      SELECT r.source, greatest(0, l.arrival - (coalesce((SELECT (t.terms ->> 'evaluatedAt')::timestamptz FROM reservation_payment_terms t WHERE t.tenant_id = r.tenant_id AND t.reservation_id = r.id AND t.version = 1), r.created_at) AT TIME ZONE ${p.timezone})::date)::int AS lead, count(*)::int AS total, count(*) FILTER (WHERE r.status = 'NO_SHOW')::int AS no_shows
+      FROM reservation r
+      JOIN LATERAL (SELECT min(arrival) AS arrival FROM reservation_room WHERE tenant_id = r.tenant_id AND reservation_id = r.id) l ON true
+      WHERE r.tenant_id = ${currentTenant().tenantId} AND r.property_id = ${propertyId} AND r.status IN ('CHECKED_IN', 'CHECKED_OUT', 'NO_SHOW') AND r.source <> 'WALK_IN'
+        AND l.arrival >= ${from}::date AND l.arrival <= ${p.business_date}::date
+      GROUP BY 1, 2`.execute(trx)).rows;
+    const add = (h: History | undefined, x: { total: number; no_shows: number }): History => ({ noShows: (h?.noShows ?? 0) + x.no_shows, total: (h?.total ?? 0) + x.total });
+    const out: NoShowHistory = { from, to: p.business_date, overall: { noShows: 0, total: 0 }, bySource: {}, byLead: Object.fromEntries(LEAD_BANDS.map((b) => [b, { noShows: 0, total: 0 }])) as Record<LeadBand, History> };
+    for (const r of rows) {
+      out.overall = add(out.overall, r); out.bySource[r.source] = add(out.bySource[r.source], r);
+      const b = leadBand(r.lead); out.byLead[b] = add(out.byLead[b], r);
+    }
     return out;
+  }
+  /** Other live bookings of the guest at the branch whose dates overlap any of these rooms. */
+  async overlapping(trx: Trx, propertyId: string, guestId: string, lines: ReadonlyArray<{ arrival: string; departure: string }>): Promise<number> {
+    if (!lines.length) return 0;
+    const r = (await sql<{ n: number }>`
+      SELECT count(DISTINCT o.id)::int AS n FROM reservation o JOIN reservation_room ol ON ol.tenant_id = o.tenant_id AND ol.reservation_id = o.id
+      WHERE o.tenant_id = ${currentTenant().tenantId} AND o.property_id = ${propertyId} AND o.guest_id = ${guestId} AND o.status IN ('OPTION','CONFIRMED','CHECKED_IN') AND ol.status IN ('OPTION','CONFIRMED','CHECKED_IN')
+        AND (${sql.join(lines.map((l) => sql`(ol.arrival < ${l.departure}::date AND ol.departure > ${l.arrival}::date)`), sql` OR `)})`.execute(trx)).rows[0]!;
+    return r.n;
+  }
+  /** The risk a booking carries when it is made: the guest's record here, their overlapping bookings, and how bookings with this source and lead time have ended here. */
+  async bookingRisk(trx: Trx, p: Prop, o: { propertyId: string; source: string; leadDays: number; record: { stays: number; noShows: number }; overlapping: number }): Promise<Risk> {
+    const s = await this.riskSettings(trx, o.propertyId);
+    const h = await this.noShowHistory(trx, o.propertyId, p, s.historyDays);
+    return bookingRisk({ priorNoShows: o.record.noShows, priorStays: o.record.stays, overlapping: o.overlapping, source: o.source, sourceHistory: h.bySource[o.source] ?? null,
+      leadDays: o.leadDays, leadHistory: h.byLead[leadBand(o.leadDays)] }, s);
   }
 
   facts(p: Prop, o: { propertyId: string; source: string; channel: string; companyId: string | null; guestClasses: GuestClass[]; bookedAtMs: number }, lines: LineInput[]): BookingFacts {
@@ -81,8 +123,10 @@ export class TermsService {
   /** The terms of a booking being made. Card guarantees are never applied: no gateway is approved for them (see capabilities). */
   async decide(trx: Trx, p: Prop, o: { propertyId: string; source: string; channel: string; companyId: string | null; guestId: string; vip: boolean; hold: boolean; confirmOnPayment: boolean }, lines: LineInput[]) {
     const features = await this.features(trx);
-    const guestClasses = await this.guestClasses(trx, o.propertyId, o.guestId, o.vip, o.companyId);
-    const facts = this.facts(p, { ...o, guestClasses, bookedAtMs: this.clock.now() }, lines);
+    const record = await this.guestRecord(trx, o.propertyId, o.guestId);
+    const facts = this.facts(p, { ...o, guestClasses: classesOf(record, o.vip, o.companyId), bookedAtMs: this.clock.now() }, lines);
+    // its risk when made (with risk levels in the plan): a policy may be aimed at it, and the follow-up is run more closely for a high one
+    if (features.has('RP_RISK')) facts.risk = await this.bookingRisk(trx, p, { propertyId: o.propertyId, source: o.source, leadDays: facts.leadDays, record, overlapping: await this.overlapping(trx, o.propertyId, o.guestId, lines) });
     const policies = features.has('RP_POLICIES') ? await this.publishedPolicies(trx, o.propertyId) : [];
     const terms = decideTerms({ facts, policies, channel: await this.profile(trx, o.propertyId, o.source), hold: o.hold, confirmOnPayment: o.confirmOnPayment });
     const requirement = terms.policy ? policies.find((x) => x.id === terms.policy!.id)!.requirement : null;
@@ -184,4 +228,13 @@ export function toPolicy(r: { id: string; policy_key: string; version: number; p
 }
 export function toProfile(r: { source: string; collection: ChannelProfile['collection']; off_platform_requests: ChannelProfile['offPlatformRequests']; card_replacement_hours: number; no_show_report_hours: number }): ChannelProfile {
   return { source: r.source as ChannelProfile['source'], collection: r.collection, offPlatformRequests: r.off_platform_requests, cardReplacementHours: r.card_replacement_hours, noShowReportHours: r.no_show_report_hours, cancellationNeedsConfirmation: true };
+}
+
+/** How the hotel knows this guest at this branch: never who they are. */
+function classesOf(h: { stays: number; noShows: number }, vip: boolean, companyId: string | null): GuestClass[] {
+  const out: GuestClass[] = [h.stays > 0 ? 'RETURNING' : 'NEW'];
+  if (vip) out.push('VIP');
+  if (companyId) out.push('CORPORATE');
+  if (h.noShows > 0) out.push('PRIOR_NO_SHOW');
+  return out;
 }

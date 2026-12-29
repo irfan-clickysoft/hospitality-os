@@ -10,6 +10,7 @@ import './styles.css';
 import './shell.css';
 import './modern.css';
 import './phone.css';
+import './print.css';
 
 initDisplay();
 watchInstall();

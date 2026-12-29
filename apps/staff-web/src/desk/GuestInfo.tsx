@@ -13,7 +13,7 @@ import { badRule, RulesEditor } from './RulesEditor.js';
 import { Waiting } from '../ui/Waiting.js';
 
 interface Wifi { label: string; network: string; password: string }
-interface Info { wifi: Wifi[]; whatsapp: string | null; mealTimes: string | null; houseRules: string | null; parking: string | null; goodToKnow: string | null;
+interface Info { wifi: Wifi[]; whatsapp: string | null; mealTimes: string | null; houseRules: string | null; parking: string | null; goodToKnow: string | null; departure?: string | null; departureEmail?: boolean; askPreferences?: boolean; selfCheckIn?: boolean; selfCheckOut?: boolean;
   rules: HouseRule[]; terms: string | null; version: number; houseRulesFile: { pdf: boolean } | null; page: { photos: boolean; areas: boolean; roomTypesWithoutPhotos: string[] };
   alsoShown: { name: string; city: string | null; phone: string | null; landline: string | null; address: string | null; terms: boolean; mapsUrl: string | null; checkInTime: string; checkOutTime: string } }
 
@@ -28,7 +28,7 @@ export function GuestInfo() {
 function Form({ pid, start, onSaved }: { pid: string; start: Info; onSaved: () => void }) {
   const { t, locale } = useT(); const { can, property } = useAuth();
   const mine = can('property.guest_info');
-  const [f, setF] = useState({ wifi: start.wifi, whatsapp: start.whatsapp ?? '', mealTimes: start.mealTimes ?? '', parking: start.parking ?? '', goodToKnow: start.goodToKnow ?? '',
+  const [f, setF] = useState({ wifi: start.wifi, whatsapp: start.whatsapp ?? '', mealTimes: start.mealTimes ?? '', parking: start.parking ?? '', goodToKnow: start.goodToKnow ?? '', departure: start.departure ?? '', departureEmail: !!start.departureEmail, askPreferences: !!start.askPreferences, selfCheckIn: !!start.selfCheckIn, selfCheckOut: !!start.selfCheckOut,
     rules: start.rules.length ? start.rules : rulesFromText(start.houseRules ?? ''), terms: start.terms ?? '' }); const [kept, setKept] = useState(f); const [termsKept, setTermsKept] = useState(start.terms ?? '');
   const [saved, setSaved] = useState(false); const [show, setShow] = useState<Record<number, boolean>>({});
   const { busy, problem, run } = useAction();
@@ -39,6 +39,7 @@ function Form({ pid, start, onSaved }: { pid: string; start: Info; onSaved: () =
   const save = async () => {
     const body = { wifi: f.wifi.map((w) => ({ label: w.label.trim(), network: w.network.trim(), password: w.password.trim() })), whatsapp: f.whatsapp.trim() || null,
       mealTimes: f.mealTimes.trim() || null, parking: f.parking.trim() || null, goodToKnow: f.goodToKnow.trim() || null,
+      departure: f.departure.trim() || null, departureEmail: f.departureEmail, askPreferences: f.askPreferences, selfCheckIn: f.selfCheckIn, selfCheckOut: f.selfCheckOut,
       rules: f.rules.map((r) => ({ ...r, title: r.title.trim(), text: r.text.trim() })) };
     const done = await run(async () => {
       if (mayTerms && f.terms.trim() !== termsKept.trim()) { const now = await api<Info>('GET', `/v1/properties/${pid}/guest-info`); if ((now.terms ?? '').trim() !== termsKept.trim()) throw new ApiError(409, 'VERSION_CONFLICT', ''); /* changed by a colleague since this page was opened */
@@ -48,7 +49,7 @@ function Form({ pid, start, onSaved }: { pid: string; start: Info; onSaved: () =
     if (done) { setKept(f); setSaved(true); onSaved(); }
   };
   const a = start.alsoShown;
-  const area = (k: 'mealTimes' | 'parking' | 'goodToKnow', rows: number, max: number) => (
+  const area = (k: 'mealTimes' | 'parking' | 'goodToKnow' | 'departure', rows: number, max: number) => (
     <Field label={t(`gi.${k}`)} hint={t(`gi.${k}.hint`)}>{(p) => <textarea {...p} rows={rows} maxLength={max} value={f[k]} disabled={!mine} onChange={(e) => edit({ [k]: e.target.value })} />}</Field>);
   return (
     <section className="stack">
@@ -86,6 +87,24 @@ function Form({ pid, start, onSaved }: { pid: string; start: Info; onSaved: () =
         {area('mealTimes', 2, 600)}
         {area('parking', 2, 600)}
         {area('goodToKnow', 4, 2000)}
+      </fieldset>
+
+      {/* Phase 2, D3 slice 1: what the page tells a guest before they leave, and whether it asks them about themselves */}
+      <fieldset id="gi-leaving" className="guestcard stack"><legend>{t('gi.leaving')}</legend>
+        {area('departure', 4, 2000)}
+        <label className="check"><input type="checkbox" checked={f.departureEmail} disabled={!mine} onChange={(e) => edit({ departureEmail: e.target.checked })} /> {t('gi.departureEmail')}</label>
+        <p className="hint">{t('gi.departureEmail.hint')}</p>
+      </fieldset>
+      <fieldset id="gi-asking" className="guestcard stack"><legend>{t('gi.asking')}</legend>
+        <label className="check"><input type="checkbox" checked={f.askPreferences} disabled={!mine} onChange={(e) => edit({ askPreferences: e.target.checked })} /> {t('gi.askPreferences')}</label>
+        <p className="hint">{t('gi.askPreferences.hint')}</p>
+      </fieldset>
+      {/* Phase 2, D3 slice 2: guests check themselves in and out on the booking page */}
+      <fieldset id="gi-self" className="guestcard stack"><legend>{t('gi.self')}</legend>
+        <label className="check"><input type="checkbox" checked={f.selfCheckIn} disabled={!mine} onChange={(e) => edit({ selfCheckIn: e.target.checked })} /> {t('gi.selfCheckIn')}</label>
+        <p className="hint">{t('gi.selfCheckIn.hint')}</p>
+        <label className="check"><input type="checkbox" checked={f.selfCheckOut} disabled={!mine} onChange={(e) => edit({ selfCheckOut: e.target.checked })} /> {t('gi.selfCheckOut')}</label>
+        <p className="hint">{t('gi.selfCheckOut.hint')}</p>
       </fieldset>
 
       <fieldset id="gi-rules" className="guestcard stack"><legend>{t('gi.houseRules')}</legend>
