@@ -124,7 +124,7 @@ export function Policy({ p, locale }: { p: { cancellation: string; noShow: strin
 }
 
 /** Call and WhatsApp the branch, where it has them. */
-export function CallButtons({ page }: { page: BranchPage }) {
+export function CallButtons({ page }: { page: { branch: Pick<BranchPage['branch'], 'phone' | 'landline' | 'whatsapp'> } }) {
   const { t } = useWords(); const b = page.branch; const phone = b.phone ?? b.landline; const wa = whatsappNumber(b.whatsapp ?? b.phone);
   if (!phone && !wa) return null;
   return (

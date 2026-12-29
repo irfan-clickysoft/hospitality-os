@@ -92,6 +92,10 @@
 	@bookhost expression `{http.request.host} == "{$BOOK_HOST}"`
 	handle @bookhost {
 		import bookonly
+		# / opens the page of one business where BOOK_HOME names it, and is otherwise the page's own "not found" (apps/api/src/booking-page/page-html.ts)
+		handle / {
+			import bookpage
+		}
 		handle {
 			header Strict-Transport-Security "max-age=31536000"
 			respond "Not found" 404

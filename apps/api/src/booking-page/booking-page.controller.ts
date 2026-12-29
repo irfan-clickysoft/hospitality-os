@@ -6,7 +6,7 @@ import { parse } from '../common/validate.js';
 import { RateLimiter } from '../identity/rate-limiter.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { businessDate } from '../property-setup/schemas.js';
-import { BookingPageService, NO_PAGE } from './booking-page.service.js';
+import { BookingPageService, NO_PAGE, isNoPage } from './booking-page.service.js';
 import { BookingConfirmService, ConfirmBody, GuestBody } from './confirm.js';
 import { BookingEmails } from './email-sender.js';
 import { BookingHoldService, HoldBody, HoldToken } from './holds.js';
@@ -70,7 +70,7 @@ export class PublicBookingPageController {
   @Public() @Get()
   page(@Param() params: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     const a = this.guard(req, reply, 'page', 300, params);
-    return this.svc.open(a.business, a.branch, req.ip, (trx, at) => this.svc.page(trx, at));
+    return this.svc.open(a.business, a.branch, req.ip, (trx, at) => this.svc.page(trx, at)).catch(async (e) => { throw isNoPage(e) ? await this.svc.notOnlineError(a.business, a.branch) : e; });
   }
 
   @Public() @Get('offers')
@@ -139,7 +139,7 @@ export class PublicBusinessPageController {
   @Public() @Get()
   page(@Param() params: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     const b = this.guard(req, reply, 'business', 300, params);
-    return this.svc.openBusiness(b, req.ip, (trx, at) => this.svc.businessPage(trx, at));
+    return this.svc.openBusiness(b, req.ip, (trx, at) => this.svc.businessPage(trx, at)).catch(async (e) => { throw isNoPage(e) ? await this.svc.notOnlineError(b, null) : e; });
   }
 
   /** One search across the branches, with a lower limit than a branch's own: it prices each of them. */

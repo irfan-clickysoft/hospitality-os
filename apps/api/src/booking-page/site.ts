@@ -35,3 +35,13 @@ export function bookOrigin(): string | null { return parts()?.origin ?? null; }
 
 /** The name, with its port if it has one, that a request for the page on its own address carries in its Host header; null with no own address. */
 export function bookHost(): string | null { return parts()?.host ?? null; }
+
+/**
+ * The business whose page the page's own address opens at / (BOOK_HOME, its address name, such as sunset): https://book.sunsetbb.com then
+ * goes to https://book.sunsetbb.com/book/sunset. Unset, or not an address name, / there is not found, as before. The system's other names are
+ * not changed: / is the staff app there.
+ */
+export function bookHome(): string | null {
+  const b = (process.env.BOOK_HOME ?? '').trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9-]{1,62}$/.test(b) && b !== 'stop-offers' ? b : null;
+}

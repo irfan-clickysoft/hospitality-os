@@ -15,7 +15,7 @@ import { hotel, type Hotel } from './hotel.js';
 // The hotel's day is 1 November 2026, 11:00 in Karachi.
 const MORNING = zonedToUtcMs('2026-11-01', '11:00', 'Asia/Karachi');
 const SHELL = '<!doctype html>\n<html lang="en" dir="ltr">\n  <head>\n    <meta charset="UTF-8" />\n    <title>Book a room</title>\n  </head>\n  <body><div id="root"></div></body>\n</html>\n';
-const KEYS = ['BOOK_PAGE_HTML', 'PUBLIC_BASE_URL', 'BOOK_ADDRESS', 'BOOK_BASE_URL', 'MAIL_FROM'] as const;
+const KEYS = ['BOOK_PAGE_HTML', 'PUBLIC_BASE_URL', 'BOOK_ADDRESS', 'BOOK_BASE_URL', 'BOOK_HOME', 'MAIL_FROM'] as const;
 const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 let app: NestFastifyApplication;
 let T: Awaited<ReturnType<typeof provision>>;
@@ -41,7 +41,7 @@ beforeAll(async () => {
   await setPage({ state: 'ON' });
   const dir = mkdtempSync(join(tmpdir(), 'hos-book-')); writeFileSync(join(dir, 'book.html'), SHELL);
   process.env.BOOK_PAGE_HTML = join(dir, 'book.html'); process.env.PUBLIC_BASE_URL = 'https://stay.example';
-  delete process.env.BOOK_ADDRESS; delete process.env.BOOK_BASE_URL;
+  delete process.env.BOOK_ADDRESS; delete process.env.BOOK_BASE_URL; delete process.env.BOOK_HOME;
   process.env.MAIL_FROM = 'bookings@hotel.test';
   app.get(MailService).transport = { send: async (m) => { sent.push(m); return { id: `bs-${Date.now()}-${sent.length}` }; } };
 });
@@ -109,6 +109,24 @@ describe('with an address of its own', () => {
     expect(m.text).toContain('https://stay.example/#/b/');
     expect(m.text).toContain('https://book.example/book/stop-offers?t=');
     expect(m.text).not.toContain('https://stay.example/book/');
+  });
+
+  it('opens one business\'s page at / there, where BOOK_HOME names it, with what the link carried; otherwise / there is no page', async () => {
+    const none = await at('book.example', '/');
+    expect(none.statusCode).toBe(404); expect(none.headers['content-type']).toContain('text/html'); expect(none.headers['x-robots-tag']).toBe('noindex');
+    process.env.BOOK_HOME = ' BS-Sunset ';
+    try {
+      for (const url of ['/', '/?arrival=2026-11-10&departure=2026-11-12&adults=2&lang=ur']) {
+        const r = await at('book.example', url);
+        expect(r.statusCode, url).toBe(302);                                 // for now, not for good: which business it opens may change
+        expect(r.headers.location).toBe(`/book/bs-sunset${url.slice(1)}`);
+        expect(r.headers['cache-control']).toBe('no-store');
+      }
+      expect((await at('book.example', '/book/bs-sunset')).statusCode).toBe(200);
+      expect((await at('stay.example', '/')).statusCode).toBe(404);          // the staff app's name is not the page's: the web server serves / there
+      process.env.BOOK_HOME = '../evil';                                     // not an address name: as if unset
+      expect((await at('book.example', '/')).statusCode).toBe(404);
+    } finally { delete process.env.BOOK_HOME; }
   });
 
   it('can be named in full instead, for a machine with no HTTPS', async () => {

@@ -30,7 +30,7 @@ describe('the booking page’s words', () => {
     for (const c of [...codes]) if (c.startsWith('WEB_')) codes.delete(c);   // Selling online items of the Setup check (step 6), not refusals
     codes.add('SOLD_OUT');
     expect(codes.size).toBeGreaterThan(15);
-    const known = new Set(['NOT_FOUND']);                       // no page (its own screen), or a hold that has gone (the "ended" screen)
+    const known = new Set(['NOT_FOUND', 'NOT_ONLINE']);         // no page, or one taking no bookings (their own screens), or a hold that has gone (the "ended" screen)
     for (const c of codes) if (!known.has(c)) expect(troubleKey(c), c).not.toBe('generic');
     expect(troubleKey('OFFLINE')).toBe('offline'); expect(troubleKey('RATE_LIMITED')).toBe('busy'); expect(troubleKey('HOLDS_TODAY')).toBe('e.HOLDS_TODAY'); expect(troubleKey('BOOKINGS_TODAY')).toBe('e.BOOKINGS_TODAY'); expect(troubleKey('SOMETHING_NEW')).toBe('generic');
   });

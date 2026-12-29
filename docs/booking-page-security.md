@@ -6,7 +6,9 @@ then the fixes below. What is not in this repository (the penetration test, the 
 
 ## What is public
 
-No sign-in is needed for any of these. Every one answers an address whose page is not ON exactly as one that does not exist.
+No sign-in is needed for any of these. Every one answers an address whose page is not ON exactly as one that does not exist, with one
+exception since 29 December 2026: the two page addresses, a branch's page and the page of all branches, name a business that is there and give
+the numbers to call it (T12).
 
 | Address | What it does |
 |---|---|
@@ -18,6 +20,7 @@ No sign-in is needed for any of these. Every one answers an address whose page i
 | `POST …/holds/<token>/confirm` | books it: paid at the hotel, or by bank transfer |
 | `GET /v1/public-business/<business>` and `…/offers` | the page of all a business's branches, and one search across them |
 | `GET /book/…` | the page itself, with what a shared link shows written in by the API |
+| `GET /` on the page's own name | the page of the one business `BOOK_HOME` names, by a temporary redirect to `/book/<business>`; with none named, not found |
 | `POST /v1/public-offers/stop` | the link in every booking email that stops offers |
 | `GET /v1/media/<tenant>/<file>` | the pictures |
 | `GET /v1/health/address` | the address the server records for whoever asks (see T4) |
@@ -26,7 +29,8 @@ No sign-in is needed for any of these. Every one answers an address whose page i
 
 ## What must be kept safe
 
-- Each business's data from every other business: guests, prices, bookings, rooms, names of branches whose page is off.
+- Each business's data from every other business: guests, prices, bookings, rooms. The names of branches whose page is off, apart from the
+  name and numbers each branch gives for calling it (T12).
 - The hotel's rooms: nobody may fill them with bookings that are not real, or hold them so that real guests cannot book.
 - Guests' personal details: name, mobile, email, nationality, and whether they are marked "do not rent".
 - The money: the price a guest pays is the hotel's price, and the bank account for transfers is the one finance chose.
@@ -125,8 +129,16 @@ and browser, as every audit row does; kept as long as the audit trail.
 the limits of T2, and by the share of rooms for bookings with nothing paid. A code sent before booking would close it; the owner chose not to,
 for now (decision 1).
 
-**T12. Finding which businesses exist** (L6). The booking page answers an unknown business, a business with no page, and a page that is off,
-the same way. The guest app's sign-in names any business that is not closed: it needs to, and it says nothing of branches.
+**T12. Finding which businesses exist** (L6; changed 29 December 2026). An unknown business, and one that is closed, answer as an address
+that never existed. A business that is there, at one of its two page addresses when no page takes bookings (off, in test or paused: which, it
+does not say), answers `NOT_ONLINE` with its name and how to call it, so that a guest with an old link or a poster can still book by phone:
+at a branch's address that branch's name, city and numbers (mobile, landline, WhatsApp), and elsewhere those of each of its open branches;
+a branch with no number is not named. It also says whether another branch takes bookings. Its name is no more than the guest app's sign-in
+already gives for any business that is not closed. What is new is the branches' names and numbers: what a hotel gives every guest who calls,
+and on its own pages, but now to anyone who knows the business's address name, and whether a branch code is there shows in which branches
+the answer names. Searches, holds, bookings and pictures still answer `NOT_FOUND`, as before. Checked by `booking-page.test.ts` and
+`booking-business.test.ts`, which also check that the answer says nothing of another business, of the page's state, or of what is for staff or
+booked guests only.
 
 **T13. Missing headers, the wrong address in links** (L8). The API's answers now get `nosniff` and HSTS from the web server, as the pages do.
 On the live system the page's links use `PUBLIC_BASE_URL` only, never the address a request names. HSTS does not cover subdomains: a
