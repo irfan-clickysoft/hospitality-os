@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { intlTag, useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { money } from '../lib/format.js';
@@ -9,7 +9,7 @@ import { useAuth, useLive } from '../state.js';
 import { StatusBadge } from '../ui/ds.js';
 import { Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { Waiting } from '../ui/Waiting.js';
-import { type Amount, useWhen, whyText } from './Work.js';
+import { type Amount, type Factor, Factors, RiskBadge, useWhen, whyText } from './Work.js';
 
 /** "12000.50" → "1200050" (paisa); null when it is not an amount. */
 export const toMinor = (v: string): string | null => { const m = /^\s*(\d{1,11})(?:\.(\d{1,2}))?\s*$/.exec(v); return m ? (BigInt(m[1]!) * 100n + BigInt((m[2] ?? '0').padEnd(2, '0'))).toString() : null; };
@@ -109,6 +109,7 @@ interface Policy { id: string; key: string; version: number; allBranches: boolea
 const SOURCES = ['PHONE', 'WHATSAPP', 'WEBSITE', 'WALK_IN', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'CORPORATE', 'TRAVEL_AGENT', 'OTHER'];
 const METHODS = ['NONE', 'FIRST_NIGHT', 'NIGHTS', 'PERCENT', 'FIXED', 'PER_ROOM', 'FULL', 'CORPORATE_CREDIT'];
 const CLASSES = ['NEW', 'RETURNING', 'VIP', 'CORPORATE', 'PRIOR_NO_SHOW'];
+const RISK_LEVELS = ['MEDIUM', 'HIGH', 'CRITICAL'];
 
 function describe(t: (k: Key, v?: Record<string, string | number>) => string, r: Requirement): string {
   const what = r.method === 'NIGHTS' ? t('rvp.m.NIGHTS_n', { n: r.nights ?? 1 }) : r.method === 'PERCENT' ? t('rvp.m.PERCENT_n', { pct: (r.percentBp ?? 0) / 100 }) : r.method === 'FIXED' || r.method === 'PER_ROOM' ? t(`rvp.m.${r.method}_n` as Key, { amount: money({ amount: fromMinor(r.amountMinor ?? '0') }) }) : t(`rvp.m.${r.method}` as Key);
@@ -140,6 +141,7 @@ export function Policies() {
         <li key={p.id} className="card inner stack">
           <div className="row between wrap"><strong>{p.name} <span className="muted small" dir="ltr">{p.key} v{p.version}</span></strong><StatusBadge tone={tone(p.status)} icon={p.status === 'PUBLISHED' ? 'check' : p.status === 'DRAFT' ? 'half' : 'x'}>{t(`rvp.ps.${p.status}` as Key)}</StatusBadge></div>
           <span className="small">{describe(t, p.requirement)}</span>
+          {!!(p.conditions as { riskLevels?: string[] }).riskLevels?.length && <span className="small">{t('rvp.pol.forRisk', { levels: (p.conditions as { riskLevels: string[] }).riskLevels.map((l) => t(`rvp.risk.${l}` as Key)).join(', ') })}</span>}
           <span className="muted small">{[p.allBranches ? t('rvp.pol.allBranches') : t('rvp.pol.thisBranch'), t('rvp.pol.priority', { n: p.priority }), t('rvp.pol.bookings', { n: p.bookings }), t('rvp.pol.by', { who: p.createdBy ?? '—', when: when(p.createdAt) }), p.publishedBy && t('rvp.pol.publishedBy', { who: p.publishedBy, when: when(p.publishedAt) })].filter(Boolean).join(' · ')}</span>
           <div className="actions">
             {p.status === 'DRAFT' && can('revenue_protect.policy_publish') && !p.mine && <button className="primary" disabled={busy} onClick={() => void act(p, 'publish')}>{t('rvp.pol.publish')}</button>}
@@ -157,11 +159,12 @@ export function Policies() {
 
 function PolicySheet({ base, from, onDone, onClose }: { base: string; from?: Policy; onDone: () => void; onClose: () => void }) {
   const { t } = useT();
-  const c = (from?.conditions ?? {}) as { sources?: string[]; refundability?: string; minNights?: number; minRooms?: number; minValueMinor?: string; minLeadDays?: number; maxLeadDays?: number; guestClasses?: string[] };
+  const c = (from?.conditions ?? {}) as { sources?: string[]; refundability?: string; minNights?: number; minRooms?: number; minValueMinor?: string; minLeadDays?: number; maxLeadDays?: number; guestClasses?: string[]; riskLevels?: string[] };
   const r = from?.requirement;
   const [key, setKey] = useState(from?.key ?? ''); const [name, setName] = useState(from?.name ?? ''); const [priority, setPriority] = useState(String(from?.priority ?? 0)); const [allBranches, setAll] = useState(from?.allBranches ?? false);
   const [sources, setSources] = useState<string[]>(c.sources ?? []); const [refund, setRefund] = useState(c.refundability ?? ''); const [minNights, setMinNights] = useState(c.minNights ? String(c.minNights) : '');
   const [minRooms, setMinRooms] = useState(c.minRooms ? String(c.minRooms) : ''); const [minValue, setMinValue] = useState(c.minValueMinor ? fromMinor(c.minValueMinor) : ''); const [classes, setClasses] = useState<string[]>(c.guestClasses ?? []);
+  const [levels, setLevels] = useState<string[]>(c.riskLevels ?? []);
   const [minLead, setMinLead] = useState(c.minLeadDays !== undefined ? String(c.minLeadDays) : ''); const [maxLead, setMaxLead] = useState(c.maxLeadDays !== undefined ? String(c.maxLeadDays) : '');
   const [method, setMethod] = useState(r?.method ?? 'FIRST_NIGHT'); const [nights, setNights] = useState(String(r?.nights ?? 1)); const [pct, setPct] = useState(String((r?.percentBp ?? 5000) / 100)); const [amount, setAmount] = useState(r?.amountMinor ? fromMinor(r.amountMinor) : '');
   const [dueAt, setDueAt] = useState<'BOOKING' | 'FREE_CANCEL_END' | 'BEFORE_ARRIVAL'>(r?.due.at ?? 'BOOKING'); const [dueN, setDueN] = useState(String(r?.due.at === 'BEFORE_ARRIVAL' ? r.due.days : r?.due.at === 'BOOKING' ? r.due.withinHours : 24));
@@ -172,7 +175,7 @@ function PolicySheet({ base, from, onDone, onClose }: { base: string; from?: Pol
     const amountMinor = method === 'FIXED' || method === 'PER_ROOM' ? toMinor(amount) : null;
     if ((method === 'FIXED' || method === 'PER_ROOM') && !amountMinor) { setProblem({ code: 'RVP_BAD_AMOUNT' }); return; }
     const conditions = { ...(sources.length ? { sources } : {}), ...(refund ? { refundability: refund } : {}), ...(minNights ? { minNights: num(minNights, 1) } : {}), ...(minRooms ? { minRooms: num(minRooms, 1) } : {}),
-      ...(minValue && toMinor(minValue) ? { minValueMinor: toMinor(minValue)! } : {}), ...(minLead ? { minLeadDays: num(minLead, 0) } : {}), ...(maxLead ? { maxLeadDays: num(maxLead, 0) } : {}), ...(classes.length ? { guestClasses: classes } : {}) };
+      ...(minValue && toMinor(minValue) ? { minValueMinor: toMinor(minValue)! } : {}), ...(minLead ? { minLeadDays: num(minLead, 0) } : {}), ...(maxLead ? { maxLeadDays: num(maxLead, 0) } : {}), ...(classes.length ? { guestClasses: classes } : {}), ...(levels.length ? { riskLevels: levels } : {}) };
     const requirement = { method, ...(method === 'NIGHTS' ? { nights: num(nights, 1) } : {}), ...(method === 'PERCENT' ? { percentBp: Math.round(num(pct, 50) * 100) } : {}), ...(amountMinor ? { amountMinor } : {}),
       due: dueAt === 'BOOKING' ? { at: 'BOOKING', withinHours: num(dueN, 24) } : dueAt === 'BEFORE_ARRIVAL' ? { at: 'BEFORE_ARRIVAL', days: num(dueN, 1) } : { at: 'FREE_CANCEL_END' } };
     const body = { name: name.trim(), priority: num(priority, 0), conditions, requirement };
@@ -198,6 +201,8 @@ function PolicySheet({ base, from, onDone, onClose }: { base: string; from?: Pol
           <label>{t('rvp.pol.maxLead')}<input type="number" min={0} value={maxLead} onChange={(e) => setMaxLead(e.target.value)} /></label>
         </div>
         <div className="row wrap">{CLASSES.map((k) => <label key={k} className="row small"><input type="checkbox" checked={classes.includes(k)} onChange={() => toggle(classes, setClasses, k)} />{t(`rvp.gc.${k}` as Key)}</label>)}</div>
+        <div className="row wrap" role="group" aria-label={t('rvp.pol.riskLevels')}><span className="small">{t('rvp.pol.riskLevels')}</span>{RISK_LEVELS.map((k) => <label key={k} className="row small"><input type="checkbox" checked={levels.includes(k)} onChange={() => toggle(levels, setLevels, k)} />{t(`rvp.risk.${k}` as Key)}</label>)}</div>
+        <p className="muted small">{t('rvp.pol.riskHelp')}</p>
         <p className="muted small">{t('rvp.pol.fairness')}</p>
       </fieldset>
       <fieldset><legend>{t('rvp.pol.ask')}</legend>
@@ -217,7 +222,8 @@ function PolicySheet({ base, from, onDone, onClose }: { base: string; from?: Pol
   );
 }
 
-interface SimResult { currency: string; stayTotal: string; terms: { basis: string; responsibility: string; requiredMinor: string; dueAt: string | null; requestFrom: string | null; explanation: Array<{ code: string; params?: Record<string, string | number> }> };
+interface SimResult { currency: string; stayTotal: string; terms: { basis: string; responsibility: string; requiredMinor: string; dueAt: string | null; requestFrom: string | null; explanation: Array<{ code: string; params?: Record<string, string | number> }>;
+    risk?: { level: string; score: number; factors: Factor[] } };
   candidates: Array<{ id: string; key: string; version: number; name: string; matched: boolean; failed: string[]; winner: boolean; draft: boolean }>; conflict: Array<{ name: string }> }
 function SimulateSheet({ base, drafts, onClose }: { base: string; drafts: Policy[]; onClose: () => void }) {
   const { t } = useT(); const { property } = useAuth(); const when = useWhen();
@@ -250,6 +256,8 @@ function SimulateSheet({ base, drafts, onClose }: { base: string; drafts: Policy
         <strong>{t('rvp.sim.result', { amount: money({ amount: fromMinor(res.terms.requiredMinor), currency: res.currency }), total: money({ amount: fromMinor(res.stayTotal), currency: res.currency }) })}</strong>
         <span className="small">{t(`rvp.basis.${res.terms.basis}` as Key)} · {t(`rvp.resp.${res.terms.responsibility}` as Key)}{res.terms.dueAt ? ` · ${t('rvp.dueBy', { when: when(res.terms.dueAt) })}` : ''}</span>
         <ul className="small">{res.terms.explanation.map((e, k) => <li key={k}>{whyText(t, when, e)}</li>)}</ul>
+        {res.terms.risk && <div className="stack" data-sim-risk={res.terms.risk.level}><div className="row wrap"><span className="small">{t('rvp.sim.risk')}</span><RiskBadge level={res.terms.risk.level} /></div>
+          {res.terms.risk.factors.length > 0 && <Factors factors={res.terms.risk.factors} />}</div>}
         {res.candidates.length > 0 && <table className="rvp-table small"><tbody>{res.candidates.map((c) => <tr key={c.id}><td>{c.name}{c.draft ? ` (${t('rvp.ps.DRAFT')})` : ''}</td><td>{c.winner ? t('rvp.sim.applies') : c.matched ? t('rvp.sim.matchedLower') : t('rvp.sim.notMatched', { why: c.failed.map((f) => t(`rvp.cond.${f}` as Key)).join(', ') })}</td></tr>)}</tbody></table>}
       </div>}
     </Sheet>
@@ -259,10 +267,11 @@ function SimulateSheet({ base, drafts, onClose }: { base: string; drafts: Policy
 // ───────────── settings ─────────────
 interface Step { key: string; action: string; afterMinutes?: number; beforeDeadlineMinutes?: number }
 interface FollowUpS { active: boolean; autoEmail: boolean; minGapMinutes: number; highValueMinor: string; extendedStayNights: number; peak: Array<{ from: string; to: string; name?: string }>; workflows: Record<string, Step[]> }
-interface RiskS { weights: Record<string, number>; thresholds: { medium: number; high: number; critical: number }; highValueMinor: string; extendedStayNights: number; soonHours: number; unansweredHours: number }
+interface RiskS { weights: Record<string, number>; thresholds: { medium: number; high: number; critical: number }; highValueMinor: string; extendedStayNights: number; soonHours: number; unansweredHours: number;
+  historyDays: number; minSample: number; highRatePct: number }
 interface Channel { source: string; collection: string; offPlatformRequests: string; cardReplacementHours: number; noShowReportHours: number; termsNote: string | null; termsCheckedBy: string | null; termsCheckedAt: string | null }
 interface SettingsData { followUp: FollowUpS; risk: RiskS; noShow: { cutoffTime: string; graceMinutes: number }; defaults: { workflows: Record<string, Step[]> }; channels: Channel[]; plan: { tier: string | null; features: string[] } }
-const SEGMENTS = ['SAME_DAY', 'NEXT_DAY', 'HIGH_VALUE', 'MULTI_ROOM', 'EXTENDED_STAY', 'PEAK', 'CORPORATE', 'FUTURE'];
+const SEGMENTS = ['SAME_DAY', 'NEXT_DAY', 'HIGH_RISK', 'HIGH_VALUE', 'MULTI_ROOM', 'EXTENDED_STAY', 'PEAK', 'CORPORATE', 'FUTURE'];
 const OTAS = ['OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER'];
 
 /** The branch's Revenue Protect settings: follow-up, no-show times, risk weights and each OTA's payment terms. */
@@ -279,6 +288,7 @@ export function Settings() {
       <FollowUpForm base={base} data={s.data} may={may} onSaved={s.reload} />
       <ChannelForms base={base} channels={s.data.channels} may={may} onSaved={s.reload} />
       <NoShowRiskForm base={base} data={s.data} may={may} onSaved={s.reload} />
+      {s.data.plan.features.includes('RP_RISK') && <NoShowRates base={base} key={`${s.data.risk.historyDays}-${s.data.risk.minSample}-${s.data.risk.highRatePct}`} />}
     </section>
   );
 }
@@ -319,8 +329,8 @@ function FollowUpForm({ base, data, may, onSaved }: { base: string; data: Settin
       <label>{t('rvp.set.segment')}<select value={seg} onChange={(e) => setSeg(e.target.value)}>{SEGMENTS.map((x) => <option key={x} value={x}>{t(`rvp.seg.${x}` as Key)}{flows[x]?.length ? ' *' : ''}</option>)}</select></label>
       <table className="rvp-table small"><tbody>{steps.map((st, k) => (
         <tr key={`${st.key}-${k}`}>
-          <td><select value={st.action} onChange={(e) => setSteps(steps.map((x, j) => (j === k ? { ...x, action: e.target.value } : x)))}>{['REMIND', 'CALL', 'ESCALATE', 'FINAL_REMINDER', 'DEADLINE_REVIEW'].map((a) => <option key={a} value={a}>{t(`rvp.act.${a}` as Key)}</option>)}</select></td>
-          <td><select value={st.beforeDeadlineMinutes !== undefined ? 'before' : 'after'} onChange={(e) => setSteps(steps.map((x, j) => (j === k ? (e.target.value === 'before' ? { key: x.key, action: x.action, beforeDeadlineMinutes: x.afterMinutes ?? 60 } : { key: x.key, action: x.action, afterMinutes: x.beforeDeadlineMinutes ?? 60 }) : x)))}><option value="after">{t('rvp.set.after')}</option><option value="before">{t('rvp.set.before')}</option></select></td>
+          <td><select aria-label={t('rvp.set.stepWhat')} value={st.action} onChange={(e) => setSteps(steps.map((x, j) => (j === k ? { ...x, action: e.target.value } : x)))}>{['REMIND', 'CALL', 'ESCALATE', 'FINAL_REMINDER', 'DEADLINE_REVIEW'].map((a) => <option key={a} value={a}>{t(`rvp.act.${a}` as Key)}</option>)}</select></td>
+          <td><select aria-label={t('rvp.set.stepWhen')} value={st.beforeDeadlineMinutes !== undefined ? 'before' : 'after'} onChange={(e) => setSteps(steps.map((x, j) => (j === k ? (e.target.value === 'before' ? { key: x.key, action: x.action, beforeDeadlineMinutes: x.afterMinutes ?? 60 } : { key: x.key, action: x.action, afterMinutes: x.beforeDeadlineMinutes ?? 60 }) : x)))}><option value="after">{t('rvp.set.after')}</option><option value="before">{t('rvp.set.before')}</option></select></td>
           <td><input type="number" min={0} value={st.beforeDeadlineMinutes ?? st.afterMinutes ?? 0} onChange={(e) => setSteps(steps.map((x, j) => (j === k ? (x.beforeDeadlineMinutes !== undefined ? { ...x, beforeDeadlineMinutes: num(e.target.value, 0) } : { ...x, afterMinutes: num(e.target.value, 0) }) : x)))} aria-label={t('rvp.set.minutes')} /></td>
           <td><button onClick={() => setSteps(steps.filter((_, j) => j !== k))} aria-label={t('rvp.set.removeStep')}>×</button></td>
         </tr>))}</tbody></table>
@@ -371,10 +381,11 @@ function NoShowRiskForm({ base, data, may, onSaved }: { base: string; data: Sett
   const [cutoff, setCutoff] = useState(data.noShow.cutoffTime); const [grace, setGrace] = useState(String(data.noShow.graceMinutes));
   const r = data.risk;
   const [weights, setWeights] = useState<Record<string, number>>(r.weights); const [th, setTh] = useState(r.thresholds);
+  const [days, setDays] = useState(String(r.historyDays)); const [sample, setSample] = useState(String(r.minSample)); const [pct, setPct] = useState(String(r.highRatePct));
   const { busy, problem, run, setProblem } = useAction(); const [saved, setSaved] = useState(false);
   const go = async () => {
     if (!(th.medium < th.high && th.high < th.critical)) { setProblem({ code: 'RVP_BAD_THRESHOLDS' }); return; }
-    if (await run(() => api('PUT', `${base}/settings`, { noShow: { cutoffTime: cutoff, graceMinutes: num(grace, 60) }, risk: { ...r, weights, thresholds: th } }))) { setSaved(true); onSaved(); }
+    if (await run(() => api('PUT', `${base}/settings`, { noShow: { cutoffTime: cutoff, graceMinutes: num(grace, 60) }, risk: { ...r, weights, thresholds: th, historyDays: num(days, 365), minSample: num(sample, 20), highRatePct: num(pct, 15) } }))) { setSaved(true); onSaved(); }
   };
   return (
     <fieldset disabled={!may}><legend>{t('rvp.set.noShowRisk')}</legend>
@@ -384,10 +395,44 @@ function NoShowRiskForm({ base, data, may, onSaved }: { base: string; data: Sett
       </div>
       <p className="muted small">{t('rvp.set.riskHelp')}</p>
       <div className="row wrap">{(['medium', 'high', 'critical'] as const).map((k) => <label key={k}>{t(`rvp.risk.${k.toUpperCase()}` as Key)}<input type="number" min={1} max={500} value={th[k]} onChange={(e) => setTh({ ...th, [k]: num(e.target.value, th[k]) })} /></label>)}</div>
+      <p className="muted small">{t('rvp.set.ratesHelp')}</p>
+      <div className="row wrap">
+        <label>{t('rvp.set.historyDays')}<input type="number" min={30} max={1095} value={days} onChange={(e) => setDays(e.target.value)} /></label>
+        <label>{t('rvp.set.minSample')}<input type="number" min={5} max={1000} value={sample} onChange={(e) => setSample(e.target.value)} /></label>
+        <label>{t('rvp.set.highRatePct')}<input type="number" min={1} max={100} value={pct} onChange={(e) => setPct(e.target.value)} /></label>
+      </div>
       <table className="rvp-table small"><tbody>{Object.keys(weights).map((f) => <tr key={f}><td>{t(`rvp.rf.${f}` as Key)}</td><td><input type="number" min={-100} max={100} value={weights[f]} onChange={(e) => setWeights({ ...weights, [f]: num(e.target.value, 0) })} aria-label={t(`rvp.rf.${f}` as Key)} /></td></tr>)}</tbody></table>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       {saved && <p className="small">{t('rvp.saved')}</p>}
       <div className="actions"><button className="primary" disabled={busy} onClick={() => void go()}>{t('common.save')}</button></div>
+    </fieldset>
+  );
+}
+
+interface RateLine { key: string; noShows: number; total: number; rate: number | null; counts: boolean }
+interface Rates { from: string; to: string; historyDays: number; minSample: number; highRatePct: number; points: { source: number; leadTime: number }; overall: { noShows: number; total: number; rate: number | null }; bySource: RateLine[]; byLead: RateLine[] }
+/**
+ * How the branch's own bookings have ended, per source and lead time: the rates the risk score uses (D8, 31.04). A rate on fewer bookings than the sample the
+ * settings ask for is shown but not used.
+ */
+function NoShowRates({ base }: { base: string }) {
+  const { t, locale } = useT();
+  const r = useLive<Rates>(`${base}/no-show-rates`, 600_000);
+  if (!r.data) return <Waiting on={r} />;
+  const d = r.data;
+  const longDate = (x: string) => new Intl.DateTimeFormat(intlTag(locale), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${x}T00:00:00Z`));
+  const pct = (x: RateLine) => (x.rate === null ? (x.total ? t('rvp.rates.few') : '—') : `${x.rate}%`);
+  const table = (title: string, lines: RateLine[], name: (k: string) => string, points: number) => (
+    <table className="rvp-table rvp-rates small"><thead><tr><th>{title}</th><th>{t('rvp.rates.bookings')}</th><th>{t('rvp.rates.noShows')}</th><th>{t('rvp.rates.rate')}</th><th><span className="sr-only">{t('rvp.rates.counted')}</span></th></tr></thead>
+      <tbody>{lines.map((x) => <tr key={x.key} data-rate={x.key}><td>{name(x.key)}</td><td dir="ltr">{x.total}</td><td dir="ltr">{x.noShows}</td><td dir="ltr">{pct(x)}</td>
+        <td>{x.counts ? <span className="badge warn">{t('rvp.rates.counts', { n: points })}</span> : ''}</td></tr>)}</tbody></table>
+  );
+  return (
+    <fieldset data-no-show-rates><legend>{t('rvp.rates.title')}</legend>
+      <p className="muted small">{t('rvp.rates.help', { from: longDate(d.from), to: longDate(d.to), n: d.minSample, pct: d.highRatePct })}</p>
+      <p className="small">{d.overall.total ? t('rvp.rates.overall', { n: d.overall.noShows, of: d.overall.total, pct: d.overall.rate ?? 0 }) : t('rvp.rates.none')}</p>
+      {d.bySource.length > 0 && table(t('rvp.rates.source'), d.bySource, (k) => t(`src.${k}` as Key), d.points.source)}
+      {d.overall.total > 0 && table(t('rvp.rates.lead'), d.byLead, (k) => t(`rvp.band.${k}` as Key), d.points.leadTime)}
     </fieldset>
   );
 }

@@ -6,7 +6,7 @@ import { whatsappNumber } from '../lib/format.js';
 import { useAuth } from '../state.js';
 import { EmailSend } from './EmailSend.js';
 
-export const EVENTS = ['RESERVATION_CONFIRMED', 'DEPOSIT_REQUEST', 'DEPOSIT_REMINDER', 'CHECK_IN', 'PAYMENT_RECEIVED', 'SERVICE_ORDER', 'CHECK_OUT', 'REFUND', 'DOCUMENT'] as const;
+export const EVENTS = ['RESERVATION_CONFIRMED', 'DEPOSIT_REQUEST', 'DEPOSIT_REMINDER', 'CHECK_IN', 'PAYMENT_RECEIVED', 'SERVICE_ORDER', 'DEPARTURE', 'CHECK_OUT', 'REFUND', 'DOCUMENT'] as const;
 export type MessageEvent = (typeof EVENTS)[number];
 
 /** A message for the guest, written by the server from the booking (and payment) in the hotel's own wording. Staff can change any word before sending on WhatsApp. `onSent`: it was opened in WhatsApp, or emailed. */

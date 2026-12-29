@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, ApiError } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag, type Locale } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
@@ -10,7 +10,7 @@ import { Waiting } from '../ui/Waiting.js';
 interface Arrival { confirmationNo: string; guest: string; roomType: string; adults: number; children: number; arrived: boolean; room: string | null }
 interface Visit { id: string; kind: 'VISITOR' | 'VEHICLE' | 'DELIVERY' | 'CONTRACTOR'; name: string | null; phone: string | null; idLast4: string | null; plate: string | null; visiting: string | null; purpose: string | null; inAt: string; outAt: string | null; guestId: string | null }
 const KINDS = ['VISITOR', 'VEHICLE', 'DELIVERY', 'CONTRACTOR'] as const;
-const hhmm = (iso: string, locale: string) => new Date(iso).toLocaleTimeString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+const hhmm = (iso: string, locale: Locale) => new Date(iso).toLocaleTimeString(intlTag(locale), { hour: '2-digit', minute: '2-digit' });
 
 /** The gate: who is expected today (names shortened), who is here now, and the log of visitors, vehicles and deliveries. Built for a phone, in Urdu or English. */
 export function Gate() {

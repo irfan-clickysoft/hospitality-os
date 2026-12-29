@@ -29,6 +29,7 @@ const PART_CODES = Object.keys(MANUAL_CHARGE_CODES) as [keyof typeof MANUAL_CHAR
 const Part = z.object({
   name: z.string().trim().min(2).max(80), txnCode: z.enum(PART_CODES), price: money,
   basis: z.enum(['PER_ROOM', 'PER_ADULT', 'PER_CHILD', 'PER_PERSON']).default('PER_ROOM'), rhythm: z.enum(['EACH_NIGHT', 'ARRIVAL_NIGHT']).default('EACH_NIGHT'),
+  usedOn: z.enum(['SAME_DAY', 'NEXT_DAY', 'NOT_COUNTED']).optional(),             // counting use (slice 3); a part with no price is not counted unless asked
 }).strict();
 const window = (v: { sellFrom?: string | null; sellTo?: string | null }) => !v.sellFrom || !v.sellTo || v.sellTo >= v.sellFrom;
 export const CreatePackage = z.object({
@@ -43,7 +44,7 @@ export const UpdatePackage = z.object({
 export const PlanPackages = z.object({ packageIds: z.array(uuid).max(5) }).strict();
 
 type PkgRow = { id: string; code: string; name: string; description: string | null; exclusions: string[]; sell_from: string | null; sell_to: string | null; status: string; version: number };
-type PartRow = { id: string; package_id: string; name: string; txn_code: string; price_minor: string; basis: string; rhythm: string };
+type PartRow = { id: string; package_id: string; name: string; txn_code: string; price_minor: string; basis: string; rhythm: string; used_on: string };
 
 /** Whether a package can go into a booking made today: active, and inside its sale dates if it has any. */
 export const onSale = (p: { status: string; sell_from: string | null; sell_to: string | null }, today: string) =>
@@ -66,7 +67,7 @@ export async function planPackageSnaps(trx: Trx, planIds: readonly string[], tod
     out.set(planId, {
       packages: pk.map((p) => ({ id: p.id, code: p.code, name: p.name, exclusions: p.exclusions })),
       parts: pk.flatMap((p) => parts.filter((x) => x.package_id === p.id).map((x) => ({ packageId: p.id, packageName: p.name, partId: x.id, name: x.name, txnCode: x.txn_code,
-        priceMinor: String(x.price_minor), basis: x.basis, rhythm: x.rhythm }))),
+        priceMinor: String(x.price_minor), basis: x.basis, rhythm: x.rhythm, usedOn: x.used_on }))),
     });
   }
   return out;
@@ -83,7 +84,7 @@ export class PackagesService {
   }
   private view(p: PkgRow, parts: PartRow[], plans: Array<{ id: string; name: string }>, cur: string) {
     return { id: p.id, code: p.code, name: p.name, description: p.description, exclusions: p.exclusions, sellFrom: p.sell_from, sellTo: p.sell_to, status: p.status, version: p.version,
-      parts: parts.map((x) => ({ id: x.id, name: x.name, txnCode: x.txn_code, price: Money.ofMinor(BigInt(x.price_minor), cur).toDecimalString(), basis: x.basis, rhythm: x.rhythm })), plans };
+      parts: parts.map((x) => ({ id: x.id, name: x.name, txnCode: x.txn_code, price: Money.ofMinor(BigInt(x.price_minor), cur).toDecimalString(), basis: x.basis, rhythm: x.rhythm, usedOn: x.used_on })), plans };
   }
   private async load(trx: Trx, propertyId: string, ids?: string[]) {
     let q = trx.selectFrom('package').selectAll().where('property_id', '=', propertyId);
@@ -102,7 +103,7 @@ export class PackagesService {
     const over = priced.find((x) => x.minor > MAX_PART_MINOR);            // the database's own limit on a part's price (migration 0136), said in words before it is reached
     if (over) throw fail(422, 'VALIDATION_FAILED', `The price of "${over.name}" is too high: a part can cost at most ${Money.ofMinor(MAX_PART_MINOR, cur).toDecimalString()} ${cur}`);
     await trx.insertInto('package_part').values(priced.map((x, k) => ({ tenant_id: currentTenant().tenantId, package_id: packageId, sort_order: k, name: x.name, txn_code: x.txnCode,
-      price_minor: x.minor.toString(), basis: x.basis, rhythm: x.rhythm }))).execute();
+      price_minor: x.minor.toString(), basis: x.basis, rhythm: x.rhythm, used_on: x.usedOn ?? (x.minor > 0n ? 'SAME_DAY' : 'NOT_COUNTED') }))).execute();
   }
 
   async list(propertyId: string) {

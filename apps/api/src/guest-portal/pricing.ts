@@ -7,6 +7,7 @@ import { FolioService } from '../folio/folio.service.js';
 import { openRejections } from '../folio/open-rejections.js';
 import { TaxService } from '../tax/tax.service.js';
 import { nightParts, nightTaxLines, readSnap } from '../rates/package-split.js';
+import { fxById, fxOut } from '../rates/currencies.js';
 
 type Trx = Transaction<DB>;
 const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
@@ -82,9 +83,23 @@ export class GuestPricing {
     const taxBy = new Map<string, { code: string; rateBp: number; taxMinor: bigint }>();
     for (const n of nights) {
       const l = live.find((x) => x.id === n.reservation_room_id)!; const nt = { roomMinor: BigInt(n.room_minor), extrasMinor: BigInt(n.extras_minor), discountMinor: BigInt(n.discount_minor) };
-      const t = await this.tax.previewIn(trx, r.property_id, { date: n.business_date, residency: r.residency, lines: nightTaxLines(nightParts(readSnap(l.package_parts), l, { date: n.business_date, ...nt }), nt) });
+      const t = await this.tax.previewIn(trx, r.property_id, { date: n.business_date, residency: r.residency, reservationId: r.id, lines: nightTaxLines(nightParts(readSnap(l.package_parts), l, { date: n.business_date, ...nt }), nt) });
       for (const e of t.byCode) { const k = `${e.code}:${e.rateBp}`; const x = taxBy.get(k) ?? { code: e.code, rateBp: e.rateBp, taxMinor: 0n }; x.taxMinor += e.taxMinor; taxBy.set(k, x); }
     }
+    // extras booked with the stay (D1 slice 2): each with what it comes to, and its tax with the stay's
+    const booked = await trx.selectFrom('stay_extra').select(['id', 'name', 'kind', 'quantity', 'service_date', 'service_time', 'details']).where('reservation_id', '=', r.id)
+      .where('reservation_room_id', 'in', live.map((l) => l.id)).where('cancelled_at', 'is', null).orderBy('service_date').orderBy('created_at').execute();
+    const plan = booked.length ? (await this.folios.fixedPlan(trx, live.map((l) => ({ id: l.id, departure: String(l.departure) })))).filter((c) => booked.some((x) => x.id === c.extraId)) : [];
+    for (const c of plan) {
+      const t = await this.tax.previewIn(trx, r.property_id, { date: c.date, residency: r.residency, reservationId: r.id, lines: [{ txnCode: c.txnCode, netMinor: c.amountMinor }] });
+      for (const e of t.byCode) { const k = `${e.code}:${e.rateBp}`; const x = taxBy.get(k) ?? { code: e.code, rateBp: e.rateBp, taxMinor: 0n }; x.taxMinor += e.taxMinor; taxBy.set(k, x); }
+    }
+    const extras = booked.map((x) => {
+      const tr = (x.details as { transfer?: { direction: string; flight: string | null; place: string | null } } | null)?.transfer;
+      return { name: x.name, kind: x.kind, on: String(x.service_date), time: x.service_time ? String(x.service_time).slice(0, 5) : null, quantity: x.quantity,
+        ...(tr ? { transfer: { direction: tr.direction, flight: tr.flight, place: tr.place } } : {}), amount: fmt(plan.filter((c) => c.extraId === x.id).reduce((a, c) => a + c.amountMinor, 0n), cur) };
+    });
+    const extrasTotal = plan.reduce((a, c) => a + c.amountMinor, 0n);
     const taxes = [...taxBy.values()].filter((e) => e.taxMinor !== 0n);
     const names = taxes.length ? await trx.selectFrom('tax_code').select(['code', 'name']).where('code', 'in', taxes.map((e) => e.code)).execute() : [];
     const rooms = live.map((l) => {
@@ -105,13 +120,16 @@ export class GuestPricing {
     const paid = pays.filter((p) => p.status === 'CAPTURED').reduce((a, p) => a + (p.kind === 'REFUND' ? -BigInt(p.amount_minor) : BigInt(p.amount_minor)), 0n);
     const checking = pays.filter((p) => p.status === 'PENDING_VERIFICATION' && p.kind !== 'REFUND').reduce((a, p) => a + BigInt(p.amount_minor), 0n);
     const balance = await this.folios.bookingOwedIn(trx, r.property_id, r.id, r.residency);
-    const other = balance - (roomTotal + taxTotal - paid);                  // charges added to the bill during the stay, and any corrections to it
+    const other = balance - (roomTotal + extrasTotal + taxTotal - paid);    // charges added to the bill during the stay, and any corrections to it
     const depositRequired = BigInt(r.deposit_required_minor);
     // the advance still needed to guarantee the booking: never more than what is missing once every payment so far is counted
     const outstanding = depositRequired - (paid > BigInt(r.deposit_paid_minor) ? paid : BigInt(r.deposit_paid_minor));
+    const fx = await fxById(trx, r.guest_fx_rate_id);              // the guest's own currency, at the rate they were told when they booked (D6)
     return {
       billedTo: 'GUEST' as const, currency: cur, rooms,
-      roomTotal: fmt(roomTotal, cur), taxes: taxes.map((e) => ({ name: names.find((x) => x.code === e.code)?.name ?? e.code, ratePercent: e.rateBp / 100, amount: fmt(e.taxMinor, cur) })), taxTotal: fmt(taxTotal, cur), total: fmt(roomTotal + taxTotal, cur),
+      inCurrency: fx ? fxOut(fx, cur, { total: roomTotal + extrasTotal + taxTotal + other, balance }) : null,
+      roomTotal: fmt(roomTotal, cur), ...(extras.length ? { extras, extrasTotal: fmt(extrasTotal, cur) } : {}),
+      taxes: taxes.map((e) => ({ name: names.find((x) => x.code === e.code)?.name ?? e.code, ratePercent: e.rateBp / 100, amount: fmt(e.taxMinor, cur) })), taxTotal: fmt(taxTotal, cur), total: fmt(roomTotal + extrasTotal + taxTotal, cur),
       other: other !== 0n ? fmt(other, cur) : null, paid: fmt(paid, cur), checking: checking > 0n ? fmt(checking, cur) : null, balance: fmt(balance, cur),
       deposit: !(depositRequired > 0n && ['CONFIRMED', 'OPTION'].includes(r.status)) ? null : BigInt(r.deposit_paid_minor) >= depositRequired ? { required: fmt(depositRequired, cur), outstanding: null, received: true, dueBy: null }
         : r.at_risk && outstanding > 0n ? { required: fmt(depositRequired, cur), outstanding: fmt(outstanding, cur), received: false, dueBy: r.guarantee_deadline } : null,

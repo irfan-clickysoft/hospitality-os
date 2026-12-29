@@ -29,6 +29,9 @@ export class MailController {
   company(@Param('propertyId', uuid()) p: string, @Param('companyId', uuid()) c: string, @Body() b: unknown) { const x = parse(S.CompanySend, b); return this.svc.send(p, currentTenant().actorId!, { purpose: 'COMPANY', refId: c, ...x }); }
   @Post('quotation/:quotationId') @RequirePermission('reservation.create', P) @HttpCode(200)
   quotation(@Param('propertyId', uuid()) p: string, @Param('quotationId', uuid()) q: string, @Body() b: unknown) { const x = parse(S.QuotationSend, b); return this.svc.send(p, currentTenant().actorId!, { purpose: 'QUOTATION', refId: q, ...x }); }
+  /** A group letter (D10 slice 3), to the group's contact. */
+  @Post('group-letter/:letterId') @RequirePermission('reservation.modify', P) @HttpCode(200)
+  groupLetter(@Param('propertyId', uuid()) p: string, @Param('letterId', uuid()) l: string, @Body() b: unknown) { const x = parse(S.GroupLetterSend, b); return this.svc.send(p, currentTenant().actorId!, { purpose: 'GROUP', refId: l, ...x }); }
   @Post('proposal/:proposalId') @RequirePermission('company.manage', P) @HttpCode(200)
   proposal(@Param('propertyId', uuid()) p: string, @Param('proposalId', uuid()) q: string, @Body() b: unknown) { const x = parse(S.ProposalSend, b); return this.svc.send(p, currentTenant().actorId!, { purpose: 'PROPOSAL', refId: q, ...x }); }
 }

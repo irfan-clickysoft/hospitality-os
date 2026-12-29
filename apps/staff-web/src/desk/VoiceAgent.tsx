@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import { useAction } from '../lib/action.js';
 import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
@@ -18,7 +18,7 @@ export function VoiceAgent() {
   const { busy, problem, run } = useAction();
   if (!list.data) return <Waiting on={list} />;
   const name = (id: string) => properties.find((p) => p.id === id)?.name ?? '?';
-  const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : t('va.never'));
+  const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(intlTag(locale), { dateStyle: 'medium', timeStyle: 'short' }) : t('va.never'));
   const live = list.data.items.filter((c) => !c.revokedAt); const gone = list.data.items.filter((c) => c.revokedAt).slice(0, 10);
   const disconnect = async (c: Conn) => { if (window.confirm(t('va.confirmOff', { name: c.name }))) { if (await run(() => api('POST', `/v1/integrations/${c.id}/disconnect`))) list.reload(); } };
   return (

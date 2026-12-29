@@ -61,4 +61,24 @@ describe('Money', () => {
       expect(sum.equals(total)).toBe(true);
     }
   });
+
+  it('converts at a stated rate, exactly, rounded half up to the other currency (D6)', () => {
+    expect(Money.ofMinor(1_200_000n, 'PKR').atRate('USD', '278.50').toJSON()).toEqual({ amount: '43.09', currency: 'USD' });       // 12,000 / 278.5 = 43.087…
+    expect(Money.ofMinor(2_785_000n, 'PKR').atRate('USD', '278.5').toDecimalString()).toBe('100.00');
+    expect(Money.ofMinor(1_000_000n, 'PKR').atRate('JPY', '1.873').toDecimalString()).toBe('5339');                                   // 10,000 / 1.873 = 5339.03
+    expect(Money.ofMinor(10_000n, 'PKR').atRate('KWD', '905.123456').toDecimalString()).toBe('0.110');                                // 100 / 905.123456 = 0.11048 → 0.110
+    expect(Money.ofMinor(150n, 'PKR').atRate('USD', '300').toDecimalString()).toBe('0.01');                                           // 1.50 / 300 = 0.005 → 0.01
+    expect(() => Money.ofMinor(100n, 'PKR').atRate('USD', '0')).toThrow(RangeError);
+    expect(() => Money.ofMinor(100n, 'PKR').atRate('USD', '1.1234567')).toThrow(RangeError);
+    expect(() => Money.ofMinor(100n, 'PKR').atRate('XYZ', '2')).toThrow(RangeError);
+    expect(Money.currencies()).toContain('AED');
+  });
+  it('turns foreign cash into the branch currency at the day\'s rate (D6)', () => {
+    expect(Money.parse('100', 'USD').byRate('PKR', '278.50').toDecimalString()).toBe('27850.00');
+    expect(Money.parse('0.01', 'USD').byRate('PKR', '278.555555').toDecimalString()).toBe('2.79');          // 2.78555 → 2.79
+    expect(Money.parse('50', 'KWD').byRate('PKR', '905.123456').toDecimalString()).toBe('45256.17');         // 45256.1728
+    expect(Money.parse('1000', 'JPY').byRate('PKR', '1.8').toDecimalString()).toBe('1800.00');
+    expect(() => Money.parse('1', 'USD').byRate('PKR', '0')).toThrow(RangeError);
+  });
 });
+

@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, NetworkError } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, OtherLanguages } from '../i18n/index.js';
 import { ErrorLine } from '../ui/kit.js';
 
 /** The page behind a staff invitation or password-reset link: choose a password, then sign in. */
 export function Invite({ tenant, token, onDone }: { tenant: string; token: string; onDone: () => void }) {
-  const { t, locale, setLocale } = useT();
+  const { t } = useT();
   const [pw, setPw] = useState(''); const [pw2, setPw2] = useState(''); const [err, setErr] = useState<string>(); const [detail, setDetail] = useState<string>(); const [busy, setBusy] = useState(false); const [done, setDone] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setErr(undefined);
@@ -16,7 +16,7 @@ export function Invite({ tenant, token, onDone }: { tenant: string; token: strin
   };
   return (
     <main className="login">
-      <button className="link lang" onClick={() => setLocale(locale === 'ur' ? 'en' : 'ur')}>{t('nav.language')}</button>
+      <div className="lang row" role="group" aria-label={t('lang.label')}><OtherLanguages className="link" /></div>
       <h1>{t('app.name')}</h1>
       {done ? (
         <div className="card stack"><p className="ok">✓ {t('inv2.done')}</p><button className="primary" onClick={onDone}>{t('login.submit')}</button></div>

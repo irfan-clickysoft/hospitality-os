@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, type Locale } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { StepUpSlot, useStepUp } from '../lib/stepup.js';
@@ -466,7 +466,7 @@ function Preview({ src, version }: { src: string; version: number }) {
 }
 
 /** A whole booking made and undone on the server; each step said, with how long it took and, if it stopped, why. */
-function TrialBox({ pid, payAtHotel, bankTransfer, locale, timeZone }: { pid: string; payAtHotel: boolean; bankTransfer: boolean; locale: 'en' | 'ur'; timeZone: string }) {
+function TrialBox({ pid, payAtHotel, bankTransfer, locale, timeZone }: { pid: string; payAtHotel: boolean; bankTransfer: boolean; locale: Locale; timeZone: string }) {
   const { t } = useT(); const { busy, problem, run } = useAction();
   const [f, setF] = useState({ arrival: '', nights: '1', adults: '1', pay: '' as '' | 'AT_HOTEL' | 'TRANSFER' });
   const [r, setR] = useState<Trial | null>(null);

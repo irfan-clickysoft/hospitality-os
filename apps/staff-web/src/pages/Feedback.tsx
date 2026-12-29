@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag, type Locale } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
@@ -15,7 +15,7 @@ interface Row { id: string; number: string; kind: string; title: string; severit
 interface Ev { id: string; kind: string; body: string | null; from: string | null; to: string | null; internal: boolean; actor: string; mine: boolean; at: string }
 interface Detail extends Row { details: string; property: string | null; page: string | null; context?: Record<string, string>; resolution: string | null; next: string[]; events: Ev[]; canManage: boolean; canConfirm: boolean; canReopen: boolean; canComment: boolean }
 const TONE: Record<string, Tone> = { NEW: 'warn', REOPENED: 'warn', ACKNOWLEDGED: 'info', IN_PROGRESS: 'info', NEEDS_INFO: 'warn', FIXED: 'ok', CLOSED: 'neutral', WONT_FIX: 'neutral', DUPLICATE: 'neutral' };
-const when = (iso: string, locale: string) => new Date(iso).toLocaleString(locale === 'ur' ? 'ur-PK' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const when = (iso: string, locale: Locale) => new Date(iso).toLocaleString(intlTag(locale), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 export const FbStatus = ({ s }: { s: string }) => { const { t } = useT(); return <StatusBadge tone={TONE[s] ?? 'neutral'} icon={s === 'CLOSED' || s === 'FIXED' ? 'check' : s === 'NEW' || s === 'REOPENED' ? 'alert' : 'clock'}>{t(`fbk.st.${s}` as Key)}</StatusBadge>; };
 
 /** "Report a problem": a short form that can be opened from anywhere. It remembers which screen the person was on, so they do not have to explain it. */

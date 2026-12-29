@@ -9,8 +9,12 @@ import type { Amount } from './types.js';
 import { Waiting } from '../ui/Waiting.js';
 import { PromoCodes, SellLimits } from './SalesControls.js';
 import { Packages, PlanPackages } from './Packages.js';
+import { Addons } from './Extras.js';
+import { Offers } from './Offers.js';
+import { PlanSoldTo } from './Agents.js';
+import { PlanCopy, PlanSwitch } from './BranchCopy.js';
 
-interface Plan { promoOnly?: boolean; id: string; code: string; name: string; kind: 'BASE' | 'DERIVED'; parentPlanId: string | null; derive: { type: string; value: number | string; roundTo: string } | null; extraBed: Amount; status: string; version: number }
+interface Plan { promoOnly?: boolean; pricesIncludeTax?: boolean; id: string; code: string; name: string; kind: 'BASE' | 'DERIVED'; parentPlanId: string | null; derive: { type: string; value: number | string; roundTo: string } | null; extraBed: Amount; status: string; version: number }
 interface PlanDetail extends Plan { baseRates: Array<{ roomTypeId: string; amount: Amount; weekendAmount: Amount | null; extraAdult: Amount; extraChild: Amount }> }
 interface RoomType { id: string; code: string; name: string; maxAdults: number; maxOccupancy: number; baseOccupancy: number; status: string; version: number }
 interface Property { id: string; weekendDays: number[]; version: number }
@@ -26,18 +30,27 @@ export function Rates() {
   const [pick, setPick] = useState('');
   const [pkgs, setPkgs] = useState(0);    // a package saved below shows at once in the rate's "includes" card
   const [planPkgs, setPlanPkgs] = useState(0);   // and a rate ticked there shows at once in the list of packages
+  const [showOff, setShowOff] = useState(false);   // a rate copied from another branch arrives switched off (D7)
   const list = (plans.data?.items ?? []).filter((p) => p.status === 'ACTIVE');
-  const plan = list.find((p) => p.id === pick) ?? list.find((p) => p.kind === 'BASE') ?? list[0];
+  const off = (plans.data?.items ?? []).filter((p) => p.status !== 'ACTIVE');
+  const shown = showOff ? [...list, ...off] : list;
+  const plan = shown.find((p) => p.id === pick) ?? list.find((p) => p.kind === 'BASE') ?? shown[0];
   return (
     <section className="stack">
       <h2>{t('nav.rates')}</h2>
       {!plans.data ? <Waiting on={plans} /> : <>
         <WeekendCard base={base} />
-        <div className="chips">{list.map((p) => <Chip key={p.id} active={plan?.id === p.id} onClick={() => setPick(p.id)}>{p.name}</Chip>)}</div>
-        {plan && <PlanEditor key={plan.id} base={base} plan={plan} all={list} onSaved={plans.reload} />}
+        <div className="chips">{shown.map((p) => <Chip key={p.id} active={plan?.id === p.id} onClick={() => setPick(p.id)}>{p.status === 'ACTIVE' ? p.name : `${p.name} · ${t('bc.offChip')}`}</Chip>)}</div>
+        {off.length > 0 && <label className="row small"><input type="checkbox" checked={showOff} onChange={(e) => setShowOff(e.target.checked)} /> {t('bc.showOff', { n: String(off.length) })}</label>}
+        {plan && <PlanSwitch key={`sw-${plan.id}-${plan.version}`} base={base} plan={plan} onSaved={plans.reload} />}
+        {plan && <PlanEditor key={plan.id} base={base} plan={plan} all={[...list, ...off]} onSaved={plans.reload} />}
+        {plan && <PlanCopy key={`cp-${plan.id}`} base={base} planId={plan.id} planName={plan.name} />}
+        {plan && <PlanSoldTo key={`st-${plan.id}`} base={base} plan={plan} onSaved={plans.reload} />}
         {plan && <PlanPackages key={`pp-${plan.id}-${pkgs}`} base={base} plan={plan} onChanged={() => setPlanPkgs((n) => n + 1)} />}
         {plan && <SellLimits key={`sl-${plan.id}`} base={base} plan={plan} onSaved={plans.reload} />}
         <Packages base={base} tick={planPkgs} onChanged={() => setPkgs((n) => n + 1)} />
+        <Addons base={base} />
+        <Offers base={base} />
         <PromoCodes base={base} plans={list} />
         <p className="muted small">{t('rt.taxNote')}</p>
       </>}
@@ -100,6 +113,7 @@ function BaseEditor({ base, plan, types, edit, onSaved }: { base: string; plan: 
   };
   return (
     <div className="stack">
+      <IncludesTax base={base} plan={plan} edit={edit} onSaved={onSaved} />
       <ul className="plain">{types.map((x) => { const r = rows[x.id]!; return (
         <li key={x.id} className="card inner stack small">
           <strong>{x.name}</strong>
@@ -117,6 +131,21 @@ function BaseEditor({ base, plan, types, edit, onSaved }: { base: string; plan: 
   );
 }
 
+/** Whether this plan's prices already include tax (Phase 2, D1 slice 4). Saved at once; the plans derived from it follow it. */
+function IncludesTax({ base, plan, edit, onSaved }: { base: string; plan: PlanDetail; edit: boolean; onSaved: () => void }) {
+  const { t } = useT();
+  const a = useAction();
+  return (
+    <div className="stack">
+      <label className="check"><input type="checkbox" checked={!!plan.pricesIncludeTax} disabled={!edit || a.busy} onChange={async (e) => {
+        if (await a.run(() => api('PATCH', `${base}/rate-plans/${plan.id}`, { pricesIncludeTax: e.target.checked, version: plan.version }))) onSaved();
+      }} /> {t('tx.incl')}</label>
+      <span className="muted small">{t('tx.inclHelp')}</span>
+      <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
+    </div>
+  );
+}
+
 function DerivedEditor({ base, plan, parent, edit, onSaved }: { base: string; plan: PlanDetail; parent: Plan | undefined; edit: boolean; onSaved: () => void }) {
   const { t } = useT();
   const percent = plan.derive?.type === 'PERCENT' ? String(Number(plan.derive.value) / 100) : '';
@@ -127,6 +156,7 @@ function DerivedEditor({ base, plan, parent, edit, onSaved }: { base: string; pl
   return (
     <div className="card inner stack">
       <p>{t('rt.derived', { parent: parent?.name ?? '' })}</p>
+      {plan.pricesIncludeTax && <p className="small">{t('tx.inclFollows', { parent: parent?.name ?? '' })}</p>}
       {plan.derive?.type === 'PERCENT'
         ? <label>{t('rt.percent')}<input inputMode="decimal" disabled={!edit} value={pct} onChange={(e) => setPct(e.target.value)} dir="ltr" /></label>
         : <p className="muted">{t('rt.fixedDerive')}</p>}

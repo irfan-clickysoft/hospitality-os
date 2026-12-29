@@ -50,7 +50,7 @@ label { display: block; font-size: .9rem; color: var(--muted); } label > input, 
 .chips { display: flex; gap: 8px; overflow-x: auto; padding-block: 6px; } .chip { white-space: nowrap; min-height: 40px; border-radius: 999px; padding: 0 14px; } .chip.on { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
 .tiles { list-style: none; margin: 12px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
 .tile { width: 100%; min-height: 96px; padding: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-width: 2px; }
-.tile.dirty { background: var(--dirty-bg); border-color: var(--dirty); } .tile.cleaning { background: var(--cleaning-bg); border-color: var(--cleaning); } .tile.clean { background: var(--clean-bg); border-color: var(--clean); } .tile.inspected { background: var(--inspected-bg); border-color: var(--inspected); }
+.tile.dirty { background: var(--dirty-bg); border-color: var(--dirty); } .tile.pickup { background: var(--cleaning-bg); border-color: var(--cleaning); border-style: dashed; } .tile.cleaning { background: var(--cleaning-bg); border-color: var(--cleaning); } .tile.clean { background: var(--clean-bg); border-color: var(--clean); } .tile.inspected { background: var(--inspected-bg); border-color: var(--inspected); }
 .tile.ooo { background-image: repeating-linear-gradient(45deg, transparent 0 8px, rgba(0,0,0,.08) 8px 16px); } .tile.selected { outline: 4px solid var(--brand); }
 .tile-no { font-size: 1.4rem; font-weight: 800; } .tile-st { font-size: .75rem; font-weight: 700; } .tile-meta { font-size: .85rem; letter-spacing: .1em; } .tile-who { font-size: .72rem; color: var(--muted); }
 .sheet-wrap { position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-end; justify-content: center; } .sheet-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,.45); border: 0; border-radius: 0; }
@@ -94,6 +94,7 @@ a.button { display: inline-flex; align-items: center; min-height: var(--tap); pa
 .bar.st-option { background: var(--warn-bg); border-color: var(--cleaning); color: var(--ink); border-style: dashed; }
 .bar.st-checked_in, .bar-key.st-checked_in { background: var(--clean-bg); color: var(--clean); border-color: var(--clean); }
 .bar.st-departed, .bar-key.st-departed, .bar.st-checked_out { background: var(--bg); color: var(--muted); border-color: var(--line); }
+.bar.st-move_in, .bar-key.st-move_in { background: var(--card); color: var(--ink); border-color: var(--brand); border-style: dashed; }   /* a room held for a planned move (D4) */
 .bar.risk { border-style: dashed; border-color: var(--urgent); } .bar.block, .bar-key.block { background-image: repeating-linear-gradient(45deg, transparent 0 6px, rgba(0,0,0,.12) 6px 12px); color: var(--muted); border-color: var(--line); pointer-events: none; }
 .bar-key { display: inline-block; padding: 0 10px; margin-inline-end: 8px; border-radius: 6px; border: 1px solid; font-size: .75rem; }
 /* wide screens (desk PC / tablet landscape): side navigation, roomier content */
@@ -115,6 +116,21 @@ input.plan-num { width: 6rem; max-width: 100%; }
 fieldset.plan { min-width: 0; }   /* a fieldset grows to fit its table by default: on a phone that pushed the whole sheet off the screen */
 .ok-text { color: var(--ok-fg); }
 
+/* D10: the sales pipeline board, one column per stage */
+.crm-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; align-items: start; }
+.crm-board .row-card { flex-direction: column; align-items: stretch; gap: 6px; }   /* a narrow column: the worth goes under the name */
+.crm-board .rc-side { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; }
+
+/* F1: the banquet event order. Facts as label and value, a changed section marked, lines to sign at the foot */
+.beo-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+.beo-facts dt, .beo-facts dd { margin: 0; }
+.beo-block h3 { align-items: center; gap: 8px; margin-bottom: 0; }
+.beo-sign { margin-top: 12px; gap: 24px; }
+.beo-line { display: block; border-bottom: 1px solid var(--ink); height: 32px; }
+.beo-charges { max-width: 420px; }
+.beo-scroll { max-width: 100%; overflow-x: auto; }
+.beo-charges td.num, .beo-charges th.num { text-align: end; }
+.beo-charges th { font-weight: 700; }
 /* Administration → Booking page (docs/booking-page.md, step 6): the reception card with its QR code, and the page's preview */
 .qr { display: block; inline-size: 168px; block-size: 168px; }
 .qr-card { display: grid; justify-items: center; gap: 4px; padding: 16px; max-inline-size: 320px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; color: #000; text-align: center; }

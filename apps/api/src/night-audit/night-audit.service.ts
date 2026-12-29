@@ -87,6 +87,14 @@ export class NightAuditService {
         FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id WHERE l.tenant_id = ${currentTenant().tenantId} AND l.property_id = ${propertyId} AND l.status = 'CHECKED_IN' AND l.departure <= ${bd}::date ORDER BY l.departure`.execute(trx);
       push('DEPARTURE_OVERDUE', 'BLOCKING', true, 'These guests were due to leave. Check them out or extend the stay — otherwise their extra night is not charged.', overdue.rows.map((r) => ({ reservationId: r.reservation_id, confirmationNo: r.confirmation_no, room: r.room, departure: r.departure })));
 
+      // D4: a day-use guest still in the room. The audit charges the day price; a guest who stays the night should pay for it, so day use comes off first
+      const dayUse = await sql<{ reservation_id: string; confirmation_no: string; guest: string; to: string; room: string | null }>`SELECT l.reservation_id, r.confirmation_no, g.full_name AS guest, to_char(l.day_use_to, 'HH24:MI') AS to,
+          (SELECT rm.number FROM room_assignment a JOIN room rm ON rm.id = a.room_id WHERE a.assignment_ref = l.id AND a.status = 'IN_HOUSE' LIMIT 1) AS room
+        FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id JOIN guest g ON g.id = r.guest_id
+        WHERE l.tenant_id = ${currentTenant().tenantId} AND l.property_id = ${propertyId} AND l.status = 'CHECKED_IN' AND l.day_use_from IS NOT NULL AND l.arrival = ${bd}::date ORDER BY l.day_use_to, r.confirmation_no`.execute(trx);
+      push('DAY_USE_IN_HOUSE', 'WARNING', false, 'These day-use guests are still in their room. Check them out. If one is staying the night, take day use off the booking first, or the audit charges only the day price.',
+        dayUse.rows.map((x) => ({ reservationId: x.reservation_id, confirmationNo: x.confirmation_no, guest: x.guest, room: x.room, until: x.to })));
+
       // a guaranteed guest who said they will come after the audit is held: the room is kept and tonight charged, not a no-show
       const promises = await latePromises(trx, propertyId, bd, this.clock.now());
       const held = promises.filter((x) => x.guaranteed);
@@ -259,7 +267,7 @@ export class NightAuditService {
       }
       return { reservations, lines, ...(held.size ? { lateArrivalsHeld: held.size } : {}), ...(rolled_on ? { rolledOn: rolled_on } : {}) };
     }
-    if (key === 'OPTIONS') { const o = await this.res.expireOptions(propertyId); const g = await this.groups.releaseDue(propertyId, bd); const c = await this.commissions.accrueDue(propertyId, bd); return { ...o, ...(g.groups ? { groupsReleased: g.groups, groupRoomNightsReleased: g.roomNights } : {}), ...(c.accrued ? { commissionsAccrued: c.accrued } : {}) }; }
+    if (key === 'OPTIONS') { const o = await this.res.expireOptions(propertyId); const g = await this.groups.releaseDue(propertyId, bd); const c = await this.commissions.accrueDue(propertyId, bd); return { ...o, ...(g.groups ? { groupsReleased: g.groups, groupRoomNightsReleased: g.roomNights } : {}), ...(g.washes ? { groupWashes: g.washes, groupRoomNightsWashed: g.washedRoomNights } : {}), ...(c.accrued ? { commissionsAccrued: c.accrued } : {}) }; }
     if (key === 'ROOM_CHARGES') {
       const lines = await this.tdb.tx((trx) => this.chargeable(trx, propertyId, bd));
       let nights = 0, total = 0n;
@@ -484,7 +492,7 @@ export class NightAuditService {
       const run = await trx.selectFrom('night_audit_run').selectAll().where('id', '=', runId).where('property_id', '=', propertyId).executeTakeFirst();
       if (!run) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Night audit run not found' });
       const steps = await trx.selectFrom('night_audit_step').selectAll().where('run_id', '=', runId).orderBy('seq').execute();
-      return { id: run.id, businessDate: run.business_date, status: run.status, automatic: run.mode === 'AUTO', startedBy: run.started_by, startedAt: run.started_at, completedAt: run.completed_at, resumedCount: run.resumed_count, overrides: run.overrides, error: run.error, summary: run.summary,
+      return { id: run.id, businessDate: run.business_date, status: run.status, mode: run.mode, automatic: run.mode === 'AUTO', startedBy: run.started_by, startedAt: run.started_at, completedAt: run.completed_at, resumedCount: run.resumed_count, overrides: run.overrides, error: run.error, summary: run.summary,
         reopened: run.reopened_at ? { at: run.reopened_at, by: run.reopened_by, reason: run.reopen_reason, result: run.reopen_result } : null,
         steps: steps.map((s) => ({ key: s.step_key, status: s.status, attempts: s.attempts, startedAt: s.started_at, finishedAt: s.finished_at, result: s.result, error: s.error })) };
     });

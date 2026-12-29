@@ -13,7 +13,7 @@ const Login = z.object({ tenant: z.string().min(2).max(63), email: z.string().em
 const AcceptInvite = z.object({ tenant: z.string().min(2).max(63), token: z.string().min(40).max(200), password: z.string().min(1).max(256) });
 const Code = z.object({ code: z.string().min(6).max(20) });
 const ChangePassword = z.object({ currentPassword: z.string().min(1).max(256), newPassword: z.string().min(1).max(256) });
-const Locale = z.object({ locale: z.enum(['en', 'ur']) });
+const Locale = z.object({ locale: z.enum(['en', 'ur', 'ar']) });
 
 @Controller('v1/auth')
 export class AuthController {

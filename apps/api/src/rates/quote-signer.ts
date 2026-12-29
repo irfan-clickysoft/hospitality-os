@@ -4,7 +4,10 @@ import { currentTenant } from '../tenancy/tenant-context.js';
 
 export interface QuoteClaims {
   tenantId: string; propertyId: string; planId: string; roomTypeId: string; arrival: string; departure: string; adults: number; children: number; extraBeds: number;
-  channel: string; residency: string; companyId: string | null; currency: string; subtotalMinor: string; discountPct: number; discountApproved: boolean;
+  channel: string; residency: string; companyId: string | null;
+  /** The travel agent the booking comes through (D5); absent on quotes made before. */
+  agentId?: string | null;
+  currency: string; subtotalMinor: string; discountPct: number; discountApproved: boolean;
   /** Percentage (basis points) for each night in stay order, when nights are discounted differently; absent means discountPct on every night. */
   nightBp?: number[];
   /** A fixed amount off this room's stay (minor units), instead of a percentage. */
@@ -15,6 +18,8 @@ export interface QuoteClaims {
   approvalId?: string;
   /** The promotion code this price comes from; the booking uses it up once (A7). */
   promoId?: string;
+  /** The exchange rate the guest was shown the price at (D6); the booking keeps it. */
+  fxRateId?: string;
   depositDueMinor: string; nightsHash: string; exp: number;
 }
 

@@ -21,17 +21,20 @@ export const UpdateProperty = z.object({
   city: z.string().trim().min(2).max(80).nullable().optional(), mapsUrl: z.string().trim().max(500).regex(/^https:\/\//, 'Use the full https:// link from Google Maps').nullable().optional(),
   terms: z.string().trim().max(20000).nullable().optional(), registrationRules: z.string().trim().max(8000).nullable().optional(),
   address: z.string().trim().max(300).nullable().optional(), phone: z.string().trim().max(40).nullable().optional(), landline: z.string().trim().max(40).nullable().optional(), receiptFooter: z.string().trim().max(300).nullable().optional(), brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'A colour like #1d4e5f').nullable().optional(),
+  defaultLocale: z.enum(['en', 'ur', 'ar']).optional(),
   checkInTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(), checkOutTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(), version: z.number().int() });
 export const GoLive = z.object({ openingBusinessDate: businessDate.optional() });
 
 export const CreateBuilding = z.object({ name: z.string().min(1).max(80) });
 export const CreateFloor = z.object({ name: z.string().min(1).max(80), buildingId: uuid.nullish(), sortOrder: z.number().int().min(-20).max(200).default(0) });
 
+/** Beds as a choice from a list (D4, 03.08): what room choice matches a guest's wish for two beds or one big bed against. */
+export const BedTypeZ = z.enum(['SINGLE', 'TWIN', 'DOUBLE', 'QUEEN', 'KING', 'TRIPLE', 'QUAD']);
 const roomTypeBase = z.object({
   code: z.string().regex(/^[A-Za-z0-9_-]{1,20}$/), name: z.string().min(2).max(80), description: z.string().max(2000).nullish(),
   maxAdults: z.number().int().min(1).max(20), maxChildren: z.number().int().min(0).max(20).default(0),
   maxOccupancy: z.number().int().min(1).max(30), baseOccupancy: z.number().int().min(1).max(30).default(2),
-  bedConfig: z.string().max(120).nullish(), sizeSqm: z.number().positive().max(10000).nullish(), defaultOverbookLimit: z.number().int().min(0).max(50).default(0),
+  bedConfig: z.string().max(120).nullish(), bedType: BedTypeZ.nullish(), sizeSqm: z.number().positive().max(10000).nullish(), defaultOverbookLimit: z.number().int().min(0).max(50).default(0),
   sortOrder: z.number().int().default(0),
 });
 export const CreateRoomType = roomTypeBase.refine((v) => v.baseOccupancy <= v.maxOccupancy, { message: 'baseOccupancy cannot exceed maxOccupancy' });
@@ -39,7 +42,7 @@ export const UpdateRoomType = patchOf(roomTypeBase).extend({ status: z.enum(['AC
 
 const roomNumber = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 -]{0,11}$/, 'room number: 1–12 letters, digits, space or dash');
 export const CreateRoom = z.object({
-  roomTypeId: uuid, number: roomNumber, floorId: uuid.nullish(), capacityOverride: z.number().int().min(1).max(30).nullish(), bedConfig: z.string().max(120).nullish(),
+  roomTypeId: uuid, number: roomNumber, floorId: uuid.nullish(), capacityOverride: z.number().int().min(1).max(30).nullish(), bedConfig: z.string().max(120).nullish(), bedType: BedTypeZ.nullish(),
   smoking: z.boolean().default(false), accessible: z.boolean().default(false), connectingRoomId: uuid.nullish(), notes: z.string().max(1000).nullish(),
   sizeSqm: z.number().positive().max(10000).nullish(), description: z.string().trim().max(2000).nullish(),
 });
@@ -48,7 +51,7 @@ export const BulkRooms = z.object({
   prefix: z.string().max(4).regex(/^[A-Za-z0-9-]*$/).default(''), smoking: z.boolean().default(false), accessible: z.boolean().default(false),
 }).refine((v) => v.to >= v.from && v.to - v.from < 200, { message: 'range must be ascending and at most 200 rooms' });
 export const UpdateRoom = z.object({
-  number: roomNumber.optional(), roomTypeId: uuid.optional(), floorId: uuid.nullish(), capacityOverride: z.number().int().min(1).max(30).nullish(), bedConfig: z.string().max(120).nullish(),
+  number: roomNumber.optional(), roomTypeId: uuid.optional(), floorId: uuid.nullish(), capacityOverride: z.number().int().min(1).max(30).nullish(), bedConfig: z.string().max(120).nullish(), bedType: BedTypeZ.nullish(),
   smoking: z.boolean().optional(), accessible: z.boolean().optional(), connectingRoomId: uuid.nullish(), notes: z.string().max(1000).nullish(),
   sizeSqm: z.number().positive().max(10000).nullish(), description: z.string().trim().max(2000).nullish(),
   status: z.enum(['ACTIVE', 'INACTIVE']).optional(), version: z.number().int(),

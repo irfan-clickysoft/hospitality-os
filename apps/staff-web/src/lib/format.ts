@@ -1,15 +1,19 @@
+/** The staff app's languages. Defined here, not in i18n/, because the public booking page uses this file and must not reach the staff app's texts. */
+export type Locale = 'en' | 'ur' | 'ar';
+/** The tag for dates and numbers in a language. Digits stay 0–9 in every language, as on bills and receipts. */
+export const intlTag = (l: Locale): string => (l === 'ur' ? 'ur-PK-u-nu-latn' : l === 'ar' ? 'ar-u-nu-latn' : 'en-GB');
 /** Display helpers. Business dates are plain YYYY-MM-DD strings (the property's calendar day) and are never run through time zones. */
 export const addDays = (d: string, n: number): string => { const t = new Date(`${d}T00:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 export const nightsBetween = (a: string, b: string): number => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
 export const dayRange = (from: string, n: number): string[] => Array.from({ length: n }, (_, i) => addDays(from, i));
-export const weekday = (d: string, locale: 'en' | 'ur'): string => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
-export const shortDate = (d: string, locale: 'en' | 'ur'): string => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
+export const weekday = (d: string, locale: Locale): string => new Intl.DateTimeFormat(intlTag(locale), { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
+export const shortDate = (d: string, locale: Locale): string => new Intl.DateTimeFormat(intlTag(locale), { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
 /** Keeps a date or time together, in its own order, inside a sentence written the other way. */
 const together = (s: string): string => `\u2068${s}\u2069`;
 /** A moment on the hotel's own clock, wherever the person looking is: "22 Dec, 14:05". */
-export const dateTime = (iso: string, locale: 'en' | 'ur', timeZone: string): string => together(new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(new Date(iso)));
+export const dateTime = (iso: string, locale: Locale, timeZone: string): string => together(new Intl.DateTimeFormat(intlTag(locale), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(new Date(iso)));
 /** The same for a guest, in words nobody can take for the other half of the day: "24 December, 4:54 am". */
-export const deadlineText = (iso: string, locale: 'en' | 'ur', timeZone: string): string => { const f = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { ...o, timeZone }).format(new Date(iso)); return `${together(f({ day: 'numeric', month: 'long' }))}، ${together(f({ hour: 'numeric', minute: '2-digit', hour12: true }))}`.replace('،', locale === 'ur' ? '،' : ','); };
+export const deadlineText = (iso: string, locale: Locale, timeZone: string): string => { const f = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(intlTag(locale), { ...o, timeZone }).format(new Date(iso)); return `${together(f({ day: 'numeric', month: 'long' }))}، ${together(f({ hour: 'numeric', minute: '2-digit', hour12: true }))}`.replace('،', locale === 'ur' ? '،' : ','); };
 /** The value for an <input type="datetime-local"> that shows this moment on the hotel's clock ("2026-12-28T06:00"), wherever the person typing is. */
 export const wallInput = (ms: number, timeZone: string): string => {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));

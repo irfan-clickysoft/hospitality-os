@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeTax, taxAs, taxOn, type TaxVersionRule } from './engine.js';
+import { computeTax, netFromGross, ratesFor, taxAs, taxOn, type TaxVersionRule } from './engine.js';
 
 // Fictional test rates — the product ships with none. They exist only to prove the arithmetic.
 const v = (o: Partial<TaxVersionRule> & { id: string; code: string; rateBp: number }): TaxVersionRule => ({ appliesTo: ['ROOM', 'ROOM_EXTRAS'], residency: null, effectiveFrom: '2026-01-01', effectiveTo: null, ...o });
@@ -27,4 +27,26 @@ describe('tax arithmetic', () => {
     expect(computeTax([v({ id: 'a', code: 'A', rateBp: 1000 })], ctx, 0n)).toEqual([]);
   });
   it('taxes a room discount as room', () => { expect(taxAs('ROOM_DISCOUNT')).toBe('ROOM'); expect(taxAs('FNB')).toBe('FNB'); });
+  it('leaves out the codes an exemption certificate covers', () => {
+    const vs = [v({ id: 'a', code: 'SRB', rateBp: 1600 }), v({ id: 'b', code: 'LEVY', rateBp: 200 })];
+    expect(computeTax(vs, ctx, 10000n, (c) => c === 'SRB').map((l) => l.code)).toEqual(['LEVY']);
+    expect(ratesFor(vs, ctx)).toEqual([1600, 200]);
+  });
+});
+
+describe('a price that includes tax', () => {
+  const back = (gross: bigint, bps: number[]): [bigint, bigint] => { const n = netFromGross(gross, bps); return [n, n + bps.reduce((a, bp) => a + taxOn(n, bp), 0n)]; };
+  it('finds the amount before tax that comes back to the price', () => {
+    expect(back(1160000n, [1600])).toEqual([1000000n, 1160000n]);
+    expect(back(1200000n, [1600])).toEqual([1034483n, 1200000n]);        // 10,344.83 + 1,655.17 = 12,000.00
+    expect(back(845000n, [1600])).toEqual([728448n, 845000n]);
+    expect(back(999n, [500])).toEqual([951n, 999n]);
+  });
+  it('rounds each rate on its own, as the ledger does', () => {
+    for (const g of [1n, 7n, 99n, 1000n, 123457n, 1200000n, 3333333n]) { const [, total] = back(g, [1600, 200]); expect(total <= g && g - total <= 1n).toBe(true); }
+  });
+  it('never comes to more than the price, and leaves a price without tax alone', () => {
+    for (let g = 1n; g < 3000n; g += 7n) { const [, total] = back(g, [1300, 700, 100]); expect(total <= g).toBe(true); }
+    expect(netFromGross(5000n, [])).toBe(5000n); expect(netFromGross(0n, [1600])).toBe(0n);
+  });
 });

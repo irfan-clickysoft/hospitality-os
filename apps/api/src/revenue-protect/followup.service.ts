@@ -63,16 +63,16 @@ export class FollowUpService {
     const now = this.clock.now();
     return this.tdb.tx(async (trx) => {
       const p = await this.rp.prop(trx, propertyId);
-      const rows = (await sql<{ id: string; source: string; company_id: string | null; created_at: Date; deadline: Date | null; arrival: string; nights: number; rooms: number; value: string; told_at: Date | null; asked_at: Date | null; request_from: Date | null; done: string[] }>`
+      const rows = (await sql<{ id: string; source: string; company_id: string | null; created_at: Date; deadline: Date | null; arrival: string; nights: number; rooms: number; value: string; told_at: Date | null; asked_at: Date | null; request_from: Date | null; risk_level: string | null; done: string[] }>`
         SELECT r.id, r.source, r.company_id, r.guarantee_deadline AS deadline,
           -- when the booking was made by the application's clock (its first terms), else when it was stored
-          coalesce((SELECT (t.terms ->> 'evaluatedAt')::timestamptz FROM reservation_payment_terms t WHERE t.tenant_id = r.tenant_id AND t.reservation_id = r.id AND t.version = 1), r.created_at) AS created_at, l.arrival, l.nights, l.rooms, l.value, q.told_at, q.created_at AS asked_at, tm.request_from,
+          coalesce((SELECT (t.terms ->> 'evaluatedAt')::timestamptz FROM reservation_payment_terms t WHERE t.tenant_id = r.tenant_id AND t.reservation_id = r.id AND t.version = 1), r.created_at) AS created_at, l.arrival, l.nights, l.rooms, l.value, q.told_at, q.created_at AS asked_at, tm.risk_level, tm.request_from,
           ARRAY(SELECT k.step_key FROM rp_task k WHERE k.tenant_id = r.tenant_id AND k.reservation_id = r.id) AS done
         FROM reservation r
         JOIN LATERAL (SELECT min(arrival)::text AS arrival, max(departure - arrival)::int AS nights, count(*)::int AS rooms, sum(total_minor)::text AS value
           FROM reservation_room WHERE tenant_id = r.tenant_id AND reservation_id = r.id AND status IN ('OPTION','CONFIRMED')) l ON l.arrival IS NOT NULL
         LEFT JOIN LATERAL (SELECT told_at, created_at FROM online_payment_request WHERE tenant_id = r.tenant_id AND reservation_id = r.id ORDER BY created_at DESC LIMIT 1) q ON true
-        LEFT JOIN LATERAL (SELECT request_from FROM reservation_payment_terms WHERE tenant_id = r.tenant_id AND reservation_id = r.id ORDER BY version DESC LIMIT 1) tm ON true
+        LEFT JOIN LATERAL (SELECT request_from, terms -> 'risk' ->> 'level' AS risk_level FROM reservation_payment_terms WHERE tenant_id = r.tenant_id AND reservation_id = r.id ORDER BY version DESC LIMIT 1) tm ON true
         WHERE r.tenant_id = ${currentTenant().tenantId} AND r.property_id = ${propertyId} AND (r.status = 'CONFIRMED' OR (r.status = 'OPTION' AND r.confirm_on_payment))
           AND r.deposit_required_minor > r.deposit_paid_minor AND r.guarantee_type <> 'COMPANY' AND l.arrival >= ${p.business_date}
           AND coalesce((SELECT x.kind FROM rp_exception x WHERE x.tenant_id = r.tenant_id AND x.reservation_id = r.id ORDER BY x.created_at DESC LIMIT 1), 'REVOKE') <> 'WAIVE'
@@ -87,7 +87,7 @@ export class FollowUpService {
         }
         if (from !== null && from > now) continue;                                                                   // not before the booking's terms allow asking
         const base = Math.max(new Date(r.told_at ?? r.asked_at ?? r.created_at).getTime(), from ?? 0);
-        const seg = segmentOf({ arrival: r.arrival, businessDate: p.business_date, nights: r.nights, rooms: r.rooms, valueMinor: BigInt(r.value), companyId: r.company_id }, s);
+        const seg = segmentOf({ arrival: r.arrival, businessDate: p.business_date, nights: r.nights, rooms: r.rooms, valueMinor: BigInt(r.value), companyId: r.company_id, riskLevel: r.risk_level }, s);
         const due = dueSteps(stepsFor(s, seg), { baseMs: base, deadlineMs: r.deadline ? new Date(r.deadline).getTime() : null, nowMs: now, done: new Set(r.done) });
         if (!due.length) continue;
         const keep = new Set([due.filter((d) => d.action !== 'DEADLINE_REVIEW').at(-1)?.key, due.find((d) => d.action === 'DEADLINE_REVIEW')?.key].filter(Boolean));

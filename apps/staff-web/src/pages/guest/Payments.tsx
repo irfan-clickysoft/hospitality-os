@@ -153,11 +153,14 @@ function PriceTable({ pr, rooms }: { pr: Extract<Pricing, { billedTo: 'GUEST' }>
               {several && (r.periods.length > 1 || r.discount) && <tr className="sub"><th scope="row">{t('gk.roomTotal', { n: i + 1 })}</th><td className="num"><M a={r.total} /></td></tr>}
             </Fragment>))}
           <tr className="line"><th scope="row">{t('gp.roomCharges')}</th><td className="num"><M a={pr.roomTotal} /></td></tr>
+          {pr.extras?.length ? <tr className="room"><th colSpan={2} scope="colgroup"><strong>{t('xs.title')}</strong></th></tr> : null}
+          {pr.extras?.map((x, i) => <tr key={`x${i}`}><th scope="row"><bdi>{own(x.name)}</bdi>{x.quantity > 1 ? ` × ${x.quantity}` : ''} · {short(x.on)}{x.time ? ` ${x.time}` : ''}{x.transfer?.flight ? <> · <bdi dir="ltr">{x.transfer.flight}</bdi></> : null}</th><td className="num"><M a={x.amount} /></td></tr>)}
           {pr.taxes.map((x) => <tr key={`${x.name}${x.ratePercent}`} className="tax"><th scope="row">{x.name.includes(`${x.ratePercent}%`) ? own(x.name) : `${own(x.name)} ${x.ratePercent}%`}</th><td className="num"><M a={x.amount} /></td></tr>)}
           {pr.other && <tr><th scope="row">{t('gp.other')}</th><td className="num"><M a={pr.other} /></td></tr>}
         </tbody>
         <tfoot><tr><th scope="row">{pr.taxes.length ? t('gp.totalIncTax') : t('gp.total')}</th><td className="num"><M a={pr.other ? { ...pr.total, amount: ((minor(pr.total) + minor(pr.other)) / 100).toFixed(2) } : pr.total} /></td></tr></tfoot>
       </table>
+      {pr.inCurrency && <p className="small fxline"><span dir="ltr">{t('fx.about', { amount: money({ amount: pr.inCurrency.total, currency: pr.inCurrency.currency }) })}</span> <span className="muted">{t('fx.at', { rate: pr.inCurrency.rate, base: pr.inCurrency.base, cur: pr.inCurrency.currency, date: shortDate(pr.inCurrency.date, locale) })}. {t('fx.billNote', { base: pr.inCurrency.base, cur: pr.inCurrency.currency })}</span></p>}
       <p className="muted small">{pr.taxes.length ? t('gp.priceNote') : t('gp.priceNoteNoTax')}</p>
     </details>
   );

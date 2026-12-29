@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { shortDate, whatsappNumber } from '../lib/format.js';
@@ -170,7 +170,7 @@ function DetailSheet({ base, id, onChanged, onClose }: { base: string; id: strin
           <div className="row"><input value={f.reason} placeholder={t('common.reason')} onChange={(e) => setF({ ...f, reason: e.target.value })} /><button disabled={busy || f.reason.trim().length < 3} onClick={() => act('reopen', { reason: f.reason.trim() })}>{t('lfw.reopen')}</button></div>)}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         <h3>{t('rs.tab.history')}</h3>
-        <ul className="plain small">{o.events.map((e, i) => <li key={i} className="row between"><span>{t(`lfw.e.${e.action}` as Key) === `lfw.e.${e.action}` ? e.action : t(`lfw.e.${e.action}` as Key)}{e.note ? ` · ${e.note}` : ''}</span><span className="muted">{e.by} · {new Date(e.at).toLocaleString(locale === 'ur' ? 'ur-PK' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })}</span></li>)}</ul>
+        <ul className="plain small">{o.events.map((e, i) => <li key={i} className="row between"><span>{t(`lfw.e.${e.action}` as Key) === `lfw.e.${e.action}` ? e.action : t(`lfw.e.${e.action}` as Key)}{e.note ? ` · ${e.note}` : ''}</span><span className="muted">{e.by} · {new Date(e.at).toLocaleString(intlTag(locale), { dateStyle: 'short', timeStyle: 'short' })}</span></li>)}</ul>
       </>)}
     </Sheet>
   );

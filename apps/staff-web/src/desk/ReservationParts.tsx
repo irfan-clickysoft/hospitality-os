@@ -123,6 +123,7 @@ export function FolioPanel({ f, r, online, open, onAskAgain, onChanged }: { f: F
         <h3>{t('fo.payments')}</h3>
         <ul className="plain">{f.payments.map((p) => (
           <li key={p.id} className="card inner small"><div className="row between"><span>{t(`pay.k.${p.kind === 'REFUND' ? 'REFUND' : p.kind}` as Key)} · {t(`pay.m.${p.method}` as Key)}{p.reference ? ` · ${p.reference}` : ''}</span><strong>{money(p.amount)}</strong></div>
+            {p.foreign && <span className="muted" dir="ltr">{t('fc.paidLine', { amount: money(p.foreign.amount), rate: p.foreign.rate, base: p.amount.currency, cur: p.foreign.currency })}{p.foreign.change.amount !== '0.00' ? ` · ${t('fc.changeLine', { amount: money(p.foreign.change) })}` : ''}</span>}
             {p.account && <span className="muted">{t('pay.paidInto')}: <AccountName a={p.account} /></span>}
             <div className="row between"><Badge tone={p.status === 'CAPTURED' ? 'clean' : p.status === 'PENDING_VERIFICATION' ? 'warn' : 'neutral'}>{t(`pay.s.${p.status}` as Key)}</Badge>
               <span className="row">{p.status === 'CAPTURED' && p.kind !== 'REFUND' && !p.online && can('payment.void') && <button className="link" onClick={() => open('void', p.id)}>{t('fo.void')}</button>}

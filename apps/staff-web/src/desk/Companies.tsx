@@ -8,7 +8,11 @@ import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { EmailSend } from './EmailSend.js';
+import { CompanyBilling, CompanyContacts, CompanyPeople } from './CompanyContacts.js';
+import { AdjustItem, CompanyAdjustments, CompanyReminders, PendingAdjustments, ReceivablesSettings } from './ArAdjustments.js';
 import { AccountPicker } from './AccountPicker.js';
+import { AccountSales } from './Sales.js';
+import { AccountContracts } from './SalesContracts.js';
 import type { Billing, CompanyLite } from './BillToCompany.js';
 import type { Amount } from './types.js';
 import { Waiting } from '../ui/Waiting.js';
@@ -25,7 +29,8 @@ export function Companies() {
   const { t } = useT();
   const { can } = useAuth();
   const [q, setQ] = useState(''); const [open, setOpen] = useState<string | null>(null); const [creating, setCreating] = useState(false);
-  const list = useLive<{ items: Company[] }>(`/v1/companies${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`, 60_000);
+  const params = new URLSearchParams({ ...(q.trim() ? { q: q.trim() } : {}) }).toString();
+  const list = useLive<{ items: Company[] }>(`/v1/companies${params ? `?${params}` : ''}`, 60_000);
   const aging = useLive<Aging>('/v1/ar/aging', 120_000);
   const pending = useLive<{ items: Receipt[] }>(can('ar.verify') ? '/v1/ar/receipts?status=PENDING_VERIFICATION' : null, 60_000);
   const reload = () => { list.reload(); aging.reload(); pending.reload(); };
@@ -38,6 +43,7 @@ export function Companies() {
           {BUCKETS.map((b) => !zero(aging.data!.totals[b]) && <div key={b} className="row between"><span className="muted">{t(`ar.b.${b}` as Key)}</span><span dir="ltr">{money(aging.data!.totals[b]!)}</span></div>)}
         </div>)}
       {pending.data && pending.data.items.length > 0 && <PendingReceipts items={pending.data.items} onDone={reload} />}
+      <PendingAdjustments onChanged={reload} />
       <div className="row"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('ar.search')} aria-label={t('ar.search')} />{can('company.manage') && <button className="primary" onClick={() => setCreating(true)}>{t('ar.newCompany')}</button>}</div>
       {!list.data ? <Waiting on={list} /> : list.data.items.length === 0 ? <Empty text={t('common.none')} /> : (
         <ul className="plain rows">{list.data.items.map((c) => (
@@ -45,6 +51,7 @@ export function Companies() {
             <span className="rc-main"><strong>{c.name}</strong><span className="muted small">{t('ar.limit', { amount: money(c.creditLimit) })} · {t('ar.terms', { n: c.termsDays })}</span></span>
             <span className="rc-side"><strong>{c.owed ? money(c.owed) : ''}</strong>{c.overdue && !zero(c.overdue) ? <Badge tone="dirty">{t('ar.overdueAmount', { amount: money(c.overdue) })}</Badge> : c.status !== 'ACTIVE' ? <Badge tone={statusTone(c.status)}>{t(`co.s.${c.status}` as Key)}</Badge> : null}</span>
           </button></li>))}</ul>)}
+      {can('finance.setup') && <ReceivablesSettings />}
       {creating && <CompanyForm onDone={(id) => { setCreating(false); reload(); setOpen(id); }} onClose={() => setCreating(false)} />}
       {open && <CompanySheet id={open} onChanged={reload} onClose={() => setOpen(null)} />}
     </section>
@@ -105,8 +112,10 @@ function CompanySheet({ id, onChanged, onClose }: { id: string; onChanged: () =>
   const co = useLive<Company>(`/v1/companies/${id}`, 30_000);
   const items = useLive<{ items: Array<Billing & { confirmationNo: string | null; guest: string | null; invoices: string[] }> }>(`/v1/companies/${id}/items?open=true`, 30_000);
   const [dialog, setDialog] = useState<'edit' | 'receipt' | 'status' | 'send' | null>(null);
+  const [adjusted, setAdjusted] = useState<{ n: number; msg: string | null }>({ n: 0, msg: null });
   const c = co.data;
   const done = () => { co.reload(); items.reload(); onChanged(); setDialog(null); };
+  const afterAdjust = (msg: string | null) => { co.reload(); items.reload(); onChanged(); setAdjusted((x) => ({ n: x.n + 1, msg })); };
   return (
     <Sheet title={c?.name ?? '…'} onClose={onClose}>
       {!c ? <Waiting on={co} /> : (<>
@@ -127,13 +136,22 @@ function CompanySheet({ id, onChanged, onClose }: { id: string; onChanged: () =>
           {can('company.manage') && <button onClick={() => setDialog('edit')}>{t('common.edit')}</button>}
           {can('company.manage') && <button onClick={() => setDialog('status')}>{t('co.status')}</button>}
         </div>
+        <CompanyContacts companyId={c.id} archived={c.status === 'ARCHIVED'} />
+        <CompanyPeople companyId={c.id} />
+        <CompanyBilling companyId={c.id} archived={c.status === 'ARCHIVED'} />
         <h3>{t('ar.openItems')}</h3>
         {!items.data ? <Waiting on={items} /> : items.data.items.length === 0 ? <p className="muted small">{t('common.none')}</p> : (
           <ul className="plain small">{items.data.items.map((i) => (
             <li key={i.id} className="card inner stack">
               <div className="row between"><span>{i.confirmationNo} · {i.guest}</span><strong>{money(i.open)}</strong></div>
               <div className="row between"><span className="muted">{i.billedOn} → {t('ar.due', { date: i.dueOn })}{i.invoices.length ? ` · ${i.invoices.join(', ')}` : ''}</span>{i.overdue && <Badge tone="dirty">{t('ar.overdue')}</Badge>}</div>
+              {can('ar.receipt') && c.status !== 'ARCHIVED' && <div><AdjustItem item={i} onDone={afterAdjust} /></div>}
             </li>))}</ul>)}
+        {adjusted.msg && <p className="okbox" role="status">{adjusted.msg}</p>}
+        <CompanyAdjustments companyId={c.id} reloadKey={adjusted.n} onChanged={() => afterAdjust(null)} />
+        <CompanyReminders companyId={c.id} />
+        {can('sales.view') && <AccountSales companyId={c.id} />}
+        {can('sales.view') && <AccountContracts companyId={c.id} />}
         {dialog === 'send' && <SendStatement company={c} onClose={() => setDialog(null)} />}
         {dialog === 'edit' && <CompanyForm company={c} onDone={done} onClose={() => setDialog(null)} />}
         {dialog === 'receipt' && <ReceiptSheet company={c} onDone={done} onClose={() => setDialog(null)} />}

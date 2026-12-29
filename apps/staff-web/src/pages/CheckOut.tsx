@@ -41,7 +41,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
   const mineNow = f?.projection.rooms?.find((x) => x.lineId === ln.id);
   const leavesOn = mineNow?.leavesOn ?? businessDate; const choices = mineNow?.leaveChoices ?? [];
   const [leftOn, setLeftOn] = useState(''); const picked = choices.slice(1).find((c) => c.date === leftOn);
-  const goes = picked?.date ?? leavesOn; const early = goes < ln.departure;
+  const goes = picked?.date ?? leavesOn; const dayUse = ln.dayUse ?? null; const early = goes < ln.departure && !dayUse;   // a day use (D4) leaves the day it came by plan
   const auditLate = businessDate < leavesOn && ln.arrival < leavesOn;      // somebody who only came this morning did not sleep here last night
   const overstayed = auditLate && businessDate <= ln.departure && leavesOn > ln.departure;
   // a guest who checks in and leaves the same day has had a short stay: how it is charged is chosen here, and the bill below follows the choice
@@ -155,6 +155,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
           {overstayed && <Banner level="ACTION" title={t('co.overstayTitle', { date: day(ln.departure) })} action={!res.group && can('frontdesk.check_in') ? <button disabled={offline} onClick={() => setExtending(true)}>{t('ex.title')}</button> : undefined}>{t('co.overstay')}</Banner>}
           {choices.length > 1 && can('reservation.override_rate') && <Field label={t('co.leftOn')} hint={t('co.leftOnHint')}>{(p) => <select {...p} value={picked?.date ?? ''} onChange={(e) => { mine.current = true; setLeftOn(e.target.value); }}>
                 {choices.map((c, k) => <option key={c.date} value={k ? c.date : ''}>{t(c.nights === 1 ? 'co.leftOpt1' : 'co.leftOpt', { date: day(c.date), n: c.nights })}</option>)}</select>}</Field>}
+          {dayUse && <p className="muted small">{t('du.atCheckOut', { from: dayUse.from, to: dayUse.to })}</p>}
           {early && <p className="muted small">{t('co.early', { date: day(ln.departure) })}{notStayed > 0 && <> {t('co.notStayed', { amount: money(asAmount(notStayed, cur)) })}</>}</p>}
           <OpenFood items={orders} title={t('co.openFoodTitle')} canDrop busy={busy} offline={offline} run={run} onChanged={() => { mine.current = true; pre.reload(); stay.refresh(); }}>{t('co.openFoodText')}</OpenFood>
           {food.length > 0 && <Banner level="ACTION" title={t('co.foodTitle')} action={can('fnb.order') ? <Link className="button" to="/tasks?tab=kitchen">{t('co.foodOpen')}</Link> : undefined}>

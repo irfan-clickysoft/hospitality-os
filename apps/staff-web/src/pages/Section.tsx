@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { helpTopicFor } from './Help.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { api } from '../api/client.js';
 import { useAction } from '../lib/action.js';
@@ -8,7 +8,7 @@ import { useAuth, useLive } from '../state.js';
 import type { ListItem, RackData, RackRoom } from '../desk/types.js';
 import { Banner, PHONE, ResStatus, RoomState, StatusBadge, Tabs, useMedia } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
-import { Chip, Empty, ErrorLine } from '../ui/kit.js';
+import { Chip, Empty, ErrorLine, hkNotReady } from '../ui/kit.js';
 import { Link, useRoute, useSetQuery } from '../shell/router.js';
 import { GuestProfile } from './GuestProfile.js';
 import { GuestDuplicates } from '../desk/GuestExtras.js';
@@ -54,7 +54,7 @@ function GuestStays({ id }: { id: string }) {
   if (!stays.data) return <Waiting on={[g, stays]} rows={2} />;
   if (!stays.data.items.length) return <p className="muted small">{t('guests.noStays')}</p>;
   return <ul className="plain">{stays.data.items.filter((i) => i.guest.fullName === name).map((i) => (
-    <li key={i.lineId}><Link to={bookingLink(i.reservationId, i.lineId)} className="qrow slim"><span className="q-main"><strong>{i.confirmationNo}</strong><span className="muted small">{new Date(`${i.arrival}T00:00:00Z`).toLocaleDateString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })} → {i.departure} · {i.roomType?.code}</span></span><span className="q-badges"><ResStatus status={i.status} /></span><span className="q-next"><Icon name="chevron" size={18} /></span></Link></li>))}</ul>;
+    <li key={i.lineId}><Link to={bookingLink(i.reservationId, i.lineId)} className="qrow slim"><span className="q-main"><strong>{i.confirmationNo}</strong><span className="muted small">{new Date(`${i.arrival}T00:00:00Z`).toLocaleDateString(intlTag(locale), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })} → {i.departure} · {i.roomType?.code}</span></span><span className="q-badges"><ResStatus status={i.status} /></span><span className="q-next"><Icon name="chevron" size={18} /></span></Link></li>))}</ul>;
 }
 
 /** Find a guest by name, phone or email, and see their stays. */
@@ -84,7 +84,7 @@ export function Guests() {
 }
 
 type RoomFilter = 'all' | 'ready' | 'dirty' | 'occupied' | 'blocked';
-const roomFilter = (r: RackRoom, f: RoomFilter): boolean => f === 'all' || (f === 'ready' && r.readyToSell) || (f === 'dirty' && (r.hkStatus === 'DIRTY' || r.hkStatus === 'CLEANING')) || (f === 'occupied' && r.occupancy === 'OCCUPIED') || (f === 'blocked' && r.blocks.length > 0);
+const roomFilter = (r: RackRoom, f: RoomFilter): boolean => f === 'all' || (f === 'ready' && r.readyToSell) || (f === 'dirty' && hkNotReady(r.hkStatus)) || (f === 'occupied' && r.occupancy === 'OCCUPIED') || (f === 'blocked' && r.blocks.length > 0);
 
 /** The house right now, room by room. A list rather than a grid so it reads the same on a phone. */
 export function RoomsLive() {
@@ -117,7 +117,7 @@ export function RoomsLive() {
               <span className="q-main"><strong>{t('d.room')} {r.number}</strong><span className="muted small">{stay ? `${stay.guestName} · ${stay.confirmationNo}` : t(`occ.${r.occupancy}` as Key)}</span>{r.inHouse && next && next.lineId !== r.inHouse.lineId && <span className="muted small">{t('rooms.next', { guest: next.guestName, no: next.confirmationNo })}</span>}</span>
               <span className="q-badges"><RoomState hk={r.hkStatus} />{r.blocks.length > 0 && <StatusBadge tone="danger" icon="stop">{t('bl.ROOM_OUT_OF_SERVICE')}</StatusBadge>}{r.arrivingToday && <StatusBadge tone="info" icon="clock">{t('rooms.arriving')}</StatusBadge>}{r.dueOutToday && <StatusBadge tone="neutral" icon="clock">{t('rooms.dueOut')}</StatusBadge>}</span>
             </>);
-            const dirty = r.hkStatus === 'DIRTY' || r.hkStatus === 'CLEANING';
+            const dirty = hkNotReady(r.hkStatus);
             return (
               <li key={r.id} className="rowwrap">
                 {stay ? <Link to={bookingLink(stay.reservationId, stay.lineId)} className="qrow">{inner}<span className="q-next"><Icon name="chevron" size={18} /></span></Link> : <div className="qrow static">{inner}</div>}

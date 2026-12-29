@@ -18,8 +18,9 @@ interface Charge { id: string; txnCode: string; description: string | null; busi
 interface Win { id: string; no: number; folioNo: string; label: string | null; status: string; payer: { kind: 'GUEST' | 'COMPANY' | 'OTHER'; name: string; companyId?: string }; balance: Amount; charges: Charge[] }
 interface Windows {
   windows: Win[]; routes: Array<{ key: string; folioId: string }>; total: Amount; credit: { limit: Amount | null; over: boolean; by: Amount | null };
-  fixedCharges: Array<{ id: string; lineId: string; lineNo: number; txnCode: string; description: string; amount: Amount; quantity: number; frequency: 'NIGHTLY' | 'ONCE'; startDate: string; endDate: string | null; stopped: boolean }>;
+  fixedCharges: Array<{ id: string; lineId: string; lineNo: number; txnCode: string; description: string; amount: Amount; quantity: number; frequency: 'NIGHTLY' | 'ONCE'; startDate: string; endDate: string | null; stopped: boolean; extraId?: string | null }>;
   paidOuts: Array<{ id: string; amount: Amount; payee: string; reason: string; receiptRef: string | null; at: string }>;
+  companyBilling: { companyId: string; company: string; pays: string[]; note: string | null; applied: boolean } | null;
 }
 const KEYS = ['ROOM', 'FNB', 'LAUNDRY', 'MINIBAR', 'TRANSPORT', 'PAID_OUT', 'OTHER'] as const;
 const CODES = ['MISC', 'LAUNDRY', 'FNB', 'MINIBAR', 'TRANSPORT_OWNED', 'TRANSPORT_THIRDPARTY'] as const;
@@ -50,6 +51,7 @@ export function BillWindows({ r, onChanged }: { r: ReservationDetail; onChanged:
       <h2 id="h-bw">{t('bw.title')}</h2>
       <p className="muted small">{t('bw.help')}</p>
       <CreditLimit r={r} v={v} onDone={() => done(t('bw.limitSaved'))} />
+      {v.companyBilling && <CompanyBillingLine base={base} r={r} cb={v.companyBilling} canApply={post && live} onDone={(m) => done(m)} />}
       {msg && <p className="okbox" role="status">{msg}</p>}
       <ul className="plain stack">{v.windows.map((w) => (
         <li key={w.id} className="card inner stack" aria-label={winName(w)}>
@@ -69,6 +71,26 @@ export function BillWindows({ r, onChanged }: { r: ReservationDetail; onChanged:
       {v.paidOuts.length > 0 && <><h3>{t('po.title')}</h3><ul className="plain small">{v.paidOuts.map((p) => <li key={p.id}>{p.payee} · <span dir="ltr">{money(p.amount)}</span> · {p.reason}{p.receiptRef ? ` · ${p.receiptRef}` : ''}</li>)}</ul></>}
       <FixedCharges base={base} r={r} v={v} onDone={() => done(t('fc.saved'))} />
     </section>
+  );
+}
+
+/** Phase 2, work package D2, slice 2: the booking's company's standing billing instructions (11.04), and applying them to a booking made before them. */
+function CompanyBillingLine({ base, r, cb, canApply, onDone }: { base: string; r: ReservationDetail; cb: NonNullable<Windows['companyBilling']>; canApply: boolean; onDone: (m: string) => void }) {
+  const { t } = useT();
+  const a = useAction();
+  const list = cb.pays.map((k) => t(`bw.key.${k}` as Key)).join(', ');
+  const apply = async () => {
+    const res = await a.run(() => api<{ window: { no: number }; keptAsSet: string[] }>('POST', `${base}/reservations/${r.id}/company-billing`, {}));
+    if (res) onDone([t('cbi.applied', { n: res.window.no }), res.keptAsSet.length ? t('cbi.kept', { list: res.keptAsSet.map((k) => t(`bw.key.${k}` as Key)).join(', ') }) : ''].filter(Boolean).join(' '));
+  };
+  return (
+    <div className="card inner stack small" role="note" aria-label={t('cbi.title')}>
+      <strong>{cb.pays.length ? t('cbi.onBooking', { company: cb.company, list }) : t('cbi.nothing', { company: cb.company })}</strong>
+      {cb.note && <span>{cb.note}</span>}
+      {cb.pays.length > 0 && !cb.applied && <span className="muted">{t('cbi.notApplied')}</span>}
+      <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
+      {cb.pays.length > 0 && !cb.applied && canApply && <div><button disabled={a.busy} onClick={apply}>{t('cbi.apply')}</button></div>}
+    </div>
   );
 }
 
@@ -212,7 +234,7 @@ function FixedCharges({ base, r, v, onDone }: { base: string; r: ReservationDeta
       <h3>{t('fc.title')}</h3>
       {v.fixedCharges.length === 0 ? <p className="muted small">{t('fc.none')}</p> : <ul className="plain small">{v.fixedCharges.map((c) => (
         <li key={c.id} className="row between wrap"><span>{c.description} · <span dir="ltr">{money(c.amount)}</span>{c.quantity > 1 ? ` × ${c.quantity}` : ''} · {c.frequency === 'ONCE' ? t('fc.onceOn', { date: shortDate(c.startDate, locale) }) : t('fc.nightlyFrom', { date: shortDate(c.startDate, locale) })}{c.endDate ? ` → ${shortDate(c.endDate, locale)}` : ''}{lines.length > 1 ? ` · ${t('fc.room', { n: c.lineNo })}` : ''}</span>
-          {c.stopped ? <span className="muted">{t('fc.stopped')}</span> : may && <button className="link small" disabled={a.busy} onClick={async () => { if (await a.run(() => api('POST', `${base}/reservations/${r.id}/fixed-charges/${c.id}/stop`, {}))) onDone(); }}>{t('fc.stop')}</button>}</li>))}</ul>}
+          {c.stopped ? <span className="muted">{t('fc.stopped')}</span> : c.extraId ? <span className="muted">{t('xs.extra')}</span> : may && <button className="link small" disabled={a.busy} onClick={async () => { if (await a.run(() => api('POST', `${base}/reservations/${r.id}/fixed-charges/${c.id}/stop`, {}))) onDone(); }}>{t('fc.stop')}</button>}</li>))}</ul>}
       {may && lines.length > 0 && (open ? (
         <fieldset className="stack"><legend>{t('fc.add')}</legend>
           <p className="muted small">{t('fc.help')}</p>

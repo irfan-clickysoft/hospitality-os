@@ -1,8 +1,9 @@
 import { RegSign } from '../desk/RegExtras.js';
 import { GuestKnown } from '../desk/GuestExtras.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { BookingCurrency } from '../desk/Currencies.js';
 import { api, ApiError, NetworkError } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { GuestMessagePicker } from '../desk/GuestMessage.js';
@@ -22,14 +23,21 @@ import { EditBookingSheet } from '../desk/EditBooking.js';
 import { OtaReference } from '../desk/OtaReference.js';
 import { AlertsBlock } from '../desk/Alerts.js';
 import { FilesBlock, MessagesBlock, TracesBlock, WakeUpBlock } from '../desk/DeskServices.js';
+import { PreCheckinBlock } from '../desk/PreCheckinDesk.js';
 import { AgentLine } from '../desk/AgentPicker.js';
 import { segName, useSegments } from '../desk/Segments.js';
 import { NewBooking } from '../desk/NewBooking.js';
 import { UndoCheckOut } from '../desk/StayBatch.js';
+import { TaxExemptions } from '../desk/TaxExemptions.js';
 import { BillWindows, CreditBadge } from '../desk/BillWindows.js';
+import { StayExtras } from '../desk/Extras.js';
+import { StayOffers } from '../desk/Offers.js';
+import { StayRoomChoice } from '../desk/RoomChoice.js';
+import { StaySharing } from '../desk/Sharing.js';
 import { MoveBranchSheet, mayMove, useOpenAt } from '../desk/Branches.js';
 import type { Line, ReservationDetail } from '../desk/types.js';
 import { Banner, ConfirmCard, InlineConfirm, ResStatus, RoomState, SaveState, Skeleton, StatusBadge, Tabs, type SaveStatus } from '../ui/ds.js';
+import { MemberBadge } from '../desk/Loyalty.js';
 import { Icon } from '../ui/icons.js';
 import { ErrorLine } from '../ui/kit.js';
 import { useInbox, useRegisterCommands } from '../shell/context.js';
@@ -52,7 +60,7 @@ export function ConflictBanner({ stay }: { stay: Stay }) {
   const c: Changed = stay.changes[0]!;
   if (c.kind === 'money') return <Banner level="INFO" title={t('conflict.money')} action={<button onClick={stay.acknowledge}>{t('conflict.moneyOk')}</button>}>{t('conflict.moneyText', { amount: money(stay.r!.guarantee.depositPaid) })}</Banner>;
   const last = stay.r?.history[stay.r.history.length - 1];
-  const when = last ? new Date(last.at).toLocaleTimeString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
+  const when = last ? new Date(last.at).toLocaleTimeString(intlTag(locale), { hour: '2-digit', minute: '2-digit' }) : '';
   const what = c.kind === 'status' ? t('conflict.status', { status: t(`rs.${c.status}` as Key) }) : c.kind === 'room' ? t('conflict.room', { room: c.room ?? t('d.noRoom') }) : t('conflict.other');
   return <Banner level="BLOCKER" title={t('conflict.title')} action={<button className="primary" onClick={stay.acknowledge}>{t('conflict.review')}</button>}>{what}{when ? ` · ${t('conflict.at', { time: when })}` : ''}</Banner>;
 }
@@ -101,7 +109,7 @@ function ContextRail({ stay }: { stay: Stay }) {
   return (
     <section className="rail-ctx" aria-label={t('ws.context')}>
       <section className="ctx-card" aria-labelledby="ctx-guest"><h2 id="ctx-guest">{t('ws.guest')}</h2>
-        <p><strong>{r.guest.fullName}</strong>{r.guest.vip && <> <StatusBadge tone="info" icon="info">{t('q.vip')}</StatusBadge></>}</p>
+        <p><strong>{r.guest.fullName}</strong>{r.guest.vip && <> <StatusBadge tone="info" icon="info">{t('q.vip')}</StatusBadge></>} <MemberBadge guestId={r.guest.id} /></p>
         <p className="small muted">{r.guest.nationality ?? ''}{r.guest.nationality ? ' · ' : ''}{can('reservation.modify')
           ? <select aria-label={t('ws.source')} value={r.source} onChange={async (e) => { setSrcMsg(null); try { await api('PATCH', `/v1/properties/${property!.id}/reservations/${r.id}`, { source: e.target.value, version: r.version }); stay.refresh(); } catch (err) { setSrcMsg(err instanceof ApiError ? t(`err.${err.code}` as Key) : t('err.network')); } }}>
             {['WALK_IN', 'PHONE', 'WHATSAPP', 'WEBSITE', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'CORPORATE', 'TRAVEL_AGENT', 'CRS', 'OTHER'].map((x) => <option key={x} value={x}>{t(`src.${x}` as Key)}</option>)}</select>
@@ -109,6 +117,7 @@ function ContextRail({ stay }: { stay: Stay }) {
         {srcMsg && <p className="small" role="alert">{srcMsg}</p>}
         <SegmentLine r={r} onChanged={stay.refresh} />
         <AgentLine r={r} onChanged={stay.refresh} />
+        <BookingCurrency r={r} onChanged={stay.refresh} />
         {phone ? <p className="small"><a href={`tel:${phone}`} dir="ltr">{phone}</a>{wa && <> · <a href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer">{t('wa.open')}</a></>}</p> : <p className="small"><StatusBadge tone="warn" icon="alert">{t('ws.noPhone')}</StatusBadge></p>}
       </section>
       <GuestKnown guestId={r.guest.id} />
@@ -125,7 +134,7 @@ function ContextRail({ stay }: { stay: Stay }) {
         <CreditBadge reservationId={r.id} />
         {line.status === 'CHECKED_OUT' && <UndoCheckOut base={`/v1/properties/${property!.id}`} reservationId={r.id} lineId={line.id} onDone={(x) => stay.settle(x as ReservationDetail)} />}
         {copying && <NewBooking businessDate={stay.businessDate} today={stay.arrivalDate} initial={{ arrival: line.arrival > stay.arrivalDate ? line.arrival : stay.arrivalDate }} onClose={() => setCopying(false)} onOpenReservation={(id) => { setCopying(false); navigate(`/reservations/${id}`); }}
-          copyOf={{ id: r.id, confirmationNo: r.confirmationNo, guest: { ...r.guest, residency: r.residency === 'NON_RESIDENT' ? 'NON_RESIDENT' : 'RESIDENT' }, source: r.source, companyId: r.companyId, marketSegment: r.marketSegment ?? null, nights: line.nights, adults: line.adults, children: line.children, notes: r.notes.internal,
+          copyOf={{ id: r.id, confirmationNo: r.confirmationNo, guest: { ...r.guest, residency: r.residency === 'NON_RESIDENT' ? 'NON_RESIDENT' : 'RESIDENT' }, source: r.source, companyId: r.companyId, agentId: r.agent?.id ?? null, marketSegment: r.marketSegment ?? null, nights: line.nights, adults: line.adults, children: line.children, notes: r.notes.internal,
             lines: r.lines.filter((l) => l.status !== 'CANCELLED' && l.status !== 'NO_SHOW').map((l) => ({ roomTypeId: l.roomType.id, ratePlanId: l.ratePlan.id })) }} />}
       </section>
       <section className="ctx-card" aria-labelledby="ctx-room"><h2 id="ctx-room">{t('d.room')}</h2>
@@ -226,7 +235,7 @@ function Timeline({ r }: { r: ReservationDetail }) {
             {(h.action === 'COPIED_FROM' || h.action === 'COPIED_TO') && h.details?.reservationId && <> <Link to={`/reservations/${h.details.reservationId}`} dir="ltr">{h.details.confirmationNo}</Link></>}
             {(h.action === 'MOVED_TO_BRANCH' || h.action === 'MOVED_FROM_BRANCH') && h.details?.reservationId && <> {String(h.details.branch ?? '')} · <button className="link" dir="ltr" onClick={() => openAt(String(h.details!.propertyId), String(h.details!.reservationId))}>{String(h.details.confirmationNo)}</button>{h.details.deposit ? ` · ${t('mb.deposit', { amount: String(h.details.deposit) })}` : ''}</>}
             {h.reason && <p className="small">{h.reason}</p>}
-            <p className="muted small">{new Date(h.at).toLocaleString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</p></div></li>))}</ol>
+            <p className="muted small">{new Date(h.at).toLocaleString(intlTag(locale), { dateStyle: 'medium', timeStyle: 'short' })}</p></div></li>))}</ol>
       {can('audit.view') && <p><Link to="/reports?tab=trail">{t('ws.fullAudit')}</Link></p>}
     </section>
   );
@@ -280,7 +289,7 @@ function Done({ stay, kind, dismiss }: { stay: Stay; kind: string; dismiss: () =
   const leaving = kind === 'checkout' && can('frontdesk.check_out') ? r.lines.filter((l) => l.id !== line.id && l.status === 'CHECKED_IN') : [];     // the rooms still in the house: the bill stays open for them
   const entry = [...r.history].reverse().find((h) => (kind === 'checkin' ? h.action === 'CHECK_IN' : kind === 'move' ? h.action === 'ROOM_MOVED' || h.action === 'ROOM_ASSIGNED' : kind === 'checkout' ? h.action === 'CHECK_OUT' : false));
   if (!entry) return null;
-  const time = new Date(entry.at).toLocaleTimeString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+  const time = new Date(entry.at).toLocaleTimeString(intlTag(locale), { hour: '2-digit', minute: '2-digit' });
   const undo = (reason: string) => a.run(() => withStepUp(() => api('POST', `/v1/properties/${property!.id}/reservations/${r.id}/rooms/${line.id}/undo-check-in`, { reason }))).then((x) => { if (x) { stay.settle(x as ReservationDetail); dismiss(); } });
   return (
     <ConfirmCard title={t(`done.${kind}` as Key, { time, room: line.assignedRoom?.number ?? '' })} action={<button className="link" onClick={dismiss}>{t('common.close')}</button>}>
@@ -361,6 +370,11 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
                   {r.guarantee.atRisk && !stay.blockers.some((b) => b.code === 'AT_RISK') && <Banner level="ACTION" title={t('rs.atRisk')} action={deposit}>{t('rs.depositNeeded')}: {money(r.guarantee.depositRequired)}</Banner>}
                   {r.penalty.amount.amount !== '0.00' && <Banner level="INFO" title={`${t(r.penalty.reason === 'NO_SHOW' ? 'rs.feeNoShow' : 'rs.feeCancel')}: ${money(r.penalty.amount)}${r.penalty.waived ? ` (${t('rs.waived')})` : ''}`}
                     action={mayWaive(r, can) ? <button onClick={() => setDialog({ kind: 'waive' })}>{t('wf.go')}</button> : undefined} />}
+                  <PreCheckinBlock r={r} />
+                  <StayRoomChoice r={r} onChanged={stay.refresh} />
+                  <StaySharing r={r} onChanged={stay.refresh} />
+                  <StayOffers r={r} onChanged={stay.refresh} />
+                  <StayExtras r={r} onChanged={stay.refresh} />
                   <AlertsBlock r={r} onChanged={stay.refresh} />
                   <MessagesBlock r={r} />
                   <WakeUpBlock r={r} businessDate={stay.businessDate} />
@@ -380,6 +394,7 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
                 </>)}
                 {tab === 'bill' && <FolioPanel f={stay.folio.data} r={r} online={online.data} onAskAgain={(request) => setDialog({ kind: 'askonline', request })} open={(kind, paymentId, postingId) => setDialog({ kind, paymentId, postingId })} onChanged={() => { stay.refresh(); online.reload(); }} />}
                 {tab === 'bill' && <BillWindows r={r} onChanged={() => stay.refresh()} />}
+                {tab === 'bill' && <TaxExemptions r={r} onChanged={() => stay.refresh()} />}
                 {tab === 'timeline' && <Timeline r={r} />}
               </div>
             </>)}

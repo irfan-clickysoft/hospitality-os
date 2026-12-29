@@ -8,7 +8,7 @@ import { useStepUp } from '../lib/stepup.js';
 import { navigate } from '../shell/router.js';
 import { useAuth, useLive } from '../state.js';
 import { Banner, RoomState } from '../ui/ds.js';
-import { ErrorLine, Sheet } from '../ui/kit.js';
+import { ErrorLine, Sheet, hkNotReady } from '../ui/kit.js';
 import { DiscountReasonField, noWhy, whyBody, type DiscountWhy } from './DiscountApproval.js';
 import type { Amount, Line } from './types.js';
 
@@ -45,7 +45,7 @@ export function ExtendStaySheet({ reservationId, line, onDone, onClose }: { rese
   const extraAfter = pre.data ? pre.data.nights.reduce((a, n) => a + after(n.price.amount), 0) : 0;
   const newBillAfter = pre.data ? cents(pre.data.newTotal.amount) - cents(pre.data.subtotal.amount) + extraAfter : 0;
   const own = pre.data?.room ?? null; const others = own && !own.free ? own.others ?? [] : [];
-  const notReady = (hk: string) => hk === 'DIRTY' || hk === 'CLEANING'; const canOverride = can('frontdesk.override_room');
+  const notReady = (hk: string) => hkNotReady(hk); const canOverride = can('frontdesk.override_room');
   const moveTo = others.find((x) => x.id === room && (canOverride || !notReady(x.hkStatus))) ?? null;
   const roomOk = !own || own.free || !!moveTo;
   const ready = ok && !!pre.data && roomOk && (keep || (pctOk && (pctNum === 0 || !!why.code))) && !busy;

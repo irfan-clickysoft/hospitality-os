@@ -10,6 +10,7 @@ import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { FolioService, fmt, type Trx } from './folio.service.js';
 import { waitingVoids } from './refund-request-view.js';
+import { drawerFigures, type DrawerFigures } from './drawer.js';
 import type * as S from './schemas.js';
 
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
@@ -66,20 +67,16 @@ export class CashierService {
       FROM cashier_session WHERE tenant_id = ${currentTenant().tenantId} AND property_id = ${propertyId} AND status <> 'OPEN' ORDER BY lower(btrim(register_name)), closed_at DESC`.execute(trx);
     return r.rows.map((x) => ({ name: x.name, left: fmt(x.left, cur), closedAt: x.closed_at }));
   }
-  /** Everything that moved in this session, by tender. */
-  private async figures(trx: Trx, sessionId: string, openingFloat: string) {
-    const rows = await sql<{ method: string; kind: string; n: number; total: string }>`SELECT method, kind, count(*)::int AS n, sum(amount_minor)::text AS total FROM payment
-      WHERE tenant_id = ${currentTenant().tenantId} AND cashier_session_id = ${sessionId} AND status = 'CAPTURED' GROUP BY method, kind ORDER BY method, kind`.execute(trx);
-    const drops = (await trx.selectFrom('cash_drop').select('amount_minor').where('cashier_session_id', '=', sessionId).execute()).reduce((a, x) => a + BigInt(x.amount_minor), 0n);
-    // security deposits are not payments, but cash taken or handed back for them is in the drawer all the same
-    const hold = await sql<{ method: string; kind: string; n: number; total: string }>`SELECT method, 'DEPOSIT_HELD' AS kind, count(*)::int AS n, sum(amount_minor)::text AS total FROM security_deposit WHERE tenant_id = ${currentTenant().tenantId} AND cashier_session_id = ${sessionId} GROUP BY method
-      UNION ALL SELECT method, 'DEPOSIT_RETURNED', count(*)::int, sum(amount_minor)::text FROM security_deposit_event WHERE tenant_id = ${currentTenant().tenantId} AND cashier_session_id = ${sessionId} AND kind = 'REFUND' GROUP BY method
-      UNION ALL SELECT 'CASH', 'PAID_OUT', count(*)::int, sum(amount_minor)::text FROM paid_out WHERE tenant_id = ${currentTenant().tenantId} AND cashier_session_id = ${sessionId} HAVING count(*) > 0`.execute(trx);   // cash paid out for guests (15.21)
-    rows.rows.push(...hold.rows);
-    let cashIn = 0n, cashOut = 0n;
-    for (const r of rows.rows) if (r.method === 'CASH') { if (r.kind === 'REFUND' || r.kind === 'DEPOSIT_RETURNED' || r.kind === 'PAID_OUT') cashOut += BigInt(r.total); else cashIn += BigInt(r.total); }
-    const expected = BigInt(openingFloat) + cashIn - cashOut - drops;
-    return { tenders: rows.rows, cashIn, cashOut, drops, expected, dropCount: (await trx.selectFrom('cash_drop').select('id').where('cashier_session_id', '=', sessionId).execute()).length };
+  /** Everything that moved in this session, by tender, each currency apart (see drawer.ts). */
+  private figures(trx: Trx, sessionId: string, openingFloat: string) { return drawerFigures(trx, sessionId, openingFloat); }
+  /** Each foreign currency counted when the drawer was closed (D6). */
+  private async counts(trx: Trx, ids: string[]) {
+    const out = new Map<string, Array<{ currency: string; expected_minor: string; counted_minor: string; variance_minor: string }>>();
+    if (!ids.length) return out;
+    for (const r of await trx.selectFrom('cashier_session_count').select(['cashier_session_id', 'currency', 'expected_minor', 'counted_minor', 'variance_minor']).where('cashier_session_id', 'in', ids).orderBy('currency').execute()) {
+      out.set(r.cashier_session_id, [...(out.get(r.cashier_session_id) ?? []), r]);
+    }
+    return out;
   }
   /** Cash cancelled after the drawer was closed: why its expected amount is no longer the one it was closed with. */
   private async corrections(trx: Trx, s: { id: string; closed_at: Date | string | null }, cur: string) {
@@ -90,7 +87,7 @@ export class CashierService {
       WHERE p.tenant_id = ${currentTenant().tenantId} AND p.cashier_session_id = ${s.id} AND p.method = 'CASH' AND p.status = 'VOIDED' AND p.voided_at > ${s.closed_at} ORDER BY p.voided_at`.execute(trx);
     return r.rows.map((x) => ({ receiptNo: x.receipt_no, guest: x.guest, amount: fmt(x.amount, cur), reason: x.reason, at: x.at, by: x.by }));
   }
-  private view(s: Awaited<ReturnType<CashierService['load']>>, cur: string, reveal: boolean, f: Awaited<ReturnType<CashierService['figures']>> | undefined, left: string | null, who: Map<string, string>) {
+  private view(s: Awaited<ReturnType<CashierService['load']>>, cur: string, reveal: boolean, f: DrawerFigures | undefined, left: string | null, who: Map<string, string>, counted: Array<{ currency: string; expected_minor: string; counted_minor: string; variance_minor: string }> = []) {
     const base = { id: s.id, registerName: s.register_name, userId: s.user_id, cashier: who.get(s.user_id) ?? null,
       // closedForCashier: the name of whoever counted and closed it, when that was not its cashier
       closedBy: s.closed_by, closedForCashier: s.closed_by && s.closed_by !== s.user_id ? who.get(s.closed_by) ?? '' : null,
@@ -104,7 +101,11 @@ export class CashierService {
       // blind close: until the count is submitted the cashier sees activity, never the drawer total they should be counting against
       ...(reveal || closed ? { counted: s.counted_minor === null ? null : fmt(s.counted_minor, cur), expected: s.expected_minor === null ? (f ? fmt(f.expected, cur) : null) : fmt(s.expected_minor, cur), variance: s.variance_minor === null ? null : fmt(s.variance_minor, cur) } : {}),
       ...(f ? { tenders: f.tenders.map((t) => ({ method: t.method, kind: t.kind, count: t.n, ...(reveal || closed || t.method !== 'CASH' ? { total: fmt(t.total, cur) } : {}) })),
-        ...(reveal || closed ? { cash: { receipts: fmt(f.cashIn, cur), refunds: fmt(f.cashOut, cur), drops: fmt(f.drops, cur) } } : {}), dropCount: f.dropCount } : {}),
+        ...(reveal || closed ? { cash: { receipts: fmt(f.cashIn, cur), refunds: fmt(f.cashOut, cur), drops: fmt(f.drops, cur), changeGiven: fmt(f.change, cur), exchanged: fmt(f.exchanged, cur) } } : {}), dropCount: f.dropCount } : {}),
+      // each foreign currency in the drawer (D6): the cashier sees which to count, never how much, until the count is in; once closed, each count
+      foreign: closed && counted.length
+        ? counted.map((c) => ({ currency: c.currency, expected: fmt(c.expected_minor, c.currency), counted: fmt(c.counted_minor, c.currency), variance: fmt(c.variance_minor, c.currency) }))
+        : (f?.foreign ?? []).map((x) => ({ currency: x.currency, payments: x.payments, exchanges: x.exchanges, ...(reveal || closed ? { expected: fmt(x.expected, x.currency) } : {}) })),
     };
   }
 
@@ -166,11 +167,22 @@ export class CashierService {
       const counted = Money.parse(i.counted, p.currency).minor;
       const f = await this.figures(trx, id, s.opening_float_minor);
       const variance = counted - f.expected;
+      // every foreign currency that moved through the drawer is counted too, blind like the rest (D6)
+      const given = new Map<string, bigint>();
+      for (const c of i.foreign) {
+        if (c.currency === p.currency || given.has(c.currency)) throw fail(422, 'COUNT_INVALID', 'Count each foreign currency once; the branch\'s own currency is the main count.');
+        try { given.set(c.currency, Money.parse(c.counted, c.currency).minor); } catch { throw fail(422, 'COUNT_INVALID', `The count for ${c.currency} is not an amount in that currency.`); }
+      }
+      const missing = f.foreign.filter((x) => !given.has(x.currency)).map((x) => x.currency);
+      if (missing.length) throw fail(422, 'COUNT_MISSING', `Count the ${missing.join(', ')} in the drawer as well.`, { currencies: missing });
+      const counts = [...given].map(([currency, c]) => { const e = f.foreign.find((x) => x.currency === currency)?.expected ?? 0n; return { currency, expected: e, counted: c, variance: c - e }; });
+      for (const c of counts) await trx.insertInto('cashier_session_count').values({ tenant_id: currentTenant().tenantId, cashier_session_id: id, currency: c.currency, expected_minor: c.expected.toString(), counted_minor: c.counted.toString(), variance_minor: c.variance.toString() }).execute();
+      const foreignVariance = counts.filter((c) => c.variance !== 0n).map((c) => ({ currency: c.currency, varianceMinor: c.variance.toString() }));
       const upd = await trx.updateTable('cashier_session').set({ status: 'CLOSED', closed_at: new Date(this.clock.now()), closed_by: userId, counted_minor: counted.toString(), expected_minor: f.expected.toString(), variance_minor: variance.toString(), close_note: i.note ?? null })
         .where('id', '=', id).returningAll().executeTakeFirstOrThrow();
-      await this.audit.record(trx, { action: 'cashier.close', resourceType: 'cashier_session', resourceId: id, propertyId, after: { counted: counted.toString(), expected: f.expected.toString(), variance: variance.toString(), closedBy: userId, ...(own ? {} : { cashier: s.user_id }) }, note: i.note ?? undefined });
-      await this.outbox.publish(trx, { aggregateType: 'cashier_session', aggregateId: id, eventType: 'CashierSessionClosed', propertyId, payload: { sessionId: id, userId: s.user_id, varianceMinor: variance.toString(), currency: p.currency } });
-      return this.view(upd, p.currency, true, f, (await this.leftBefore(trx, [upd])).get(id) ?? null, await this.names(trx, [upd]));
+      await this.audit.record(trx, { action: 'cashier.close', resourceType: 'cashier_session', resourceId: id, propertyId, after: { counted: counted.toString(), expected: f.expected.toString(), variance: variance.toString(), closedBy: userId, ...(own ? {} : { cashier: s.user_id }), ...(counts.length ? { foreign: counts.map((c) => ({ currency: c.currency, counted: c.counted.toString(), expected: c.expected.toString(), variance: c.variance.toString() })) } : {}) }, note: i.note ?? undefined });
+      await this.outbox.publish(trx, { aggregateType: 'cashier_session', aggregateId: id, eventType: 'CashierSessionClosed', propertyId, payload: { sessionId: id, userId: s.user_id, varianceMinor: variance.toString(), currency: p.currency, ...(foreignVariance.length ? { foreignVariance } : {}) } });
+      return this.view(upd, p.currency, true, f, (await this.leftBefore(trx, [upd])).get(id) ?? null, await this.names(trx, [upd]), (await this.counts(trx, [id])).get(id));
     });
   }
   async review(propertyId: string, id: string, userId: string, i: z.infer<typeof S.ReviewSession>) {
@@ -182,10 +194,12 @@ export class CashierService {
       if (s.closed_by === userId) throw fail(403, 'SELF_REVIEW', 'You counted this drawer, so someone else must review it');
       const left = (await this.leftBefore(trx, [s])).get(id) ?? null;
       const floatDiffers = left !== null && BigInt(left) !== BigInt(s.opening_float_minor);
-      if ((BigInt(s.variance_minor ?? '0') !== 0n || floatDiffers) && !i.note) throw fail(422, 'NOTE_REQUIRED', floatDiffers ? 'This session opened with different cash than the last session at this desk left in the drawer. Write what you found.' : 'This session has a cash variance. Write what you found.');
+      const counted = (await this.counts(trx, [id])).get(id) ?? [];
+      const foreignOff = counted.some((c) => BigInt(c.variance_minor) !== 0n);
+      if ((BigInt(s.variance_minor ?? '0') !== 0n || floatDiffers || foreignOff) && !i.note) throw fail(422, 'NOTE_REQUIRED', floatDiffers ? 'This session opened with different cash than the last session at this desk left in the drawer. Write what you found.' : 'This session has a cash variance. Write what you found.');
       const upd = await trx.updateTable('cashier_session').set({ status: 'REVIEWED', reviewed_by: userId, reviewed_at: new Date(this.clock.now()), review_note: i.note ?? null }).where('id', '=', id).returningAll().executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'cashier.review', resourceType: 'cashier_session', resourceId: id, propertyId, after: { variance: s.variance_minor }, note: i.note ?? undefined });
-      return this.view(upd, p.currency, true, await this.figures(trx, id, s.opening_float_minor), left, await this.names(trx, [upd]));
+      return this.view(upd, p.currency, true, await this.figures(trx, id, s.opening_float_minor), left, await this.names(trx, [upd]), counted);
     });
   }
   async get(propertyId: string, id: string, userId: string) {
@@ -194,7 +208,7 @@ export class CashierService {
       const s = await this.load(trx, propertyId, id);
       const reviewer = await this.canReview(userId, propertyId);
       if (s.user_id !== userId && !reviewer) throw fail(403, 'PERMISSION_DENIED', 'You can only see your own cashier sessions');
-      return { ...this.view(s, p.currency, reviewer && s.user_id !== userId, await this.figures(trx, id, s.opening_float_minor), (await this.leftBefore(trx, [s])).get(id) ?? null, await this.names(trx, [s])), corrections: await this.corrections(trx, s, p.currency),
+      return { ...this.view(s, p.currency, reviewer && s.user_id !== userId, await this.figures(trx, id, s.opening_float_minor), (await this.leftBefore(trx, [s])).get(id) ?? null, await this.names(trx, [s]), (await this.counts(trx, [id])).get(id)), corrections: await this.corrections(trx, s, p.currency),
         ...(s.status === 'OPEN' ? { waitingVoids: await waitingVoids(trx, id) } : {}) };
     });
   }
@@ -207,8 +221,8 @@ export class CashierService {
       if (q.status) b = b.where('status', '=', q.status);
       if (q.date) b = b.where('opened_business_date', '=', q.date);
       const rows = await b.execute();
-      const left = await this.leftBefore(trx, rows), who = await this.names(trx, rows);
-      return { items: rows.map((s) => this.view(s, p.currency, false, undefined, left.get(s.id) ?? null, who)) };
+      const left = await this.leftBefore(trx, rows), who = await this.names(trx, rows); const counted = await this.counts(trx, rows.map((r) => r.id));
+      return { items: rows.map((s) => this.view(s, p.currency, false, undefined, left.get(s.id) ?? null, who, counted.get(s.id))) };
     });
   }
 }

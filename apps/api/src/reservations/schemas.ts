@@ -57,9 +57,11 @@ export const Reinstate = z.object({ reason: z.string().min(3).max(300), lineIds:
 export const WaiveFee = z.object({ reason: z.string().trim().min(3).max(300) });
 export const Confirm = z.object({ reason: z.string().max(300).nullish() });
 export const AssignRoom = z.object({ roomId: uuid });
-export const AvailableRoomsQuery = z.object({ roomTypeId: uuid.optional(), arrival: businessDate, departure: businessDate, guestId: uuid.optional() });
+export const AvailableRoomsQuery = z.object({ roomTypeId: uuid.optional(), arrival: businessDate, departure: businessDate, guestId: uuid.optional(), bedWish: z.enum(['TWIN', 'DOUBLE']).optional() });
 export const ListQuery = z.object({
   status: z.enum(['OPTION', 'CONFIRMED', 'CHECKED_IN', 'CHECKED_OUT', 'CANCELLED', 'NO_SHOW']).optional(), view: z.enum(['arrivals', 'departures', 'in-house']).optional(), date: businessDate.optional(),
-  arrivalFrom: businessDate.optional(), arrivalTo: businessDate.optional(), q: z.string().max(80).optional(), source: z.enum(SOURCES).optional(), atRisk: z.enum(['true', 'false']).optional(),
+  arrivalFrom: businessDate.optional(), arrivalTo: businessDate.optional(), q: z.string().max(80).optional(), source: z.enum(SOURCES).optional(), segment: z.string().trim().min(1).max(30).optional(), atRisk: z.enum(['true', 'false']).optional(),
+  /** Only the bookings a travel agent brought (D5). */
+  agentId: uuid.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25), cursor: z.string().max(200).optional(),
 });

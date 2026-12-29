@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useT } from '../../i18n/index.js';
+import { isRtl, useT } from '../../i18n/index.js';
 import { GIcon } from './icons.js';
 import { dirOf } from '../../lib/own-words.js';
 import { comma, useOwn } from './kit.js';
@@ -36,7 +36,7 @@ export function Viewer({ media, name, start, onClose }: { media: Media[]; name: 
   const n = media.length; const go = useCallback((d: number) => setI((x) => (x + d + n) % n), [n]); const m = media[i]!;
   useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); document.documentElement.classList.add('bk-locked'); return () => { document.documentElement.classList.remove('bk-locked'); if (d.open) d.close(); }; }, []);
   useEffect(() => { for (const x of [media[(i + 1) % n], media[(i - 1 + n) % n]]) if (x?.kind === 'IMAGE') { const p = new Image(); p.sizes = '100vw'; p.srcset = srcSet(x.url); } }, [i, media, n]);       // the next one is ready before it is asked for
-  const rtl = locale === 'ur';
+  const rtl = isRtl(locale);
   return (
     <dialog ref={ref} className="bk-viewer" aria-label={t('gk.photosOf', { what: name })} onCancel={(e) => { e.preventDefault(); onClose(); }}
       onKeyDown={(e) => { if (n > 1 && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !(e.target instanceof HTMLVideoElement)) { e.preventDefault(); go((e.key === 'ArrowRight') !== rtl ? 1 : -1); } }}

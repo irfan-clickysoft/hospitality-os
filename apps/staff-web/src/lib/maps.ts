@@ -1,3 +1,4 @@
+import { type Locale } from './format.js';
 /** Where a branch is on Google Maps, worked out from the link and address staff entered in the branch's settings. */
 
 /** Coordinates written in a Google Maps link: a pin (`!3d…!4d…`), a search or place query (`?q=33.6,73.0`), or the view it was copied from (`@33.6,73.0,17z`). */
@@ -20,7 +21,7 @@ export function placeText(p: Place): string {
 /** Whether there is enough to show a map that points at the right place: coordinates, or a street address. */
 export const canShowMap = (p: Place): boolean => !!coordinates(p.mapsUrl) || !!p.address?.trim();
 /** The map to show on a page. It needs no key, and is told nothing about who is looking. */
-export function mapEmbedUrl(p: Place, lang: 'en' | 'ur' = 'en'): string {
+export function mapEmbedUrl(p: Place, lang: Locale = 'en'): string {
   const c = coordinates(p.mapsUrl);
   return `https://www.google.com/maps?${new URLSearchParams({ q: c ? `${c.lat},${c.lng}` : placeText(p), z: '16', hl: lang, output: 'embed' }).toString()}`;
 }

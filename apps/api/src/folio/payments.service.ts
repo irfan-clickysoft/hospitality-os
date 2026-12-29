@@ -16,6 +16,8 @@ import { PaymentHooks } from './payment-hooks.js';
 import { openRefundTotal } from './refund-request-view.js';
 import type * as S from './schemas.js';
 import { loadVoidFacts } from './void-facts.js';
+import { drawerFigures } from './drawer.js';
+import { fxToday } from '../rates/currencies.js';
 
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
 type PaymentRow = Awaited<ReturnType<PaymentsService['row']>>;
@@ -84,22 +86,50 @@ export class PaymentsService {
     const p = await this.folios.property(trx, propertyId);
     await this.folios.folioRow(trx, propertyId, folio.id, true);
     if (folio.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed');
-    const amount = Money.parse(i.amount, folio.currency).minor;
+    const fx = i.foreign ? await this.foreignCash(trx, propertyId, p, folio.currency, i) : null;
+    const amount = fx ? fx.amount : Money.parse(i.amount!, folio.currency).minor;
     if (amount <= 0n) throw fail(422, 'AMOUNT_INVALID', 'The amount must be more than zero');
     await this.limit(userId, 'payment.take', propertyId, amount);
     this.needs(i.method, i);
     const session = await this.openSession(trx, propertyId, userId);
     if (i.method === 'CASH' && !session) throw fail(409, 'NO_OPEN_SESSION', 'Open your cashier session before taking cash');
+    if (fx && fx.change > 0n && session) {                                                 // the change comes out of the drawer's own currency: it must be there
+      const f = await drawerFigures(trx, session.id, (await trx.selectFrom('cashier_session').select('opening_float_minor').where('id', '=', session.id).executeTakeFirstOrThrow()).opening_float_minor);
+      if (fx.change > f.expected) throw fail(422, 'NOT_ENOUGH_CASH', 'There is not that much in the drawer to give as change.', { inDrawer: fmt(f.expected, folio.currency) });
+    }
     const status = i.method === 'BANK_TRANSFER' ? 'PENDING_VERIFICATION' : 'CAPTURED';
     const accountId = await this.accounts.resolve(trx, propertyId, i.method, i.paymentAccountId, folio.currency);
     const receiptNo = await this.nextReceiptNo(trx, propertyId, p.code, p.business_date, 'RCT');
     const pay = await trx.insertInto('payment').values({ receipt_no: receiptNo, payment_account_id: accountId, tenant_id: currentTenant().tenantId, property_id: propertyId, folio_id: folio.id, kind: i.kind, method: i.method, status, amount_minor: amount.toString(),
       currency: folio.currency, reference: i.reference ?? null, card_last4: i.cardLast4 ?? null, approval_code: i.approvalCode ?? null, counterparty: i.counterparty ?? null, note: i.note ?? null,
-      cashier_session_id: session?.id ?? null, business_date: p.business_date, created_by: userId } as never).returningAll().executeTakeFirstOrThrow();
+      cashier_session_id: session?.id ?? null, business_date: p.business_date, created_by: userId,
+      ...(fx ? { tendered_currency: fx.currency, tendered_minor: fx.tendered.toString(), fx_rate_id: fx.rateId, fx_rate: fx.rate, change_minor: fx.change.toString() } : {}) } as never).returningAll().executeTakeFirstOrThrow();
     if (status === 'CAPTURED') { await this.capture(trx, propertyId, pay, folio.currency, userId); await this.closeSettledBill(trx, propertyId, folio.id, userId); }
     else await this.outbox.publish(trx, { aggregateType: 'payment', aggregateId: pay.id, eventType: 'PaymentPendingVerification', propertyId, payload: { paymentId: pay.id, folioId: folio.id, amountMinor: amount.toString(), method: i.method } });
-    await this.audit.record(trx, { action: 'payment.record', resourceType: 'payment', resourceId: pay.id, propertyId, after: { kind: i.kind, method: i.method, amount: amount.toString(), status, folioId: folio.id } });
+    await this.audit.record(trx, { action: 'payment.record', resourceType: 'payment', resourceId: pay.id, propertyId, after: { kind: i.kind, method: i.method, amount: amount.toString(), status, folioId: folio.id,
+      ...(fx ? { foreign: { currency: fx.currency, tendered: fx.tendered.toString(), rate: fx.rate, rateId: fx.rateId, change: fx.change.toString() } } : {}) } });
     return { payment: this.folios.paymentView(pay, folio.currency), balance: fmt((await this.folios.folioRow(trx, propertyId, folio.id)).balance_minor, folio.currency), folioId: folio.id };
+  }
+
+  /**
+   * Cash in a foreign currency (D6): taken at today's rate for that currency, which must be the rate the desk showed the guest, and less any change given
+   * back in the bill's currency. Only cash: a card or a transfer reaches the hotel in its own currency.
+   */
+  private async foreignCash(trx: Trx, propertyId: string, p: { currency: string; business_date: string }, billCurrency: string, i: z.infer<typeof S.RecordPayment>) {
+    const f = i.foreign!;
+    if (i.method !== 'CASH') throw fail(422, 'FOREIGN_CASH_ONLY', 'Only cash can be taken in another currency; a card or a transfer is taken in the bill\'s currency.');
+    if (billCurrency !== p.currency || f.currency === billCurrency) throw fail(422, 'CURRENCY_NOT_ACCEPTED', 'This bill is in that currency already.');
+    const fx = await fxToday(trx, propertyId, f.currency, p.business_date);
+    let tendered: Money;
+    try { tendered = Money.parse(f.amount, fx.currency); } catch { throw fail(422, 'AMOUNT_INVALID', `That is not an amount in ${fx.currency}.`); }
+    if (tendered.minor <= 0n) throw fail(422, 'AMOUNT_INVALID', 'The amount must be more than zero');
+    const value = tendered.byRate(billCurrency, fx.rate).minor;
+    if (fx.id !== f.rateId) throw fail(409, 'RATE_CHANGED', `Today's rate for ${fx.currency} changed after it was shown: it is now ${fx.rate}. Tell the guest the new amount and take it again.`, { rate: fx.rate, rateId: fx.id, value: fmt(value, billCurrency) });
+    const change = Money.parse(f.change, billCurrency).minor;
+    if (change >= value) throw fail(422, 'CHANGE_TOO_LARGE', 'The change cannot be as much as the cash handed over.', { value: fmt(value, billCurrency) });
+    const amount = value - change;
+    if (i.amount !== undefined && Money.parse(i.amount, billCurrency).minor !== amount) throw fail(422, 'FX_AMOUNT_MISMATCH', 'The amount does not match the cash at today\'s rate less the change.', { amount: fmt(amount, billCurrency) });
+    return { currency: fx.currency, tendered: tendered.minor, rateId: fx.id, rate: fx.rate, change, amount };
   }
 
   /**
@@ -268,10 +298,16 @@ export class PaymentsService {
    * A drawer a manager had already checked goes back to them, because its figures are no longer the ones they saw.
    */
   private async correctDrawer(trx: Trx, propertyId: string, s: { id: string; status: string; expected_minor: string | null; counted_minor: string | null; variance_minor: string | null }, pay: PaymentRow, reason: string) {
-    const expected = BigInt(s.expected_minor ?? '0') - BigInt(pay.amount_minor); const variance = BigInt(s.counted_minor ?? '0') - expected;
+    // foreign cash (D6): the foreign currency's count loses what the guest handed over, and the change given back for it returns to the drawer's own currency
+    const foreign = pay.tendered_currency ? { currency: pay.tendered_currency, tendered: BigInt(pay.tendered_minor!), change: BigInt(pay.change_minor ?? '0') } : null;
+    if (foreign) {
+      const c = await trx.selectFrom('cashier_session_count').selectAll().where('cashier_session_id', '=', s.id).where('currency', '=', foreign.currency).forUpdate().executeTakeFirst();
+      if (c) { const e = BigInt(c.expected_minor) - foreign.tendered; await trx.updateTable('cashier_session_count').set({ expected_minor: e.toString(), variance_minor: (BigInt(c.counted_minor) - e).toString() }).where('cashier_session_id', '=', s.id).where('currency', '=', foreign.currency).execute(); }
+    }
+    const expected = BigInt(s.expected_minor ?? '0') - (foreign ? -foreign.change : BigInt(pay.amount_minor)); const variance = BigInt(s.counted_minor ?? '0') - expected;
     await trx.updateTable('cashier_session').set({ expected_minor: expected.toString(), variance_minor: variance.toString(), ...(s.status === 'REVIEWED' ? { status: 'CLOSED' as const, reviewed_by: null, reviewed_at: null } : {}) }).where('id', '=', s.id).execute();
     await this.audit.record(trx, { action: 'cashier.correct', resourceType: 'cashier_session', resourceId: s.id, propertyId, before: { expected: s.expected_minor, variance: s.variance_minor, status: s.status },
-      after: { expected: expected.toString(), variance: variance.toString(), status: 'CLOSED', paymentId: pay.id }, reasonCode: 'PAYMENT_VOID', note: reason });
+      after: { expected: expected.toString(), variance: variance.toString(), status: 'CLOSED', paymentId: pay.id, ...(foreign ? { foreign: { currency: foreign.currency, tendered: foreign.tendered.toString() } } : {}) }, reasonCode: 'PAYMENT_VOID', note: reason });
   }
 
   // ───────────── refund ─────────────

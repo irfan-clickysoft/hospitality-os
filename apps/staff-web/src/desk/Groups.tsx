@@ -16,12 +16,14 @@ import { shortDate, weekday } from '../lib/format.js';
 import { Link } from '../shell/router.js';
 import { NightsProblem, PlanRange, RoomPlan, planDates, planOk, useFree, useNightsAction } from './GroupPlan.js';
 import { Waiting } from '../ui/Waiting.js';
+import { GroupLetters, GroupStatusBadge, GroupStatusPanel, WashPlan, stName, useGroupStatuses, type GroupLetterRow, type GroupStatus, type WashStep } from './GroupSales.js';
 
-interface GroupRow { id: string; code: string; name: string; contactName: string; cutoffDate: string; status: 'OPEN' | 'CANCELLED'; arrival: string | null; departure: string | null; roomNightsHeld: number; roomNightsPickedUp: number; roomNightsWaiting: number; roomNightsReleased: number; pickupPct: number }
+interface GroupRow { id: string; code: string; name: string; contactName: string; cutoffDate: string; status: 'OPEN' | 'CANCELLED'; arrival: string | null; departure: string | null; roomNightsHeld: number; roomNightsPickedUp: number; roomNightsWaiting: number; roomNightsReleased: number; pickupPct: number; blockStatus: GroupStatus | null; holdsRooms: boolean }
 interface Block { id: string; roomTypeId: string; roomType: string; arrival: string; departure: string; rooms: number; nights: number; roomNights: number; pickedNights: number; waitingNights: number; releasedAt: string | null; rate: { amount: string; currency: string } | null; plan: Array<{ date: string; rooms: number; booked: number }> }
 /** Where a new booking for the block starts: the first night from today on that still has a room the group holds. */
 const firstOpenNight = (b: Block, bd: string) => b.plan.find((n) => n.date >= bd && n.rooms > n.booked)?.date ?? (b.arrival < bd ? bd : b.arrival);
-interface Detail { id: string; code: string; name: string; contactName: string; contactPhone: string | null; contactEmail: string | null; cutoffDate: string; status: 'OPEN' | 'CANCELLED'; notes: string | null; blocks: Block[]; summary: Omit<GroupRow, 'id' | 'code' | 'name' | 'contactName' | 'cutoffDate' | 'status' | 'arrival' | 'departure'>; reservations: Array<{ id: string; confirmationNo: string; status: string; guest: string; rooms: number }> }
+interface Detail { id: string; code: string; name: string; contactName: string; contactPhone: string | null; contactEmail: string | null; cutoffDate: string; status: 'OPEN' | 'CANCELLED'; notes: string | null; blocks: Block[]; summary: Omit<GroupRow, 'id' | 'code' | 'name' | 'contactName' | 'cutoffDate' | 'status' | 'arrival' | 'departure' | 'blockStatus' | 'holdsRooms'>;
+  blockStatus: GroupStatus | null; holdsRooms: boolean; lostReason: string | null; wash: WashStep[]; letters: GroupLetterRow[]; reservations: Array<{ id: string; confirmationNo: string; status: string; guest: string; rooms: number }> }
 interface RoomType { id: string; code: string; name: string; status: string }
 
 /** Group bookings: a party holds a block of rooms until a cutoff date; each booking for the group takes a room out of the block. */
@@ -36,9 +38,10 @@ export function Groups() {
       <div className="row between"><h2>{t('grp.title')}</h2>{make && <button className="primary" onClick={() => setAdding(true)}>{t('grp.new')}</button>}</div>
       <p className="muted">{t('grp.help')}</p>
       {list.data.items.length === 0 ? <Empty text={t('grp.none')} /> : (
-        <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('grp.code')}</th><th scope="col">{t('grp.name')}</th><th scope="col">{t('grp.dates')}</th><th scope="col">{t('grp.cutoff')}</th><th scope="col">{t('grp.pickup')}</th><th scope="col"><span className="sr-only">{t('fin.actions')}</span></th></tr></thead>
+        <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('grp.code')}</th><th scope="col">{t('grp.name')}</th><th scope="col">{t('grp.dates')}</th><th scope="col">{t('grp.cutoff')}</th><th scope="col">{t('gst.status')}</th><th scope="col">{t('grp.pickup')}</th><th scope="col"><span className="sr-only">{t('fin.actions')}</span></th></tr></thead>
           <tbody>{list.data.items.map((g) => <tr key={g.id}><th scope="row" dir="ltr">{g.code}</th><td>{g.name}<br /><span className="muted small">{g.contactName}</span></td><td dir="ltr">{g.arrival} → {g.departure}</td><td dir="ltr">{g.cutoffDate}</td>
-            <td>{g.status === 'CANCELLED' ? <Badge tone="neutral">{t('grp.cancelled')}</Badge> : <>{g.roomNightsPickedUp} / {g.roomNightsHeld} ({g.pickupPct}%)</>}</td><td><button className="link" onClick={() => setOpen(g.id)}>{t('grp.open')}</button></td></tr>)}</tbody></table></div>)}
+            <td>{g.status === 'CANCELLED' ? <Badge tone="neutral">{t('grp.cancelled')}</Badge> : <GroupStatusBadge s={g.blockStatus} />}</td>
+            <td>{g.status === 'CANCELLED' ? '' : <>{g.roomNightsPickedUp} / {g.roomNightsHeld} ({g.pickupPct}%){!g.holdsRooms && <><br /><span className="muted small">{t('gst.notHolding')}</span></>}</>}</td><td><button className="link" onClick={() => setOpen(g.id)}>{t('grp.open')}</button></td></tr>)}</tbody></table></div>)}
       {adding && <NewGroupSheet base={base} bd={bd} onClose={() => setAdding(false)} onDone={(id) => { setAdding(false); list.reload(); setOpen(id); }} />}
       {open && <GroupSheet id={open} base={base} bd={bd} onClose={() => { setOpen(null); list.reload(); }} />}
     </section>
@@ -49,11 +52,13 @@ type PlanRow = { roomTypeId: string; nights: Record<string, string> };
 const nightsBody = (dates: string[], v: Record<string, string>) => dates.map((d) => ({ date: d, rooms: Math.min(100, Number(v[d]) || 0) }));
 const hasRooms = (dates: string[], v: Record<string, string>) => dates.some((d) => (Number(v[d]) || 0) > 0);
 
-/** A new group: who it is, then the rooms it needs night by night, room type by room type (guests come and go on different days). */
-function NewGroupSheet({ base, bd, onClose, onDone }: { base: string; bd: string; onClose: () => void; onDone: (id: string) => void }) {
-  const { t } = useT(); const types = useLive<{ items: RoomType[] }>(`${base}/room-types`, 300_000); const a = useNightsAction();
-  const [f, setF] = useState({ name: '', contactName: '', contactPhone: '', cutoffDate: '' });
-  const [from, setFrom] = useState(''); const [to, setTo] = useState(''); const [rows, setRows] = useState<PlanRow[]>([]);
+/** A new group: who it is, then the rooms it needs night by night, room type by room type (guests come and go on different days). An event starts
+ *  one for its guests with its own name, contact and dates filled in. */
+export function NewGroupSheet({ base, bd, onClose, onDone, prefill }: { base: string; bd: string; onClose: () => void; onDone: (id: string) => void; prefill?: { name?: string; contactName?: string; contactPhone?: string; from?: string; to?: string } }) {
+  const { t, locale } = useT(); const types = useLive<{ items: RoomType[] }>(`${base}/room-types`, 300_000); const a = useNightsAction(); const statuses = useGroupStatuses();
+  const [f, setF] = useState({ name: prefill?.name ?? '', contactName: prefill?.contactName ?? '', contactPhone: prefill?.contactPhone ?? '', cutoffDate: '' }); const [statusId, setStatusId] = useState('');
+  const startable = (statuses.data?.items ?? []).filter((x) => !x.lost); const start = startable.find((x) => x.id === statusId) ?? startable.find((x) => x.isDefault);
+  const [from, setFrom] = useState(prefill?.from ?? ''); const [to, setTo] = useState(prefill?.to ?? ''); const [rows, setRows] = useState<PlanRow[]>([]);
   const freeOf = useFree(base, from, to); const dates = planDates(from, to);
   const active = (types.data?.items ?? []).filter((x) => x.status === 'ACTIVE');
   const nameOf = (id: string) => { const x = active.find((y) => y.id === id); return x ? `${x.code} ${x.name}` : ''; };
@@ -61,7 +66,7 @@ function NewGroupSheet({ base, bd, onClose, onDone }: { base: string; bd: string
   const ok = f.name.trim().length >= 2 && f.contactName.trim().length >= 2 && !!f.cutoffDate && dates.length > 0 && chosen.length > 0 && rows.every((r) => planOk(dates, r.nights, freeOf(r.roomTypeId)));
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const r = await a.run(() => api<{ id: string }>('POST', `${base}/groups`, { name: f.name, contactName: f.contactName, ...(f.contactPhone ? { contactPhone: f.contactPhone } : {}), cutoffDate: f.cutoffDate, blocks: chosen.map((x) => ({ roomTypeId: x.roomTypeId, nights: nightsBody(dates, x.nights) })) }));
+    const r = await a.run(() => api<{ id: string }>('POST', `${base}/groups`, { name: f.name, contactName: f.contactName, ...(f.contactPhone ? { contactPhone: f.contactPhone } : {}), cutoffDate: f.cutoffDate, ...(statusId ? { statusId } : {}), blocks: chosen.map((x) => ({ roomTypeId: x.roomTypeId, nights: nightsBody(dates, x.nights) })) }));
     if (r) onDone(r.id);
   };
   return (
@@ -70,6 +75,8 @@ function NewGroupSheet({ base, bd, onClose, onDone }: { base: string; bd: string
         <div className="grid2"><label>{t('grp.name')}<input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={120} /></label><label>{t('grp.contact')}<input value={f.contactName} onChange={(e) => setF({ ...f, contactName: e.target.value })} maxLength={120} /></label></div>
         <div className="grid2"><label>{t('grp.phone')}<input value={f.contactPhone} onChange={(e) => setF({ ...f, contactPhone: e.target.value })} maxLength={30} dir="ltr" inputMode="tel" /></label><label>{t('grp.cutoff')}<input type="date" min={bd} max={from || undefined} value={f.cutoffDate} onChange={(e) => setF({ ...f, cutoffDate: e.target.value })} dir="ltr" /></label></div>
         <p className="muted small">{t('grp.cutoffHelp')}</p>
+        {startable.length > 0 && <label>{t('gst.startIn')}<select value={start?.id ?? ''} onChange={(e) => setStatusId(e.target.value)}>{startable.map((x) => <option key={x.id} value={x.id}>{stName(x, locale)} · {x.holdsRooms ? t('gst.holds') : t('gst.notHolding')}</option>)}</select></label>}
+        {start && !start.holdsRooms && <p className="muted small">{t('gst.askedOnlyHelp')}</p>}
         <h3>{t('gpl.roomsTitle')}</h3>
         <p className="muted small">{t('gpl.roomsHelp')}</p>
         <PlanRange from={from} to={to} min={bd} onChange={(a1, b1) => { setFrom(a1); setTo(b1); }} />
@@ -158,23 +165,26 @@ function GroupSheet({ id, base, bd, onClose }: { id: string; base: string; bd: s
         <p className="muted small">{g.contactName}{g.contactPhone ? ` · ${g.contactPhone}` : ''} · {t('grp.cutoff')}: <span dir="ltr">{g.cutoffDate}</span></p>
         <p><strong>{t('grp.pickup')}:</strong> {g.summary.roomNightsPickedUp} / {g.summary.roomNightsHeld} {t('grp.roomNights')} ({g.summary.pickupPct}%) · {t('grp.waiting')}: {g.summary.roomNightsWaiting} · {t('grp.released')}: {g.summary.roomNightsReleased}</p>
         {msg && <p className="okbox" role="status">{msg}</p>}
+        <GroupStatusPanel base={base} groupId={id} status={g.blockStatus} holds={g.holdsRooms} lostReason={g.lostReason} live={live} onDone={(m) => { setMsg(m); d.reload(); }} />
         <ul className="plain stack">{g.blocks.map((b) => <li key={b.id} className={`card inner stack${b.releasedAt ? ' muted' : ''}`}>
           <div className="row between wrap"><strong>{b.roomType}</strong><span className="small"><span dir="ltr">{b.arrival} → {b.departure}</span> · {t('gpl.peak', { n: b.rooms })} · {t('grp.pickup')}: {b.pickedNights} / {b.roomNights}{b.releasedAt ? ` · ${t('grp.released')}` : ''}</span></div>
           <BlockNights b={b} />
           {live && !b.releasedAt ? <GroupRate key={`${b.id}:${b.rate?.amount ?? ''}`} base={base} groupId={id} blockId={b.id} rate={b.rate} onDone={() => d.reload()} /> : b.rate && <p className="small">{t('sb.groupRate')}: <span dir="ltr">{b.rate.amount}</span></p>}
           {live && !b.releasedAt && <div className="actions">
-            {can('reservation.create') && b.waitingNights > 0 && <button onClick={() => setBooking(b)}>{t('grp.bookRoom')}</button>}
+            {can('reservation.create') && g.holdsRooms && b.waitingNights > 0 && <button onClick={() => setBooking(b)}>{t('grp.bookRoom')}</button>}
             {can('reservation.modify') && b.departure > bd && <button onClick={() => setPlanning(b)}>{t('gpl.change')}</button>}
           </div>}
         </li>)}</ul>
         {live && can('reservation.create') && <div className="actions"><button onClick={() => setAddingType(true)}>{t('gpl.addType')}</button></div>}
+        {(live || g.wash.length > 0) && <WashPlan base={base} groupId={id} wash={g.wash} cutoff={g.cutoffDate} bd={bd} holds={g.holdsRooms} live={live} onDone={(m) => { setMsg(m); d.reload(); }} />}
         <GroupRooms base={base} groupId={id} onChange={() => d.reload()} />
         <GroupBill groupId={id} base={base} onChange={() => { d.reload(); }} />
+        <GroupLetters base={base} groupId={id} letters={g.letters} live={live} lost={!!g.blockStatus?.lost} onDone={(m) => { setMsg(m); d.reload(); }} />
         <h3>{t('grp.bookings')}</h3>
         {g.reservations.length === 0 ? <p className="muted">{t('grp.noBookings')}</p> : <ul>{g.reservations.map((r) => <li key={r.id}><Link to={`/reservations/${r.id}`} dir="ltr">{r.confirmationNo}</Link> · {r.guest} · {r.rooms} · {t(`rs.${r.status}` as Key)}</li>)}</ul>}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         {live && <div className="actions">
-          {can('reservation.create') && <button onClick={() => setRooming(true)}>{t('rl.open')}</button>}
+          {can('reservation.create') && g.holdsRooms && <button onClick={() => setRooming(true)}>{t('rl.open')}</button>}
           {can('reservation.modify') && <button disabled={busy || g.summary.roomNightsWaiting === 0} onClick={async () => { const r = await run(() => api<{ releasedRoomNights: number }>('POST', `${base}/groups/${id}/release`)); if (r) { setMsg(t('grp.releasedMsg', { n: r.releasedRoomNights })); d.reload(); } }}>{t('grp.release')}</button>}
           {can('reservation.cancel') && <button disabled={busy} onClick={() => setCancelling(true)}>{t('grp.cancel')}</button>}
         </div>}

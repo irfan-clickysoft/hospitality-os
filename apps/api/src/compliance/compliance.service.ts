@@ -112,7 +112,8 @@ export class ComplianceService {
     let approvedBy: string | null = null, approvalReason: string | null = null;
     if (open.length) {
       if (!approval) throw fail(403, 'COMPLIANCE_APPROVAL_REQUIRED', open.map((o) => o.message).join(' '), { overridable: true, hits: open.map(this.pub) });
-      if (!userId || (await this.authz.check(userId, { permission: 'compliance.approve', scope: { propertyId: c.propertyId } })).effect !== 'ALLOW') throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'This action needs the "compliance.approve" permission' });
+      if (!userId) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Only a member of staff can approve this' });
+      if ((await this.authz.check(userId, { permission: 'compliance.approve', scope: { propertyId: c.propertyId } })).effect !== 'ALLOW') throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'This action needs the "compliance.approve" permission' });
       const m = currentTenant().mfaVerifiedAt;
       if (!m || this.clock.now() - m.getTime() > FRESH_MFA_MS) throw new ForbiddenException({ code: 'MFA_REQUIRED', message: 'Verify your second factor (step-up) to perform this action' });
       approvedBy = userId; approvalReason = approval.reason;

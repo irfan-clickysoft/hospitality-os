@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query, Res } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import { RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
@@ -21,6 +21,9 @@ export class SpacesController {
   list(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { return this.svc.list(pid, parse(S.SpacesQuery, q).all); }
   @Post() @RequirePermission('space.manage', P)
   create(@Param('propertyId', uuid()) pid: string, @Body() body: unknown) { return this.svc.create(pid, me(), parse(S.CreateSpace, body)); }
+  /** Halls for a function: free then, and how many each takes in the setup asked for; what fits first, the smallest first. */
+  @Get('fits') @RequirePermission('space.view', P)
+  fits(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { return this.svc.fits(pid, parse(S.FitsQuery, q)); }
   @Get('bookings') @RequirePermission('space.view', P)
   calendar(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { return this.svc.calendar(pid, parse(S.CalendarQuery, q)); }
   @Post('bookings') @RequirePermission('space.book', P)
@@ -46,6 +49,8 @@ export class SpacesController {
     reply.status(r.replayed ? 200 : 201);
     return r;
   }
+  @Put(':spaceId/setups') @RequirePermission('space.manage', P)
+  setups(@Param('propertyId', uuid()) pid: string, @Param('spaceId', uuid()) id: string, @Body() body: unknown) { return this.svc.setSetups(pid, id, parse(S.SetSetups, body)); }
   @Patch(':spaceId') @RequirePermission('space.manage', P)
   update(@Param('propertyId', uuid()) pid: string, @Param('spaceId', uuid()) id: string, @Body() body: unknown) { return this.svc.update(pid, id, me(), parse(S.UpdateSpace, body)); }
 }

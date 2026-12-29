@@ -1,6 +1,6 @@
 /** The wording guests receive, and how a template is filled in. Pure functions: no database, easy to test. */
 
-export const EVENTS = ['RESERVATION_CONFIRMED', 'DEPOSIT_REQUEST', 'DEPOSIT_REMINDER', 'CHECK_IN', 'PAYMENT_RECEIVED', 'SERVICE_ORDER', 'CHECK_OUT', 'REFUND', 'DOCUMENT', 'MAINTENANCE_ASSIGNED', 'COMPANY_STATEMENT', 'QUOTATION', 'RATE_PROPOSAL'] as const;
+export const EVENTS = ['RESERVATION_CONFIRMED', 'DEPOSIT_REQUEST', 'DEPOSIT_REMINDER', 'CHECK_IN', 'PAYMENT_RECEIVED', 'SERVICE_ORDER', 'CHECK_OUT', 'REFUND', 'DOCUMENT', 'MAINTENANCE_ASSIGNED', 'COMPANY_STATEMENT', 'QUOTATION', 'RATE_PROPOSAL', 'DEPARTURE'] as const;
 export type MessageEvent = (typeof EVENTS)[number];
 export const CHANNELS = ['WHATSAPP', 'EMAIL'] as const;
 export type Channel = (typeof CHANNELS)[number];
@@ -17,6 +17,7 @@ export const VARIABLES: Record<MessageEvent, readonly string[]> = {
   PAYMENT_RECEIVED: [...COMMON, ...MONEY, 'payment_method', 'payment_date', 'receipt_number', 'document_link', 'room_number', 'payment_description', 'paid_by'],
   SERVICE_ORDER: [...COMMON, ...MONEY, 'service_name', 'order_number', 'service_details', 'service_time'],
   CHECK_OUT: [...COMMON, ...MONEY, 'check_out_date_time', 'document_link'],
+  DEPARTURE: [...COMMON, ...MONEY, 'check_out_date_time', 'departure_instructions'],
   REFUND: [...COMMON, ...MONEY, 'payment_method', 'payment_date', 'receipt_number', 'document_link', 'room_number', 'payment_description', 'paid_by'],
   DOCUMENT: [...COMMON, ...MONEY, 'document_title', 'reference_number', 'transaction_date', 'description', 'document_link'],
   COMPANY_STATEMENT: ['recipient_name', 'company_name', 'property_name', 'manager_name', 'property_contact', 'statement_period', 'balance_due', 'overdue_amount', 'payment_terms', 'document_link', 'currency'],
@@ -27,7 +28,7 @@ export const VARIABLES: Record<MessageEvent, readonly string[]> = {
 
 export const TITLES: Record<MessageEvent, string> = {
   RESERVATION_CONFIRMED: 'Reservation confirmed', DEPOSIT_REQUEST: 'Deposit to pay online', DEPOSIT_REMINDER: 'Reminder to pay the deposit', CHECK_IN: 'Check-in completed', PAYMENT_RECEIVED: 'Payment received', SERVICE_ORDER: 'Additional service ordered',
-  CHECK_OUT: 'Check-out completed', REFUND: 'Refund or adjustment', DOCUMENT: 'Any other document', MAINTENANCE_ASSIGNED: 'Job sent to a technician or contractor', COMPANY_STATEMENT: 'Statement sent to a company (Bill to company)', QUOTATION: 'Quotation sent to a customer', RATE_PROPOSAL: 'Corporate rates proposal sent to a company',
+  DEPARTURE: 'Before check-out (departure instructions)', CHECK_OUT: 'Check-out completed', REFUND: 'Refund or adjustment', DOCUMENT: 'Any other document', MAINTENANCE_ASSIGNED: 'Job sent to a technician or contractor', COMPANY_STATEMENT: 'Statement sent to a company (Bill to company)', QUOTATION: 'Quotation sent to a customer', RATE_PROPOSAL: 'Corporate rates proposal sent to a company',
 };
 
 const SIGN = '\nWarm regards,\n{{manager_name}}\n{{property_name}}';
@@ -162,6 +163,17 @@ Expected delivery/time: {{service_time}}
 View your order: {{secure_link}}
 
 Thank you for choosing {{property_name}}.`,
+  DEPARTURE: `Dear {{guest_name}},
+
+We hope you are enjoying your stay at {{property_name}}. Your check-out is {{check_out_date_time}}.
+
+{{departure_instructions}}
+
+Still to pay: {{currency}} {{balance}}
+Your bill and booking page: {{secure_link}}
+
+If you would like to stay longer or need a late check-out, just reply to this message. Have a safe journey.
+${SIGN}`,
   CHECK_OUT: `Dear {{guest_name}},
 
 Thank you for staying with us. Your check-out from {{property_name}} has been completed.
@@ -216,6 +228,7 @@ const SUBJECTS: Record<MessageEvent, string> = {
   QUOTATION: 'Quotation {{quotation_number}} — {{property_name}}',
   COMPANY_STATEMENT: 'Statement of account — {{company_name}} — {{property_name}}',
   RESERVATION_CONFIRMED: 'Your reservation at {{property_name}} is confirmed ({{booking_reference}})', DEPOSIT_REQUEST: 'Please pay your advance to guarantee booking {{booking_reference}} — {{property_name}}', DEPOSIT_REMINDER: 'Reminder: the advance for booking {{booking_reference}} — {{property_name}}', CHECK_IN: 'Welcome to {{property_name}}', PAYMENT_RECEIVED: 'Payment receipt {{receipt_number}} — {{property_name}}',
+  DEPARTURE: 'Before you check out — {{property_name}}',
   SERVICE_ORDER: 'Your order {{order_number}} — {{property_name}}', CHECK_OUT: 'Thank you for staying at {{property_name}}', REFUND: 'Your refund {{receipt_number}} — {{property_name}}', DOCUMENT: '{{document_title}} {{reference_number}} — {{property_name}}', MAINTENANCE_ASSIGNED: '{{work_priority}} job {{work_order_number}} — {{property_name}}',
 };
 

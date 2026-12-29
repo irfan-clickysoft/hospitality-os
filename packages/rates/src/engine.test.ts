@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cancellationFee, calendarNight, noShowFee, priceStay } from './engine.js';
-import type { PriceBook, RatePlanDef, Restriction, RoomTypeLimits, StayRequest } from './types.js';
+import type { PriceBook, PricingRule, RatePlanDef, Restriction, RoomTypeLimits, StayRequest } from './types.js';
 
 const R = (rupees: number) => BigInt(rupees) * 100n;           // Rs → minor units
 const STD = 'rt-std', DLX = 'rt-dlx', EXE = 'rt-exe';
@@ -131,6 +131,14 @@ describe('eligibility', () => {
     expect(codes(price({ plan: corp }))).toEqual(['COMPANY_REQUIRED']);
     expect(codes(price({ plan: corp, req: { companyId: 'co-2' } }))).toEqual(['COMPANY_REQUIRED']);
     expect(price({ plan: corp, req: { companyId: 'co-1' } }).sellable).toBe(true);
+    const agent = basePlan({ audience: 'AGENT', companyIds: ['ag-1'] });                      // a contracted agent rate: the agent the booking comes through, beside any company that pays
+    expect(codes(price({ plan: agent, req: { companyId: 'co-1' } }))).toEqual(['COMPANY_REQUIRED']);
+    expect(codes(price({ plan: agent, req: { agentId: 'ag-2' } }))).toEqual(['COMPANY_REQUIRED']);
+    expect(price({ plan: agent, req: { companyId: 'co-1', agentId: 'ag-1' } }).sellable).toBe(true);
+    const members = basePlan({ audience: 'MEMBER' });                                        // a rate for members of the loyalty programme (D9): no company names it
+    expect(codes(price({ plan: members }))).toEqual(['MEMBERS_ONLY']);
+    expect(codes(price({ plan: members, req: { member: false, companyId: 'co-1' } }))).toEqual(['MEMBERS_ONLY']);
+    expect(price({ plan: members, req: { member: true } }).sellable).toBe(true);
     expect(codes(price({ plan: basePlan({ status: 'INACTIVE' }) }))).toEqual(['PLAN_INACTIVE']);
     expect(codes(price({ plan: basePlan({ validTo: '2026-10-18' }), req: { arrival: '2026-10-18', departure: '2026-10-20' } }))).toEqual(['OUTSIDE_VALIDITY']); // night of the 19th is outside
     expect(price({ plan: basePlan({ validTo: '2026-10-18' }), req: { arrival: '2026-10-17', departure: '2026-10-19' } }).sellable).toBe(true);                // last night = 18th (inclusive)
@@ -245,5 +253,39 @@ describe('calendar helper', () => {
     expect(calendarNight(basePlan(), book(), STD, '2026-10-16', WEEKEND)).toEqual({ amount: R(15000), source: 'WEEKEND' });
     expect(calendarNight(basePlan({ kind: 'DERIVED', derive: { type: 'PERCENT', value: 1000n, roundToMinor: 100n } }), book(), STD, '2026-10-19', WEEKEND)!.amount).toBe(R(13200));
     expect(calendarNight(basePlan(), book(), 'unknown', '2026-10-19', WEEKEND)).toBeNull();
+  });
+});
+
+describe('pricing rules (D6)', () => {
+  const rule = (o: Partial<PricingRule>): PricingRule => ({ id: o.name ?? 'r', name: 'rule', kind: 'OCCUPANCY', threshold: 80, adjustType: 'PERCENT', adjustValue: 1000n, validFrom: null, validTo: null, roundToMinor: R(100), ...o });
+  const ladder = [rule({ name: 'Quiet', threshold: 0, adjustValue: -1000n }), rule({ name: 'Normal', threshold: 50, adjustValue: 1n }), rule({ name: 'Busy', threshold: 80, adjustValue: 1500n })];
+  const priced = (rules: PricingRule[], req: Partial<StayRequest>) => priceStay({ plan: basePlan(), book: book(), restrictions: [], limits, req: stay(req), rules });
+
+  it('moves each night by the highest occupancy threshold reached, on the room charge only', () => {
+    const q = priced(ladder, { arrival: '2026-10-18', departure: '2026-10-21', adults: 3, occupancyBp: { '2026-10-18': 3000, '2026-10-19': 8000, '2026-10-20': 5500 } });
+    expect(q.nights.map((n) => [n.date, n.roomMinor, n.rules?.map((r) => r.name)])).toEqual([
+      ['2026-10-18', R(10800), ['Quiet']],                      // 12,000 − 10%
+      ['2026-10-19', R(13800), ['Busy']],                       // 12,000 + 15%, at exactly 80%
+      ['2026-10-20', R(12000), undefined]]);                    // 'Normal' (+0.01%) rounds back to the same price, so it moved nothing
+    expect(q.nights.every((n) => n.extraAdultMinor === R(3000))).toBe(true);
+    expect(q.nights[1]!.source).toBe('BASE + RULE:Busy');
+    expect(q.nights[0]!.rules![0]!.deltaMinor).toBe(-R(1200));
+    expect(q.subtotalMinor).toBe(R(10800 + 13800 + 12000 + 9000));
+  });
+  it('takes length of stay after occupancy, and only from the stay’s number of nights', () => {
+    const los = [rule({ name: 'Week', kind: 'LENGTH_OF_STAY', threshold: 7, adjustValue: -1000n }), rule({ name: 'Fortnight', kind: 'LENGTH_OF_STAY', threshold: 14, adjustValue: -1500n })];
+    expect(priced(los, { arrival: '2026-10-19', departure: '2026-10-25' }).nights.some((n) => n.rules)).toBe(false);          // six nights: none
+    const week = priced([...los, ladder[2]!], { arrival: '2026-10-19', departure: '2026-10-26', occupancyBp: { '2026-10-19': 9000 } });
+    expect(week.nights[0]).toMatchObject({ roomMinor: R(12400), rules: [{ name: 'Busy', deltaMinor: R(1800) }, { name: 'Week', deltaMinor: -R(1400) }] });   // 12,000 → 13,800 → 12,420, to the nearest 100
+    expect(week.nights[1]!.roomMinor).toBe(R(10800));
+    expect(priced(los, { arrival: '2026-10-19', departure: '2026-11-02' }).nights[0]!.rules![0]!.name).toBe('Fortnight');
+  });
+  it('keeps to the rule’s dates, rounds a percentage, and never takes a price below nothing', () => {
+    const dated = rule({ name: 'Eid', threshold: 0, validFrom: '2026-10-20', validTo: '2026-10-20' });
+    expect(priced([dated], { arrival: '2026-10-19', departure: '2026-10-22' }).nights.map((n) => n.roomMinor)).toEqual([R(12000), R(13200), R(12000)]);
+    expect(priced([rule({ threshold: 0, adjustValue: 333n })], {}).nights[0]!.roomMinor).toBe(R(12400));                  // 12,399.60 to the nearest 100
+    expect(priced([rule({ threshold: 0, adjustType: 'FIXED', adjustValue: -R(500) })], {}).nights[0]!.roomMinor).toBe(R(11500));
+    expect(priced([rule({ threshold: 0, adjustType: 'FIXED', adjustValue: -R(50000) })], {}).nights[0]!.roomMinor).toBe(0n);
+    expect(priced([], {}).nights[0]!.rules).toBeUndefined();
   });
 });

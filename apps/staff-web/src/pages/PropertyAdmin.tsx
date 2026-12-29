@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, LANGUAGE_NAMES, LOCALES, type Locale } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
@@ -16,15 +16,17 @@ import { SaveRow } from '../ui/SaveRow.js';
 import { TimingFeeRule } from './TimingFeeRule.js';
 import { ShortStayRule } from './ShortStayRule.js';
 import { RollingNoShows } from '../desk/StayBatch.js';
+import { PackageUseSetting } from '../desk/PackageUse.js';
 import { OnlineDepositRule } from './OnlineDepositRule.js';
 
-interface Prop { id: string; code: string; name: string; status: string; timezone: string; currency?: string; businessDate?: string; weekendDays?: number[]; version?: number; city?: string | null; mapsUrl?: string | null; terms?: string | null; registrationStrict?: boolean; registrationRules?: string | null; nicopAloneOk?: boolean; checkInTime?: string; checkOutTime?: string }
+interface Prop { id: string; code: string; name: string; defaultLocale?: string; status: string; timezone: string; currency?: string; businessDate?: string; weekendDays?: number[]; version?: number; city?: string | null; mapsUrl?: string | null; terms?: string | null; registrationStrict?: boolean; registrationRules?: string | null; nicopAloneOk?: boolean; checkInTime?: string; checkOutTime?: string }
 interface Status { property: Prop & { version: number; weekendDays: number[] }; steps: Record<string, boolean>; counts: { floors: number; roomTypes: number; rooms: number }; blockers: string[]; readyToGoLive: boolean }
 interface Floor { id: string; name: string }
-interface RoomType { id: string; code: string; name: string; description: string | null; maxAdults: number; maxChildren: number; maxOccupancy: number; baseOccupancy: number; bedConfig: string | null; sizeSqm: number | null; status: string; version: number; amenityIds: string[] }
+interface RoomType { id: string; code: string; name: string; description: string | null; maxAdults: number; maxChildren: number; maxOccupancy: number; baseOccupancy: number; bedConfig: string | null; bedType?: string | null; sizeSqm: number | null; status: string; version: number; amenityIds: string[] }
 interface Amenity { id: string; code: string; nameEn: string; nameUr: string | null; category: string }
 import { Branding } from './Branding.js';
 import { Waiting } from '../ui/Waiting.js';
+import { BedTypeSelect } from '../desk/RoomChoice.js';
 const ZONES = ['Asia/Karachi', 'Asia/Dubai', 'Asia/Riyadh', 'Europe/London', 'America/New_York', 'UTC'];
 const DAYS: Array<[number, Key]> = [[1, 'ps.d1'], [2, 'ps.d2'], [3, 'ps.d3'], [4, 'ps.d4'], [5, 'ps.d5'], [6, 'ps.d6'], [7, 'ps.d7']];
 const codeFrom = (name: string) => name.replace(/[^A-Za-z0-9]+/g, '').toUpperCase().slice(0, 6);
@@ -166,7 +168,7 @@ function GoLive({ id, ready, blockers, date, onDone }: { id: string; ready: bool
 
 function Details({ prop, onSaved }: { prop: Status['property']; onSaved: () => void }) {
   const { t } = useT();
-  const [f, setF] = useState({ name: prop.name, timezone: prop.timezone, weekend: prop.weekendDays ?? [], city: prop.city ?? '', mapsUrl: prop.mapsUrl ?? '', strict: prop.registrationStrict ?? false, nicop: prop.nicopAloneOk ?? false, checkIn: prop.checkInTime ?? '14:00', checkOut: prop.checkOutTime ?? '12:00', rules: prop.registrationRules ?? '' }); const [kept, setKept] = useState(f); const { busy, problem, run } = useAction(); const [saved, setSaved] = useState(false); const { refreshProperties } = useAuth();
+  const [f, setF] = useState({ name: prop.name, timezone: prop.timezone, weekend: prop.weekendDays ?? [], city: prop.city ?? '', mapsUrl: prop.mapsUrl ?? '', strict: prop.registrationStrict ?? false, nicop: prop.nicopAloneOk ?? false, checkIn: prop.checkInTime ?? '14:00', checkOut: prop.checkOutTime ?? '12:00', lang: (prop.defaultLocale ?? 'en') as Locale, rules: prop.registrationRules ?? '' }); const [kept, setKept] = useState(f); const { busy, problem, run } = useAction(); const [saved, setSaved] = useState(false); const { refreshProperties } = useAuth();
   const edit = (patch: Partial<typeof f>) => { setSaved(false); setF((x) => ({ ...x, ...patch })); };
   const toggle = (d: number) => { setSaved(false); setF((x) => ({ ...x, weekend: x.weekend.includes(d) ? x.weekend.filter((y) => y !== d) : [...x.weekend, d].sort() })); };
   return (
@@ -178,6 +180,7 @@ function Details({ prop, onSaved }: { prop: Status['property']; onSaved: () => v
         <Field label={t('ps.mapsUrl')} hint={t('ps.mapsHint')}>{(p) => <input {...p} dir="ltr" inputMode="url" value={f.mapsUrl} onChange={(e) => edit({ mapsUrl: e.target.value })} placeholder="https://maps.app.goo.gl/…" />}</Field>
         <Field label={t('ps.checkIn')}>{(p) => <input {...p} type="time" dir="ltr" value={f.checkIn} onChange={(e) => edit({ checkIn: e.target.value })} />}</Field>
         <Field label={t('ps.checkOut')}>{(p) => <input {...p} type="time" dir="ltr" value={f.checkOut} onChange={(e) => edit({ checkOut: e.target.value })} />}</Field>
+        <Field label={t('lang.default')} hint={t('lang.defaultHelp')}>{(p) => <select {...p} value={f.lang} onChange={(e) => edit({ lang: e.target.value as Locale })}>{LOCALES.map((l) => <option key={l} value={l} lang={l}>{LANGUAGE_NAMES[l]}</option>)}</select>}</Field>
       </div>
       <Field label={t('rc.rulesLabel')} hint={t('rc.rulesHint')}>{(p) => <textarea {...p} rows={8} maxLength={8000} value={f.rules} onChange={(e) => edit({ rules: e.target.value })} />}</Field>
       <fieldset className="guestcard"><legend>{t('rg.title')}</legend>
@@ -187,11 +190,12 @@ function Details({ prop, onSaved }: { prop: Status['property']; onSaved: () => v
       <datalist id="zones2">{ZONES.map((z) => <option key={z} value={z} />)}</datalist>
       <fieldset className="guestcard"><legend>{t('ps.weekend')}</legend><div className="chips">{DAYS.map(([d, k]) => <label key={d} className="check"><input type="checkbox" checked={f.weekend.includes(d)} onChange={() => toggle(d)} /> {t(k)}</label>)}</div><p className="hint">{t('ps.weekendHint')}</p></fieldset>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
-      <SaveRow label={t('ps.saveDetails')} unsaved={f !== kept} saved={saved ? t('ps.savedFor', { name: prop.name }) : null} busy={busy} disabled={f.name.trim().length < 2} onSave={async () => { if (await run(() => api('PATCH', `/v1/properties/${prop.id}`, { name: f.name.trim(), timezone: f.timezone.trim(), weekendDays: f.weekend, city: f.city.trim() || null, mapsUrl: f.mapsUrl.trim() || null, registrationStrict: f.strict, registrationRules: f.rules.trim() || null, nicopAloneOk: f.nicop, checkInTime: f.checkIn, checkOutTime: f.checkOut, version: prop.version }))) { setKept(f); setSaved(true); onSaved(); void refreshProperties(); } }} />
+      <SaveRow label={t('ps.saveDetails')} unsaved={f !== kept} saved={saved ? t('ps.savedFor', { name: prop.name }) : null} busy={busy} disabled={f.name.trim().length < 2} onSave={async () => { if (await run(() => api('PATCH', `/v1/properties/${prop.id}`, { name: f.name.trim(), timezone: f.timezone.trim(), defaultLocale: f.lang, weekendDays: f.weekend, city: f.city.trim() || null, mapsUrl: f.mapsUrl.trim() || null, registrationStrict: f.strict, registrationRules: f.rules.trim() || null, nicopAloneOk: f.nicop, checkInTime: f.checkIn, checkOutTime: f.checkOut, version: prop.version }))) { setKept(f); setSaved(true); onSaved(); void refreshProperties(); } }} />
       <p className="muted small">{t('ps.guestWords')} <Link to="/admin?tab=guestinfo">{t('gi.nav')}</Link></p>
       <Branding prop={prop as never} onSaved={onSaved} />
       <ShortStayRule prop={prop as never} onSaved={onSaved} />
       <RollingNoShows propertyId={prop.id} />
+      <PackageUseSetting propertyId={prop.id} />
       <TimingFeeRule prop={prop as never} onSaved={onSaved} />
       <OnlineDepositRule propertyId={prop.id} />
     </section>
@@ -211,14 +215,14 @@ function AddFloor({ base, onDone }: { base: string; onDone: () => void }) {
 
 function RoomTypePanel({ base, rt, amenities, onAmenity, onClose, onDone }: { base: string; rt: RoomType | null; amenities: Amenity[]; onAmenity: () => void; onClose: () => void; onDone: () => void }) {
   const { t, locale } = useT();
-  const [f, setF] = useState({ code: rt?.code ?? '', name: rt?.name ?? '', description: rt?.description ?? '', maxAdults: String(rt?.maxAdults ?? 2), maxChildren: String(rt?.maxChildren ?? 0), maxOccupancy: String(rt?.maxOccupancy ?? 2), baseOccupancy: String(rt?.baseOccupancy ?? 2), bedConfig: rt?.bedConfig ?? '', sizeSqm: rt?.sizeSqm ? String(rt.sizeSqm) : '' });
+  const [f, setF] = useState({ code: rt?.code ?? '', name: rt?.name ?? '', description: rt?.description ?? '', maxAdults: String(rt?.maxAdults ?? 2), maxChildren: String(rt?.maxChildren ?? 0), maxOccupancy: String(rt?.maxOccupancy ?? 2), baseOccupancy: String(rt?.baseOccupancy ?? 2), bedConfig: rt?.bedConfig ?? '', bedType: rt?.bedType ?? '', sizeSqm: rt?.sizeSqm ? String(rt.sizeSqm) : '' });
   const [picked, setPicked] = useState<string[]>(rt?.amenityIds ?? []); const [newAm, setNewAm] = useState('');
   const { busy, problem, run } = useAction(); const am = useAction();
   const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }));
   const n = (s: string) => Number(s);
   const valid = f.name.trim().length >= 2 && /^[A-Za-z0-9_-]{1,20}$/.test(f.code) && n(f.maxAdults) >= 1 && n(f.maxOccupancy) >= 1 && n(f.baseOccupancy) >= 1 && n(f.baseOccupancy) <= n(f.maxOccupancy);
   const groups = useMemo(() => { const m = new Map<string, Amenity[]>(); for (const a of amenities) m.set(a.category, [...(m.get(a.category) ?? []), a]); return [...m.entries()]; }, [amenities]);
-  const body = () => ({ code: f.code.trim(), name: f.name.trim(), description: f.description.trim() || null, maxAdults: n(f.maxAdults), maxChildren: n(f.maxChildren) || 0, maxOccupancy: n(f.maxOccupancy), baseOccupancy: n(f.baseOccupancy), bedConfig: f.bedConfig.trim() || null, sizeSqm: f.sizeSqm ? n(f.sizeSqm) : null });
+  const body = () => ({ code: f.code.trim(), name: f.name.trim(), description: f.description.trim() || null, maxAdults: n(f.maxAdults), maxChildren: n(f.maxChildren) || 0, maxOccupancy: n(f.maxOccupancy), baseOccupancy: n(f.baseOccupancy), bedConfig: f.bedConfig.trim() || null, bedType: f.bedType || null, sizeSqm: f.sizeSqm ? n(f.sizeSqm) : null });
   const save = async () => {
     const out = await run(async () => {
       let id = rt?.id;
@@ -247,6 +251,7 @@ function RoomTypePanel({ base, rt, amenities, onAmenity, onClose, onDone }: { ba
         <Field label={t('ps.maxChildren')}>{(p) => <input {...p} inputMode="numeric" dir="ltr" value={f.maxChildren} onChange={(e) => set({ maxChildren: e.target.value })} />}</Field>
         <Field label={t('ps.maxOcc')} required>{(p) => <input {...p} inputMode="numeric" dir="ltr" value={f.maxOccupancy} onChange={(e) => set({ maxOccupancy: e.target.value })} />}</Field>
         <Field label={t('ps.baseOcc')} required hint={t('ps.baseOccHint')} error={n(f.baseOccupancy) > n(f.maxOccupancy) ? t('ps.baseOccErr') : undefined}>{(p) => <input {...p} inputMode="numeric" dir="ltr" value={f.baseOccupancy} onChange={(e) => set({ baseOccupancy: e.target.value })} />}</Field>
+        <Field label={t('bed.type')} hint={t('bed.typeHint')}>{(p) => <BedTypeSelect {...p} value={f.bedType} onChange={(v) => set({ bedType: v })} />}</Field>
         <Field label={t('ps.bed')}>{(p) => <input {...p} value={f.bedConfig} placeholder={t('ps.bedEx')} onChange={(e) => set({ bedConfig: e.target.value })} />}</Field>
         <Field label={t('ps.size')}>{(p) => <input {...p} inputMode="decimal" dir="ltr" value={f.sizeSqm} onChange={(e) => set({ sizeSqm: e.target.value })} />}</Field>
       </div>

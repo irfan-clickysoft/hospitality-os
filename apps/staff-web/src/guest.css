@@ -14,7 +14,7 @@
 }
 :root[data-theme="dark"] .bk { color-scheme: dark; --bk-ink: var(--bk-dark); --bk-soft: color-mix(in srgb, var(--bk) 26%, var(--card)); --bk-softer: color-mix(in srgb, var(--bk) 12%, var(--card)); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .bk { color-scheme: dark; --bk-ink: var(--bk-dark); --bk-soft: color-mix(in srgb, var(--bk) 26%, var(--card)); --bk-softer: color-mix(in srgb, var(--bk) 12%, var(--card)); } }
-.bk h1, .bk h2, .bk h3, .bk-dialog h2 { font-family: var(--display); font-weight: 700; letter-spacing: -.02em; margin: 0; text-wrap: balance; } html[lang="ur"] .bk :is(h1, h2, h3) { letter-spacing: 0; line-height: 1.6; }
+.bk h1, .bk h2, .bk h3, .bk-dialog h2 { font-family: var(--display); font-weight: 700; letter-spacing: -.02em; margin: 0; text-wrap: balance; } html[lang="ur"] .bk :is(h1, h2, h3), html[lang="ar"] .bk :is(h1, h2, h3) { letter-spacing: 0; line-height: 1.6; }
 .bk p { margin: 0; } .bk .gi, .bk-dialog .gi, .bk-viewer .gi { flex: 0 0 auto; display: block; } .bk small { font-size: .84rem; }
 .bk button, .bk a.button { gap: 8px; display: inline-flex; align-items: center; justify-content: center; } .bk button.link { color: var(--bk-ink); } .bk :where(a:not(.button)), .bk a:not([class]) { color: var(--bk-ink); }
 .bk-empty { min-height: 60dvh; place-content: center; justify-items: center; text-align: center; }
@@ -188,6 +188,14 @@ html[data-contrast="high"] .bk :is(.bk-sec, .bk-room, .bk-ticket, .bk-sidecard) 
   .bk .bk-fold { max-block-size: none; overflow: visible; -webkit-mask-image: none; mask-image: none; } .bk :is(#bk-pay, #bk-rules, #bk-terms).bk-sec { break-inside: auto; }                     /* on paper the terms are whole */ .bk :is(h3, h4) { break-after: avoid; }
   .bk .bk-ticket { margin: 0; } .bk :is(.bk-sec, .bk-room, .bk-ticket) { box-shadow: none; border: 1px solid #bbb; border-radius: 10px; break-inside: avoid; } .bk .bk-rooms { border: 0; break-inside: auto; } .bk .bk-sec-head { break-after: avoid; } .bk .bk-gallery { display: none; } .bk .bk-quick { display: none; } .bk-money { background: none; border: 1px solid #bbb; } .bk-bar { display: none; } .bk-cols { display: block; } .bk-main { gap: 12px; }
 }
+/* Phase 2 D3 slice 3: offers for the stay */
+.bk-upsell { display: grid; gap: 0; list-style: none; margin: 0; padding: 0; } .bk-upsell-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; padding-block: 14px; border-block-start: 1px solid var(--line); }
+.bk-upsell-item:first-child { border-block-start: 0; padding-block-start: 4px; } .bk-upsell-text { display: grid; gap: 3px; } .bk-upsell-price { display: grid; justify-items: end; gap: 6px; text-align: end; }
+.bk-upsell-item.taken .bk-upsell-text strong::after { content: none; } .bk-upsell-price .bk-tag { gap: 5px; }
+@media (max-width: 420px) { .bk-upsell-item { grid-template-columns: 1fr; } .bk-upsell-price { justify-items: start; text-align: start; } }
+
+/* the other languages, next to the globe in the top bar (D7) */
+.bk-langs { display: inline-flex; align-items: center; gap: 2px; }
 
 /* ── the account for a bank transfer, in full (B-7) ── */
 .bk-transfer { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; }

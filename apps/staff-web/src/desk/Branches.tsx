@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { addDays, money } from '../lib/format.js';
@@ -54,7 +54,7 @@ export function AllBranches() {
       <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
       {done && <p className="okbox" role="status">{t('crs.booked', { branch: done.branch.name, conf: done.conf })} <button className="link" onClick={() => openAt(done.branch.id, done.id)}>{t('crs.open', { branch: done.branch.name })}</button></p>}
       {res && (<>
-        <p className="small">{t('crs.for', { from: new Date(`${res.arrival}T00:00:00Z`).toLocaleDateString(locale === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }), nights: f.nights })}{res.withoutRights > 0 ? ` · ${t('crs.hidden', { n: res.withoutRights })}` : ''}</p>
+        <p className="small">{t('crs.for', { from: new Date(`${res.arrival}T00:00:00Z`).toLocaleDateString(intlTag(locale), { day: 'numeric', month: 'short', timeZone: 'UTC' }), nights: f.nights })}{res.withoutRights > 0 ? ` · ${t('crs.hidden', { n: res.withoutRights })}` : ''}</p>
         {res.branches.length === 0 && <p className="muted">{t('crs.none')}</p>}
         <div className="stack">{res.branches.map((b) => (
           <section key={b.id} className="card inner stack" aria-label={b.name}>

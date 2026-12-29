@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
-import { useT } from '../i18n/index.js';
+import { useT, type Locale } from '../i18n/index.js';
 import { money, shortDate } from '../lib/format.js';
 import { navigate } from '../shell/router.js';
 import type { Cell, Col, Row } from './types.js';
 
 const minor = (v: string): string => { const n = BigInt(v); const neg = n < 0n; const a = neg ? -n : n; return `${neg ? '-' : ''}${a / 100n}.${(a % 100n).toString().padStart(2, '0')}`; };
-export function fmt(col: Col, v: Cell, row: Row | null, currency: string, locale: 'en' | 'ur'): string {
+export function fmt(col: Col, v: Cell, row: Row | null, currency: string, locale: Locale): string {
   if (v === null || v === undefined || v === '') return '';
   if (row?._fmt && (col.rowFmt || col.key === 'today' || col.key === 'mtd')) return row._fmt === 'money' ? money(String(v), currency) : row._fmt === 'pct' ? `${v}%` : String(v);
   switch (col.type) {
@@ -44,7 +44,9 @@ export function DataTable({ columns, rows, totals, currency, storageKey, caption
         <table className="ins-table">
           <caption className="sr-only">{caption}</caption>
           <thead><tr>{cols.map((c) => <th key={c.key} scope="col" className={c.type === 'money' || c.type === 'int' || c.type === 'pct' ? 'num' : ''} aria-sort={sort?.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
-            <button type="button" className="link" onClick={() => setSort(sort?.key === c.key ? (sort.dir === 1 ? { key: c.key, dir: -1 } : null) : { key: c.key, dir: 1 })}>{c.label}{sort?.key === c.key ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}</button></th>)}{drill && <th scope="col" className="no-print"><span className="sr-only">{t('ins.source')}</span></th>}</tr></thead>
+            <button type="button" className="link no-print" onClick={() => setSort(sort?.key === c.key ? (sort.dir === 1 ? { key: c.key, dir: -1 } : null) : { key: c.key, dir: 1 })}>{c.label}{sort?.key === c.key ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}</button>
+            {/* on paper the heading is plain text: the print window leaves a button's text out where it repeats the headings on a new page */}
+            <span className="print-only" aria-hidden="true">{c.label}</span></th>)}{drill && <th scope="col" className="no-print"><span className="sr-only">{t('ins.source')}</span></th>}</tr></thead>
           <tbody>{view.map((r, i) => (
             <tr key={i}>{cols.map((c) => { const text = fmt(c, r[c.key] ?? null, r, currency, locale); const neg = c.type === 'money' && String(r[c.key] ?? '').startsWith('-');
               return <td key={c.key} data-label={c.label} className={`${c.type === 'money' || c.type === 'int' || c.type === 'pct' ? 'num' : ''}${neg ? ' neg' : ''}`}>{c.type === 'badge' && text ? <span className="st st-neutral">{text}</span> : text}</td>; })}

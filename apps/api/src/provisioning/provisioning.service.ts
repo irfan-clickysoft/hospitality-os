@@ -5,6 +5,7 @@ import type { DB } from '@hos/db';
 import { DB_ADMIN } from '../db/db.module.js';
 import { newToken } from '../identity/tokens.js';
 import { seedStandardSegments } from '../reservations/segments.js';
+import { seedStandardStatuses } from '../reservations/group-statuses.js';
 import { seedGuestLists } from '../guests/profile.js';
 
 export interface CreateTenantInput {
@@ -29,6 +30,7 @@ export class ProvisioningService {
         .returning('id').executeTakeFirstOrThrow();
 
       await seedStandardSegments(trx, tenantId);                 // the standard market segments; the business can change them later
+      await seedStandardStatuses(trx, tenantId);                 // the standard group statuses (inquiry, tentative, definite, lost); the business can change them later
       await seedGuestLists(trx, tenantId);                       // the standard preference list and VIP levels
       const roleIds = new Map<string, string>();
       for (const t of ROLE_TEMPLATES) {

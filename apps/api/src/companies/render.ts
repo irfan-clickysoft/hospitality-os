@@ -8,7 +8,7 @@ export interface StatementView {
   lines: Array<{ date: string; kind: string; ref: string | null; text: string | null; debit: Amt; credit: Amt; balance: Amt; due: string | null }>;
   aging: { buckets: Record<string, Amt>; onAccount: Amt; totalOpen: Amt };
 }
-const KIND: Record<string, string> = { BILLED: 'Billed', CANCELLED: 'Cancelled', RECEIPT: 'Received', WITHHELD: 'Tax withheld' };
+const KIND: Record<string, string> = { BILLED: 'Billed', CANCELLED: 'Cancelled', RECEIPT: 'Received', WITHHELD: 'Tax withheld', WRITE_OFF: 'Written off', CREDIT_NOTE: 'Credit note' };
 const BUCKET: Array<[string, string]> = [['current', 'Not yet due'], ['d1_30', '1–30 days'], ['d31_60', '31–60 days'], ['d61_90', '61–90 days'], ['d90plus', 'Over 90 days']];
 
 export function renderStatementHtml(v: StatementView, issuer: { name: string; ntn?: string | null; strn?: string | null }): string {

@@ -32,6 +32,10 @@ export class HousekeepingController {
   prioritise(@Param('propertyId', uuid()) pid: string, @Param('roomId', uuid()) roomId: string) { return this.svc.prioritise(pid, roomId, me()); }
   @Put('settings') @RequirePermission('property.manage', P)
   settings(@Param('propertyId', uuid()) pid: string, @Body() body: unknown) { return this.svc.setSettings(pid, parse(S.Settings, body)); }
+  @Post('turndown') @RequirePermission('housekeeping.assign', P) @HttpCode(200)
+  turndown(@Param('propertyId', uuid()) pid: string) { return this.svc.turndown(pid, me()); }
+  @Post('rooms/:roomId/pickup') @RequirePermission('housekeeping.update', P)
+  pickup(@Param('propertyId', uuid()) pid: string, @Param('roomId', uuid()) roomId: string, @Body() body: unknown) { return this.svc.markPickup(pid, roomId, me(), parse(S.MarkPickup, body ?? {})); }
   @Put('rooms/:roomId/status') @RequirePermission('housekeeping.assign', P)
   override(@Param('propertyId', uuid()) pid: string, @Param('roomId', uuid()) roomId: string, @Body() body: unknown) {
     return this.svc.overrideStatus(pid, roomId, me(), parse(S.OverrideStatus, body).status);

@@ -8,6 +8,18 @@ import { a5En } from './a5.js';
 import { a6En } from './a6.js';
 import { a7En } from './a7.js';
 import { d1En } from './d1.js';
+import { d2En } from './d2.js';
+import { d3En } from './d3.js';
+import { d4En } from './d4.js';
+import { d5En } from './d5.js';
+import { d6En } from './d6.js';
+import { d7En } from './d7.js';
+import { d8En } from './d8.js';
+import { d9En } from './d9.js';
+import { d10En } from './d10.js';
+import { f1En } from './f1.js';
+import { f1cEn } from './f1c.js';
+import { f1bEn } from './f1b.js';
 import { agEn } from './ag.js';
 import { a8En } from './a8.js';
 import { bpEn } from './bp.js';
@@ -515,7 +527,7 @@ export const en = {
   'err.ALREADY_DONE': 'This review is already closed.',
   // rates screen
   'nav.rates': 'Rates', 'rt.weekend': 'Which days are the weekend?', 'rt.weekendHelp': 'Rooms with a weekend price use it on these nights.', 'rt.price': 'Price per night', 'rt.weekendPrice': 'Weekend price', 'rt.sameAsWeekday': 'same as weekday',
-  'rt.extraAdult': 'Extra adult', 'rt.extraChild': 'Extra child', 'rt.maxAdults': 'Most adults', 'rt.maxPeople': 'Most people', 'rt.extraBed': 'Extra bed (per night, whole plan)', 'rt.save': 'Save prices', 'rt.taxNote': 'Prices are before tax. Tax is added from the approved tax setup.',
+  'rt.extraAdult': 'Extra adult', 'rt.extraChild': 'Extra child', 'rt.maxAdults': 'Most adults', 'rt.maxPeople': 'Most people', 'rt.extraBed': 'Extra bed (per night, whole plan)', 'rt.save': 'Save prices', 'rt.taxNote': 'Prices are before tax unless a plan says they include it. Tax is worked out from the approved tax setup.',
   'rt.derived': 'This plan is worked out from “{parent}”.', 'rt.percent': 'Percent above (or below, with a minus) the other plan', 'rt.fixedDerive': 'This plan adds a fixed amount to the other plan; change that under setup.',
   // rooms screen
   'nav.rooms': 'Rooms', 'rm.add': 'Add a room', 'rm.edit': 'Edit', 'rm.save': 'Save', 'rm.noFloor': 'No floor', 'rm.retired': 'Out of use', 'rm.number': 'Room number', 'rm.type': 'Room type', 'rm.floor': 'Floor', 'rm.accessible': 'Accessible room', 'rm.smoking': 'Smoking room', 'rm.inUse': 'In use (untick to retire the room)',
@@ -602,6 +614,18 @@ export const en = {
   ...bpEn,
   ...prEn,
   ...d1En,
+  ...d2En,
+  ...d3En,
+  ...d4En,
+  ...d5En,
+  ...d6En,
+  ...d7En,
+  ...d8En,
+  ...d9En,
+  ...d10En,
+  ...f1En,
+  ...f1cEn,
+  ...f1bEn,
   ...agEn,
 } as const;
 export type Key = keyof typeof en;
