@@ -3,6 +3,7 @@ import { sql, type Transaction } from 'kysely';
 import type { z } from 'zod';
 import type { DB } from '@hos/db';
 import { addDays, nightsOf } from '@hos/domain-types';
+import { homeCountry } from '../common/home-country.js';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -33,7 +34,7 @@ export class PropertySetupService {
     return p;
   }
   private propDto(p: Awaited<ReturnType<PropertySetupService['prop']>>) {
-    return { id: p.id, code: p.code, name: p.name, defaultLocale: p.default_locale, legalEntityId: p.legal_entity_id, brandId: p.brand_id, timezone: p.timezone, currency: p.currency, businessDate: p.business_date, weekendDays: p.weekend_days, city: p.city, mapsUrl: p.maps_url, registrationStrict: p.registration_strict, nicopAloneOk: p.nicop_alone_ok, terms: p.terms_text, registrationRules: p.registration_rules, shortStayRule: p.short_stay_rule ?? null, timingFeeRule: p.timing_fee_rule ?? null, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5), status: p.status, version: p.version, address: p.address, phone: p.phone, landline: p.landline, receiptFooter: p.receipt_footer, brandColor: p.brand_color, logoUrl: p.logo_file ? mediaUrl(currentTenant().tenantId, p.logo_file, '') : null };
+    return { id: p.id, code: p.code, name: p.name, defaultLocale: p.default_locale, legalEntityId: p.legal_entity_id, brandId: p.brand_id, timezone: p.timezone, currency: p.currency, country: p.country, businessDate: p.business_date, weekendDays: p.weekend_days, city: p.city, mapsUrl: p.maps_url, registrationStrict: p.registration_strict, nicopAloneOk: p.nicop_alone_ok, terms: p.terms_text, registrationRules: p.registration_rules, shortStayRule: p.short_stay_rule ?? null, timingFeeRule: p.timing_fee_rule ?? null, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5), status: p.status, version: p.version, address: p.address, phone: p.phone, landline: p.landline, receiptFooter: p.receipt_footer, brandColor: p.brand_color, logoUrl: p.logo_file ? mediaUrl(currentTenant().tenantId, p.logo_file, '') : null };
   }
 
   /** Properties the current user may view (property-scoped users see only theirs). */
@@ -50,10 +51,10 @@ export class PropertySetupService {
   /** Properties where this user holds any permission — what the staff app offers in its property switcher. */
   async myProperties(userId: string) {
     const grants = await this.authz.loadGrants(userId);
-    const rows = await this.tdb.tx((trx) => trx.selectFrom('property').selectAll().where('status', '<>', 'ARCHIVED' as never).orderBy('name').execute());
+    const [rows, home] = await this.tdb.tx(async (trx) => [await trx.selectFrom('property').selectAll().where('status', '<>', 'ARCHIVED' as never).orderBy('name').execute(), await homeCountry(trx)] as const);
     const { decide } = await import('@hos/auth');
     return rows.filter((p) => grants.some((g) => decide([g], { permission: g.permission, scope: { propertyId: p.id, legalEntityId: p.legal_entity_id } }).effect === 'ALLOW'))
-      .map((p) => ({ id: p.id, code: p.code, name: p.name, defaultLocale: p.default_locale, businessDate: p.business_date, timezone: p.timezone, currency: p.currency, status: p.status, city: p.city, mapsUrl: p.maps_url, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5),
+      .map((p) => ({ id: p.id, code: p.code, name: p.name, defaultLocale: p.default_locale, businessDate: p.business_date, timezone: p.timezone, currency: p.currency, homeCountry: home, status: p.status, city: p.city, mapsUrl: p.maps_url, checkInTime: String(p.check_in_time).slice(0, 5), checkOutTime: String(p.check_out_time).slice(0, 5),
         // what a printed report carries at its head (D7, 26.07): the same look as the branch's receipts
         letterhead: { color: p.brand_color ?? '#1d4e5f', logoUrl: p.logo_file ? mediaUrl(currentTenant().tenantId, p.logo_file, '') : null, address: p.address, phone: [p.phone, p.landline].filter(Boolean).join(' / ') || null } }));
   }
@@ -63,7 +64,7 @@ export class PropertySetupService {
       const businessDate = i.openingBusinessDate ?? todayIn(i.timezone);
       const p = await trx.insertInto('property').values({
         tenant_id: currentTenant().tenantId, legal_entity_id: i.legalEntityId, brand_id: i.brandId ?? null, code: i.code, name: i.name,
-        timezone: i.timezone, currency: i.currency, business_date: businessDate, status: 'SETUP',
+        timezone: i.timezone, currency: i.currency, country: i.country ?? await homeCountry(trx), business_date: businessDate, status: 'SETUP',
       }).returningAll().executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'property.create', resourceType: 'property', resourceId: p.id, propertyId: p.id, after: this.propDto(p) });
       await this.outbox.publish(trx, { aggregateType: 'property', aggregateId: p.id, eventType: 'PropertyCreated', propertyId: p.id, payload: { code: p.code } });

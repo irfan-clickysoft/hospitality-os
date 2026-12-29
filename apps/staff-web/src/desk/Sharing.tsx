@@ -7,6 +7,7 @@ import { useAuth, useLive } from '../state.js';
 import { Field } from '../ui/ds.js';
 import { ErrorLine } from '../ui/kit.js';
 import type { Amount, ReservationDetail } from './types.js';
+import { homeCountry } from '../lib/home.js';
 
 /**
  * Phase 2, work package D4, slice 3 (docs/opera-gap-analysis/03-phase-2-plan.md): a second guest sharing the room on a bill of their own (04.07), and a
@@ -42,7 +43,7 @@ export function RoomShares({ r, lineId, onChanged }: { r: ReservationDetail; lin
   const reset = () => { setOpen(false); setQ(''); setWho(null); setName(''); setPhone(''); setPct('50'); setNote(''); a.clear(); };
   const add = async () => {
     const x = await a.run(async () => {
-      const guestId = who ? who.id : (await api<{ id: string }>('POST', '/v1/guests', { fullName: name.trim(), ...(phone.trim() ? { phone: phone.trim() } : {}), nationality: 'PK' })).id;
+      const guestId = who ? who.id : (await api<{ id: string }>('POST', '/v1/guests', { fullName: name.trim(), ...(phone.trim() ? { phone: phone.trim() } : {}), nationality: homeCountry() })).id;
       return api('POST', `${base}/rooms/${lineId}/shares`, { guestId, percent: Number(pct), ...(note.trim() ? { note: note.trim() } : {}) });
     });
     if (x) { reset(); d.reload(); onChanged(); }

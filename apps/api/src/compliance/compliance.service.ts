@@ -1,6 +1,8 @@
 import { ForbiddenException, HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { sql } from 'kysely';
 import type { z } from 'zod';
+import { homeCountry } from '../common/home-country.js';
+import { residencyOf } from '../guests/schemas.js';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
@@ -93,7 +95,7 @@ export class ComplianceService {
     return this.tdb.tx(async (trx) => {
       const p = await trx.selectFrom('property').select(['business_date']).where('id', '=', i.propertyId).executeTakeFirst();
       if (!p) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Property not found' });
-      const m = await this.matches(trx, { propertyId: i.propertyId, stage: i.stage, nationality: i.nationality ?? null, residency: i.residency ?? (!i.nationality || i.nationality === 'PK' ? 'RESIDENT' : 'NON_RESIDENT'), guests: i.guests, nights: i.nights, businessDate: p.business_date });
+      const m = await this.matches(trx, { propertyId: i.propertyId, stage: i.stage, nationality: i.nationality ?? null, residency: i.residency ?? residencyOf(i.nationality, await homeCountry(trx)), guests: i.guests, nights: i.nights, businessDate: p.business_date });
       return { hits: m.map(({ approved, ...x }) => (void approved, x)) };
     });
   }

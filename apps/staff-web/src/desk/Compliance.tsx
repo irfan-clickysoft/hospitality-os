@@ -7,11 +7,11 @@ import { useAuth, useLive } from '../state.js';
 import { Badge, Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { ChargeReviews } from './ChargeReviews.js';
 import { Waiting } from '../ui/Waiting.js';
+import { idTypes } from '../lib/home.js';
 
 interface Rule { id: string; name: string; description: string | null; status: string; stages: string[]; conditions: { nationalities?: string[]; excludeNationalities?: string[]; residency?: string; minGuests?: number; minNights?: number }; action: string; message: string; messageUr: string | null; documentTypes: string[]; taskTitle: string | null; version: number }
 interface Task { id: string; title: string; dueDate: string | null; confirmationNo: string; guest: string; nationality: string | null; arrival: string | null }
 const ACTIONS = ['INFO', 'WARN', 'REQUIRE_APPROVAL', 'REQUIRE_TASK', 'REQUIRE_DOCUMENT', 'BLOCK_BOOKING'];
-const ID_TYPES = ['CNIC', 'NICOP', 'PASSPORT', 'DRIVING_LICENSE', 'OTHER'];
 const tone = (s: string) => (s === 'ACTIVE' ? 'clean' : s === 'DRAFT' ? 'warn' : 'neutral') as 'clean' | 'warn' | 'neutral';
 const codes = (s: string) => s.split(/[\s,;]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
 
@@ -73,7 +73,7 @@ function RuleSheet({ rule, onDone, onClose }: { rule: Rule | null; onDone: () =>
         <div className="grid2"><label>{t('tax.residency')}<select value={f.residency} onChange={set('residency')}><option value="">{t('tax.res.ANY')}</option><option value="RESIDENT">{t('tax.res.RESIDENT')}</option><option value="NON_RESIDENT">{t('tax.res.NON_RESIDENT')}</option></select></label>
           <label>{t('cmp.minGuests')}<input inputMode="numeric" value={f.minGuests} onChange={set('minGuests')} dir="ltr" /></label></div>
         <label>{t('cmp.minNights')}<input inputMode="numeric" value={f.minNights} onChange={set('minNights')} dir="ltr" /></label>
-        {f.action === 'REQUIRE_DOCUMENT' && <fieldset className="chips">{ID_TYPES.map((d) => <label key={d} className={`chip${f.docs.includes(d) ? ' on' : ''}`}><input type="checkbox" hidden checked={f.docs.includes(d)} onChange={() => setF({ ...f, docs: f.docs.includes(d) ? f.docs.filter((x) => x !== d) : [...f.docs, d] })} />{d}</label>)}</fieldset>}
+        {f.action === 'REQUIRE_DOCUMENT' && <fieldset className="chips">{idTypes().map((d) => <label key={d} className={`chip${f.docs.includes(d) ? ' on' : ''}`}><input type="checkbox" hidden checked={f.docs.includes(d)} onChange={() => setF({ ...f, docs: f.docs.includes(d) ? f.docs.filter((x) => x !== d) : [...f.docs, d] })} />{d}</label>)}</fieldset>}
         {f.action === 'REQUIRE_TASK' && <label>{t('cmp.taskTitle')}<input value={f.task} onChange={set('task')} /></label>}
         <label>{t('cmp.message')}<input value={f.message} onChange={set('message')} /></label>
         <label>{t('cmp.messageUr')}<input value={f.messageUr} onChange={set('messageUr')} dir="rtl" /></label>

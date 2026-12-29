@@ -4,6 +4,7 @@ import { sql, type Kysely, type Transaction } from 'kysely';
 import { resolveTenantBySlug, type DB } from '@hos/db';
 import { Money, addDays, civilDateIn, diffDays, zonedToUtcMs } from '@hos/domain-types';
 import { policyWords, policyWordsUr, type CancellationRule, type DepositRule, type NoShowRule } from '@hos/rates';
+import { homeCountry } from '../common/home-country.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { DB_APP } from '../db/db.module.js';
@@ -387,11 +388,11 @@ export class BookingPageService {
     const branch = await forGuests(trx, propertyId, []);
     const plans = (await this.publicPlans(trx, propertyId)).filter((x) => !s.hidden_plan_ids.includes(x.id));
     const usual = plans.find((x) => x.residency !== 'NON_RESIDENT') ?? plans[0];
-    const rules = rulesForGuests(p); const today = civilDateIn(p.timezone, this.clock.now());
+    const country = await homeCountry(trx); const rules = rulesForGuests(p); const today = civilDateIn(p.timezone, this.clock.now());
     return {
       business: { name: business, address: at.slug },
       branch: { code: p.code.toLowerCase(), name: p.name, city: p.city, address: p.address, phone: p.phone, landline: p.landline, whatsapp: readGuestInfo(p.guest_info).whatsapp, mapsUrl: p.maps_url,
-        checkInTime: hhmm(p.check_in_time), checkOutTime: hhmm(p.check_out_time), currency: p.currency, color: p.brand_color, logoUrl: p.logo_file ? mediaUrl(tenantId, p.logo_file, '') : null, photos: branch.photos },
+        checkInTime: hhmm(p.check_in_time), checkOutTime: hhmm(p.check_out_time), currency: p.currency, country, color: p.brand_color, logoUrl: p.logo_file ? mediaUrl(tenantId, p.logo_file, '') : null, photos: branch.photos },
       welcome: { en: s.welcome, ur: s.welcome_ur }, directBenefit: s.direct_benefit || s.direct_benefit_ur ? { en: s.direct_benefit, ur: s.direct_benefit_ur } : null,
       features: branch.features.map((f) => ({ name: f.name, nameUr: f.nameUr, description: f.description, capacity: f.capacity, hours: f.hours, media: f.media })),
       rooms: types.map((t) => ({ id: t.id, name: t.name, description: t.description, beds: t.bed_config, sizeSqm: t.size_sqm ? Number(t.size_sqm) : null, maxAdults: t.max_adults, maxChildren: t.max_children, maxGuests: t.max_occupancy,

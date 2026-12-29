@@ -3,6 +3,7 @@ import { sql, type Transaction } from 'kysely';
 import type { z } from 'zod';
 import type { DB } from '@hos/db';
 import { Money, addDays, diffDays, hoursBeforeArrival, nightsOf } from '@hos/domain-types';
+import { homeCountry } from '../common/home-country.js';
 import { ComplianceService } from '../compliance/compliance.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
@@ -27,7 +28,7 @@ import { agentIdOn } from '../reservations/agents.js';
 import { nextStatus } from '../reservations/state-machine.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { heldLastNight, resolveHolds } from '../night-audit/late-arrivals.js';
-import { evaluateCard, suggestGuestType, type CardPerson, type DocumentKey, type GuestType } from '../registration/rules.js';
+import { evaluateCard, noMatrix, suggestGuestType, type CardPerson, type DocumentKey, type GuestType } from '../registration/rules.js';
 import { toCsv } from '../reports/csv.js';
 import { TimingFeesService } from './timing-fees.service.js';
 import { DEFAULT_RULES } from './registration-card.js';
@@ -78,7 +79,7 @@ export class FrontDeskService {
   }
 
   /** Validates the registration card and returns the canonical occupants. Foreign guests must be registered with a passport. */
-  private checkOccupants(occupants: Occupant[], line: { adults: number; children: number }, residency: 'RESIDENT' | 'NON_RESIDENT', bd: string): Array<Occupant & { canonical: string | null; primary: boolean }> {
+  private checkOccupants(occupants: Occupant[], line: { adults: number; children: number }, residency: 'RESIDENT' | 'NON_RESIDENT', bd: string, home: string): Array<Occupant & { canonical: string | null; primary: boolean }> {
     const primaries = occupants.filter((o) => o.isPrimary).length;
     if (primaries > 1) throw fail(422, 'ID_INVALID', 'Only one guest can be the primary guest');
     const list = occupants.map((o, k) => {
@@ -97,13 +98,14 @@ export class FrontDeskService {
     if (main.ageGroup !== 'ADULT') throw fail(422, 'ID_INVALID', 'The primary guest must be an adult');
     if (!main.canonical) throw fail(422, 'ID_REQUIRED', 'The main guest\'s ID is needed. Other family members may share it.');
     if (residency === 'NON_RESIDENT' && main.idType !== 'PASSPORT') throw fail(422, 'PASSPORT_REQUIRED', 'Foreign guests are registered with their passport');
-    if (residency === 'RESIDENT' && main.nationality && main.nationality !== 'PK') throw fail(422, 'RESIDENCY_MISMATCH', 'This booking is on the local (resident) rate but the primary guest is a foreign national. Re-book on the international rate.');
+    if (residency === 'RESIDENT' && main.nationality && main.nationality !== home) throw fail(422, 'RESIDENCY_MISMATCH', 'This booking is on the local (resident) rate but the primary guest is a foreign national. Re-book on the international rate.');
     for (const o of list) if (o.idExpiry && o.idType === 'PASSPORT' && o.idExpiry < bd) throw fail(422, 'ID_EXPIRED', `${o.fullName}'s passport has expired`);
     return list;
   }
 
   /** The kind of guest of each person and how complete their card is, by the hotel's document matrix. */
-  private evaluateRegistration(list: Array<Occupant & { canonical: string | null; primary: boolean }>, corporate: boolean, nicopAloneOk: boolean) {
+  private evaluateRegistration(list: Array<Occupant & { canonical: string | null; primary: boolean }>, corporate: boolean, nicopAloneOk: boolean, home: string) {
+    if (home !== 'PK') return noMatrix(list.map((o) => o.fullName));
     const people: CardPerson[] = list.map((o, k) => {
       const g = o.guardianIndex;
       return { name: o.fullName, ageGroup: o.ageGroup, guestType: (o.guestType ?? suggestGuestType({ nationality: o.nationality, ageGroup: o.ageGroup, idType: o.idType })) as GuestType, hasId: !!o.canonical, documents: o.documents as CardPerson['documents'], foreign: o.foreign ?? null,
@@ -166,8 +168,9 @@ export class FrontDeskService {
     if (bd > line.departure || (bd === line.departure && !held)) throw fail(422, 'STAY_ENDED', `This booking's departure date (${line.departure}) has passed. Extend the stay first.`);
     const guest = await this.guestOf(trx, res.guest_id);
     if (guest.do_not_rent) throw fail(422, 'GUEST_BLOCKED', 'This guest is flagged "do not rent". Ask a manager.');
-    const occupants = this.checkOccupants(await this.applyPreCheckin(trx, id, userId, await this.applyIdOnFile(trx, res.guest_id, bd, i.occupants)), line, res.residency, bd);
-    const registration = this.evaluateRegistration(occupants, !!res.company_id, p.nicop_alone_ok);
+    const home = await homeCountry(trx);
+    const occupants = this.checkOccupants(await this.applyPreCheckin(trx, id, userId, await this.applyIdOnFile(trx, res.guest_id, bd, i.occupants)), line, res.residency, bd, home);
+    const registration = this.evaluateRegistration(occupants, !!res.company_id, p.nicop_alone_ok, home);
     if (p.registration_strict && !registration.complete) throw fail(422, 'REGISTRATION_INCOMPLETE', `The registration card is incomplete: ${registration.people.filter((x) => x.missing.length).map((x) => x.name).join(', ')}. Complete it, or ask a manager to switch off strict registration.`, { registration });
 
     // compliance rules for the people actually arriving: blocked, held for approval, a document the main guest must show, tasks to do
@@ -548,7 +551,7 @@ export class FrontDeskService {
     if (arrival < earliest || arrival > today) throw fail(422, 'WALK_IN_DATE', today === p.business_date ? `A walk-in arrives today, ${today}. For another date, make a booking.` : `This guest can have arrived last night (${earliest}) or today (${today}). For another date, make a booking.`, { field: 'arrival' });
     let residency: 'RESIDENT' | 'NON_RESIDENT';
     if (i.guestId) { const g = await trx.selectFrom('guest').select(['residency']).where('id', '=', i.guestId).executeTakeFirst(); if (!g) throw fail(422, 'REFERENCE_INVALID', 'Guest not found'); residency = g.residency; }
-    else residency = residencyOf(i.guest!.nationality);
+    else residency = residencyOf(i.guest!.nationality, await homeCountry(trx));
     let planId = i.ratePlanId; let negotiated: string | null = null;
     if (i.quoteToken) {                                                                    // a negotiated price: the quote the desk already priced, signed by the server; it must be for exactly this walk-in
       const c = this.rates.verifyQuote(i.quoteToken);
@@ -1011,6 +1014,7 @@ export class FrontDeskService {
 
   /** How complete the stored card is, by the matrix as it stands now. */
   private async registrationOf(trx: Trx, propertyId: string, reservationId: string, rows: Array<{ full_name: string; age_group: string; id_type: string | null; nationality: string | null; id_expiry: string | null; guest_type: string | null; documents: unknown; foreign_details: unknown; guardian_id: string | null; id: string }>) {
+    if (await homeCountry(trx) !== 'PK') return noMatrix(rows.map((x) => x.full_name));
     const p = await trx.selectFrom('property').select('nicop_alone_ok').where('id', '=', propertyId).executeTakeFirstOrThrow();
     const r = await trx.selectFrom('reservation').select('company_id').where('id', '=', reservationId).executeTakeFirstOrThrow();
     const people: CardPerson[] = rows.map((x) => ({ name: x.full_name, ageGroup: x.age_group as 'ADULT' | 'CHILD', guestType: (x.guest_type ?? suggestGuestType({ nationality: x.nationality, ageGroup: x.age_group as 'ADULT' | 'CHILD', idType: x.id_type })) as GuestType,

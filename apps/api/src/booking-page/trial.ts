@@ -3,6 +3,7 @@ import type { Transaction } from 'kysely';
 import { z } from 'zod';
 import type { DB } from '@hos/db';
 import { addDays } from '@hos/domain-types';
+import { homeCountry } from '../common/home-country.js';
 import { businessDate } from '../property-setup/schemas.js';
 import { BookingPageService, type Place } from './booking-page.service.js';
 import { BookingConfirmService } from './confirm.js';
@@ -26,7 +27,7 @@ type CallUs = { status: 'CALL_US' };
 /** Searching day by day for a night with something to sell: at most this many arrival dates. */
 const TRY_DAYS = 21;
 /** The trial's guest. Never kept: the booking and everything it wrote are undone, its events with it, so no email is sent. */
-const GUEST = { fullName: 'Test booking', phone: '+92 300 0000000', email: 'test-booking@example.invalid', nationality: 'PK', requests: null, arrivalTime: null, offers: false };
+const GUEST = { fullName: 'Test booking', phone: '+92 300 0000000', email: 'test-booking@example.invalid', requests: null, arrivalTime: null, offers: false };
 
 class Undo { constructor(readonly report: Awaited<ReturnType<BookingTrial['steps']>>) {} }
 const isCallUs = (x: object): x is CallUs => (x as CallUs).status === 'CALL_US';
@@ -94,7 +95,7 @@ export class BookingTrial {
     if (!held) return end({ stay });
 
     const told = await run('DETAILS', async () => {
-      const r = await this.confirm.details(trx, at, held.token, GUEST);
+      const r = await this.confirm.details(trx, at, held.token, { ...GUEST, nationality: await homeCountry(trx) });
       if (isCallUs(r)) throw await desk(held.token);
       return r;
     });

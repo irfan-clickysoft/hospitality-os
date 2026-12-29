@@ -10,7 +10,7 @@ import { Amount, Note, rich, smallSrcSet, useDates, useTrouble } from './ui.js';
 import type { Key } from './words.js';
 
 /** Dates, guests in each room, and whether the guest is a foreign national: what the prices depend on. */
-export function SearchForm({ page, value, busy, onSearch }: { page: Pick<BranchPage, 'booking' | 'rooms'>; value: Search; busy: boolean; onSearch: (s: Search) => void }) {
+export function SearchForm({ page, home = 'PK', value, busy, onSearch }: { page: Pick<BranchPage, 'booking' | 'rooms'>; home?: string; value: Search; busy: boolean; onSearch: (s: Search) => void }) {
   const { t } = useWords(); const [s, setS] = useState(value); const [problem, setProblem] = useState<Key | null>(null); const b = page.booking; const id = useId();
   const maxAdults = Math.max(1, ...page.rooms.map((r) => r.maxAdults)), maxChildren = Math.max(0, ...page.rooms.map((r) => r.maxChildren));
   const nights = s.departure > s.arrival ? nightsBetween(s.arrival, s.departure) : 0;
@@ -29,7 +29,7 @@ export function SearchForm({ page, value, busy, onSearch }: { page: Pick<BranchP
           <label>{t('adults')}<select value={s.adults} onChange={(e) => set({ adults: Number(e.target.value) })}>{Array.from({ length: maxAdults }, (_, i) => i + 1).map((n) => <option key={n}>{n}</option>)}</select></label>
           {maxChildren > 0 && <label>{t('children')}<select value={s.children} onChange={(e) => set({ children: Number(e.target.value) })}>{Array.from({ length: maxChildren + 1 }, (_, i) => i).map((n) => <option key={n}>{n}</option>)}</select></label>}
         </fieldset>
-        <label className="bp-check"><input type="checkbox" checked={s.abroad} onChange={(e) => set({ abroad: e.target.checked })} aria-describedby={`${id}-a`} /><span>{t('abroad')}<small id={`${id}-a`}>{t('abroadHint')}</small></span></label>
+        <label className="bp-check"><input type="checkbox" checked={s.abroad} onChange={(e) => set({ abroad: e.target.checked })} aria-describedby={`${id}-a`} /><span>{t(home === 'PK' ? 'abroad' : 'abroadElsewhere')}<small id={`${id}-a`}>{t('abroadHint')}</small></span></label>
         {b.sameDayUntil && s.arrival === b.firstDate && <p className="bp-hint"><GIcon name="clock" size={18} />{t('tonightUntil', { time: clock12(b.sameDayUntil) })}</p>}
         {problem && <Note tone="warn" live="alert">{t(problem, { n: b.maxNights })}</Note>}
         <button className="bp-primary" type="submit" disabled={busy}>{busy ? t('searching') : t('search')}</button>
