@@ -1,4 +1,4 @@
--- Phase 2 D10 slice 3: the group statuses for the businesses that already exist. 0163 meant to give them the standard statuses and put their groups
+-- Phase 2 D10 slice 3: the group statuses for the businesses that already exist. 0177 meant to give them the standard statuses and put their groups
 -- in Definite, but migrations run as the schema's owner, whom forced row-level security shows no tenants and no rows: on a database that already had
 -- a business it did nothing. Here the forcing is lifted for this transaction only and put back before it ends (as 0115 does).
 

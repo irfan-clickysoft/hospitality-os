@@ -1,4 +1,4 @@
--- 0155 Phase 2 D6 slice 2: the currencies a branch accepts, a daily exchange rate for each, and prices shown in the guest's currency.
+-- 0169 Phase 2 D6 slice 2: the currencies a branch accepts, a daily exchange rate for each, and prices shown in the guest's currency.
 -- The bill, the ledger and every amount stored stay in the branch's own currency (property.currency). A foreign currency is only shown, at the day's
 -- rate: on a quote, on a quotation and on a booking, which keep the rate the guest was told.
 -- A rate belongs to a business date. Setting it again on the same day adds a row with a reason and the latest counts, so the rate a guest was shown

@@ -1,4 +1,4 @@
--- 0149 Phase 2, work package D4, slice 3 (docs/opera-gap-analysis/03-phase-2-plan.md): shared rooms (04.07) and day use (04.08).
+-- 0163 Phase 2, work package D4, slice 3 (docs/opera-gap-analysis/03-phase-2-plan.md): shared rooms (04.07) and day use (04.08).
 --   room_share                     a second guest who shares a booked room: their own guest record, their own bill (a window of the stay, paid by them), and a
 --                                  share of each night's room charge, posted to that bill as the night is charged. Ending a share sends the later nights back to
 --                                  the booking's own bill; what was charged stays where it is.

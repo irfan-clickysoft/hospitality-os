@@ -1,4 +1,4 @@
--- 0163 Phase 2, D10 slice 3 (docs/opera-gap-analysis/03-phase-2-plan.md): group blocks follow the business's own statuses, give rooms back on a
+-- 0177 Phase 2, D10 slice 3 (docs/opera-gap-analysis/03-phase-2-plan.md): group blocks follow the business's own statuses, give rooms back on a
 -- wash schedule before the cut-off, and send letters written from templates each branch can edit.
 --   group_block_status        the statuses a group goes through, set by the business (inquiry, tentative, definite and lost to start with):
 --                             which of them hold the rooms out of sale, which one means the business was lost, and which one a new group starts in (19.22)

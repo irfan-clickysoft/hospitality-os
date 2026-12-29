@@ -1,4 +1,4 @@
--- 0166 Events (Phase 2 F1 slice 1): a wedding, a conference or any other event as one record that ties together its functions in the halls,
+-- 0180 Events (Phase 2 F1 slice 1): a wedding, a conference or any other event as one record that ties together its functions in the halls,
 -- the rooms its guests stay in (a group) and one bill; and halls that say how many they take for each way they can be set up.
 
 -- How a hall can be set up, and how many it then takes (seated, or standing for a reception)

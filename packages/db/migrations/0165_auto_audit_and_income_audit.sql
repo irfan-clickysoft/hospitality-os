@@ -1,4 +1,4 @@
--- 0151 The audit (Phase 2 D4 slice 5: 18.17 automated processing sequences, 18.18 income audit).
+-- 0165 The audit (Phase 2 D4 slice 5: 18.17 automated processing sequences, 18.18 income audit).
 -- A branch can let the night audit run by itself at a set time. It starts only when its pre-checks pass: anything that would stop a person (an open
 -- cashier session, an overdue departure, counters that disagree…) makes it wait, and the branch can choose to have it wait for the warnings too. It
 -- runs in the name of the manager who turned it on, who must still hold the right to run it. Each night's attempt is kept, so the desk sees why it waited.

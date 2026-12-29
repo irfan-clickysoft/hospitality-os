@@ -1,5 +1,5 @@
--- 0153 Phase 2 D5 slice 2: commission per travel agent and per rate plan, rate plans that earn none, and commission on cancellation and no-show fees.
--- A stay's commission comes from the travel agent on the booking (its own terms, 0152) or else from the booking source's rate (0077); a rate plan can
+-- 0167 Phase 2 D5 slice 2: commission per travel agent and per rate plan, rate plans that earn none, and commission on cancellation and no-show fees.
+-- A stay's commission comes from the travel agent on the booking (its own terms, 0166) or else from the booking source's rate (0077); a rate plan can
 -- set its own percentage in place of either, or earn no commission at all. A fee earns commission when the agent's terms or the source's rate say so.
 
 ALTER TABLE rate_plan

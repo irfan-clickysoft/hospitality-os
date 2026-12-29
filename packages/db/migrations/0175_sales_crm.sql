@@ -1,4 +1,4 @@
--- 0161 Phase 2 D10 slice 1: sales (docs/opera-gap-analysis/03-phase-2-plan.md#d10). One sales team for the business, like the company accounts it sells to.
+-- 0175 Phase 2 D10 slice 1: sales (docs/opera-gap-analysis/03-phase-2-plan.md#d10). One sales team for the business, like the company accounts it sells to.
 --   sales_lead         someone who may buy: where they came from and which salesperson has them (20.01); qualified, it becomes an opportunity
 --   sales_opportunity  business being worked: its stage on the pipeline, what it is worth to the branch and when it is expected to close (20.02, 20.09)
 --   sales_activity     a call, visit, e-mail or meeting, logged against an account, a lead or an opportunity (20.04); one planned for a day is a

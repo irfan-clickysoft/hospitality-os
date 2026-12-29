@@ -1,4 +1,4 @@
--- 0167 Events: catering and packages (Phase 2 F1 slice 2). Each branch keeps a list of catering menus priced per head; an event lists the food
+-- 0181 Events: catering and packages (Phase 2 F1 slice 2). Each branch keeps a list of catering menus priced per head; an event lists the food
 -- and drink it needs, day by day and function by function; and an event can be sold as a package at a price per person, whose share for the
 -- hall, the food and anything else is charged as hall, food and other revenue so that tax and the revenue reports stay right.
 

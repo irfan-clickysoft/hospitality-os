@@ -1,4 +1,4 @@
--- 0150 Many bookings at once (Phase 2 D4 slice 4: 04.29 mass booking updates, 15.30 batch processing).
+-- 0164 Many bookings at once (Phase 2 D4 slice 4: 04.29 mass booking updates, 15.30 batch processing).
 -- From the bookings list a person picks up to 100 bookings and makes one change to all of them: a note, the market segment, the price of the nights to come,
 -- cancelling; or, for the money side, asks each guest for a deposit, posts one charge to each guest in the house, or asks the payment company what became of
 -- each payment a guest has begun. Each booking is changed through the same path as when it is changed alone, with its own history and audit entries, and

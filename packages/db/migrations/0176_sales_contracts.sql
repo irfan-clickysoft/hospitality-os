@@ -1,4 +1,4 @@
--- 0162 Phase 2, work package D10 slice 2 (docs/opera-gap-analysis/03-phase-2-plan.md#d10): contracts with companies and the account's salesperson.
+-- 0176 Phase 2, work package D10 slice 2 (docs/opera-gap-analysis/03-phase-2-plan.md#d10): contracts with companies and the account's salesperson.
 --   company.sales_owner_id   the salesperson who looks after the account: their production is the stays booked for the accounts they look after (20.11)
 --   sales_contract           an agreement with a company: valid between two dates, for one branch or every branch, with the nights it commits to,
 --                            sent, then signed with a copy of the signed paper kept; due for renewal a set number of days before it ends (20.08).

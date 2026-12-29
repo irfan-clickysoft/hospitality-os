@@ -1,4 +1,4 @@
--- 0154 Phase 2 D6 slice 1: pricing rules that move a rate with the hotel's occupancy and with the length of the stay.
+-- 0168 Phase 2 D6 slice 1: pricing rules that move a rate with the hotel's occupancy and with the length of the stay.
 -- A rule changes the room charge of a night by a percentage or an amount: an occupancy rule when the share of rooms sold that night has reached its
 -- threshold, a length-of-stay rule when the stay has at least its number of nights. Of the rules of one kind that are reached, the one with the highest
 -- threshold applies, so rules make a ladder (0% −10%, 50% none, 80% +15%). Occupancy applies first, then length of stay.

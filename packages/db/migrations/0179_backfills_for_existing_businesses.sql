@@ -2,8 +2,8 @@
 -- row-level security shows no tenants and no rows, so on a database that already had a business these steps did nothing:
 --   0127  the standard market segments
 --   0130  the standard guest preference choices and VIP levels, and a guest already marked VIP put at the VIP level
---   0138  a free part of a package (Wi-Fi) not counted as used
---   0147  the bed type read from the words of a room type or room that said it plainly
+--   0152  a free part of a package (Wi-Fi) not counted as used
+--   0161  the bed type read from the words of a room type or room that said it plainly
 -- (A database set up after them got all of this when its business was set up, and has nothing to change here.) Each step reaches only what its
 -- migration would have reached then: a business with none of the list yet, or rows that were there when that migration ran and have the value it
 -- left them with. The forcing is lifted for this transaction only and put back before it ends (as 0115 does).
@@ -59,20 +59,20 @@ UPDATE guest g SET vip_level_id = l.id FROM vip_level l
   WHERE l.tenant_id = g.tenant_id AND l.code = 'VIP' AND g.vip AND g.vip_level_id IS NULL
     AND g.created_at < (SELECT applied_at FROM schema_migrations WHERE filename LIKE '0130\_%');
 
--- 0138: a free part of a package that was there before parts could be counted is not counted, unless someone has chosen otherwise since
+-- 0152: a free part of a package that was there before parts could be counted is not counted, unless someone has chosen otherwise since
 UPDATE package_part pp SET used_on = 'NOT_COUNTED' FROM package p
   WHERE p.tenant_id = pp.tenant_id AND p.id = pp.package_id AND pp.price_minor = 0 AND pp.used_on = 'SAME_DAY'
-    AND p.created_at < (SELECT applied_at FROM schema_migrations WHERE filename LIKE '0138\_%');
+    AND p.created_at < (SELECT applied_at FROM schema_migrations WHERE filename LIKE '0152\_%');
 
--- 0147: the bed type of a room type or room that was there before bed types, where its words say it plainly and nobody has set one since
+-- 0161: the bed type of a room type or room that was there before bed types, where its words say it plainly and nobody has set one since
 UPDATE room_type SET bed_type = CASE
   WHEN bed_config ~* '(twin|two single|2\s*single)' THEN 'TWIN' WHEN bed_config ~* 'king' THEN 'KING' WHEN bed_config ~* 'queen' THEN 'QUEEN'
   WHEN bed_config ~* 'triple|three' THEN 'TRIPLE' WHEN bed_config ~* 'double' THEN 'DOUBLE' WHEN bed_config ~* 'single' THEN 'SINGLE' END
-  WHERE bed_config IS NOT NULL AND bed_type IS NULL AND created_at < (SELECT applied_at FROM schema_migrations WHERE filename LIKE '0147\_%');
+  WHERE bed_config IS NOT NULL AND bed_type IS NULL AND created_at < (SELECT applied_at FROM schema_migrations WHERE filename LIKE '0161\_%');
 UPDATE room SET bed_type = CASE
   WHEN bed_config ~* '(twin|two single|2\s*single)' THEN 'TWIN' WHEN bed_config ~* 'king' THEN 'KING' WHEN bed_config ~* 'queen' THEN 'QUEEN'
   WHEN bed_config ~* 'triple|three' THEN 'TRIPLE' WHEN bed_config ~* 'double' THEN 'DOUBLE' WHEN bed_config ~* 'single' THEN 'SINGLE' END
-  WHERE bed_config IS NOT NULL AND bed_type IS NULL AND created_at < (SELECT applied_at FROM schema_migrations WHERE filename LIKE '0147\_%');
+  WHERE bed_config IS NOT NULL AND bed_type IS NULL AND created_at < (SELECT applied_at FROM schema_migrations WHERE filename LIKE '0161\_%');
 
 ALTER TABLE tenant FORCE ROW LEVEL SECURITY;
 ALTER TABLE market_segment FORCE ROW LEVEL SECURITY;

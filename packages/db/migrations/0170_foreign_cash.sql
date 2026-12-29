@@ -1,4 +1,4 @@
--- 0156 Phase 2 D6 slice 3: foreign cash at the cashier.
+-- 0170 Phase 2 D6 slice 3: foreign cash at the cashier.
 -- A guest can pay cash in a foreign currency the branch takes. The bill, the ledger and the payment's amount stay in the branch's own currency, at the
 -- day's rate; the payment also keeps what was handed over, the rate it was taken at and any change given back in the branch's own currency
 -- (USD 100 for a bill of PKR 27,500 at 280: PKR 500 back, PKR 27,500 paid), and those never change.

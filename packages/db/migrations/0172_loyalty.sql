@@ -1,4 +1,4 @@
--- 0158 Phase 2 D9 slice 1: the loyalty programme (docs/opera-gap-analysis/03-phase-2-plan.md#d9).
+-- 0172 Phase 2 D9 slice 1: the loyalty programme (docs/opera-gap-analysis/03-phase-2-plan.md#d9).
 --   loyalty_programme    one per business, shared by every branch; off until the owner switches it on (23.01, 27.13)
 --   loyalty_tier         its tiers, 1 being where every member starts, each with what its members get (23.04, 23.09)
 --   loyalty_member       a guest's membership and its number, recognised at every branch (23.02, 23.03, 23.14, 07.14)

@@ -1,4 +1,4 @@
--- 0144 Phase 2, work package D3 slice 1 (docs/opera-gap-analysis/03-phase-2-plan.md): what a guest tells the hotel about themselves, and what the hotel tells them before they leave.
+-- 0158 Phase 2, work package D3 slice 1 (docs/opera-gap-analysis/03-phase-2-plan.md): what a guest tells the hotel about themselves, and what the hotel tells them before they leave.
 --   guest_occasion      birthdays, anniversaries and other dates on a guest's profile, put there by the desk or by the guest on their booking page (14.10)
 --   occasion_reminder   each occasion that falls in a stay is reminded once for that booking: a task for the desk a few days before arrival, and an alert at check-in (14.10)
 --   departure_notice    the message sent the evening before check-out, once a booking (14.08)

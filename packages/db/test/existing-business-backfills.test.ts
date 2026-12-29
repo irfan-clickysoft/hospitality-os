@@ -6,12 +6,12 @@ import { MIGRATIONS_DIR } from '../src/migrate.js';
 import { adminPool, ownerPool, seedTenant, type Seeded } from './helpers.js';
 
 /**
- * 0164 and 0165: the data steps that 0127, 0130, 0138, 0147 and 0163 meant for the businesses already there. Migrations run as the schema's owner,
+ * 0178 and 0179: the data steps that 0127, 0130, 0152, 0161 and 0177 meant for the businesses already there. Migrations run as the schema's owner,
  * whom forced row-level security shows no tenants and no rows, so on a database that already had a business those steps did nothing. These run them
  * as the owner, as a deployment does, against businesses that are there first.
  */
 const read = (prefix: string) => readFileSync(join(MIGRATIONS_DIR, readdirSync(MIGRATIONS_DIR).find((f) => f.startsWith(prefix))!), 'utf8');
-const SQL = [read('0164_'), read('0165_')];
+const SQL = [read('0178_'), read('0179_')];
 const asOwner = async () => {
   const c = await ownerPool.connect();
   try { for (const s of SQL) { await c.query('BEGIN'); await c.query(s); await c.query('COMMIT'); } } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
@@ -52,16 +52,16 @@ afterAll(async () => { await adminPool.end(); await ownerPool.end(); });
 
 const codes = async (table: string, t: Seeded) => (await q<{ code: string }>(`SELECT code FROM ${table} WHERE tenant_id = $1 ORDER BY code`, [t.tenantId])).map((r) => r.code);
 
-describe('0164 and 0165: the data steps for businesses that were already there', () => {
+describe('0178 and 0179: the data steps for businesses that were already there', () => {
   it('reach them, as the schema\'s owner, and leave what a business already chose', async () => {
     await asOwner();
-    // 0164: the standard group statuses, and the group made before them is Definite
+    // 0178: the standard group statuses, and the group made before them is Definite
     expect(await codes('group_block_status', A)).toEqual(['DEFINITE', 'INQUIRY', 'LOST', 'TENTATIVE']);
     const [g] = await q<{ code: string; holds_rooms: boolean }>(`SELECT s.code, g.holds_rooms FROM reservation_group g JOIN group_block_status s ON s.tenant_id = g.tenant_id AND s.id = g.block_status_id WHERE g.id = $1`, [ids.groupA]);
     expect(g).toEqual({ code: 'DEFINITE', holds_rooms: true });
     expect(await codes('group_block_status', B)).toEqual(['BOOKED']);                                      // its own list stays its own
     expect((await q(`SELECT block_status_id FROM reservation_group WHERE id = $1`, [ids.groupB]))[0]).toEqual({ block_status_id: null });   // no Definite there: left alone
-    // 0165: the standard lists for a business with none
+    // 0179: the standard lists for a business with none
     expect(await codes('market_segment', A)).toEqual(['COMPLIMENTARY', 'CORPORATE', 'GOVERNMENT', 'GROUP', 'LEISURE', 'LONG_STAY', 'OTA', 'TRAVEL_AGENT']);
     expect((await codes('preference_option', A)).length).toBe(15);
     expect(await codes('vip_level', A)).toEqual(['REGULAR', 'VIP', 'VVIP']);
@@ -94,16 +94,18 @@ describe('0164 and 0165: the data steps for businesses that were already there',
 describe('a migration that changes rows of a business', () => {
   // A data step on a table with forced row-level security reaches no rows unless the migration lifts the forcing first (and puts it back). Older ones
   // that did not are listed with what made them good.
+  // keyed by the whole file name: two branches of work can each add a migration with the same number
   const MADE_GOOD: Record<string, string> = {
-    '0127': '0165 adds the market segments', '0130': '0165 adds the preference choices and VIP levels and sets VIP guests', '0138': '0165 sets the free package parts',
-    '0147': '0165 reads the bed types', '0159': 'its loyalty tables are new in the same release, so they are empty when it runs', '0163': '0164 adds the group statuses and sets the groups',
+    '0127_market_segments_and_booking_alerts.sql': '0179 adds the market segments', '0130_guest_profile.sql': '0179 adds the preference choices and VIP levels and sets VIP guests',
+    '0152_package_use.sql': '0179 sets the free package parts', '0161_beds_and_planned_moves.sql': '0179 reads the bed types',
+    '0173_loyalty_earning.sql': 'its loyalty tables are new in the same release, so they are empty when it runs', '0177_group_statuses_wash_letters.sql': '0178 adds the group statuses and sets the groups',
   };
   it('lifts the forcing on each tenant table it reads or changes', async () => {
     const tenantTables = new Set((await q<{ table_name: string }>(`SELECT DISTINCT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'tenant_id'`)).map((r) => r.table_name));
     tenantTables.add('tenant');
     const missing: string[] = [];
     for (const f of readdirSync(MIGRATIONS_DIR).filter((n) => n.endsWith('.sql')).sort()) {
-      if (MADE_GOOD[f.slice(0, 4)]) continue;
+      if (MADE_GOOD[f]) continue;
       const sql = readFileSync(join(MIGRATIONS_DIR, f), 'utf8').replace(/\$\$[\s\S]*?\$\$/g, '').replace(/--[^\n]*/g, '');   // function bodies run later, as the caller
       if (/CREATE TABLE tenant\b/.test(sql)) continue;                                                                     // where the tables are made, there are no rows yet
       const touched = new Set<string>();

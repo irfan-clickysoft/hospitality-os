@@ -1,4 +1,4 @@
--- 0168 Events: the banquet event order (Phase 2 F1 slice 3). The BEO is the event as each department works it: the functions in the halls, the
+-- 0182 Events: the banquet event order (Phase 2 F1 slice 3). The BEO is the event as each department works it: the functions in the halls, the
 -- agenda, the food and drink, the package and what it comes to, and what each department is asked to do. It is issued in numbered revisions,
 -- each kept as it was issued, with what changed since the one before; the client's signature on a revision is recorded once.
 
