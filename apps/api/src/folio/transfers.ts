@@ -2,6 +2,8 @@ import { BadRequestException, Controller, Get, Inject, Injectable, Query } from 
 import { sql } from 'kysely';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { RequirePermission } from '../authz/decorators.js';
+import { CLOCK, type ClockLike } from '../common/clock.js';
+import { chequeView } from '../companies/cheques.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { fmt } from './folio.service.js';
@@ -17,6 +19,8 @@ interface Item {
   withheld: { amount: string; currency: string } | null; slipCount: number; enteredBy: string | null; mine: boolean; accountId: string | null;
   /** The hotel account the guest said they paid into when they sent the slip from their booking page; it may differ from the one the desk recorded. */
   guestAccountId: string | null; guestAccount?: { name: string; bankName: string | null; last4: string | null } | null;
+  /** A company's cheque or pay order: its bank, where it was paid in and by when its money should be there. `slipCount` is then its pictures. */
+  cheque?: ReturnType<typeof chequeView>;
   /** Other bookings whose payment carries the same bank reference: one transfer must not be counted twice. */
   sameRef: string[];
 }
@@ -30,6 +34,7 @@ export class TransfersService {
   constructor(
     @Inject(TenantDb) private readonly tdb: TenantDb,
     @Inject(AuthorizationService) private readonly authz: AuthorizationService,
+    @Inject(CLOCK) private readonly clock: ClockLike,
   ) {}
 
   async pending(userId: string, propertyId?: string) {
@@ -53,25 +58,29 @@ export class TransfersService {
         WHERE p.tenant_id = ${t} AND p.status = 'PENDING_VERIFICATION' ${branches} ${propertyId ? sql`AND p.property_id = ${propertyId}::uuid` : sql``}
         ORDER BY p.business_date, p.created_at`.execute(trx)).rows;
       // a company's payment is not booked at a branch: it shows on the company-wide page, never on one branch's cashier screen
-      const receipts = companies && !propertyId ? (await sql<{ id: string; method: string; amount: string; withheld: string; currency: string; reference: string; counterparty: string | null; note: string | null; received_on: string; created_at: Date; created_by: string; who: string | null; company: string; account_id: string | null }>`
-        SELECT r.id, r.method, r.amount_minor::text AS amount, r.withheld_minor::text AS withheld, r.currency, r.reference, r.counterparty, r.note, r.received_on::text AS received_on, r.created_at, r.created_by, u.full_name AS who, c.name AS company, r.payment_account_id AS account_id
+      const receipts = companies && !propertyId ? (await sql<{ id: string; method: string; amount: string; withheld: string; currency: string; reference: string; counterparty: string | null; note: string | null; received_on: string; created_at: Date; created_by: string; who: string | null; company: string; account_id: string | null; status: string; drawn_on: string | null; cheque_date: string | null; deposited_on: string | null; expected_on: string | null; files: number }>`
+        SELECT r.status, r.drawn_on, r.cheque_date::text AS cheque_date, r.deposited_on::text AS deposited_on, r.expected_on::text AS expected_on,
+          (SELECT count(*) FROM finance_attachment f WHERE f.tenant_id = r.tenant_id AND f.owner_type = 'AR_RECEIPT' AND f.owner_id = r.id AND f.removed_at IS NULL)::int AS files,
+          r.id, r.method, r.amount_minor::text AS amount, r.withheld_minor::text AS withheld, r.currency, r.reference, r.counterparty, r.note, r.received_on::text AS received_on, r.created_at, r.created_by, u.full_name AS who, c.name AS company, r.payment_account_id AS account_id
         FROM ar_receipt r JOIN company c ON c.tenant_id = r.tenant_id AND c.id = r.company_id LEFT JOIN staff_user u ON u.tenant_id = r.tenant_id AND u.id = r.created_by
         WHERE r.tenant_id = ${t} AND r.status = 'PENDING_VERIFICATION' ORDER BY r.received_on, r.created_at`.execute(trx)).rows : [];
 
+      const today = new Date(this.clock.now()).toISOString().slice(0, 10);
       const items: Item[] = [
         ...pays.map((x): Item => ({ id: x.id, source: 'GUEST', kind: x.kind, method: x.method, amount: fmt(x.amount, x.currency), minor: BigInt(x.amount), currency: x.currency, date: x.bd, createdAt: x.created_at, reference: x.reference, counterparty: x.counterparty, senderBank: x.sender_bank, note: x.note,
           branch: { id: x.property_id, code: x.code, name: x.pname }, guest: x.guest, company: x.company, confirmationNo: x.confirmation_no, reservationId: x.reservation_id, folioNo: x.folio_no, withheld: null, slipCount: x.slips, enteredBy: x.who, mine: x.created_by === userId, accountId: x.account_id, guestAccountId: x.guest_account_id, sameRef: x.same_ref ?? [] })),
-        ...receipts.map((x): Item => ({ id: x.id, source: 'COMPANY', kind: 'RECEIPT', method: x.method, amount: fmt(x.amount, x.currency), minor: BigInt(x.amount), currency: x.currency, date: x.received_on, createdAt: x.created_at, reference: x.reference, counterparty: x.counterparty, senderBank: null, note: x.note,
-          branch: null, guest: null, company: x.company, confirmationNo: null, reservationId: null, folioNo: null, withheld: BigInt(x.withheld) > 0n ? fmt(x.withheld, x.currency) : null, slipCount: 0, enteredBy: x.who, mine: x.created_by === userId, accountId: x.account_id, guestAccountId: null, sameRef: [] })),
+        ...receipts.map((x): Item => ({ id: x.id, source: 'COMPANY', kind: 'RECEIPT', method: x.method, amount: fmt(x.amount, x.currency), minor: BigInt(x.amount), currency: x.currency, date: x.deposited_on ?? x.received_on, createdAt: x.created_at, reference: x.reference, counterparty: x.counterparty, senderBank: null, note: x.note,
+          branch: null, guest: null, company: x.company, confirmationNo: null, reservationId: null, folioNo: null, withheld: BigInt(x.withheld) > 0n ? fmt(x.withheld, x.currency) : null, slipCount: x.files, enteredBy: x.who, mine: x.created_by === userId, accountId: x.account_id, guestAccountId: null, sameRef: [], cheque: chequeView({ ...x, cleared_on: null, returned: false }, today) })),
       ];
       const ids = [...new Set(items.flatMap((x) => [x.accountId, x.guestAccountId]).filter((x): x is string => !!x))];
       const accounts = new Map((ids.length ? await trx.selectFrom('payment_account').select(['id', 'kind', 'name', 'bank_name', 'account_title', 'last4', 'account_number', 'iban', 'owner_type', 'owner_name']).where('id', 'in', ids).execute() : []).map((a) => [a.id, a]));
 
       // one list per account (and currency); the oldest first, the order the bank statement shows them in
-      const groups = new Map<string, { accountId: string | null; currency: string; items: Item[] }>();
+      const groups = new Map<string, { accountId: string | null; currency: string; inHand: boolean; items: Item[] }>();
       for (const x of items.sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.getTime() - b.createdAt.getTime())) {
-        const key = `${x.accountId ?? '-'}|${x.currency}`;
-        if (!groups.has(key)) groups.set(key, { accountId: x.accountId, currency: x.currency, items: [] });
+        const inHand = x.cheque?.stage === 'IN_HAND';                    // still with the hotel: on no bank statement yet, whatever account was named
+        const key = `${inHand ? 'hand' : x.accountId ?? '-'}|${x.currency}`;
+        if (!groups.has(key)) groups.set(key, { accountId: inHand ? null : x.accountId, currency: x.currency, inHand, items: [] });
         groups.get(key)!.items.push(x);
       }
       const sums = (list: Item[], currency: string) => {
@@ -81,7 +90,7 @@ export class TransfersService {
       const banks = [...groups.values()].map((g) => {
         const a = g.accountId ? accounts.get(g.accountId) : undefined;
         return {
-          key: `${g.accountId ?? 'none'}-${g.currency}`, currency: g.currency,
+          key: `${g.inHand ? 'hand' : g.accountId ?? 'none'}-${g.currency}`, currency: g.currency, inHand: g.inHand,
           account: a ? { id: a.id, kind: a.kind, name: a.name, bankName: a.bank_name, accountTitle: a.account_title, last4: a.last4 ?? tail(a.account_number) ?? tail(a.iban), ownerType: a.owner_type, ownerName: a.owner_name, flagged: a.owner_type !== 'COMPANY' } : null,
           ...sums(g.items, g.currency),
           items: g.items.map(({ minor: _m, currency: _c, accountId: _a, guestAccountId: gid, ...x }) => {

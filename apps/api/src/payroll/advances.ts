@@ -19,7 +19,7 @@ const err = (status: number, code: string, message: string) => new HttpException
 const uuid = z.string().uuid();
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-01').refine((v) => { const d = new Date(`${v}T00:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v; }, 'That date does not exist');
 const amount = z.string().trim().regex(/^\d{1,12}(\.\d{1,2})?$/, 'Use an amount like 5000');
-const From = z.discriminatedUnion('book', [z.object({ book: z.literal('BANK'), accountId: uuid }).strict(), z.object({ book: z.literal('CASH') }).strict()]);
+const From = z.discriminatedUnion('book', [z.object({ book: z.literal('BANK'), accountId: uuid }).strict(), z.object({ book: z.literal('CASH'), cashAccountId: uuid.optional() }).strict()]);
 const common = { employeeId: uuid, amount, date, note: z.string().trim().max(200).optional(), reference: z.string().trim().max(80).optional() };
 /** `from` left out of an advance: it was given before this register was started, so no money moves now. */
 const GiveIn = z.object({ ...common, from: From.optional(), monthly: amount.nullish() }).strict();

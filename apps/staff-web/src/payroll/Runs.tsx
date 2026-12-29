@@ -10,6 +10,8 @@ import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { clean, money } from './Payroll.js';
 import { Payslips } from './Payslips.js';
 import { saveFile, type FileOut } from './file.js';
+import { payFrom } from './from.js';
+import type { CashAccount } from '../finance/Books.js';
 
 type Status = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'CANCELLED' | 'REVERSED';
 type Kind = 'MONTHLY' | 'EID' | 'BONUS';
@@ -146,18 +148,18 @@ function LineSheet({ runId, bonus, of, currency, onClose, onDone }: { runId: str
   );
 }
 
-interface Books { banks: Array<{ id: string; label: string; currency: string; closed: boolean }> }
-/** The people chosen are marked as paid, from a bank account or from each branch's cash. */
+interface Books { banks: Array<{ id: string; label: string; currency: string; closed: boolean }>; cashAccounts: CashAccount[] }
+/** The people chosen are marked as paid, from a bank account, from each branch's cash, or from cash somebody keeps. */
 function PaySheet({ run: r, lines, onClose, onDone }: { run: Run; lines: PayLine[]; onClose: () => void; onDone: () => void }) {
   const { t } = useT(); const { property } = useAuth(); const { busy, problem, run } = useAction(); const today = property!.businessDate;
-  const [banks, setBanks] = useState<Books['banks'] | null>(null); const byBank = lines.every((l) => l.payMethod === 'BANK');
+  const [banks, setBanks] = useState<Books['banks'] | null>(null); const [kept, setKept] = useState<CashAccount[]>([]); const byBank = lines.every((l) => l.payMethod === 'BANK');
   const [f, setF] = useState({ from: byBank ? '' : 'CASH', date: today < r.costDate! ? r.costDate! : today, reference: '' }); const total = lines.reduce((s, l) => s + Math.round(Number(l.net) * 100), 0) / 100;
-  useEffect(() => { void run(() => api<Books>('GET', '/v1/books')).then((b) => { if (!b) return; const open = b.banks.filter((x) => !x.closed && x.currency.trim() === r.currency.trim()); setBanks(open); if (byBank && open.length === 1) setF((x) => ({ ...x, from: open[0]!.id })); }); /* eslint-disable-line react-hooks/exhaustive-deps */ }, []);
+  useEffect(() => { void run(() => api<Books>('GET', '/v1/books')).then((b) => { if (!b) return; const open = b.banks.filter((x) => !x.closed && x.currency.trim() === r.currency.trim()); setBanks(open); setKept(b.cashAccounts.filter((x) => !x.closed && x.currency === r.currency.trim())); if (byBank && open.length === 1) setF((x) => ({ ...x, from: open[0]!.id })); }); /* eslint-disable-line react-hooks/exhaustive-deps */ }, []);
   return (
     <Sheet sticky title={t('pr.markPaid')} onClose={onClose}>
-      <form className="stack" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('POST', `/v1/payroll/runs/${r.id}/pay`, { lineIds: lines.map((l) => l.id), date: f.date, from: f.from === 'CASH' ? { book: 'CASH' } : { book: 'BANK', accountId: f.from }, ...(f.reference.trim() ? { reference: f.reference } : {}) }))) onDone(); }}>
+      <form className="stack" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('POST', `/v1/payroll/runs/${r.id}/pay`, { lineIds: lines.map((l) => l.id), date: f.date, from: payFrom(f.from), ...(f.reference.trim() ? { reference: f.reference } : {}) }))) onDone(); }}>
         <p>{t('pr.payTotal', { n: lines.length })} <strong dir="ltr">{r.currency} {money(total.toFixed(2))}</strong></p>
-        <label>{t('pr.paidFrom')}<select value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })}><option value="" disabled>{t('pr.choose')}</option><option value="CASH">{t('pr.branchCash')}</option>{banks?.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}</select></label>
+        <label>{t('pr.paidFrom')}<select value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })}><option value="" disabled>{t('pr.choose')}</option><option value="CASH">{t('pr.branchCash')}</option>{kept.map((a) => <option key={a.id} value={`KEPT:${a.id}`}>{a.name}</option>)}{banks?.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}</select></label>
         <div className="grid2"><label>{t('pr.date')}<input type="date" value={f.date} min={r.costDate!} max={today < r.costDate! ? r.costDate! : today} onChange={(e) => setF({ ...f, date: e.target.value })} dir="ltr" /></label><label>{t('pr.reference')}<input value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} maxLength={80} dir="ltr" /></label></div>
         <p className="muted small">{t('pr.payHelp')}</p>
         <ErrorLine code={problem?.code} detail={problem?.detail} />

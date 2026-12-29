@@ -232,3 +232,11 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .ur-row > p { margin: 0; padding-block-start: 10px; overflow-wrap: anywhere; text-align: start; } .ur-row > div { display: grid; gap: 4px; min-inline-size: 0; } .ur-row textarea { inline-size: 100%; resize: vertical; line-height: 1.9; }
 .ur-row .hint:empty { display: none; } .ur-bulk summary { cursor: pointer; min-block-size: 44px; align-content: center; } .ur-bulk ol { margin: 8px 0 4px; padding-inline-start: 24px; display: grid; gap: 18px; } .ur-bulk select { inline-size: auto; max-inline-size: 100%; } .ur-bulk textarea { inline-size: 100%; }
 @media (min-width: 800px) { .ur-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+/* company cheques: where each one is, its pictures, and the small form that opens for the next step */
+.chq-line { display: block; } .chq-line.late { color: var(--danger-fg); font-weight: 600; }
+.chq-files:empty { display: none; } .chq-files { flex-wrap: wrap; }
+.chq-add { position: relative; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border-radius: var(--r-md); background: var(--tonal); color: var(--ink); font-size: inherit; font-weight: 600; cursor: pointer; } .chq-add:hover { background: var(--tonal-hover); } .chq-add input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
+.chq-add:focus-within { outline: 3px solid var(--brand); outline-offset: 2px; }
+html[data-contrast="high"] .chq-add { border: 2px solid var(--line-strong); }
+.chq-step { padding: 12px; border-radius: 12px; background: var(--tonal); }
+.chq-where { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; min-width: 0; } .chq-where legend { padding: 0; margin-bottom: 6px; font-size: .9rem; color: var(--muted); }

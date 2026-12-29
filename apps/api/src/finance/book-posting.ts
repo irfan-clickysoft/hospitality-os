@@ -2,6 +2,7 @@ import { HttpException, Inject, Injectable } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
 import type { DB } from '@hos/db';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { place, placeJoin } from './cash-place.js';
 import { FinanceService } from './finance.js';
 
 type Trx = Transaction<DB>;
@@ -12,8 +13,9 @@ const no = (e: { book: string; seq: number }) => `${PREFIX[e.book]}-${String(e.s
 const OPEN_CONTROLS = ['TAX', 'SUSPENSE'];
 const DEFAULT_CODE = { EXPENSE: '5200', RECEIPT: '1800' } as const;      // Miscellaneous Approved Expense; Unallocated receipts, for the accountant to classify
 
-interface Row { id: string; seq: number; book: 'BANK' | 'CASH' | 'PETTY'; payment_account_id: string | null; property_id: string | null; direction: 'IN' | 'OUT'; kind: string; entry_date: string; amount_minor: string; party: string; category: string | null; purpose: string; reference: string | null; transfer_id: string | null; gl_account_id: string | null; voided_at: Date | null }
-interface Handover { id: string; property_id: string; d: string; amount: string; who: string; note: string | null; branch: string }
+interface Row { id: string; seq: number; book: 'BANK' | 'CASH' | 'PETTY'; payment_account_id: string | null; property_id: string | null; cash_account_id: string | null; direction: 'IN' | 'OUT'; kind: string; entry_date: string; amount_minor: string; party: string; category: string | null; purpose: string; reference: string | null; transfer_id: string | null; gl_account_id: string | null; voided_at: Date | null }
+/** `to` is the cash account the cash went to; none is head office. */
+interface Handover { id: string; property_id: string; d: string; amount: string; who: string; note: string | null; branch: string; to: string | null; to_name: string | null }
 type Line = { accountId: string; propertyId: string | null; debit: bigint; credit: bigint; description: string | null; reference: string | null };
 export interface LedgerChoice { id: string; code: string; name: string; type: string }
 
@@ -21,7 +23,7 @@ export interface LedgerChoice { id: string; code: string; name: string; type: st
  * Bank Book, Cash Book and Petty Cash entries in the ledger, once ledger posting is on (from its start date):
  * an expense is a payment voucher against the expense head, another receipt a receipt voucher, a move between books a contra voucher,
  * and a void the exact opposite of what the entry put in. Cash a branch hands over to head office moves from the branch's cash to head
- * office's (a contra voucher). Like the desk's money, a failure never blocks the entry: it waits in the exceptions list
+ * office's (a contra voucher), or into the ledger account of the cash account it hands over to. Like the desk's money, a failure never blocks the entry: it waits in the exceptions list
  * (Finance → PMS posting) until it can be posted.
  */
 @Injectable()
@@ -45,7 +47,7 @@ export class BookPostingService {
     return trx.updateTable('finance_exception').set({ status: 'RESOLVED', resolved_at: new Date() } as never).where('source_module', '=', module).where('source_event_id', '=', eventId).where('status', '=', 'OPEN').execute();
   }
   private load(trx: Trx, where: { id?: string; transferId?: string }) {
-    let q = trx.selectFrom('book_entry').select(['id', 'seq', 'book', 'payment_account_id', 'property_id', 'direction', 'kind', sql<string>`entry_date::text`.as('entry_date'), 'amount_minor', 'party', 'category', 'purpose', 'reference', 'transfer_id', 'gl_account_id', 'voided_at']);
+    let q = trx.selectFrom('book_entry').select(['id', 'seq', 'book', 'payment_account_id', 'property_id', 'cash_account_id', 'direction', 'kind', sql<string>`entry_date::text`.as('entry_date'), 'amount_minor', 'party', 'category', 'purpose', 'reference', 'transfer_id', 'gl_account_id', 'voided_at']);
     q = where.id ? q.where('id', '=', where.id) : q.where('transfer_id', '=', where.transferId!);
     return q.orderBy('direction', 'desc').execute() as Promise<Row[]>;       // OUT before IN: the money leaves one book, then arrives in the other
   }
@@ -80,19 +82,40 @@ export class BookPostingService {
     if (!any) throw err(400, 'ACCOUNT_UNKNOWN', 'That ledger account does not exist');
     throw err(400, 'ACCOUNT_NOT_ALLOWED', `${any.code} ${any.name} cannot be used here: it is a heading, switched off, or kept by another part of the system`);
   }
-  private async money(trx: Trx, e: Pick<Row, 'book' | 'payment_account_id'>): Promise<string> {
+  private async money(trx: Trx, e: Pick<Row, 'book' | 'payment_account_id' | 'cash_account_id'>): Promise<string> {
     if (e.book === 'BANK') {
       const m = await trx.selectFrom('gl_posting_map').select('account_id').where('key', '=', `PAYACC:${e.payment_account_id}`).executeTakeFirst(); if (m) return m.account_id;
       const a = await trx.selectFrom('payment_account').select(['gl_account_id', 'name']).where('id', '=', e.payment_account_id!).executeTakeFirstOrThrow();
       if (a.gl_account_id) return a.gl_account_id;
       throw err(409, 'BANK_NO_LEDGER', `The bank account “${a.name}” has no ledger account yet. Create it under Finance → Banks and cash.`);
     }
-    return this.cash(trx, e.book);
+    return e.cash_account_id ? this.cashAccount(trx, e.cash_account_id) : this.cash(trx, e.book);
   }
   private async cash(trx: Trx, book: 'CASH' | 'PETTY'): Promise<string> {
     const m = await trx.selectFrom('gl_posting_map').select('account_id').where('key', '=', book).executeTakeFirst(); if (m) return m.account_id;
     const a = await trx.selectFrom('gl_account').select('id').where('code', '=', book === 'CASH' ? '1010' : '1040').where('is_group', '=', false).where('active', '=', true).executeTakeFirst(); if (a) return a.id;
     throw err(409, 'NOT_MAPPED', `No ledger account is set for ${book === 'CASH' ? 'cash' : 'petty cash'}. Set it under Finance → PMS posting.`);
+  }
+
+  cashLedgerName(name: string) { return `Cash – ${name}`.slice(0, 120); }
+  /** The ledger account of a cash account: its own, beside Cash in Hand, made the first time it is needed. Null while there is no chart of accounts. */
+  async cashLedger(trx: Trx, id: string, userId?: string): Promise<string | null> {
+    const a = await trx.selectFrom('cash_account').select(['name', 'gl_account_id']).where('id', '=', id).executeTakeFirstOrThrow(); if (a.gl_account_id) return a.gl_account_id;
+    const cash = (await trx.selectFrom('gl_posting_map as m').innerJoin('gl_account as g', (j) => j.onRef('g.id', '=', 'm.account_id').onRef('g.tenant_id', '=', 'm.tenant_id')).select('g.parent_id').where('m.key', '=', 'CASH').executeTakeFirst())
+      ?? (await trx.selectFrom('gl_account').select('parent_id').where('code', '=', '1010').where('is_group', '=', false).executeTakeFirst());
+    if (!cash) return null;
+    await sql`SELECT pg_advisory_xact_lock(hashtext(${`cash_ledger:${currentTenant().tenantId}`}))`.execute(trx);
+    const again = await trx.selectFrom('cash_account').select('gl_account_id').where('id', '=', id).executeTakeFirstOrThrow(); if (again.gl_account_id) return again.gl_account_id;
+    const used = new Set((await trx.selectFrom('gl_account').select('code').where('code', '>', '1010').where('code', '<', '1040').execute()).map((x) => x.code));
+    let code = ''; for (let n = 1011; n < 1040; n++) if (!used.has(String(n))) { code = String(n); break; }
+    if (!code) throw err(409, 'CASH_CODES_USED', 'The cash account codes 1011 to 1039 are all used');
+    const g = await trx.insertInto('gl_account').values({ tenant_id: currentTenant().tenantId, code, name: this.cashLedgerName(a.name), parent_id: cash.parent_id, account_type: 'ASSET', normal_balance: 'DEBIT', is_group: false, control_type: 'CASH', ...(userId ? { created_by: userId } : {}) } as never).returning('id').executeTakeFirstOrThrow();
+    await trx.updateTable('cash_account').set({ gl_account_id: g.id }).where('id', '=', id).execute();
+    return g.id;
+  }
+  private async cashAccount(trx: Trx, id: string): Promise<string> {
+    const g = await this.cashLedger(trx, id); if (g) return g;
+    throw err(409, 'NO_CHART', 'Load the chart of accounts first: this cash account has no ledger account yet.');
   }
 
   // ───────────── posting ─────────────
@@ -162,22 +185,45 @@ export class BookPostingService {
       { accountId: from, propertyId: e.property_id, debit: out ? 0n : amt, credit: out ? amt : 0n, description: `Was: ${nm(from)}`, reference: no(e as Row) }] });
   }
 
-  // ───────────── cash handed over to head office ─────────────
-  /** A branch hands its cash to head office: in the ledger the cash moves from the branch to head office (no branch). Handovers are never changed. */
+  // ───────────── cash a branch hands over ─────────────
+  /** A branch hands its cash over: in the ledger it moves from the branch's cash to head office's (no branch), or to the account of the cash account it went to, where it stays the branch's money. Handovers are never changed. */
   async onHandover(trx: Trx, id: string) {
     const h = await this.handover(trx, id); if (!h || !(await this.on(trx, h.d))) return;
     await this.guarded(trx, 'BOOK_HANDOVER', h.id, h.property_id, () => this.postHandover(trx, h));
   }
   private async handover(trx: Trx, id: string) {
-    return (await sql<Handover>`SELECT h.id::text AS id, h.property_id::text AS property_id, h.business_date::text AS d, h.amount_minor::text AS amount, h.received_by_name AS who, h.note, p.name AS branch
-      FROM cash_handover h JOIN property p ON p.tenant_id = h.tenant_id AND p.id = h.property_id WHERE h.id = ${id}::uuid`.execute(trx)).rows[0];
+    return (await sql<Handover>`SELECT h.id::text AS id, h.property_id::text AS property_id, h.business_date::text AS d, h.amount_minor::text AS amount, h.received_by_name AS who, h.note, p.name AS branch, c.id::text AS to, c.name AS to_name
+      FROM cash_handover h ${placeJoin} JOIN property p ON p.tenant_id = h.tenant_id AND p.id = h.property_id LEFT JOIN cash_account c ON c.tenant_id = h.tenant_id AND c.id = ${place} WHERE h.id = ${id}::uuid`.execute(trx)).rows[0];
   }
   private async postHandover(trx: Trx, h: Handover) {
     const cash = await this.cash(trx, 'CASH'); const a = BigInt(h.amount);
     const what = `Cash handed over by ${h.branch} to ${h.who}`.slice(0, 300);
     await this.fin.postSystem(trx, { type: 'CTV', date: h.d, narration: `${what}${h.note ? `: ${h.note}` : ''}`.slice(0, 500), module: 'BOOK_HANDOVER', eventId: h.id, lines: [
-      { accountId: cash, propertyId: null, debit: a, credit: 0n, description: `Head office cash, from ${h.branch}`.slice(0, 300), reference: 'Handover' },
+      { ...(await this.arrives(trx, h)), debit: a, credit: 0n, description: `${h.to_name ?? 'Head office cash'}, from ${h.branch}`.slice(0, 300), reference: 'Handover' },
       { accountId: cash, propertyId: h.property_id, debit: 0n, credit: a, description: what, reference: 'Handover' }] });
+  }
+  /** Where the cash arrives: head office's cash has no branch; in a cash account it is still the branch's money. */
+  private async arrives(trx: Trx, h: Handover) { return h.to ? { accountId: await this.cashAccount(trx, h.to), propertyId: h.property_id } : { accountId: await this.cash(trx, 'CASH'), propertyId: null }; }
+  /** It turned out that the cash went somewhere else than first recorded. In the ledger already: a contra voucher moves it to the right place. Not there yet: it is posted to the right place when its turn comes. */
+  async onHandoverMoved(trx: Trx, id: string) {
+    const h = await this.handover(trx, id); if (!h || !(await this.on(trx, h.d))) return;
+    if (!(await trx.selectFrom('voucher').select('id').where('source_module', '=', 'BOOK_HANDOVER').where('source_event_id', '=', id).executeTakeFirst())) return;
+    await this.guarded(trx, 'BOOK_HANDOVER_MOVE', id, h.property_id, () => this.postHandoverMove(trx, h));
+  }
+  /** Moves what the ledger still has in the old place: nothing if it already agrees, so trying again never moves it twice. */
+  private async postHandoverMove(trx: Trx, h: Handover) {
+    const a = BigInt(h.amount); const to = await this.arrives(trx, h);
+    const net = (await sql<{ account_id: string; property_id: string | null; n: string }>`
+      SELECT l.account_id::text AS account_id, l.property_id::text AS property_id, sum(l.debit_minor - l.credit_minor)::text AS n FROM voucher v JOIN voucher_line l ON l.tenant_id = v.tenant_id AND l.voucher_id = v.id
+      WHERE v.status = 'POSTED' AND ((v.source_module = 'BOOK_HANDOVER' AND v.source_event_id = ${h.id}) OR (v.source_module = 'BOOK_HANDOVER_MOVE' AND v.source_event_id LIKE ${`${h.id}:%`}))
+      GROUP BY 1, 2`.execute(trx)).rows;
+    const from = net.find((r) => BigInt(r.n) === a);                // the place that holds this handover's cash now (the branch's own cash is on the other side)
+    if (!from || (from.account_id === to.accountId && from.property_id === to.propertyId)) { await this.resolve(trx, 'BOOK_HANDOVER_MOVE', h.id); return; }
+    const k = Number((await sql<{ n: number }>`SELECT count(*)::int AS n FROM voucher WHERE source_module = 'BOOK_HANDOVER_MOVE' AND source_event_id LIKE ${`${h.id}:%`}`.execute(trx)).rows[0]!.n) + 1;
+    const what = `Cash handed over by ${h.branch} on ${h.d} went to ${h.to_name ?? 'head office'}`.slice(0, 300);
+    await this.fin.postSystem(trx, { type: 'CTV', date: h.d, narration: what, module: 'BOOK_HANDOVER_MOVE', eventId: `${h.id}:${k}`, lines: [
+      { ...to, debit: a, credit: 0n, description: what, reference: 'Handover' }, { accountId: from.account_id, propertyId: from.property_id, debit: 0n, credit: a, description: what, reference: 'Handover' }] });
+    await this.resolve(trx, 'BOOK_HANDOVER_MOVE', h.id);
   }
   private pendingHandovers(trx: Trx, from: string, skipListed = false) {
     return sql<{ id: string }>`
@@ -231,6 +277,7 @@ export class BookPostingService {
     if (module === 'BOOK_ENTRY') { const [e] = await this.load(trx, { id: ev }); if (e && !e.voided_at && (await this.on(trx, e.entry_date))) await this.postEntry(trx, e); return; }
     if (module === 'BOOK_TRANSFER') { const hs = await this.load(trx, { transferId: ev }); if (hs.length && !hs[0]!.voided_at && (await this.on(trx, hs[0]!.entry_date))) await this.postTransfer(trx, hs); return; }
     if (module === 'BOOK_HANDOVER') { const h = await this.handover(trx, ev); if (h && (await this.on(trx, h.d))) await this.postHandover(trx, h); return; }
+    if (module === 'BOOK_HANDOVER_MOVE') { const h = await this.handover(trx, ev); if (h) await this.postHandoverMove(trx, h); return; }
     if (module === 'BOOK_VOID') {
       const hs = await this.load(trx, { transferId: ev }); const m = hs.length ? 'BOOK_TRANSFER' : 'BOOK_ENTRY'; const e = hs[0] ?? (await this.load(trx, { id: ev }))[0];
       if (!e) return;

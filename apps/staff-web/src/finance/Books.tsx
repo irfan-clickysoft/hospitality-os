@@ -3,8 +3,8 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { money } from '../lib/format.js';
-import { Link } from '../shell/router.js';
+import { money, shortDate } from '../lib/format.js';
+import { Link, useRoute } from '../shell/router.js';
 import { useAuth } from '../state.js';
 import { ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { FinFiles } from './Finance.js';
@@ -15,7 +15,9 @@ interface Amount { amount: string; currency: string }
 interface Opening { asOf: string; amount: Amount }
 interface BankAcct { id: string; kind: string; name: string; label: string; title: string | null; currency: string; closed: boolean; personal: string | null; branches: string[]; opening: Opening | null }
 interface BranchRow { id: string; code: string; name: string; currency: string; businessDate: string; opening: Opening | null }
-interface Setup { banks: BankAcct[]; branches: BranchRow[]; categories: string[]; companyWide: boolean; ledger: Ledger | null; headOffice: { currency: string; opening: Opening | null } | null }
+/** Cash a branch hands to somebody other than head office, who keeps it: a cash book of its own. */
+export interface CashAccount { id: string; name: string; keeper: string; title: string | null; currency: string; closed: boolean; branches: string[]; opening: Opening | null }
+interface Setup { banks: BankAcct[]; branches: BranchRow[]; categories: string[]; companyWide: boolean; ledger: Ledger | null; cashAccounts: CashAccount[]; headOffice: { currency: string; opening: Opening | null } | null }
 interface Entry { id: string; number: string; category: string | null; purpose: string | null; files: number; by: string | null; voided: { at: string; reason: string } | null; transferWith: string | null; ledger?: LedgerInfo | null }
 interface Line {
   key: string; source: string; id: string; date: string; branch: { id: string; name: string } | null; party: string | null; what: string; doc: string | null; receiptNo: string | null; reference: string | null; method: string | null;
@@ -26,15 +28,19 @@ interface Line {
 interface Day { date: string; opening: Amount; in: Amount; out: Amount; closing: Amount }
 interface Result {
   book: Book; currency: string; from: string; to: string; startsOn: string | null; partial: boolean; opening: Amount | null; closing: Amount | null; net: Amount; totals: { in: Amount; out: Amount };
-  lines: Line[]; days: Day[]; pending?: { count: number; amount: Amount } | null; account?: { id: string; label: string; title: string | null }; branch?: { id: string; name: string };
+  lines: Line[]; days: Day[]; pending?: { count: number; amount: Amount } | null; clearing?: { count: number; amount: Amount; by: string | null } | null; account?: { id: string; label: string; title: string | null }; branch?: { id: string; name: string };
 }
 
 const firstOfMonth = (d: string) => `${d.slice(0, 8)}01`;
 /** Head office's own Cash Book (no branch) takes this place in the branch lists; only company-wide roles have it. */
 const HO = 'HEAD_OFFICE';
-const cashWhere = (id: string) => (id === HO ? { headOffice: true } : { branchId: id });
-/** The cash books a person keeps: head office's first (if they may), then each branch's. */
-const cashBooks = (s: Setup, bd: string, name: string): BranchRow[] => [...(s.headOffice ? [{ id: HO, code: 'HO', name, currency: s.headOffice.currency, businessDate: bd, opening: s.headOffice.opening }] : []), ...s.branches];
+/** A cash account's book takes its place there too, after this mark. */
+const ACCT = 'ACCT_';
+const cashWhere = (id: string) => (id === HO ? { headOffice: true } : id.startsWith(ACCT) ? { cashAccountId: id.slice(ACCT.length) } : { branchId: id });
+type CashRow = BranchRow & { kept?: CashAccount };
+/** The cash books a person keeps: head office's first (if they may), then the cash kept with somebody, then each branch's. */
+const cashBooks = (s: Setup, bd: string, name: string): CashRow[] => [...(s.headOffice ? [{ id: HO, code: 'HO', name, currency: s.headOffice.currency, businessDate: bd, opening: s.headOffice.opening }] : []),
+  ...s.cashAccounts.map((a) => ({ id: ACCT + a.id, code: 'CA', name: a.name, currency: a.currency, businessDate: bd, opening: a.opening, kept: a })), ...s.branches];
 const amountRe = /^\d{1,13}(\.\d{1,2})?$/;
 const clean = (v: string) => v.replace(/[^\d.-]/g, '');
 /** The kinds of spending the hotels enter most; anything typed before is offered too. */
@@ -47,7 +53,7 @@ export function BankBook() { return <BookScreen book="BANK" />; }
 export function CashBook() { return <BookScreen book="CASH" />; }
 
 function BookScreen({ book }: { book: Book }) {
-  const { t } = useT(); const { property, can } = useAuth(); const { problem, run } = useAction();
+  const { t, locale } = useT(); const { property, can } = useAuth(); const { problem, run } = useAction(); const { query } = useRoute();
   const bd = property!.businessDate;
   const [setup, setSetup] = useState<Setup | null>(null);
   const [sel, setSel] = useState(''); const [branch, setBranch] = useState('');
@@ -56,12 +62,13 @@ function BookScreen({ book }: { book: Book }) {
   const [sheet, setSheet] = useState<null | { kind: 'EXPENSE' | 'RECEIPT' } | 'move' | 'opening' | Line>(null);
   const loadSetup = () => run(() => api<Setup>('GET', '/v1/books')).then((s) => {
     if (!s) return; setSetup(s);
-    setSel((cur) => cur || (book === 'BANK' ? (s.banks.find((b) => b.kind === 'BANK' && !b.closed) ?? s.banks[0])?.id : (s.branches.find((b) => b.id === property?.id) ?? s.branches[0])?.id) || '');
+    const asked = book === 'CASH' ? s.cashAccounts.find((a) => a.id === query.get('account')) : undefined;      // opened from the account's own card
+    setSel((cur) => cur || (asked ? ACCT + asked.id : book === 'BANK' ? (s.banks.find((b) => b.kind === 'BANK' && !b.closed) ?? s.banks[0])?.id : (s.branches.find((b) => b.id === property?.id) ?? s.branches[0])?.id) || '');
   });
   useEffect(() => { void loadSetup(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [book]);
   const load = async () => {
     if (!sel || to < from) return; setRes(null);
-    const q = book === 'BANK' ? `/v1/books/bank?accountId=${sel}&from=${from}&to=${to}${branch ? `&branchId=${branch}` : ''}` : `/v1/books/cash?${sel === HO ? 'headOffice=true' : `branchId=${sel}`}&from=${from}&to=${to}`;
+    const q = book === 'BANK' ? `/v1/books/bank?accountId=${sel}&from=${from}&to=${to}${branch ? `&branchId=${branch}` : ''}` : `/v1/books/cash?${sel === HO ? 'headOffice=true' : sel.startsWith(ACCT) ? `cashAccountId=${sel.slice(ACCT.length)}` : `branchId=${sel}`}&from=${from}&to=${to}`;
     const r = await run(() => api<Result>('GET', q)); if (r) setRes(r);
   };
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [sel, from, to, branch]);
@@ -69,12 +76,12 @@ function BookScreen({ book }: { book: Book }) {
 
   if (!setup) return problem ? <ErrorLine code={problem.code} detail={problem.detail} /> : <Spinner />;
   const cashes = cashBooks(setup, bd, t('bk.headOffice')); const ho = book === 'CASH' && sel === HO;
-  const acct = setup.banks.find((b) => b.id === sel); const br = cashes.find((b) => b.id === sel);
+  const acct = setup.banks.find((b) => b.id === sel); const br = cashes.find((b) => b.id === sel); const kept = book === 'CASH' ? br?.kept : undefined; const off = !sel || !!kept?.closed;
   const record = can('books.record');
-  const mayOpen = record && (book === 'CASH' || setup.companyWide);
+  const mayOpen = record && !kept?.closed && (book === 'CASH' || setup.companyWide);
   const title = book === 'BANK' ? t('bk.bankBook') : t('bk.cashBook');
   const heading = book === 'BANK' ? acct?.label ?? '' : br?.name ?? '';
-  const showBranch = book === 'BANK' || ho;           // head office's cash comes from the branches
+  const showBranch = book === 'BANK' || ho || !!kept;           // head office's cash, and what somebody keeps, comes from the branches
   const cols = showBranch ? 9 : 8;
   const sharedBranches = book === 'BANK' && acct ? setup.branches.filter((b) => acct.branches.includes(b.id)) : [];
 
@@ -93,21 +100,22 @@ function BookScreen({ book }: { book: Book }) {
     <section className="stack books">
       <div className="row between wrap"><h2>{title}</h2>
         <div className="row wrap no-print">
-          {record && <button className="primary" onClick={() => setSheet({ kind: 'EXPENSE' })} disabled={!sel}>{t('bk.addExpense')}</button>}
-          {record && <button onClick={() => setSheet({ kind: 'RECEIPT' })} disabled={!sel}>{t('bk.addReceipt')}</button>}
+          {record && <button className="primary" onClick={() => setSheet({ kind: 'EXPENSE' })} disabled={off}>{t('bk.addExpense')}</button>}
+          {record && <button onClick={() => setSheet({ kind: 'RECEIPT' })} disabled={off}>{t('bk.addReceipt')}</button>}
           {record && <button onClick={() => setSheet('move')}>{t('bk.move')}</button>}
         </div>
       </div>
-      <p className="muted no-print">{book === 'BANK' ? t('bk.bankHelp') : ho ? t('bk.hoHelp') : t('bk.cashHelp')}</p>
+      <p className="muted no-print">{book === 'BANK' ? t('bk.bankHelp') : ho ? t('bk.hoHelp') : kept ? <><bdi>{t('bk.keptBy', { n: kept.title ? `${kept.keeper} (${kept.title})` : kept.keeper })}</bdi> {t('bk.keptHelp')}</> : t('bk.cashHelp')}</p>
       <div className={`${sharedBranches.length > 1 ? 'grid2' : 'stack'} no-print`}>
         <label>{book === 'BANK' ? t('bk.account') : t('bk.branch')}
           <select value={sel} onChange={(e) => { setSel(e.target.value); setBranch(''); }}>
             {book === 'BANK' ? setup.banks.map((b) => <option key={b.id} value={b.id}>{b.label}{b.title ? ` · ${b.title}` : ''}{b.personal ? ` (${b.personal})` : ''}{b.closed ? ` — ${t('bk.closed')}` : ''}</option>)
-              : cashes.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              : cashes.map((b) => <option key={b.id} value={b.id}>{b.name}{b.kept?.closed ? ` — ${t('bk.closed')}` : ''}</option>)}
           </select></label>
         {book === 'BANK' && sharedBranches.length > 1 && <label>{t('bk.branch')}<select value={branch} onChange={(e) => setBranch(e.target.value)}><option value="">{setup.companyWide ? t('bk.allBranches') : t('bk.myBranches')}</option>{sharedBranches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
       </div>
       <div className="grid2 no-print"><label>{t('bk.from')}<input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} dir="ltr" /></label><label>{t('bk.to')}<input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} dir="ltr" /></label></div>
+      {book === 'CASH' && setup.companyWide && can('finance.setup') && !setup.cashAccounts.some((a) => !a.closed) && <p className="muted small no-print">{t('ca.hint')} <Link to="/finance?tab=banks">{t('ca.add')}</Link></p>}
       {book === 'BANK' && setup.banks.length === 0 && <p className="warnbox">{t('bk.noBanks')} <Link to="/finance?tab=banks">{t('fin.banks')}</Link></p>}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
 
@@ -124,6 +132,7 @@ function BookScreen({ book }: { book: Book }) {
         {!res.startsOn && !res.partial && <p className="warnbox no-print">{t('bk.noOpening')} {mayOpen && <button className="link" onClick={() => setSheet('opening')}>{t('bk.setOpening')}</button>}</p>}
         {res.startsOn && <p className="muted small">{t('bk.startsOn', { d: res.startsOn })} {mayOpen && <button className="link no-print" onClick={() => setSheet('opening')}>{t('bk.changeOpening')}</button>}</p>}
         {res.pending && <p className="warnbox no-print">{t('bk.pending', { n: res.pending.count, a: money(res.pending.amount) })} {can('payment.verify') && <Link to="/finance?tab=transfers">{t('tv.title')}</Link>}</p>}
+        {res.clearing && <p className="warnbox no-print">{t('bk.clearing', { n: res.clearing.count, a: money(res.clearing.amount), d: res.clearing.by ? shortDate(res.clearing.by, locale) : '—' })} {can('ar.verify') && <Link to="/finance?tab=transfers">{t('tv.title')}</Link>}</p>}
 
         {book === 'CASH' && res.days.length > 0 && (
           <details className="card inner" open={res.days.length <= 7}>
@@ -177,20 +186,22 @@ function details(l: Line, t: ReturnType<typeof useT>['t']): string {
   return [kind, l.doc, method, l.note].filter(Boolean).join(' · ');
 }
 
-function EntrySheet({ book, kind, setup, acct, branchRow, bd, onClose, onDone }: { book: Book; kind: 'EXPENSE' | 'RECEIPT'; setup: Setup; acct?: BankAcct; branchRow?: BranchRow; bd: string; onClose: () => void; onDone: () => void }) {
+function EntrySheet({ book, kind, setup, acct, branchRow, bd, onClose, onDone }: { book: Book; kind: 'EXPENSE' | 'RECEIPT'; setup: Setup; acct?: BankAcct; branchRow?: CashRow; bd: string; onClose: () => void; onDone: () => void }) {
   const { t } = useT(); const { busy, problem, run, setProblem } = useAction();
-  const branches = book === 'BANK' && acct ? setup.branches.filter((b) => acct.branches.includes(b.id)) : [];
-  const [f, setF] = useState({ date: bd, amount: '', party: '', category: '', purpose: '', reference: '', branchId: book === 'BANK' ? (setup.companyWide ? '' : branches[0]?.id ?? '') : branchRow?.id ?? '' });
+  const kept = book === 'CASH' ? branchRow?.kept : undefined;
+  // money kept for one branch is that branch's unless somebody says otherwise; a payment from it can be for any branch
+  const branches = kept ? setup.branches : book === 'BANK' && acct ? setup.branches.filter((b) => acct.branches.includes(b.id)) : [];
+  const [f, setF] = useState({ date: bd, amount: '', party: '', category: '', purpose: '', reference: '', branchId: kept ? (kept.branches.length === 1 || !setup.companyWide ? kept.branches[0] ?? '' : '') : book === 'BANK' ? (setup.companyWide ? '' : branches[0]?.id ?? '') : branchRow?.id ?? '' });
   const [files, setFiles] = useState<File[]>([]);
   const [head, setHead] = useState(setup.ledger ? headDefault(setup.ledger, kind) : '');
   const posts = postsOn(setup.ledger, f.date);
   const cats = useMemo(() => [...new Set([...setup.categories, ...COMMON])].sort((a, b) => a.localeCompare(b)), [setup.categories]);
-  const valid = amountRe.test(f.amount) && Number(f.amount) > 0 && f.party.trim().length >= 2 && f.purpose.trim().length >= 3 && (book === 'CASH' || setup.companyWide || f.branchId);
+  const valid = amountRe.test(f.amount) && Number(f.amount) > 0 && f.party.trim().length >= 2 && f.purpose.trim().length >= 3 && ((book === 'CASH' && !kept) || setup.companyWide || f.branchId);
   const save = async () => {
     const r = await run(() => api<{ id: string; number: string }>('POST', '/v1/books/entries', {
       book, kind, date: f.date, amount: f.amount, party: f.party, purpose: f.purpose, reference: f.reference || undefined,
       ...(posts && head ? { ledgerAccountId: head, category: headName(setup.ledger!, head)?.slice(0, 60) } : { category: f.category || undefined }),
-      ...(book === 'BANK' ? { accountId: acct!.id, ...(f.branchId ? { branchId: f.branchId } : {}) } : cashWhere(branchRow!.id)),
+      ...(book === 'BANK' ? { accountId: acct!.id, ...(f.branchId ? { branchId: f.branchId } : {}) } : { ...cashWhere(branchRow!.id), ...(kept && f.branchId ? { branchId: f.branchId } : {}) }),
     }));
     if (!r) return;
     for (const file of files) { const fd = new FormData(); fd.append('file', file); try { await api('POST', `/v1/books/entries/${r.id}/files`, fd); } catch { setProblem({ code: 'BILL_NOT_SAVED', detail: t('bk.billFailed', { n: r.number }) }); return; } }
@@ -206,7 +217,7 @@ function EntrySheet({ book, kind, setup, acct, branchRow, bd, onClose, onDone }:
         {posts ? <HeadPicker ledger={setup.ledger!} kind={kind} value={head} onChange={setHead} /> : kind === 'EXPENSE' && <label>{t('bk.category')}<input list="bk-cats" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} maxLength={60} /><datalist id="bk-cats">{cats.map((c) => <option key={c} value={c} />)}</datalist></label>}
         <label>{t('bk.purpose')}<input value={f.purpose} onChange={(e) => setF({ ...f, purpose: e.target.value })} maxLength={300} required placeholder={kind === 'EXPENSE' ? t('bk.purposeEg') : ''} /></label>
         <label>{t('bk.reference')}<input value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} maxLength={80} dir="ltr" placeholder={t('bk.referenceEg')} /></label>
-        {book === 'BANK' && branches.length > 0 && <label>{t('bk.forBranch')}<select value={f.branchId} onChange={(e) => setF({ ...f, branchId: e.target.value })}>{setup.companyWide && <option value="">{t('bk.headOffice')}</option>}{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
+        {(book === 'BANK' || kept) && branches.length > 0 && <label>{t('bk.forBranch')}<select value={f.branchId} onChange={(e) => setF({ ...f, branchId: e.target.value })}>{setup.companyWide && <option value="">{t('bk.headOffice')}</option>}{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
         <label>{kind === 'EXPENSE' ? t('bk.bills') : t('bk.proof')}<input type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => setFiles([...(e.target.files ?? [])].slice(0, 10))} /></label>
         {files.length > 0 && <p className="muted small">{files.map((x) => x.name).join(', ')}</p>}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
@@ -219,7 +230,7 @@ function EntrySheet({ book, kind, setup, acct, branchRow, bd, onClose, onDone }:
 /** Money moved between books: cash taken to the bank, cash drawn from it, or one account to another. */
 function MoveSheet({ setup, book, sel, bd, onClose, onDone }: { setup: Setup; book: Book; sel: string; bd: string; onClose: () => void; onDone: () => void }) {
   const { t } = useT(); const { busy, problem, run } = useAction();
-  const opts = [...cashBooks(setup, bd, t('bk.headOffice')).map((b) => ({ v: `CASH:${b.id}`, label: `${t('bk.cashAt')} ${b.name}` })), ...setup.banks.filter((b) => !b.closed).map((b) => ({ v: `BANK:${b.id}`, label: b.label }))];
+  const opts = [...cashBooks(setup, bd, t('bk.headOffice')).filter((b) => !b.kept?.closed).map((b) => ({ v: `CASH:${b.id}`, label: b.kept ? b.name : `${t('bk.cashAt')} ${b.name}` })), ...setup.banks.filter((b) => !b.closed).map((b) => ({ v: `BANK:${b.id}`, label: b.label }))];
   const here = `${book}:${sel}`;
   const [f, setF] = useState({ from: book === 'CASH' ? here : opts.find((o) => o.v.startsWith('CASH:'))?.v ?? '', to: book === 'BANK' ? here : opts.find((o) => o.v.startsWith('BANK:'))?.v ?? '', date: bd, amount: '', purpose: '', reference: '' });
   const side = (v: string) => { const [b, id] = v.split(':') as [Book, string]; return b === 'BANK' ? { book: b, accountId: id } : { book: b, ...cashWhere(id) }; };

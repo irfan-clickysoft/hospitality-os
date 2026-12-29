@@ -57,6 +57,12 @@ export class CompaniesController {
   receipt(@Param('id', uuid()) id: string, @Body() body: unknown) { return this.ar.recordReceipt(id, me(), parse(S.RecordReceipt, body)); }
   @Get('ar/receipts') @RequirePermission('company.view', ANY)
   receipts(@Query('companyId') companyId?: string, @Query('status') status?: string) { return this.ar.receipts({ companyId, status }); }
+  /** When the money of a cheque paid in on a day should arrive, by the bank it is drawn on and ours. */
+  @Get('ar/clearing-date') @RequirePermission('ar.receipt', ANY)
+  clearingDate(@Query() q: unknown) { return this.ar.clearingDate(parse(S.ClearingQuery, q)); }
+  /** A cheque or pay order was paid into one of the hotel's accounts. Sent again, it corrects the day, the account or the expected date. */
+  @Post('ar/receipts/:receiptId/deposit') @RequirePermission('ar.receipt', ANY) @HttpCode(200)
+  deposit(@Param('receiptId', uuid()) id: string, @Body() body: unknown) { return this.ar.depositReceipt(id, me(), parse(S.DepositReceipt, body)); }
   @Post('ar/receipts/:receiptId/verify') @RequirePermission('ar.verify', ANY) @HttpCode(200)
   verify(@Param('receiptId', uuid()) id: string, @Body() body: unknown) { return this.ar.verifyReceipt(id, me(), parse(S.VerifyReceipt, body)); }
 
