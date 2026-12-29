@@ -9,6 +9,8 @@ import { a5Ur } from './a5.js';
 import { a6Ur } from './a6.js';
 import { a7Ur } from './a7.js';
 import { a8Ur } from './a8.js';
+import { bpUr } from './bp.js';
+import { prUr } from './pr.js';
 import { d1Ur } from './d1.js';
 import { d2Ur } from './d2.js';
 import { d3Ur } from './d3.js';
@@ -22,6 +24,7 @@ import { d10Ur } from './d10.js';
 import { f1Ur } from './f1.js';
 import { f1cUr } from './f1c.js';
 import { f1bUr } from './f1b.js';
+import { agUr } from './ag.js';
 
 /** اردو — same keys as English; the compiler rejects a missing or extra key. */
 export const ur: Record<Key, string> = {
@@ -254,6 +257,17 @@ export const ur: Record<Key, string> = {
   'rack.l.CHECKED_IN': 'موجود',
   'rack.l.DEPARTED': 'روانہ',
   'cash.none': 'آپ کا کوئی کیشیئر سیشن کھلا نہیں۔',
+  'cash.closeFor': '{name} کی جگہ گن کر بند کریں', 'cash.cashier': 'کیشیئر', 'cash.openSince': '{at} سے کھلا',
+  'cash.closeForHelp': '{name} یہ سیشن کھلا چھوڑ گئے ہیں، اور اسے بند کیے بغیر نائٹ آڈٹ نہیں چل سکتا۔ دراز کی نقدی گنیں اور جو گنیں وہ لکھیں۔',
+  'cash.closeForReview': '{name} کو بتایا جائے گا کہ یہ آپ نے بند کیا۔ اس کا جائزہ کوئی اور لے گا، کیونکہ گنتی آپ نے کی۔',
+  'cash.closeForWhy': 'آپ اسے کیوں بند کر رہے ہیں؟', 'cash.closeForWhyPh': 'بند کیے بغیر گھر چلے گئے',
+  'cash.closeForLocked': 'اگر دراز نہ کھلے تو {name} کو فون کریں، جو رقم وہ بتائیں وہ لکھیں، اور یہ بات وجہ میں لکھ دیں۔',
+  'cash.closeNoteOther': 'بند کرنے کی وجہ', 'cash.closedBy': '{by} نے بند کیا، کیشیئر نے نہیں',
+  'cash.closedForYou': '{by} نے آپ کا پچھلا سیشن ({register}) {at} کو گن کر بند کیا۔ گنی گئی نقدی: {counted}۔',
+  'cash.youCounted': 'یہ دراز آپ نے گنا تھا، اس لیے جائزہ کوئی اور لے گا۔',
+  'err.CLOSE_NOTE_REQUIRED': 'لکھیں کہ آپ کسی اور کا سیشن کیوں بند کر رہے ہیں۔', 'err.NOT_YOUR_SESSION': 'یہ سیشن صرف کیشیئر، مینیجر، یا نائٹ آڈٹ چلانے والا بند کر سکتا ہے۔',
+  'err.SELF_REVIEW': 'اس سیشن کا جائزہ کوئی اور لے: آپ اس کے کیشیئر تھے یا گنتی آپ نے کی۔', 'err.SESSION_NOT_OPEN': 'یہ سیشن پہلے ہی بند ہے۔',
+  'au.closeYours': 'اپنا سیشن گن کر بند کریں', 'au.openBooking': 'بکنگ کھولیں',
   'cash.open': 'کیشیئر سیشن کھولیں',
   'cash.open.badge': 'کھلا',
   'cash.since': 'سے',
@@ -345,7 +359,7 @@ export const ur: Record<Key, string> = {
   'err.ROOM_OCCUPIED': 'اس کمرے میں ابھی مہمان موجود ہے۔',
   'err.ROOM_BLOCKED': 'یہ کمرہ قیام کے دوران ناقابلِ استعمال ہے۔',
   'err.ROOM_REQUIRED': 'پہلے کمرہ منتخب کریں۔',
-  'err.TOO_EARLY': 'اس بکنگ کی آمد کی تاریخ ابھی نہیں آئی۔',
+  'err.TOO_EARLY': 'یہ بکنگ بعد کی تاریخ سے شروع ہوتی ہے۔ صبح 6 بجے تک پچھلی رات ہی چل رہی ہوتی ہے: اگر مہمان وہ رات بھی لے رہا ہے تو پہلے آمد کی تاریخ بدلیں۔',
   'err.STAY_ENDED': 'قیام کی تاریخیں گزر چکی ہیں۔ پہلے قیام بڑھائیں۔',
   'err.ID_INVALID': 'شناختی نمبر درست نہیں۔',
   'err.PASSPORT_REQUIRED': 'غیر ملکی مہمان کا اندراج پاسپورٹ سے ضروری ہے۔',
@@ -599,6 +613,8 @@ export const ur: Record<Key, string> = {
   ...a6Ur,
   ...a7Ur,
   ...a8Ur,
+  ...bpUr,
+  ...prUr,
   ...d1Ur,
   ...d2Ur,
   ...d3Ur,
@@ -612,4 +628,5 @@ export const ur: Record<Key, string> = {
   ...f1Ur,
   ...f1cUr,
   ...f1bUr,
+  ...agUr,
 };

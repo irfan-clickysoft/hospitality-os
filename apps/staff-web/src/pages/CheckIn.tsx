@@ -4,6 +4,7 @@ import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { bookingLink } from '../lib/booking-link.js';
+import { checkInDay } from '../lib/hotel-day.js';
 import { StepUpSlot, useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive, useWork } from '../state.js';
 import { ApprovalBox } from '../desk/ComplianceBits.js';
@@ -55,13 +56,14 @@ export function CheckIn({ stay }: { stay: Stay }) {
   useEffect(() => { setPicked(null); setChangeRoom(false); }, [ln.assignedRoom?.id]);          // the room was (re)assigned elsewhere, e.g. from the move panel: follow it
   const roomId = picked?.id ?? ln.assignedRoom?.id ?? null;
   const hk = picked ? picked.hk : rackRoom?.hkStatus ?? 'CLEAN';
-  const blocked = !picked && !!rackRoom && rackRoom.blocks.some((b) => b.from <= businessDate && businessDate < b.to);
+  const day = checkInDay(stay, ln.arrival);          // today for a booking that starts today, also while last night's audit is late
+  const blocked = !picked && (blockers.some((b) => b.code === 'ROOM_OUT_OF_SERVICE') || (!!rackRoom && rackRoom.blocks.some((b) => b.from <= day && day < b.to)));
   const notReady = !!roomId && hkNotReady(hk);
   const flagged = blockers.some((b) => b.code === 'GUEST_FLAGGED') || problem?.code === 'GUEST_BLOCKED';
   const roomNumber = picked ? undefined : ln.assignedRoom?.number;
   const boardRoom = roomId ? stay.rack.data?.rooms.find((x) => x.id === roomId) : undefined; const stillIn = boardRoom?.inHouse && boardRoom.inHouse.lineId !== ln.id ? boardRoom.inHouse : null;      // the guest before, not checked out yet
 
-  const errors = useMemo(() => occ.map((o, i) => checkOccupant(o, i, foreign, businessDate)), [occ, foreign, businessDate]);
+  const errors = useMemo(() => occ.map((o, i) => checkOccupant(o, i, foreign, day)), [occ, foreign, day]);
   const missing = errors.flatMap((e, i) => (Object.keys(e) as Array<keyof Errors>).map((k) => `${t(LABEL[k])}${occ.length > 1 ? ` (${occ[i]!.fullName.trim() || i + 1})` : ''}`));
   const roomProblems = !roomId ? [t('ci.step.room')] : [];
   const offline = !work.online;
@@ -109,7 +111,7 @@ export function CheckIn({ stay }: { stay: Stay }) {
         {stillIn && <Banner level="BLOCKER" title={t('ci.stillIn', { room: boardRoom!.number, guest: stillIn.guestName, no: stillIn.confirmationNo })} action={<button onClick={() => navigate(bookingLink(stillIn.reservationId, stillIn.lineId))}>{t('ex.openOther')}</button>}>{t('ci.stillInHelp')}</Banner>}
         {roomErr && problem && !(stillIn && problem.code === 'ROOM_OCCUPIED') && <Banner level="BLOCKER" title={t(`err.${problem.code}` as Key)}>{t('ci.roomChanged')}</Banner>}
         {!roomId ? (<><Banner level="ACTION" title={t('bl.NO_ROOM')}>{t('bl.d.NO_ROOM')}</Banner>
-          <RoomPicker key={pickerKey} guestId={res.guest.id} bedWish={ln.bedWish} roomTypeId={ln.roomType.id} arrival={businessDate} departure={ln.departure} value={null} onChange={(id, h) => setPicked({ id, hk: h })} /></>)
+          <RoomPicker key={pickerKey} guestId={res.guest.id} bedWish={ln.bedWish} roomTypeId={ln.roomType.id} arrival={day} departure={ln.departure} value={null} onChange={(id, h) => setPicked({ id, hk: h })} /></>)
           : blocked ? (<Banner level="BLOCKER" title={t('bl.ROOM_OUT_OF_SERVICE')} action={<button onClick={() => setQuery({ panel: 'move' })}>{t('d.moveRoom')}</button>}>{t('bl.d.ROOM_OUT_OF_SERVICE', { room: roomNumber ?? '' })}</Banner>)
           : notReady ? (
             <Banner level="BLOCKER" title={t('ci.roomNotReady', { room: roomNumber ?? '' })} action={<button className="primary" onClick={() => setQuery({ panel: 'move' })}>{t('ci.moveGuest')}</button>}>
@@ -120,7 +122,7 @@ export function CheckIn({ stay }: { stay: Stay }) {
             </Banner>)
           : <div className="okrow"><StatusBadge tone="ok" icon="check">{t('ci.roomReady', { room: roomNumber ?? '' })}</StatusBadge>{rackRoom && <RoomState hk={hk} />}</div>}
         {roomId && !changeRoom && !blocked && <button className="link" onClick={() => setChangeRoom(true)}>{t('ci.pickOther')}</button>}
-        {roomId && changeRoom && <><RoomPicker key={pickerKey} guestId={res.guest.id} bedWish={ln.bedWish} roomTypeId={ln.roomType.id} arrival={businessDate} departure={ln.departure} value={roomId} onChange={(id, h) => { setPicked({ id, hk: h }); setOverride(false); setChangeRoom(false); }} /></>}
+        {roomId && changeRoom && <><RoomPicker key={pickerKey} guestId={res.guest.id} bedWish={ln.bedWish} roomTypeId={ln.roomType.id} arrival={day} departure={ln.departure} value={roomId} onChange={(id, h) => { setPicked({ id, hk: h }); setOverride(false); setChangeRoom(false); }} /></>}
       </section>
 
       <section className="step" aria-labelledby="s-guests"><h3 id="s-guests"><span className="stepno">2</span> {t('ci.guests')}</h3>

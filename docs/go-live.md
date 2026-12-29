@@ -8,15 +8,18 @@ Do the steps in order. Nothing here uses the demo seed: `HOS_TEST_COPY` stays `0
 | Record | Name | Value |
 |---|---|---|
 | A | `stay360.sunsetbb.com` | the server's **static public IP** (Lightsail static IP or an Elastic IP; never a changing one) |
+| A | `book.sunsetbb.com` | the same IP: the guests' booking page, on a name of its own (docs/hosting.md, "The booking page's own address") |
 | (SES) 3 × CNAME DKIM | shown by SES for `sunsetbb.com` | copy exactly from SES → Verified identities |
 | (optional) TXT SPF/DMARC | `sunsetbb.com` | only if SES asks; do not replace an existing SPF record, merge `include:amazonses.com` into it |
 
-Caddy gets the HTTPS certificate by itself once the A record points at the server and ports **80 and 443** are open in the AWS firewall. Keep 22 (SSH) limited to your own IP. Do not open 3000 or 5432.
+Caddy gets the HTTPS certificates by itself once the A records point at the server and ports **80 and 443** are open in the AWS firewall. Keep 22 (SSH) limited to your own IP. Do not open 3000 or 5432.
 
 ## 2. `deploy/.env` on the server (never commit, never paste keys in chat)
 ```
 SITE_ADDRESS=stay360.sunsetbb.com
 PUBLIC_BASE_URL=https://stay360.sunsetbb.com
+BOOK_ADDRESS=book.sunsetbb.com                   # the booking page's own name; empty keeps it at https://stay360.sunsetbb.com/book/…
+HOTEL_ADDRESSES=                                  # on: each hotel's owner may give its page a name of its own (docs/hosting.md); empty keeps it off
 POSTGRES_PASSWORD=<openssl rand -hex 24>
 HOS_OWNER_PASSWORD=<openssl rand -hex 24>
 HOS_APP_PASSWORD=<openssl rand -hex 24>

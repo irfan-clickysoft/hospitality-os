@@ -187,7 +187,7 @@ stateDiagram-v2
 ```
 - **Rules:** one open session per user per register; any **cash** posting requires `cashier_session_id` of an OPEN session (DB check via posting rule); **blind close** (expected amount hidden until count submitted); cash drops recorded with two-person confirmation above threshold; handover shift-to-shift possible; non-cash tenders (card slips, transfers) also summarised per session for reconciliation with terminal batch/bank.
 - **Expected cash** = opening float + cash receipts − cash refunds − drops ± adjustments. **Variance** = counted − expected; auto-flag over thresholds; repeated variance per user analytics.
-- Night Audit **blocks** while any session is OPEN (or force-close by manager with reason).
+- Night Audit **blocks** while any session is OPEN. A session its cashier left open is counted and closed for them by a manager or whoever runs the audit, with a reason. Whoever counted it can neither review it nor cancel cash that was in it.
 - Reports: session report, shift summary by tender, variance by cashier/date, drops.
 
 ---
@@ -216,6 +216,8 @@ flowchart TD
   J --> K[Step: roll business_date += 1, create HK tasks, open next inventory horizon]
   K --> L[Release lock; run = COMPLETED]
 ```
+**By itself** (`night-audit/automatic.ts`): a branch may switch on the automatic run (`night_run_schedule`: hour 0–8, 5 unless changed; changing it needs `nightaudit.override` and a second factor). From that hour, for three hours, a job starts the same audit as a person would, for the day that has just ended only. It never passes a blocking exception: it notes what is in the way (`night_run_attempt`), emails whoever holds `nightaudit.run` at the branch once a night, and tries again every five minutes. A day that was reopened, a branch more than a day behind, and a run that failed three times are left to a person. Guests who have not arrived are marked as no-shows as in any audit, and named in an email, or hold the day open if the branch chose that.
+
 **Pre-check exceptions** (each classified *blocking / warning*): arrivals not checked in (mark no-show / extend hold), departures not checked out (extend/checkout), open cashier sessions (blocking), unposted room charges, folios with unresolved balances, unverified bank-transfer payments, unsettled provider payments, OOO rooms with expired ranges, rooms `OCCUPIED` without stay, oversold nights, guests without ID.
 
 ### U.3 Data model

@@ -10,7 +10,7 @@ export interface Section { id: string; path: string; label: Key; icon: IconName;
 const any = (...p: string[]) => (can: Can) => p.some(can);
 
 // any of these means the person has other work than the kitchen's, and keeps the ordinary menu
-const NOT_ONLY_KITCHEN = ['management.view', 'reservation.view', 'frontdesk.check_in', 'housekeeping.view', 'housekeeping.update', 'maintenance.view', 'maintenance.work', 'cashier.operate', 'payment.verify', 'report.view', 'report.center', 'finance.view', 'books.view',
+const NOT_ONLY_KITCHEN = ['management.view', 'reservation.view', 'frontdesk.check_in', 'housekeeping.view', 'housekeeping.update', 'maintenance.view', 'maintenance.work', 'cashier.operate', 'payment.verify', 'report.view', 'report.center', 'finance.view', 'books.view', 'payroll.view',
   'company.view', 'sales.view', 'visitor.log', 'arrivals.view_masked', 'compliance.view', 'case.view', 'damage.view', 'space.view', 'rate.manage', 'property.manage', 'user.manage', 'tax.configure', 'tax.approve'];
 /** A cook, a chef or a kitchen helper with no other job here: their menu is the orders, the menu and the recipes, and nothing else. */
 export const kitchenOnly = (can: Can): boolean => can('fnb.order') && !NOT_ONLY_KITCHEN.some(can);
@@ -23,7 +23,7 @@ export function kitchenPlace(seg: string | undefined, tab: string | null): strin
 }
 
 /**
- * The ten places staff can go. Each section shows only what the signed-in person may use; the screens built earlier live on as tabs inside the section they belong to,
+ * The places staff can go. Each section shows only what the signed-in person may use; the screens built earlier live on as tabs inside the section they belong to,
  * so nothing was removed — it was put where a hotel person would look for it. People who work only in the kitchen get three places of their own instead (the last three).
  */
 export const SECTIONS: Section[] = [
@@ -120,6 +120,7 @@ export const SECTIONS: Section[] = [
     { id: 'suppliers', label: 'fin.suppliers', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinSuppliers') },
     { id: 'payables', label: 'fin.payables', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinPayables') },
     { id: 'commissions', label: 'cm.nav', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinCommissions') },
+    { id: 'agents', label: 'ag.nav', show: any('finance.view'), Page: L(() => import('../finance/Agents.js'), 'FinAgents') },
     { id: 'requests', label: 'fin.requests', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinRequests') },
     { id: 'recurring', label: 'fin.recurring', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinRecurring') },
     { id: 'assets', label: 'fin.assets', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinAssets') },
@@ -127,7 +128,14 @@ export const SECTIONS: Section[] = [
     { id: 'posting', label: 'fin.posting', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinPosting') },
     { id: 'periods', label: 'fin.periods', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinPeriods') },
   ] },
-  { id: 'admin', path: '/admin', label: 'nav.admin', icon: 'admin', show: exceptKitchen(any('loyalty.manage', 'property.manage', 'property.guest_info', 'integration.manage', 'rate.manage', 'tax.configure', 'tax.approve', 'paymentaccount.view', 'management.view', 'user.manage', 'data.import', 'fnb.manage')), tabs: [
+  { id: 'payroll', path: '/payroll', label: 'pr.nav', icon: 'user', show: any('payroll.view'), tabs: [
+    { id: 'runs', label: 'pr.runs', show: any('payroll.view'), Page: L(() => import('../payroll/Runs.js'), 'PayRuns') },
+    { id: 'advances', label: 'pr.advances', show: any('payroll.view'), Page: L(() => import('../payroll/Advances.js'), 'Advances') },
+    { id: 'reports', label: 'pr.reports', show: any('payroll.view'), Page: L(() => import('../payroll/Reports.js'), 'PayrollReports') },
+    { id: 'employees', label: 'pr.employees', show: any('payroll.view'), Page: L(() => import('../payroll/Payroll.js'), 'Employees') },
+    { id: 'accounts', label: 'pr.accounts', show: any('payroll.view'), Page: L(() => import('../payroll/Payroll.js'), 'PayrollAccounts') },
+  ] },
+  { id: 'admin', path: '/admin', label: 'nav.admin', icon: 'admin', show: exceptKitchen(any('loyalty.manage', 'property.manage', 'property.guest_info', 'integration.manage', 'rate.manage', 'tax.configure', 'tax.approve', 'paymentaccount.view', 'management.view', 'user.manage', 'data.import', 'fnb.manage', 'booking_page.manage')), tabs: [
     { id: 'properties', label: 'nav.properties', show: any('property.manage'), Page: L(() => import('../pages/PropertyAdmin.js'), 'PropertiesTab') },
     { id: 'rooms', label: 'nav.rooms', show: any('property.manage'), Page: L(() => import('../desk/Rooms.js'), 'Rooms') },
     { id: 'segments', label: 'seg.nav', show: any('property.manage'), Page: L(() => import('../desk/Segments.js'), 'Segments') },
@@ -139,13 +147,14 @@ export const SECTIONS: Section[] = [
     { id: 'recipes', label: 'rc.nav', show: any('fnb.manage'), Page: L(() => import('../desk/Recipes.js'), 'Recipes') },
     { id: 'rates', label: 'nav.rates', show: any('rate.manage'), Page: L(() => import('../desk/Rates.js'), 'Rates') },
     { id: 'voice', label: 'va.nav', show: any('integration.manage'), Page: L(() => import('../desk/VoiceAgent.js'), 'VoiceAgent') },
+    { id: 'bookingpage', label: 'bp.nav', show: any('booking_page.manage'), Page: L(() => import('../desk/BookingPage.js'), 'BookingPageAdmin') },
     { id: 'guestinfo', label: 'gi.nav', show: any('property.guest_info'), Page: L(() => import('../desk/GuestInfo.js'), 'GuestInfo') },
     { id: 'guesturdu', label: 'gu.nav', show: any('property.guest_info'), Page: L(() => import('../desk/GuestUrdu.js'), 'GuestUrdu') },
     { id: 'faq', label: 'fq.nav', show: any('property.manage'), Page: L(() => import('../desk/GuestFaq.js'), 'GuestFaq') },
     { id: 'seasons', label: 'sea.nav', show: any('rate.manage', 'rate.approve'), Page: L(() => import('../desk/Seasons.js'), 'Seasons') },
     { id: 'currencies', label: 'fx.nav', show: any('rate.manage', 'fx.rate_set'), Page: L(() => import('../desk/Currencies.js'), 'Currencies') },
     { id: 'copy-settings', label: 'bc.nav', show: any('property.manage'), Page: L(() => import('../desk/BranchCopy.js'), 'CopySettings') },
-    { id: 'pricing', label: 'pr.nav', show: any('rate.manage', 'rate.approve'), Page: L(() => import('../desk/PricingRules.js'), 'PricingRules') },
+    { id: 'pricing', label: 'prl.nav', show: any('rate.manage', 'rate.approve'), Page: L(() => import('../desk/PricingRules.js'), 'PricingRules') },
     { id: 'tax', label: 'nav.tax', show: any('tax.configure', 'tax.approve'), Page: L(() => import('../desk/Tax.js'), 'Tax') },
     { id: 'accounts', label: 'nav.accounts', show: any('paymentaccount.view'), Page: L(() => import('../desk/Accounts.js'), 'Accounts') },
     { id: 'messages', label: 'nav.messages', show: any('tenant.manage'), Page: L(() => import('../pages/MessageTemplates.js'), 'MessageTemplates') },

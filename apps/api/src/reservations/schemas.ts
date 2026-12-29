@@ -21,6 +21,8 @@ export const CreateReservation = z.object({
   discountReason: DiscountReason.optional(),
   /** A code from the business's market segments. Left out, it is filled in from the source, company or group. */
   marketSegment: z.string().trim().max(30).transform((v) => v || null).nullish(), externalRef: reference, companyId: uuid.nullish(),
+  /** The commission agent who brought the guest, from the business's list. */
+  agentId: uuid.nullish(),
   /** Hold the rooms as an OPTION (no payment yet) for half-hour steps, whole days, or until the end of a date — never past the arrival day. Omit to confirm now. */
   hold: z.object({
     minutes: z.number().int().min(30).max(4320).refine((m) => m % 30 === 0, 'Holds run in half-hour steps').optional(),
@@ -38,9 +40,7 @@ export const CreateReservation = z.object({
   holdIds: z.array(uuid).max(10).optional(),
 }).refine((v) => (v.guestId ? 1 : 0) + (v.guest ? 1 : 0) === 1, { message: 'provide either guestId or guest' });
 
-export const UpdateReservation = z.object({ source: z.enum(SOURCES).optional(), expectedArrival: z.union([hhmm, z.literal(''), z.null()]).optional(), notesInternal: text(2000), notesGuest: text(2000), specialRequests: text(2000), externalRef: reference, marketSegment: z.string().trim().min(1).max(30).optional(),
-  /** The travel agent the booking came through (D5), or null for none. Not once commission has been worked out for the stay. */
-  agentId: uuid.nullable().optional(), version: z.number().int() });
+export const UpdateReservation = z.object({ source: z.enum(SOURCES).optional(), expectedArrival: z.union([hhmm, z.literal(''), z.null()]).optional(), notesInternal: text(2000), notesGuest: text(2000), specialRequests: text(2000), externalRef: reference, marketSegment: z.string().trim().min(1).max(30).optional(), /** null takes the agent off */ agentId: uuid.nullable().optional(), version: z.number().int() });
 export const ModifyLine = z.object({
   arrival: businessDate.optional(), departure: businessDate.optional(), roomTypeId: uuid.optional(),
   adults: z.number().int().min(1).max(20).optional(), children: z.number().int().min(0).max(20).optional(), extraBeds: z.number().int().min(0).max(5).optional(),
@@ -52,7 +52,8 @@ const initiator = z.enum(INITIATORS);
 export const CancelReservation = z.object({ reason: z.string().min(3).max(300), code: z.enum(CANCEL_CODES).optional(), initiator: initiator.optional(), waiveFee: z.boolean().default(false), lineIds: z.array(uuid).max(10).optional() });
 /** `lineIds`: the rooms that did not arrive; without it, every room of the booking that is still active. */
 export const NoShow = z.object({ reason: z.string().min(3).max(300).default('Guest did not arrive'), code: z.enum(CANCEL_CODES).optional(), initiator: initiator.optional(), waiveFee: z.boolean().default(false), lineIds: z.array(uuid).min(1).max(10).optional() });
-export const Reinstate = z.object({ reason: z.string().min(3).max(300) });
+/** `lineIds`: only these rooms come back (a guest marked as a no-show who came after all); without it, every cancelled or no-show room of the booking. */
+export const Reinstate = z.object({ reason: z.string().min(3).max(300), lineIds: z.array(z.uuid()).min(1).max(50).optional() });
 export const WaiveFee = z.object({ reason: z.string().trim().min(3).max(300) });
 export const Confirm = z.object({ reason: z.string().max(300).nullish() });
 export const AssignRoom = z.object({ roomId: uuid });

@@ -1,13 +1,13 @@
 import { HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
 import type { z } from 'zod';
-import { Money } from '@hos/domain-types';
+import { Money, civilDateIn } from '@hos/domain-types';
 import type { DB } from '@hos/db';
 import { AuditService } from '../audit/audit.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { FolioService, fmt } from '../folio/folio.service.js';
-import { leavingDates } from '../folio/leaving-date.js';
+import { arrivalDay, auditLate, leavingDates } from '../folio/leaving-date.js';
 import { ReservationsService } from '../reservations/reservations.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
@@ -28,7 +28,9 @@ export class TimingFeesService {
   /** Whether this guest is early (before the standard check-in time on the arrival day) or late (after the standard checkout time on the departure day), by how much, and what the property's tiers suggest. */
   async info(trx: Trx, p: Prop, line: Line, kind: Kind, leftOn?: string) {
     // a late checkout is measured on the day the guest leaves, which is a day ahead of the business date until the night audit is run
-    const eligible = kind === 'EARLY_CHECKIN' ? line.status === 'CONFIRMED' && p.business_date === line.arrival
+    // an early arrival is measured on the day itself: a guest booked for yesterday who comes after midnight is late, not early, although the business date has not moved on
+    const late = { businessDate: p.business_date, timezone: p.timezone, now: this.clock.now() };
+    const eligible = kind === 'EARLY_CHECKIN' ? line.status === 'CONFIRMED' && arrivalDay(late) === line.arrival && !(auditLate(late) && civilDateIn(p.timezone, late.now) > line.arrival)
       : line.status === 'CHECKED_IN' && (leftOn ?? (await leavingDates(trx, line.property_id, [line.id], this.clock.now())).get(line.id)) === line.departure;
     // a late check-out the guest bought (an offer, D3 slice 3) moves the time from which the fee applies
     const bought = kind === 'LATE_CHECKOUT' ? (await trx.selectFrom('reservation_room').select('late_until').where('id', '=', line.id).executeTakeFirst())?.late_until : null;

@@ -11,7 +11,7 @@ import { IdempotencyService, hashRequest } from '../idempotency/idempotency.serv
 import { PaymentAccountsService } from '../payment-accounts/payment-accounts.service.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
-import { CompaniesService, fail, fmt, type Trx } from './companies.service.js';
+import { businessCurrency, CompaniesService, fail, fmt, type Trx } from './companies.service.js';
 import type * as S from './schemas.js';
 
 const BUCKETS = ['current', 'd1_30', 'd31_60', 'd61_90', 'd90plus'] as const;
@@ -267,7 +267,7 @@ export class ArService {
     return this.tdb.tx(async (trx) => {
       const asOf = asOfIn ?? await this.asOfDefault(trx);
       const rows = (await this.agingIn(trx, asOf)).filter((r) => r._total !== 0n || r._onAccount !== 0n);
-      const cur = rows[0]?.currency ?? 'PKR';
+      const cur = rows[0]?.currency ?? await businessCurrency(trx);
       const sum = (f: (r: typeof rows[number]) => bigint) => rows.reduce((a, r) => a + f(r), 0n);
       const totals = Object.fromEntries(BUCKETS.map((k, n) => [k, fmt(sum((r) => r._b[n]!), cur)]));
       return { asOf, items: rows.map(({ _total, _onAccount, _b, ...r }) => (void _total, void _onAccount, void _b, r)), totals, totalOpen: fmt(sum((r) => r._total), cur) };

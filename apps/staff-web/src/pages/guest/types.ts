@@ -66,7 +66,8 @@ export interface Page {
   rules: { list: HouseRule[]; text: string | null; file: { pdf: boolean } | null }; change: CanChange;
   booking: { confirmationNo: string; status: string; guestName: string; arrival: string | null; departure: string | null; canRequest: boolean; specialRequests: string | null };
   feedback: { canGive: boolean; given: boolean }; pricing: Pricing | null; payments: Payments | null; onlinePayment: OnlinePay | null; closed: Closed | null; rooms: Room[]; requests: Req[];
-  payInto: Array<{ id: string; bankName: string; title: string | null; last4: string | null }>; slips: Slip[];
+  /** The branch's accounts by their last four digits; the one Finance chose for guests' transfers comes first, in full. */
+  payInto: Array<{ id: string; bankName: string; title: string | null; last4: string | null; forTransfers?: true; accountNumber?: string | null; iban?: string | null }>; slips: Slip[];
   about?: About | null; departure?: Departure | null; selfService?: SelfService | null; offers?: Offers | null; loyalty?: Loyalty | null;
 }
 

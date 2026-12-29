@@ -112,4 +112,4 @@ GRANT DELETE ON group_wash, group_letter_template TO hos_app;     -- a wash step
 ALTER TABLE document_link DROP CONSTRAINT document_link_kind_check;
 ALTER TABLE document_link ADD CONSTRAINT document_link_kind_check CHECK (kind IN ('PAYMENT','STATEMENT','ORDER','INVOICE','COMPANY_STATEMENT','QUOTATION','RATE_PROPOSAL','GROUP_LETTER'));
 ALTER TABLE email_message DROP CONSTRAINT email_message_purpose_check;
-ALTER TABLE email_message ADD CONSTRAINT email_message_purpose_check CHECK (purpose IN ('GUEST','COMPANY','QUOTATION','PROPOSAL','REPORT','BRIEF','DIGEST','SIGN_IN','GROUP'));
+ALTER TABLE email_message ADD CONSTRAINT email_message_purpose_check CHECK (purpose IN ('GUEST','COMPANY','QUOTATION','PROPOSAL','REPORT','BRIEF','DIGEST','SIGN_IN','NIGHT_RUN','GROUP'));

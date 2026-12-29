@@ -8,7 +8,7 @@ import { Banner, ConfirmCard, Field, SidePanel, StatusBadge, Tabs } from '../ui/
 import { Icon } from '../ui/icons.js';
 import { Empty, ErrorLine } from '../ui/kit.js';
 import { forgetRecords, Link, navigate, useRoute, useSetQuery } from '../shell/router.js';
-import { branchNames } from '../lib/format.js';
+import { branchNames, houseCurrency } from '../lib/format.js';
 import { FeaturesPart } from './property/Features.js';
 import { Pictures } from './property/Pictures.js';
 import { RoomList, RoomPanel, type RoomRow } from './property/RoomPanel.js';
@@ -63,7 +63,7 @@ function AddProperty({ onClose }: { onClose: () => void }) {
   const { t } = useT();
   const { refreshProperties, setPropertyId } = useAuth();
   const ents = useLive<{ items: Array<{ id: string; name: string }> }>('/v1/property-owners', 600_000);
-  const [f, setF] = useState({ name: '', code: '', timezone: 'Asia/Karachi', currency: 'PKR', legalEntityId: '' }); const [codeTouched, setCodeTouched] = useState(false);
+  const [f, setF] = useState({ name: '', code: '', timezone: 'Asia/Karachi', currency: houseCurrency(), legalEntityId: '' }); const [codeTouched, setCodeTouched] = useState(false);
   const { busy, problem, run } = useAction();
   const entity = f.legalEntityId || ents.data?.items[0]?.id || '';
   const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }));

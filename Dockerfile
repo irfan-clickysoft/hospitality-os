@@ -30,12 +30,16 @@ COPY packages/rates/package.json packages/rates/
 COPY packages/revenue-protect/package.json packages/revenue-protect/
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --prod --frozen-lockfile --filter "@hos/api..."
 COPY --from=build /repo/apps/api/dist apps/api/dist
+# the pictures of the demonstration hotels (test copies only: apps/api/src/cli/seed-demo-hotel.ts)
+COPY --from=build /repo/apps/api/demo-media apps/api/demo-media
 COPY --from=build /repo/packages/auth/dist packages/auth/dist
 COPY --from=build /repo/packages/db/dist packages/db/dist
 COPY --from=build /repo/packages/db/migrations packages/db/migrations
 COPY --from=build /repo/packages/domain-types/dist packages/domain-types/dist
 COPY --from=build /repo/packages/rates/dist packages/rates/dist
 COPY --from=build /repo/packages/revenue-protect/dist packages/revenue-protect/dist
+# the booking page's HTML, which the API sends with what a shared link shows written in (apps/api/src/booking-page/page-html.ts)
+COPY --from=build /repo/apps/staff-web/dist/book.html apps/staff-web/dist/book.html
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh && chown -R node:node /app && mkdir -p /data/files && chown node:node /data/files
 USER node

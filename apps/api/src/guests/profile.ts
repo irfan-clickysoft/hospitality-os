@@ -3,6 +3,7 @@ import { moveGuestLinks } from './links.js';
 import { moveMembership } from '../loyalty/loyalty.js';
 import { Body, Controller, Get, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
+import { businessCurrency } from '../companies/companies.service.js';
 import { z } from 'zod';
 import type { DB, RoomMatch } from '@hos/db';
 import { AuditService } from '../audit/audit.service.js';
@@ -22,7 +23,7 @@ const ANY = { anyScope: true } as const;
 const code = z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9_]{1,29}$/, 'Use capital letters, digits and _');
 const name = z.string().trim().min(2).max(60);
 export const ROOM_MATCHES = ['HIGH_FLOOR', 'LOW_FLOOR', 'NON_SMOKING', 'SMOKING', 'ACCESSIBLE', 'TWIN', 'DOUBLE', 'CONNECTING'] as const;
-export const CATEGORIES = ['PILLOW', 'FLOOR', 'DIET', 'ROOM', 'OTHER'] as const;
+export const CATEGORIES = ['PILLOW', 'FLOOR', 'DIET', 'DRINK', 'ROOM', 'PARKING', 'OTHER'] as const;
 export const AddOption = z.object({ category: z.enum(CATEGORIES), name, nameUr: z.string().trim().max(60).optional(), roomMatch: z.enum(ROOM_MATCHES).nullish() }).strict();
 export const EditOption = z.object({ name: name.optional(), nameUr: z.string().trim().max(60).nullish(), roomMatch: z.enum(ROOM_MATCHES).nullish(), active: z.boolean().optional(), sortOrder: z.number().int().min(0).max(9999).optional() }).strict();
 export const AddLevel = z.object({ name, nameUr: z.string().trim().max(60).optional(), rank: z.number().int().min(1).max(9), amenity: z.string().trim().max(200).nullish(), arrivalAlert: z.string().trim().max(300).nullish() }).strict();
@@ -42,6 +43,11 @@ export const STANDARD_PREFERENCES: Array<{ category: typeof CATEGORIES[number]; 
   { category: 'ROOM', code: 'NON_SMOKING', name: 'Non-smoking room', nameUr: 'سگریٹ نوشی سے پاک کمرہ', roomMatch: 'NON_SMOKING', sortOrder: 100 }, { category: 'ROOM', code: 'TWIN_BEDS', name: 'Twin beds', nameUr: 'دو الگ بستر', roomMatch: 'TWIN', sortOrder: 110 },
   { category: 'ROOM', code: 'DOUBLE_BED', name: 'Double bed', nameUr: 'ڈبل بیڈ', roomMatch: 'DOUBLE', sortOrder: 120 }, { category: 'ROOM', code: 'ACCESSIBLE', name: 'Accessible room', nameUr: 'معذور افراد کے لیے موزوں کمرہ', roomMatch: 'ACCESSIBLE', sortOrder: 130 },
   { category: 'ROOM', code: 'CONNECTING', name: 'Connecting rooms', nameUr: 'ملحقہ کمرے', roomMatch: 'CONNECTING', sortOrder: 140 }, { category: 'ROOM', code: 'QUIET_ROOM', name: 'Quiet room', nameUr: 'پرسکون کمرہ', roomMatch: null, sortOrder: 150 },
+  { category: 'DIET', code: 'FAVOURITE_DISHES', name: 'Favourite dishes', nameUr: 'پسندیدہ کھانے', roomMatch: null, sortOrder: 95 },
+  { category: 'DRINK', code: 'WELCOME_BLACK_COFFEE', name: 'Welcome drink: black coffee, no sugar', nameUr: 'خیرمقدمی مشروب: بلیک کافی، بغیر چینی', roomMatch: null, sortOrder: 96 },
+  { category: 'DRINK', code: 'WELCOME_TEA', name: 'Welcome drink: tea', nameUr: 'خیرمقدمی مشروب: چائے', roomMatch: null, sortOrder: 97 },
+  { category: 'PARKING', code: 'PARKING_INSIDE', name: 'Parking inside the hotel', nameUr: 'ہوٹل کے اندر پارکنگ', roomMatch: null, sortOrder: 160 },
+  { category: 'PARKING', code: 'WITH_DRIVER', name: 'Comes with a driver', nameUr: 'ڈرائیور کے ساتھ آتے ہیں', roomMatch: null, sortOrder: 170 },
 ];
 export const STANDARD_VIP_LEVELS = [
   { code: 'REGULAR', name: 'Regular guest', nameUr: 'مستقل مہمان', rank: 1, amenity: 'Welcome note in the room', arrivalAlert: null },
@@ -94,14 +100,33 @@ export async function roomFactsAt(trx: Trx, propertyId: string): Promise<Map<str
 }
 
 /** When a VIP books: housekeeping gets the level's amenity as a trace on the arrival day, and the desk gets the level's alert at check-in. */
-export async function prepareVip(trx: Trx, propertyId: string, reservationId: string, guestId: string, arrival: string, userId: string) {
+export async function prepareVip(trx: Trx, propertyId: string, reservationId: string, guestId: string, arrival: string, userId: string, skip: { amenity?: boolean; alert?: boolean } = {}) {
   const v = await trx.selectFrom('guest as g').innerJoin('vip_level as l', (j) => j.onRef('l.id', '=', 'g.vip_level_id').onRef('l.tenant_id', '=', 'g.tenant_id'))
     .select(['l.name', 'l.amenity', 'l.arrival_alert', 'l.active']).where('g.id', '=', guestId).executeTakeFirst();
   if (!v || !v.active) return null;
   const tenant = currentTenant().tenantId;
-  if (v.amenity) await trx.insertInto('trace').values({ tenant_id: tenant, property_id: propertyId, reservation_id: reservationId, department: 'HOUSEKEEPING', due_date: arrival, message: `${v.name}: ${v.amenity}`.slice(0, 500), created_by: userId }).execute();
-  if (v.arrival_alert) await trx.insertInto('reservation_alert').values({ tenant_id: tenant, property_id: propertyId, reservation_id: reservationId, moment: 'CHECK_IN', message: v.arrival_alert.slice(0, 500), created_by: userId }).execute();
+  if (v.amenity && !skip.amenity) await trx.insertInto('trace').values({ tenant_id: tenant, property_id: propertyId, reservation_id: reservationId, department: 'HOUSEKEEPING', due_date: arrival, message: `${v.name}: ${v.amenity}`.slice(0, 500), vip: true, created_by: userId }).execute();
+  if (v.arrival_alert && !skip.alert) await trx.insertInto('reservation_alert').values({ tenant_id: tenant, property_id: propertyId, reservation_id: reservationId, moment: 'CHECK_IN', message: v.arrival_alert.slice(0, 500), vip: true, created_by: userId }).execute();
   return v.name;
+}
+/** A guest's level changed: their bookings that have not arrived take the new level's amenity and alert, in place of the old level's. What staff already did stays done and is not asked for again. */
+export async function followVipLevel(trx: Trx, guestId: string, userId: string, now: Date) {
+  const rows = await trx.selectFrom('reservation as r').innerJoin('reservation_room as l', (j) => j.onRef('l.reservation_id', '=', 'r.id').onRef('l.tenant_id', '=', 'r.tenant_id'))
+    .select(['r.id', 'r.property_id', sql<string>`min(l.arrival)::text`.as('arrival')]).where('r.guest_id', '=', guestId).where('r.status', 'in', ['OPTION', 'CONFIRMED']).where('l.status', 'in', ['OPTION', 'CONFIRMED'])
+    .groupBy(['r.id', 'r.property_id']).execute();
+  for (const r of rows) {
+    const off = { removed_by: userId, removed_at: now };
+    await trx.updateTable('trace').set(off).where('reservation_id', '=', r.id).where('vip', '=', true).where('done_at', 'is', null).where('removed_at', 'is', null).execute();
+    await trx.updateTable('reservation_alert').set(off).where('reservation_id', '=', r.id).where('vip', '=', true).where('done_at', 'is', null).where('removed_at', 'is', null).execute();
+    const amenity = !!(await trx.selectFrom('trace').select('id').where('reservation_id', '=', r.id).where('vip', '=', true).where('done_at', 'is not', null).executeTakeFirst());
+    const alert = !!(await trx.selectFrom('reservation_alert').select('id').where('reservation_id', '=', r.id).where('vip', '=', true).where('done_at', 'is not', null).executeTakeFirst());
+    await prepareVip(trx, r.property_id, r.id, guestId, r.arrival, userId, { amenity, alert });
+  }
+}
+/** A booking's dates changed: the amenity still to be prepared moves to the new arrival day. */
+export async function followVipArrival(trx: Trx, reservationId: string) {
+  await sql`UPDATE trace t SET due_date = a.arrival FROM (SELECT min(arrival) AS arrival FROM reservation_room WHERE tenant_id = ${currentTenant().tenantId} AND reservation_id = ${reservationId} AND status IN ('OPTION','CONFIRMED','CHECKED_IN')) a
+    WHERE t.tenant_id = ${currentTenant().tenantId} AND t.reservation_id = ${reservationId} AND t.vip AND t.done_at IS NULL AND t.removed_at IS NULL AND a.arrival IS NOT NULL AND t.due_date <> a.arrival`.execute(trx);
 }
 
 /** Bookings, bills and records that belong to a guest, by table: all of them move to the profile kept in a merge. */
@@ -185,10 +210,28 @@ export class GuestProfileService {
           OR EXISTS (SELECT 1 FROM room_share s WHERE s.tenant_id = f.tenant_id AND s.folio_id = f.id AND s.guest_id = ${id}))
         AND fp.posting_type IN ('CHARGE','DISCOUNT','ADJUSTMENT','REVERSAL') AND NOT (fp.txn_code = ANY(${NOT_SPEND}::text[])) AND fp.txn_code NOT LIKE 'PAY\\_%'
       GROUP BY fp.txn_code, fp.currency`.execute(trx);
-    const by = new Map<string, bigint>(); let cur = 'PKR'; let total = 0n;
+    const by = new Map<string, bigint>(); let cur = spend.rows[0]?.currency ?? await businessCurrency(trx); let total = 0n;
     for (const s of spend.rows) { const k = SPEND[s.txn_code] ?? 'OTHER'; by.set(k, (by.get(k) ?? 0n) + BigInt(s.minor)); total += BigInt(s.minor); cur = s.currency; }
     const row = st.rows[0]!;
     return { stays: row.stays, nights: row.nights, firstStay: row.first, lastStay: row.last, spend: { total: fmt(total, cur), byType: ['ROOM', 'FOOD', 'LAUNDRY', 'TRANSPORT', 'HALL', 'OTHER'].filter((k) => by.has(k)).map((k) => ({ type: k, amount: fmt(by.get(k)!, cur) })) } };
+  }
+  /** What the guest ate and drank, from the kitchen's orders on their bookings at every branch: what they order most, and the orders of the last stay that had any. Orders are kept by room, so a companion's are among them. */
+  private async foodIn(trx: Trx, id: string) {
+    const t = currentTenant().tenantId;
+    const from = sql`FROM fnb_order o JOIN reservation r ON r.tenant_id = o.tenant_id AND r.id = o.reservation_id JOIN property p ON p.tenant_id = o.tenant_id AND p.id = o.property_id JOIN fnb_order_line l ON l.tenant_id = o.tenant_id AND l.order_id = o.id
+      WHERE o.tenant_id = ${t} AND r.guest_id = ${id} AND o.status NOT IN ('CANCELLED','TO_APPROVE')`;
+    const most = await sql<{ name: string; quantity: number; orders: number; last: string }>`
+      SELECT (array_agg(l.name ORDER BY o.created_at DESC))[1] AS name, sum(l.quantity)::int AS quantity, count(DISTINCT o.id)::int AS orders, max((o.created_at AT TIME ZONE p.timezone)::date)::text AS last
+      ${from} GROUP BY lower(btrim(l.name)) ORDER BY orders DESC, quantity DESC, last DESC, name LIMIT 8`.execute(trx);
+    if (!most.rows.length) return { most: [], lastStay: null };
+    const last = await sql<{ reservation_id: string; branch: string; on: string; name: string; variant_name: string | null; quantity: number; note: string | null; order_note: string | null; modifiers: Array<{ name: string }> | null; removed: string[] }>`
+      SELECT o.reservation_id, p.name AS branch, (o.created_at AT TIME ZONE p.timezone)::date::text AS on, l.name, l.variant_name, l.quantity, l.note, o.note AS order_note, l.modifiers, l.removed
+      ${from} AND o.reservation_id = (SELECT o.reservation_id ${from} ORDER BY o.created_at DESC LIMIT 1) ORDER BY o.created_at DESC, l.name LIMIT 30`.execute(trx);
+    return {
+      most: most.rows,
+      lastStay: { reservationId: last.rows[0]!.reservation_id, branch: last.rows[0]!.branch,
+        items: last.rows.map((x) => ({ on: x.on, name: x.name, variant: x.variant_name, quantity: x.quantity, extras: (x.modifiers ?? []).map((m) => m.name), without: x.removed, note: [x.note, x.order_note].filter(Boolean).join(' · ') || null })) },
+    };
   }
   private async duplicatesOf(trx: Trx, g: { id: string; phone_norm: string | null; email: string | null; full_name: string; nationality: string | null }) {
     const rows = await trx.selectFrom('guest').select(['id', 'full_name', 'phone', 'email', 'nationality', 'phone_norm']).where('id', '<>', g.id).where('merged_into', 'is', null)
@@ -209,6 +252,9 @@ export class GuestProfileService {
       return {
         guestId: id, mergedInto: g.merged_into,
         vipLevel: level ? this.levelView(level) : null,
+        company: g.company_id ? (await trx.selectFrom('company').select(['id', 'name']).where('id', '=', g.company_id).executeTakeFirst()) ?? null : null,
+        designation: g.designation,
+        food: await this.foodIn(trx, id),
         preferences: prefs.map((p) => ({ optionId: p.id, category: p.category, code: p.code, name: p.name, nameUr: p.name_ur, roomMatch: p.room_match, note: p.note, source: p.source })),
         consent: consent.map((c) => ({ channel: c.channel, purpose: c.purpose, granted: c.granted, source: c.source, at: c.recorded_at, by: c.by })),
         summary: await this.summaryIn(trx, id),
@@ -237,6 +283,7 @@ export class GuestProfileService {
       const g = await this.live(trx, id);
       if (i.levelId && !(await trx.selectFrom('vip_level').select('id').where('id', '=', i.levelId).where('active', '=', true).executeTakeFirst())) throw err(422, 'VIP_LEVEL_UNKNOWN', 'Choose a level from the list');
       await trx.updateTable('guest').set({ vip_level_id: i.levelId, vip: !!i.levelId, version: sql`version + 1` } as never).where('id', '=', id).execute();
+      if (i.levelId !== g.vip_level_id) await followVipLevel(trx, id, me(), new Date(this.clock.now()));
       await this.audit.record(trx, { action: 'guest.vip', resourceType: 'guest', resourceId: id, before: { levelId: g.vip_level_id }, after: { levelId: i.levelId } });
       return { ok: true };
     }).then(() => this.profile(id));
@@ -315,8 +362,10 @@ export class GuestProfileService {
       const top = levels.sort((a, b) => b.rank - a.rank)[0]?.id ?? null;
       await trx.updateTable('guest').set({
         phone: keep.phone ?? gone.phone, phone_norm: keep.phone_norm ?? gone.phone_norm, email: keep.email ?? gone.email, nationality: keep.nationality ?? gone.nationality,
+        company_id: keep.company_id ?? gone.company_id, designation: keep.company_id || !gone.company_id ? keep.designation ?? gone.designation : gone.designation ?? keep.designation,
         notes: [keep.notes, gone.notes].filter(Boolean).join('\n').slice(0, 2000) || null, vip_level_id: top, vip: keep.vip || gone.vip || !!top, do_not_rent: keep.do_not_rent || gone.do_not_rent, version: sql`version + 1`,
       } as never).where('id', '=', keep.id).execute();
+      if (top !== keep.vip_level_id || top !== gone.vip_level_id) await followVipLevel(trx, keep.id, me(), new Date(this.clock.now()));       // bookings of either profile are prepared for the level kept
       await trx.updateTable('guest').set({ merged_into: keep.id, merged_at: new Date(this.clock.now()), version: sql`version + 1` } as never).where('id', '=', gone.id).execute();
       moved.occasions = await moveOccasions(trx, gone.id, keep.id);                               // D3: their dates follow, unless the kept profile has the same one
       moved.links = await moveGuestLinks(trx, gone.id, keep.id, me());                          // D2: the company they work for and their family follow the kept profile

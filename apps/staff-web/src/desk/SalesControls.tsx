@@ -72,27 +72,27 @@ export function PromoCodes({ base, plans }: { base: string; plans: SalesPlan[] }
       <h3 id="h-promo">{t('promo.title')}</h3>
       <p className="muted small">{t('promo.help')}</p>
       {list.data && list.data.items.length > 0 ? (
-        <table className="tbl compact"><thead><tr><th>{t('pc.code')}</th><th>{t('pc.off')}</th><th>{t('pc.plans')}</th><th>{t('pc.nights')}</th><th>{t('promo.used')}</th><th /></tr></thead>
+        <table className="tbl compact"><thead><tr><th>{t('promo.code')}</th><th>{t('promo.off')}</th><th>{t('promo.plans')}</th><th>{t('promo.nights')}</th><th>{t('promo.used')}</th><th /></tr></thead>
           <tbody>{list.data.items.map((p) => (
             <tr key={p.id}><td><strong dir="ltr">{p.code}</strong><br /><span className="muted small">{p.name}</span></td><td dir="ltr">{p.discountPct > 0 ? `${p.discountPct}%` : '—'}</td><td className="small">{p.plans.map((x) => x.name).join(', ')}</td>
-              <td className="small">{shortDate(p.stayFrom, locale)} – {shortDate(p.stayTo, locale)}{p.bookUntil ? <><br />{t('pc.bookBy', { date: shortDate(p.bookUntil, locale) })}</> : null}</td>
+              <td className="small">{shortDate(p.stayFrom, locale)} – {shortDate(p.stayTo, locale)}{p.bookUntil ? <><br />{t('promo.bookBy', { date: shortDate(p.bookUntil, locale) })}</> : null}</td>
               <td dir="ltr">{p.used}{p.maxUses ? ` / ${p.maxUses}` : ''}</td>
-              <td>{p.status === 'PAUSED' ? <StatusBadge tone="neutral" icon="clock">{t('pc.paused')}</StatusBadge> : p.maxUses !== null && p.used >= p.maxUses ? <StatusBadge tone="warn" icon="alert">{t('pc.usedUp')}</StatusBadge> : <StatusBadge tone="ok" icon="check">{t('pc.running')}</StatusBadge>}{' '}
-                <button className="small" onClick={async () => { if (await a.run(() => api('PATCH', `${base}/promo-codes/${p.id}`, { status: p.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE' }))) list.reload(); }}>{p.status === 'ACTIVE' ? t('pc.pause') : t('pc.resume')}</button></td></tr>))}</tbody></table>
-      ) : <p className="muted small">{t('pc.none')}</p>}
-      <fieldset className="stack"><legend>{t('pc.add')}</legend>
+              <td>{p.status === 'PAUSED' ? <StatusBadge tone="neutral" icon="clock">{t('promo.paused')}</StatusBadge> : p.maxUses !== null && p.used >= p.maxUses ? <StatusBadge tone="warn" icon="alert">{t('promo.usedUp')}</StatusBadge> : <StatusBadge tone="ok" icon="check">{t('promo.running')}</StatusBadge>}{' '}
+                <button className="small" onClick={async () => { if (await a.run(() => api('PATCH', `${base}/promo-codes/${p.id}`, { status: p.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE' }))) list.reload(); }}>{p.status === 'ACTIVE' ? t('promo.pause') : t('promo.resume')}</button></td></tr>))}</tbody></table>
+      ) : <p className="muted small">{t('promo.none')}</p>}
+      <fieldset className="stack"><legend>{t('promo.add')}</legend>
         <div className="grid4">
-          <label>{t('pc.code')}<input value={f.code} maxLength={24} dir="ltr" onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} placeholder="EID25" /></label>
-          <label>{t('pc.name')}<input value={f.name} maxLength={80} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
-          <label>{t('pc.off')} (%)<input type="number" min={0} max={100} step={0.5} value={f.discountPct} dir="ltr" onChange={(e) => setF({ ...f, discountPct: e.target.value })} /></label>
-          <label>{t('pc.maxUses')}<input type="number" min={1} value={f.maxUses} dir="ltr" placeholder={t('pc.noLimit')} onChange={(e) => setF({ ...f, maxUses: e.target.value })} /></label>
-          <label>{t('pc.stayFrom')}<input type="date" value={f.stayFrom} dir="ltr" onChange={(e) => setF({ ...f, stayFrom: e.target.value })} /></label>
-          <label>{t('pc.stayTo')}<input type="date" value={f.stayTo} min={f.stayFrom} dir="ltr" onChange={(e) => setF({ ...f, stayTo: e.target.value })} /></label>
-          <label>{t('pc.bookUntil')}<input type="date" value={f.bookUntil} dir="ltr" onChange={(e) => setF({ ...f, bookUntil: e.target.value })} /></label>
+          <label>{t('promo.code')}<input value={f.code} maxLength={24} dir="ltr" onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} placeholder="EID25" /></label>
+          <label>{t('promo.name')}<input value={f.name} maxLength={80} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+          <label>{t('promo.off')} (%)<input type="number" min={0} max={100} step={0.5} value={f.discountPct} dir="ltr" onChange={(e) => setF({ ...f, discountPct: e.target.value })} /></label>
+          <label>{t('promo.maxUses')}<input type="number" min={1} value={f.maxUses} dir="ltr" placeholder={t('promo.noLimit')} onChange={(e) => setF({ ...f, maxUses: e.target.value })} /></label>
+          <label>{t('promo.stayFrom')}<input type="date" value={f.stayFrom} dir="ltr" onChange={(e) => setF({ ...f, stayFrom: e.target.value })} /></label>
+          <label>{t('promo.stayTo')}<input type="date" value={f.stayTo} min={f.stayFrom} dir="ltr" onChange={(e) => setF({ ...f, stayTo: e.target.value })} /></label>
+          <label>{t('promo.bookUntil')}<input type="date" value={f.bookUntil} dir="ltr" onChange={(e) => setF({ ...f, bookUntil: e.target.value })} /></label>
         </div>
-        <div role="group" aria-label={t('pc.plans')} className="chips">{plans.map((p) => (
-          <label key={p.id} className="check"><input type="checkbox" checked={pick.includes(p.id)} onChange={(e) => setPick(e.target.checked ? [...pick, p.id] : pick.filter((x) => x !== p.id))} /> {p.name}{p.promoOnly ? ` (${t('pc.codeOnly')})` : ''}</label>))}</div>
-        <div className="actions"><button className="primary" disabled={!ready || a.busy} onClick={add}>{t('pc.save')}</button></div>
+        <div role="group" aria-label={t('promo.plans')} className="chips">{plans.map((p) => (
+          <label key={p.id} className="check"><input type="checkbox" checked={pick.includes(p.id)} onChange={(e) => setPick(e.target.checked ? [...pick, p.id] : pick.filter((x) => x !== p.id))} /> {p.name}{p.promoOnly ? ` (${t('promo.codeOnly')})` : ''}</label>))}</div>
+        <div className="actions"><button className="primary" disabled={!ready || a.busy} onClick={add}>{t('promo.save')}</button></div>
       </fieldset>
       <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
     </section>

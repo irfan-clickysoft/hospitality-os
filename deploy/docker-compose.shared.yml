@@ -57,10 +57,12 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://${SITE_ADDRESS}}
+      BOOK_ADDRESS: ${BOOK_ADDRESS:-}                # the booking page's own name, e.g. book.sunsetbb.com (see deploy/.env.example)
       RUN_MIGRATIONS: "1"
       HOS_TEST_COPY: ${HOS_TEST_COPY:-0}
       ONLINE_PAYMENT_LIVE: ${ONLINE_PAYMENT_LIVE:-0}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      DEMO_HOTEL_PASSWORD: ${DEMO_HOTEL_PASSWORD:-}
       MCP_ENABLED: ${MCP_ENABLED:-0}                # the voice agent's MCP server at /v1/mcp (see deploy/.env.example)
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
       METRICS_TOKEN: ${METRICS_TOKEN:-}             # for a monitoring system (see docs/hosting.md)
@@ -87,6 +89,9 @@ services:
     ports: ["${HOS_BIND:-127.0.0.1}:${HOS_LOCAL_PORT:-8081}:80"]
     environment:
       SITE_ADDRESS: ":80"                                   # plain http inside; HTTPS is done by the proxy in front
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-private_ranges}   # the proxy in front reaches this container from a private network (deploy/Caddyfile)
+      BOOK_HOST: ${BOOK_ADDRESS:-}                          # the booking page's own name: the proxy in front sends it here too (deploy/Caddyfile)
+      BOOK_ORIGIN: ${BOOK_ADDRESS:+https://${BOOK_ADDRESS}}
 
 volumes:
   hos_pgdata:

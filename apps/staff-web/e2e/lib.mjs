@@ -1,5 +1,7 @@
 // Shared by the browser tests: sign in through the API (so a scenario can be prepared without clicking), and a few helpers.
 export const BASE = process.env.STAFF_URL ?? 'http://localhost:3001';
+/** The guests' booking page: its own address when the system has one (BOOK_BASE_URL), else the staff app's. */
+export const BOOK = process.env.BOOK_URL ?? BASE;
 export const PASSWORD = process.env.E2E_PASSWORD ?? 'sunset-demo-passphrase';
 
 export async function session(email, { tenant = 'sunset', password = PASSWORD } = {}) {
@@ -12,7 +14,12 @@ export async function session(email, { tenant = 'sunset', password = PASSWORD } 
     return json;
   };
   const r = await call('POST', '/v1/auth/login', { tenant, email, password }); csrf = r.csrfToken;
-  return { call, get: (p) => call('GET', p), post: (p, b = {}, h) => call('POST', p, b, h), put: (p, b) => call('PUT', p, b), patch: (p, b) => call('PATCH', p, b) };
+  // a file sent as multipart form data (a photo, a document), on the same session
+  const upload = async (p, form) => {
+    const res = await fetch(`${BASE}${p}`, { method: 'POST', headers: { accept: 'application/json', origin: BASE, 'x-csrf-token': csrf, cookie }, body: form });
+    const json = await res.json().catch(() => ({})); if (!res.ok) throw Object.assign(new Error(`POST ${p} → ${res.status} ${json.code ?? ''}`), { status: res.status, code: json.code }); return json;
+  };
+  return { call, upload, get: (p) => call('GET', p), post: (p, b = {}, h) => call('POST', p, b, h), put: (p, b) => call('PUT', p, b), patch: (p, b) => call('PATCH', p, b), del: (p) => call('DELETE', p) };
 }
 
 export const addDays = (d, n) => { const t = new Date(`${d}T00:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };

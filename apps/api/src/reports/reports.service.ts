@@ -10,7 +10,7 @@ import { currentTenant } from '../tenancy/tenant-context.js';
 import { toCsv, type Cell } from './csv.js';
 
 const fail = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
-const dec = (m: string | bigint | number | undefined, cur = 'PKR') => Money.ofMinor(BigInt(m ?? 0), cur).toDecimalString();
+const dec = (m: string | bigint | number | undefined, cur: string) => Money.ofMinor(BigInt(m ?? 0), cur).toDecimalString();
 export interface Report { filename: string; csv: string }
 export const PROPERTY_REPORTS = ['daily-summary', 'revenue-by-code', 'payments', 'open-folios', 'invoices', 'tax-liability', 'in-house'] as const;
 export const TENANT_REPORTS = ['ar-aging', 'payment-accounts'] as const;

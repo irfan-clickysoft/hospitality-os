@@ -24,6 +24,6 @@ describe('help guides', () => {
   });
   it('find the right guide for the screen a person is on', () => {
     const ids = new Set(TOPICS.map((t) => t.id));
-    for (const [sec, tab] of [['reservations', 'groups'], ['reservations', 'cashier'], ['housekeeping', 'mine'], ['tasks', 'gate'], ['reports', 'nightaudit'], ['admin', 'staff'], ['finance', 'vouchers'], ['calendar', undefined], ['today', undefined]] as const) expect(ids.has(helpTopicFor(sec, tab)), `${sec}/${tab}`).toBe(true);
+    for (const [sec, tab] of [['reservations', 'callbacks'], ['admin', 'bookingpage'], ['reservations', 'groups'], ['reservations', 'cashier'], ['housekeeping', 'mine'], ['tasks', 'gate'], ['reports', 'nightaudit'], ['admin', 'staff'], ['finance', 'vouchers'], ['calendar', undefined], ['today', undefined]] as const) expect(ids.has(helpTopicFor(sec, tab)), `${sec}/${tab}`).toBe(true);
   });
 });

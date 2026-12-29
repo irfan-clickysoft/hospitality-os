@@ -1,7 +1,8 @@
-// Browser test, Phase 2 D5 slice 1: travel agents. The manager adds a travel agent on the Companies page (IATA number, commission, on fees too) and finds it
-// under "Travel agents"; sells a new rate to that agent only; books through the agent on the New booking form (the agent rate is offered, the source becomes
-// Travel agent); sees the agent on the booking and in the bookings list, and cannot take it off while the room is on the agent's rate; the company card reads
-// in Urdu. The manager is given a second factor for the run (taken away at the end); the booking is cancelled, the rate switched off, the agent archived.
+// Browser test, Phase 2 D5 slice 1: travel agents on main's commission agents. The owner adds an agent under Finance, Commission agents with its IATA
+// number, a percentage on fees too, how it is settled and the company that bills for it, and reads the row in Urdu; sells a new rate to that agent only; books
+// through the agent on the New booking form (the agent rate is offered); sees the agent on the booking and in the bookings list, and cannot take it off while
+// the room is on the agent's rate. Adding an agent is for someone who manages rates for the whole business, so the owner is given a second factor for the run
+// (taken away at the end); the booking is cancelled, the rate and the agent switched off.
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
@@ -13,19 +14,23 @@ const stepNow = () => Math.floor(Date.now() / 30_000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fail = []; const check = (name, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + name); if (!cond) fail.push(name); };
 const shots = process.env.SHOTS;
-const EMAIL = 'manager@sunset.local';
-const mgr = await session(EMAIL);
-const props = (await mgr.get('/v1/me/properties')).items;
+const EMAIL = 'owner@sunset.local';
+const own = await session(EMAIL);
+const props = (await own.get('/v1/me/properties')).items;
 const P = props.find((p) => p.name.endsWith('Boulevard')); const pid = P.id, base = `/v1/properties/${pid}`;
 const tag = String(Date.now()).slice(-6);
-const NAME = `Sky Travels ${tag}`, IATA = `27${tag}`, PLAN = `Sky net ${tag}`, GUEST = `Agent Guest ${tag}`;
-process.on('exit', () => psql(`DELETE FROM user_recovery_code WHERE user_id IN (SELECT id FROM staff_user WHERE email = '${EMAIL}'); DELETE FROM user_mfa_totp WHERE user_id IN (SELECT id FROM staff_user WHERE email = '${EMAIL}')`));
-const secret = (await mgr.post('/v1/auth/mfa/enroll')).secret; const s0 = stepNow();
-await mgr.post('/v1/auth/mfa/confirm', { code: totp(secret, s0) });
-// a rate of the branch's own, for this run: the manager decides who may book it
-const plan = await mgr.post(`${base}/rate-plans`, { code: `SKY${tag.slice(-4)}`, name: PLAN, residency: 'RESIDENT' });
-const types = (await mgr.get(`${base}/room-types`)).items.filter((x) => x.status === 'ACTIVE');
-await mgr.put(`${base}/rate-plans/${plan.id}/base-rates`, { items: types.map((x) => ({ roomTypeId: x.id, amount: '9000', extraAdult: '2000', extraChild: '1000' })) });
+const NAME = `Sky Travels ${tag}`, PHONE = `0300 ${tag}1`, IATA = `27${tag}`, PLAN = `Sky net ${tag}`, GUEST = `Agent Guest ${tag}`;
+const enrolled = Number(psql(`SELECT count(*) FROM user_mfa_totp WHERE user_id IN (SELECT id FROM staff_user WHERE email = '${EMAIL}')`)) > 0;
+if (enrolled) { console.log('The owner already has a second factor: run this on a fresh demo database (scripts/reset-dev.sh).'); process.exit(1); }
+const mfaWas = psql(`SELECT mfa_enabled FROM staff_user WHERE email = '${EMAIL}'`) === 't';
+process.on('exit', () => psql(`DELETE FROM user_recovery_code WHERE user_id IN (SELECT id FROM staff_user WHERE email = '${EMAIL}'); DELETE FROM user_mfa_totp WHERE user_id IN (SELECT id FROM staff_user WHERE email = '${EMAIL}'); UPDATE staff_user SET mfa_enabled = ${mfaWas} WHERE email = '${EMAIL}'`));
+const secret = (await own.post('/v1/auth/mfa/enroll')).secret; const s0 = stepNow();
+await own.post('/v1/auth/mfa/confirm', { code: totp(secret, s0) });
+// a rate of the branch's own, for this run: the owner decides who may book it
+const plan = await own.post(`${base}/rate-plans`, { code: `SKY${tag.slice(-4)}`, name: PLAN, residency: 'RESIDENT' });
+const types = (await own.get(`${base}/room-types`)).items.filter((x) => x.status === 'ACTIVE');
+await own.put(`${base}/rate-plans/${plan.id}/base-rates`, { items: types.map((x) => ({ roomTypeId: x.id, amount: '9000', extraAdult: '2000', extraChild: '1000' })) });
+const billers = (await own.get('/v1/companies')).items.filter((c) => c.status === 'ACTIVE');
 await sleep((s0 + 1) * 30_000 - Date.now() + 1500);                                           // the sign-in below needs the next code
 
 const browser = await chromium.launch({ args: ['--no-sandbox'] });
@@ -40,55 +45,44 @@ try {
   const sel = page.getByLabel(/Choose a property|Property/).first(); if (await sel.count()) await sel.selectOption({ label: 'Sunset BnB Boulevard' }).catch(() => {});
   const go = async (hash) => { await page.evaluate((h) => { window.location.hash = h; }, hash); await page.waitForTimeout(400); };
 
-  // 1. a travel agent, with its IATA number and commission
-  await go('/reservations?tab=companies');
-  await page.getByRole('button', { name: 'New travel agent' }).click();
-  const form = page.getByRole('dialog', { name: 'New travel agent' });
-  check('the form starts as a travel agent', await form.getByLabel('Travel agent', { exact: true }).isChecked());
-  await form.getByLabel('Company name').fill(NAME);
-  await form.getByLabel(/IATA number/).fill(IATA);
-  await form.getByLabel(/Commission %/).fill('10');
+  // 1. the agent, with its IATA number, a percentage on fees too, how it is settled and the company that bills for it
+  await go('/finance?tab=agents'); await page.getByRole('heading', { name: 'Commission agents' }).waitFor();
+  const form = page.locator('form.card');
+  await form.getByLabel('Name', { exact: true }).fill(NAME); await form.getByLabel(/^Phone/).fill(PHONE);
+  await form.getByLabel('How they are paid').selectOption('PERCENT'); await form.getByRole('textbox', { name: 'Percentage (%)' }).fill('12');                    // 12%: not main's 10%, whose check looks for that text
   await form.getByLabel('Commission on cancellation and no-show fees too').check();
+  await form.getByLabel('How the commission is settled').selectOption('THEY_DEDUCT');
+  await form.getByLabel(/IATA number/).fill(IATA);
+  if (billers.length) await form.getByLabel(/Company that bills for them/).selectOption({ label: billers[0].name });
   if (shots) await form.screenshot({ path: `${shots}/d5s1-form.png` });
-  await form.getByRole('button', { name: 'Save' }).click();
-  const card = page.getByRole('dialog', { name: NAME });
-  await card.getByText(`Travel agent · IATA ${IATA}`).waitFor();
-  check('the card shows its commission', await card.getByText('10% of the room charge; We pay it against their invoice · also on fees').isVisible());
-  if (shots) await card.screenshot({ path: `${shots}/d5s1-card.png` });
-  agent = (await mgr.get('/v1/companies?kind=TRAVEL_AGENT')).items.find((c) => c.name === NAME);
-  check('saved as an agent', agent?.iataCode === IATA && agent?.commission?.pct === 10 && agent?.commissionOnFees === true);
-  await page.keyboard.press('Escape'); await card.waitFor({ state: 'detached' });
+  await form.getByRole('button', { name: 'Add an agent' }).click();
+  const row = page.getByRole('row').filter({ hasText: NAME }); await row.waitFor();
+  check('the row shows the IATA number and the terms', (await row.innerText()).includes(`IATA ${IATA}`) && (await row.innerText()).includes('12% of the room charge · also on fees · They keep it out of what they pay us'));
+  if (shots) await page.screenshot({ path: `${shots}/d5s1-agents.png` });
+  agent = (await own.get(`${base}/commission/agents`)).items.find((a) => a.name === NAME);
+  check('saved with its profile', agent?.iataCode === IATA && agent?.settlement === 'THEY_DEDUCT' && agent?.terms?.onFees === true && (billers.length ? agent?.companyId === billers[0].id : true));
   await setLang(page, 'ur');
-  await page.getByRole('button', { name: new RegExp(NAME) }).click();
-  const cardUr = page.getByRole('dialog', { name: NAME });
-  await cardUr.getByText(`ٹریول ایجنٹ · IATA ${IATA}`).waitFor();
-  check('the card reads in Urdu', await cardUr.getByText('کمرے کا کرایہ کا 10%؛ ہم ان کے بل پر ادا کرتے ہیں · فیس پر بھی').isVisible());
-  if (shots) await page.screenshot({ path: `${shots}/d5s1-card-ur.png` });
-  await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+  await go('/finance?tab=agents'); const rowUr = page.getByRole('row').filter({ hasText: NAME }); await rowUr.waitFor();
+  check('the row reads in Urdu', (await rowUr.innerText()).includes('کمرے کے کرائے کا 12% · فیس پر بھی · وہ ہمیں ادائیگی میں سے کاٹ لیتے ہیں'));
+  if (shots) await page.screenshot({ path: `${shots}/d5s1-agents-ur.png` });
   await setLang(page, 'en');
-  await page.getByRole('group', { name: 'Kind' }).getByRole('button', { name: 'Travel agents' }).click();
-  await page.getByRole('button', { name: new RegExp(NAME) }).waitFor();
-  await page.getByRole('group', { name: 'Kind' }).getByRole('button', { name: 'Companies' }).click();
-  await page.waitForTimeout(800);
-  check('the agents and the companies are listed apart', !(await page.getByRole('button', { name: new RegExp(NAME) }).isVisible()));
 
   // 2. the rate is sold to this agent only
   await go('/admin?tab=rates');
   await page.getByRole('button', { name: PLAN, exact: true }).click();
   const sold = page.getByRole('region', { name: 'Who can book this rate' });
   await sold.getByLabel('Who can book this rate').selectOption('AGENT');
-  await sold.getByLabel(new RegExp(`${NAME} · IATA`)).check();
+  await sold.getByLabel(NAME).check();
   if (shots) await sold.screenshot({ path: `${shots}/d5s1-soldto.png` });
   await sold.getByRole('button', { name: 'Save' }).click();
   await sold.getByRole('button', { name: 'Save' }).waitFor({ state: 'detached' });
-  const p2 = await mgr.get(`${base}/rate-plans/${plan.id}`);
+  const p2 = await own.get(`${base}/rate-plans/${plan.id}`);
   check('the rate is for the agent only', p2.audience === 'AGENT' && p2.companyIds.length === 1 && p2.companyIds[0] === agent.id);
 
   // 3. booked through the agent: its rate is offered
   await go('/reservations?tab=bookings&new=1');
   const sheet = page.getByRole('dialog', { name: 'New booking' }); await sheet.waitFor();
-  await sheet.getByLabel(/^Travel agent/).selectOption({ label: `${NAME} · IATA ${IATA}` });
-  check('choosing an agent sets the source', (await sheet.getByLabel('Booked via').inputValue()) === 'TRAVEL_AGENT');
+  await sheet.getByLabel(/Brought by an agent/).selectOption({ label: `${NAME} (${PHONE})` });
   await sheet.getByRole('button', { name: 'Check availability' }).click();
   const opt = sheet.locator('.card.inner').filter({ hasText: PLAN }).first();
   await opt.waitFor();
@@ -100,14 +94,14 @@ try {
   await sheet.getByRole('button', { name: /Continue with this guest/ }).first().click();
   await sheet.getByRole('button', { name: /Confirm booking/ }).click();
   await sheet.getByText(/BLVD-/).first().waitFor();
-  const found = (await mgr.get(`${base}/reservations?q=${encodeURIComponent(GUEST)}`)).items[0];
-  booking = await mgr.get(`${base}/reservations/${found.reservationId}`);
-  check('the booking names the agent', booking.agent?.id === agent.id && booking.source === 'TRAVEL_AGENT');
+  const found = (await own.get(`${base}/reservations?q=${encodeURIComponent(GUEST)}`)).items[0];
+  booking = await own.get(`${base}/reservations/${found.reservationId}`);
+  check('the booking names the agent', booking.agent?.id === agent.id);
   await page.keyboard.press('Escape');
 
   // 4. on the booking, and in the list
   await go(`/reservations/${booking.id}`);
-  const who = page.getByLabel('Travel agent', { exact: true });
+  const who = page.getByLabel('Commission agent', { exact: true });
   await who.waitFor();
   check('the booking shows its agent', (await who.inputValue()) === agent.id);
   await who.selectOption('');
@@ -116,16 +110,16 @@ try {
   if (shots) await page.screenshot({ path: `${shots}/d5s1-booking.png` });
   await go('/reservations?tab=bookings');
   await page.getByRole('searchbox').first().fill(GUEST);
-  await page.getByText(`Travel agent: ${NAME}`).first().waitFor();
+  await page.getByText(`Commission agent: ${NAME}`).first().waitFor();
   check('the list shows the agent', true);
 } catch (e) {
   console.log('ERROR', e.message); fail.push(e.message);
 } finally {
   await browser.close();
-  if (booking) await mgr.post(`${base}/reservations/${booking.id}/cancel`, { reason: 'Browser test' }).catch((e) => console.log('cancel', e.code));
-  const pl = await mgr.get(`${base}/rate-plans/${plan.id}`).catch(() => null);
-  if (pl) await mgr.patch(`${base}/rate-plans/${plan.id}`, { status: 'INACTIVE', version: pl.version }).catch((e) => console.log('plan off', e.code));
-  if (agent) await mgr.put(`/v1/companies/${agent.id}/status`, { status: 'ARCHIVED', reason: 'Browser test' }).catch((e) => console.log('archive', e.code));
+  if (booking) await own.post(`${base}/reservations/${booking.id}/cancel`, { reason: 'Browser test' }).catch((e) => console.log('cancel', e.code));
+  const pl = await own.get(`${base}/rate-plans/${plan.id}`).catch(() => null);
+  if (pl) await own.patch(`${base}/rate-plans/${plan.id}`, { status: 'INACTIVE', version: pl.version }).catch((e) => console.log('plan off', e.code));
+  if (agent) await own.patch(`/v1/booking-agents/${agent.id}`, { active: false }).catch((e) => console.log('agent off', e.code));
 }
 console.log(fail.length ? `FAILED (${fail.length})` : 'ALL PASSED');
 process.exit(fail.length ? 1 : 0);

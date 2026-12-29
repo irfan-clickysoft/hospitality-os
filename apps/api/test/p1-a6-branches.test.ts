@@ -82,6 +82,11 @@ describe('central reservations across branches', () => {
     expect(fa.postings.some((p: any) => p.txnCode === 'CANCEL_FEE')).toBe(false);
     const fb = await ok(call('GET', u(b, `reservations/${nu.id}/folio`), O()));
     expect(fb.folio.balance.amount).toBe('-5000.00');
+    // the moved deposit is one amount on two bills: neither half can be taken off on its own
+    for (const [w, f] of [[a, fa], [b, fb]] as const) {
+      const half = f.postings.find((p: any) => p.sourceType === 'BRANCH_MOVE'); expect(half, 'the bill shows the moved deposit').toBeTruthy();
+      for (const what of ['reverse', 'corrections']) await code(call('POST', u(w, `folios/${f.folio.id}/postings/${half.id}/${what}`), K.k.OM, { reason: 'Taken off by mistake' }), 422, 'USE_BRANCH_MOVE');
+    }
     // each history points to the other
     const ha = (await detail(a, r.id)).history.find((h: any) => h.action === 'MOVED_TO_BRANCH');
     const hb = nu.history.find((h: any) => h.action === 'MOVED_FROM_BRANCH');

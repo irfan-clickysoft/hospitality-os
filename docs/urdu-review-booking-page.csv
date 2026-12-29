@@ -1,0 +1,778 @@
+﻿"Key (do not change)","Where it appears","English","Urdu (current)","Urdu (your correction)","Note"
+"page.preview.banner","Booking page (guests)","Preview: guests see the page like this. Nothing can be booked here; make a test booking on the staff screen instead.","پیش نظارہ: مہمانوں کو صفحہ ایسا ہی نظر آتا ہے۔ یہاں بکنگ نہیں ہو سکتی؛ اس کے بجائے اسٹاف اسکرین پر آزمائشی بکنگ کریں۔","",""
+"page.e.PREVIEW","Booking page (guests)","This is a preview, so nothing can be booked here. To try a whole booking, use Test booking on the staff screen.","یہ پیش نظارہ ہے، اس لیے یہاں بکنگ نہیں ہو سکتی۔ پوری بکنگ آزمانے کے لیے اسٹاف اسکرین پر آزمائشی بکنگ استعمال کریں۔","",""
+"page.title","Booking page (guests)","Book a room","کمرہ بُک کریں","",""
+"page.lang","Booking page (guests)","اردو","English","",""
+"page.langName","Booking page (guests)","Switch to Urdu","انگریزی میں دیکھیں","",""
+"page.loading","Booking page (guests)","Loading…","لوڈ ہو رہا ہے…","",""
+"page.notFound","Booking page (guests)","There is no booking page at this address. Check the link, or call the hotel.","اس پتے پر کوئی بُکنگ صفحہ نہیں ہے۔ لنک دیکھ لیں، یا ہوٹل کو فون کریں۔","",""
+"page.offline","Booking page (guests)","No connection. Check your signal and try again.","انٹرنیٹ نہیں مل رہا۔ سگنل دیکھ کر دوبارہ کوشش کریں۔","",""
+"page.tryAgain","Booking page (guests)","Try again","دوبارہ کوشش کریں","",""
+"page.generic","Booking page (guests)","Something went wrong. Try again, or call us.","کچھ غلط ہو گیا۔ دوبارہ کوشش کریں، یا ہمیں فون کریں۔","",""
+"page.busy","Booking page (guests)","Too many tries from this connection. Wait a few minutes and try again.","اس کنکشن سے بہت زیادہ کوششیں ہو گئی ہیں۔ چند منٹ رک کر دوبارہ کوشش کریں۔","",""
+"page.benefit","Booking page (guests)","Booking here: {text}","یہاں بُک کرنے پر: {text}","",""
+"page.checkIn","Booking page (guests)","Check-in","چیک اِن","",""
+"page.checkOut","Booking page (guests)","Check-out","چیک آؤٹ","",""
+"page.from","Booking page (guests)","from {time}","{time} سے","",""
+"page.until","Booking page (guests)","until {time}","{time} تک","",""
+"page.about","Booking page (guests)","About the hotel","ہوٹل کے بارے میں","",""
+"page.commonAreas","Booking page (guests)","At the hotel","ہوٹل میں","",""
+"page.rules","Booking page (guests)","House rules","ہوٹل کے قواعد","",""
+"page.terms","Booking page (guests)","Terms","شرائط","",""
+"page.directions","Booking page (guests)","Directions","راستہ","",""
+"page.call","Booking page (guests)","Call","فون کریں","",""
+"page.whatsapp","Booking page (guests)","WhatsApp","واٹس ایپ","",""
+"page.callUs","Booking page (guests)","Call the hotel","ہوٹل کو فون کریں","",""
+"page.mapOpens","Booking page (guests)","opens a map","نقشہ کھلے گا","",""
+"page.find","Booking page (guests)","Find a room","کمرہ تلاش کریں","",""
+"page.arrival","Booking page (guests)","Check-in date","آمد کی تاریخ","",""
+"page.departure","Booking page (guests)","Check-out date","روانگی کی تاریخ","",""
+"page.adults","Booking page (guests)","Adults","بالغ","",""
+"page.children","Booking page (guests)","Children (under 12)","بچے (12 سال سے کم)","",""
+"page.perRoom","Booking page (guests)","Guests in each room","ہر کمرے میں مہمان","",""
+"page.abroad","Booking page (guests)","I am a foreign national (not Pakistani)","میں غیر ملکی شہری ہوں (پاکستانی نہیں)","",""
+"page.abroadHint","Booking page (guests)","Guests of other nationalities have their own prices and taxes.","دوسری قومیت کے مہمانوں کی قیمتیں اور ٹیکس الگ ہوتے ہیں۔","",""
+"page.search","Booking page (guests)","See rooms and prices","کمرے اور قیمتیں دیکھیں","",""
+"page.searching","Booking page (guests)","Looking for rooms…","کمرے تلاش ہو رہے ہیں…","",""
+"page.tonightUntil","Booking page (guests)","Bookings for tonight close at {time}.","آج رات کی بُکنگ {time} تک ہوتی ہے۔","",""
+"page.transferNote","Booking page (guests)","Bank transfer is offered when arrival is at least {n} days away.","بینک ٹرانسفر تب ممکن ہے جب آمد میں کم از کم {n} دن باقی ہوں۔","",""
+"page.nights1","Booking page (guests)","1 night","1 رات","",""
+"page.nightsN","Booking page (guests)","{n} nights","{n} راتیں","",""
+"page.guests1","Booking page (guests)","1 guest","1 مہمان","",""
+"page.guestsN","Booking page (guests)","{n} guests","{n} مہمان","",""
+"page.badDates","Booking page (guests)","The check-out date must be after the check-in date.","روانگی کی تاریخ آمد کی تاریخ کے بعد ہونی چاہیے۔","",""
+"page.tooLong","Booking page (guests)","For stays longer than {n} nights, please call us: we will quote a long-stay price.","{n} راتوں سے زیادہ قیام کے لیے ہمیں فون کریں: ہم لمبے قیام کی قیمت بتائیں گے۔","",""
+"page.results","Booking page (guests)","Rooms for {dates}","{dates} کے لیے کمرے","",""
+"page.resultsCount1","Booking page (guests)","1 choice","1 انتخاب","",""
+"page.resultsCountN","Booking page (guests)","{n} choices","{n} انتخاب","",""
+"page.changeSearch","Booking page (guests)","Change dates or guests","تاریخیں یا مہمان بدلیں","",""
+"page.u.SOLD_OUT","Booking page (guests)","Nothing is free for these dates and guests. Try other dates, or call us.","ان تاریخوں اور مہمانوں کے لیے کوئی کمرہ خالی نہیں۔ دوسری تاریخیں دیکھیں، یا ہمیں فون کریں۔","",""
+"page.u.DATE_CLOSED","Booking page (guests)","Bookings for that date have closed. Choose a later date, or call us.","اس تاریخ کی بُکنگ بند ہو چکی ہے۔ بعد کی تاریخ چنیں، یا ہمیں فون کریں۔","",""
+"page.u.TOO_LONG","Booking page (guests)","For stays this long, please call us: we will quote a long-stay price.","اتنے لمبے قیام کے لیے ہمیں فون کریں: ہم لمبے قیام کی قیمت بتائیں گے۔","",""
+"page.u.SAME_DAY_CLOSED","Booking page (guests)","Bookings for tonight are closed. Please call us.","آج رات کی بُکنگ بند ہو چکی ہے۔ ہمیں فون کریں۔","",""
+"page.u.CALL_US","Booking page (guests)","For arrivals this soon, please call us to book.","اتنی جلدی آمد کے لیے بُکنگ کرنے کو ہمیں فون کریں۔","",""
+"page.upTo","Booking page (guests)","Up to {n} guests","زیادہ سے زیادہ {n} مہمان","",""
+"page.size","Booking page (guests)","{n} m²","{n} مربع میٹر","",""
+"page.beds","Booking page (guests)","Beds: {beds}","بستر: {beds}","",""
+"page.photoOf","Booking page (guests)","Photo of {name}","{name} کی تصویر","",""
+"page.morePhotos","Booking page (guests)","{n} photos","{n} تصاویر","",""
+"page.meal.ROOM_ONLY","Booking page (guests)","Room only","صرف کمرہ","",""
+"page.meal.BREAKFAST","Booking page (guests)","Breakfast included","ناشتہ شامل","",""
+"page.meal.HALF_BOARD","Booking page (guests)","Breakfast and dinner included","ناشتہ اور رات کا کھانا شامل","",""
+"page.meal.FULL_BOARD","Booking page (guests)","All meals included","تینوں وقت کا کھانا شامل","",""
+"page.totalFor","Booking page (guests)","Total for {nights}, tax included","{nights} کا کل، ٹیکس سمیت","",""
+"page.perNight","Booking page (guests)","Price for each night","ہر رات کی قیمت","",""
+"page.beforeTax","Booking page (guests)","Before tax","ٹیکس سے پہلے","",""
+"page.tax","Booking page (guests)","Tax","ٹیکس","",""
+"page.taxLine","Booking page (guests)","{name} ({percent}%)","{name} ({percent}%)","",""
+"page.total","Booking page (guests)","Total","کل","",""
+"page.fewLeft1","Booking page (guests)","Only 1 room left","صرف 1 کمرہ باقی","",""
+"page.fewLeftN","Booking page (guests)","Only {n} rooms left","صرف {n} کمرے باقی","",""
+"page.advance","Booking page (guests)","Advance to pay: {amount}","پیشگی ادائیگی: {amount}","",""
+"page.payAtHotel","Booking page (guests)","Pay at the hotel","ہوٹل پر ادائیگی","",""
+"page.payTransfer","Booking page (guests)","Bank transfer","بینک ٹرانسفر","",""
+"page.ways","Booking page (guests)","Ways to pay","ادائیگی کے طریقے","",""
+"page.rulesTitle","Booking page (guests)","Cancellation and payment","منسوخی اور ادائیگی","",""
+"page.rulesInEnglish","Booking page (guests)","In English","انگریزی میں","",""
+"page.rooms","Booking page (guests)","Rooms","کمرے","",""
+"page.choose","Booking page (guests)","Book this","یہ بُک کریں","",""
+"page.chooseN","Booking page (guests)","Book {n} rooms","{n} کمرے بُک کریں","",""
+"page.holding","Booking page (guests)","Holding the room…","کمرہ روکا جا رہا ہے…","",""
+"page.yourStay","Booking page (guests)","Your stay","آپ کا قیام","",""
+"page.heldFor","Booking page (guests)","This room is held for you for {time}","یہ کمرہ {time} کے لیے آپ کے لیے روکا گیا ہے","",""
+"page.heldForN","Booking page (guests)","These rooms are held for you for {time}","یہ کمرے {time} کے لیے آپ کے لیے روکے گئے ہیں","",""
+"page.heldLeft","Booking page (guests)","Time left to book: {time}","بُکنگ کے لیے باقی وقت: {time}","",""
+"page.heldEnding","Booking page (guests)","Less than a minute left to book","بُکنگ کے لیے ایک منٹ سے کم باقی ہے","",""
+"page.heldMinutes","Booking page (guests)","{n} minutes left to book","بُکنگ کے لیے {n} منٹ باقی ہیں","",""
+"page.ended","Booking page (guests)","Your hold has ended, so the room went back on sale.","آپ کے لیے کمرہ روکنے کا وقت ختم ہو گیا، اس لیے کمرہ دوبارہ دستیاب ہو گیا۔","",""
+"page.searchAgain","Booking page (guests)","Search again","دوبارہ تلاش کریں","",""
+"page.cancel","Booking page (guests)","Choose another room","کوئی اور کمرہ چنیں","",""
+"page.roomsOf","Booking page (guests)","{n} × {room}","{n} × {room}","",""
+"page.details","Booking page (guests)","Your details","آپ کی تفصیلات","",""
+"page.fullName","Booking page (guests)","Full name","پورا نام","",""
+"page.fullNameHint","Booking page (guests)","As on your ID card or passport","جیسا آپ کے شناختی کارڈ یا پاسپورٹ پر ہے","",""
+"page.phone","Booking page (guests)","Mobile number","موبائل نمبر","",""
+"page.phoneHint","Booking page (guests)","We call or WhatsApp you on this number about your booking","بُکنگ کے بارے میں ہم اسی نمبر پر فون یا واٹس ایپ کریں گے","",""
+"page.email","Booking page (guests)","Email","ای میل","",""
+"page.emailHint","Booking page (guests)","For your confirmation","آپ کی تصدیق کے لیے","",""
+"page.nationality","Booking page (guests)","Nationality","قومیت","",""
+"page.pickNationality","Booking page (guests)","Choose…","چنیں…","",""
+"page.arrivalTime","Booking page (guests)","When you expect to arrive (optional)","آپ کب پہنچیں گے (اختیاری)","",""
+"page.requests","Booking page (guests)","Requests (optional)","درخواستیں (اختیاری)","",""
+"page.requestsHint","Booking page (guests)","For example a cot, a quiet room, or an early check-in. The hotel does its best but cannot promise.","مثلاً بچے کا پالنا، پُرسکون کمرہ، یا جلد چیک اِن۔ ہوٹل پوری کوشش کرتا ہے مگر وعدہ نہیں کر سکتا۔","",""
+"page.offersBox","Booking page (guests)","Offers","پیشکشیں","",""
+"page.next","Booking page (guests)","Continue","آگے","",""
+"page.checking","Booking page (guests)","Checking…","دیکھا جا رہا ہے…","",""
+"page.required","Booking page (guests)","Fill this in","یہ بھریں","",""
+"page.badEmail","Booking page (guests)","Check the email address","ای میل کا پتہ دیکھ لیں","",""
+"page.badPhone","Booking page (guests)","Check the mobile number: it should look like 0300 1234567 or +92 300 1234567.","موبائل نمبر دیکھ لیں: یہ 0300 1234567 یا ‎+92 300 1234567 جیسا ہونا چاہیے۔","",""
+"page.idLater","Booking page (guests)","No ID number now: the hotel asks for it before you arrive.","ابھی شناختی نمبر کی ضرورت نہیں: ہوٹل آپ کی آمد سے پہلے پوچھ لے گا۔","",""
+"page.review","Booking page (guests)","Check and confirm","دیکھیں اور تصدیق کریں","",""
+"page.howToPay","Booking page (guests)","How would you like to pay?","آپ کیسے ادائیگی کریں گے؟","",""
+"page.priceNow","Booking page (guests)","The price for you","آپ کے لیے قیمت","",""
+"page.changedResidency","Booking page (guests)","The price is for your nationality, so it differs from the one you chose.","یہ قیمت آپ کی قومیت کے مطابق ہے، اس لیے آپ کی چنی ہوئی قیمت سے مختلف ہے۔","",""
+"page.changed","Booking page (guests)","The price has changed since you chose this room.","کمرہ چننے کے بعد سے قیمت بدل گئی ہے۔","",""
+"page.was","Booking page (guests)","Before tax it was {amount}.","ٹیکس سے پہلے یہ {amount} تھی۔","",""
+"page.atHotelNone","Booking page (guests)","Nothing to pay now. Pay when you arrive.","ابھی کچھ ادا نہیں کرنا۔ پہنچ کر ادائیگی کریں۔","",""
+"page.atHotelAdvance","Booking page (guests)","The hotel asks for an advance of {amount} by {when} to keep the booking.","بُکنگ برقرار رکھنے کے لیے ہوٹل {when} تک {amount} پیشگی مانگتا ہے۔","",""
+"page.transferAdvance","Booking page (guests)","Transfer {amount} by {when}. Your booking is confirmed when the hotel receives it.","{when} تک {amount} ٹرانسفر کریں۔ رقم ملتے ہی آپ کی بُکنگ کی تصدیق ہو جائے گی۔","",""
+"page.transferNone","Booking page (guests)","Nothing to pay now: your booking is confirmed at once.","ابھی کچھ ادا نہیں کرنا: آپ کی بُکنگ کی فوراً تصدیق ہو جائے گی۔","",""
+"page.agree","Booking page (guests)","By confirming you accept the hotel’s house rules and its cancellation and payment terms.","تصدیق کر کے آپ ہوٹل کے قواعد اور منسوخی و ادائیگی کی شرائط مانتے ہیں۔","",""
+"page.confirm","Booking page (guests)","Confirm booking: {amount}","بُکنگ کی تصدیق کریں: {amount}","",""
+"page.confirming","Booking page (guests)","Booking…","بُکنگ ہو رہی ہے…","",""
+"page.editDetails","Booking page (guests)","Change my details","اپنی تفصیلات بدلیں","",""
+"page.booked","Booking page (guests)","Your booking is confirmed","آپ کی بُکنگ کی تصدیق ہو گئی","",""
+"page.waiting","Booking page (guests)","Booked: waiting for your transfer","بُک ہو گیا: آپ کے ٹرانسفر کا انتظار ہے","",""
+"page.number","Booking page (guests)","Booking number","بُکنگ نمبر","",""
+"page.copy","Booking page (guests)","Copy","کاپی کریں","",""
+"page.copied","Booking page (guests)","Copied","کاپی ہو گیا","",""
+"page.keep","Booking page (guests)","Keep this number. The hotel uses it to find your booking.","یہ نمبر سنبھال کر رکھیں۔ ہوٹل اسی سے آپ کی بُکنگ ڈھونڈتا ہے۔","",""
+"page.payNow","Booking page (guests)","Pay the advance","پیشگی رقم ادا کریں","",""
+"page.payBy","Booking page (guests)","Pay {amount} by {when}.","{when} تک {amount} ادا کریں۔","",""
+"page.payByNoDate","Booking page (guests)","Pay {amount} before you arrive.","آمد سے پہلے {amount} ادا کریں۔","",""
+"page.confirmsWhenPaid","Booking page (guests)","Your booking is confirmed as soon as the hotel receives it. If it has not arrived by then, the booking lapses.","ہوٹل کو رقم ملتے ہی آپ کی بُکنگ کی تصدیق ہو جائے گی۔ اگر تب تک رقم نہ پہنچی تو بُکنگ ختم ہو جائے گی۔","",""
+"page.transferTo","Booking page (guests)","Transfer to","ٹرانسفر یہاں کریں","",""
+"page.bank","Booking page (guests)","Bank","بینک","",""
+"page.bankBranch","Booking page (guests)","Branch","برانچ","",""
+"page.accountTitle","Booking page (guests)","Account title","اکاؤنٹ ٹائٹل","",""
+"page.accountNumber","Booking page (guests)","Account number","اکاؤنٹ نمبر","",""
+"page.iban","Booking page (guests)","IBAN","IBAN","",""
+"page.reference","Booking page (guests)","Reference","حوالہ","",""
+"page.putReference","Booking page (guests)","Write the booking number {no} in the transfer’s reference, then send the receipt from your booking page.","ٹرانسفر کے حوالے میں بُکنگ نمبر {no} لکھیں، پھر اپنے بُکنگ صفحے سے رسید بھیج دیں۔","",""
+"page.noAccount","Booking page (guests)","The hotel will send you its bank details. Or call them for the details.","ہوٹل آپ کو اپنی بینک تفصیلات بھیجے گا۔ یا تفصیلات کے لیے انہیں فون کریں۔","",""
+"page.openPage","Booking page (guests)","Open your booking page","اپنا بُکنگ صفحہ کھولیں","",""
+"page.openPageHint","Booking page (guests)","Send the transfer receipt, see directions, ask for changes and more.","ٹرانسفر کی رسید بھیجیں، راستہ دیکھیں، تبدیلی کی درخواست کریں اور بہت کچھ۔","",""
+"page.callTitle","Booking page (guests)","We will call you","ہم آپ کو فون کریں گے","",""
+"page.callText","Booking page (guests)","Thank you. We need to finish this booking with you ourselves: we will call you soon on the number ending {digits}. Nothing has been booked or charged yet.","شکریہ۔ یہ بُکنگ ہمیں آپ کے ساتھ خود مکمل کرنی ہے: ہم جلد آپ کو اس نمبر پر فون کریں گے جس کے آخر میں {digits} ہے۔ ابھی نہ کچھ بُک ہوا ہے نہ کوئی رقم لی گئی ہے۔","",""
+"page.callTextNoNumber","Booking page (guests)","Thank you. We need to finish this booking with you ourselves: we will call you soon. Nothing has been booked or charged yet.","شکریہ۔ یہ بُکنگ ہمیں آپ کے ساتھ خود مکمل کرنی ہے: ہم جلد آپ کو فون کریں گے۔ ابھی نہ کچھ بُک ہوا ہے نہ کوئی رقم لی گئی ہے۔","",""
+"page.callAlso","Booking page (guests)","You can also call us.","آپ ہمیں خود بھی فون کر سکتے ہیں۔","",""
+"page.callRef","Booking page (guests)","Reference: {ref}","حوالہ: {ref}","",""
+"page.e.NOT_AVAILABLE","Booking page (guests)","Someone has just taken this room. Search again for what is free.","یہ کمرہ ابھی کسی اور نے لے لیا۔ دستیاب کمروں کے لیے دوبارہ تلاش کریں۔","",""
+"page.e.ROOMS_BUSY","Booking page (guests)","Other guests are booking these rooms right now. Try again in a few minutes, or call us.","اس وقت دوسرے مہمان یہ کمرے بُک کر رہے ہیں۔ چند منٹ بعد کوشش کریں، یا ہمیں فون کریں۔","",""
+"page.e.FULL_ONLINE","Booking page (guests)","These rooms cannot be booked online for these dates any more. Call us: we may still have a room.","ان تاریخوں کے لیے یہ کمرے اب آن لائن بُک نہیں ہو سکتے۔ ہمیں فون کریں: ہو سکتا ہے ہمارے پاس کمرہ ہو۔","",""
+"page.e.TOO_MANY_HOLDS","Booking page (guests)","You are already holding rooms in another window. Finish or cancel that booking first, or wait a few minutes.","آپ پہلے ہی کسی اور ونڈو میں کمرے روکے ہوئے ہیں۔ پہلے وہ بُکنگ مکمل یا منسوخ کریں، یا چند منٹ انتظار کریں۔","",""
+"page.e.TOO_MANY_ROOMS","Booking page (guests)","For more rooms than this, please call us.","اس سے زیادہ کمروں کے لیے ہمیں فون کریں۔","",""
+"page.e.HOLDS_TODAY","Booking page (guests)","You have held rooms here many times today. Call us to book, or try again tomorrow.","آپ آج یہاں کئی بار کمرے روک چکے ہیں۔ بُکنگ کے لیے ہمیں فون کریں، یا کل دوبارہ کوشش کریں۔","",""
+"page.e.BOOKINGS_TODAY","Booking page (guests)","You have made several bookings here today. To book more, call us.","آپ آج یہاں کئی بُکنگز کر چکے ہیں۔ مزید بُکنگ کے لیے ہمیں فون کریں۔","",""
+"page.e.QUOTE_INVALID","Booking page (guests)","These prices have expired. Search again.","ان قیمتوں کی مدت ختم ہو گئی۔ دوبارہ تلاش کریں۔","",""
+"page.e.HOLD_ENDED","Booking page (guests)","Your hold has ended, so the room went back on sale. Search again.","آپ کے لیے کمرہ روکنے کا وقت ختم ہو گیا، اس لیے کمرہ دوبارہ دستیاب ہو گیا۔ دوبارہ تلاش کریں۔","",""
+"page.e.PHONE_INVALID","Booking page (guests)","Check the mobile number: it should look like 0300 1234567 or +92 300 1234567.","موبائل نمبر دیکھ لیں: یہ 0300 1234567 یا ‎+92 300 1234567 جیسا ہونا چاہیے۔","",""
+"page.e.NOT_SELLABLE","Booking page (guests)","This price can no longer be booked for your dates. Search again.","یہ قیمت اب آپ کی تاریخوں کے لیے دستیاب نہیں۔ دوبارہ تلاش کریں۔","",""
+"page.e.RESIDENCY_CHANGED","Booking page (guests)","The price you chose is not for guests of your nationality. Here are the prices for you.","آپ کی چنی ہوئی قیمت آپ کی قومیت کے مہمانوں کے لیے نہیں۔ یہ رہیں آپ کے لیے قیمتیں۔","",""
+"page.e.PRICE_CHANGED","Booking page (guests)","The price changed while you were booking. Check the new total, then confirm again.","بُکنگ کے دوران قیمت بدل گئی۔ نیا کل دیکھیں، پھر دوبارہ تصدیق کریں۔","",""
+"page.e.PAYMENT_NOT_OFFERED","Booking page (guests)","This way to pay is not offered for these dates. Choose another.","ان تاریخوں کے لیے ادائیگی کا یہ طریقہ دستیاب نہیں۔ کوئی اور چنیں۔","",""
+"page.e.DETAILS_NEEDED","Booking page (guests)","Fill in your details first.","پہلے اپنی تفصیلات بھریں۔","",""
+"page.e.VALIDATION_FAILED","Booking page (guests)","Check what you entered.","جو لکھا ہے اسے دیکھ لیں۔","",""
+"page.e.MIXED_STAYS","Booking page (guests)","All rooms of one booking are for the same dates. Book other dates separately.","ایک بُکنگ کے سب کمرے ایک ہی تاریخوں کے لیے ہوتے ہیں۔ دوسری تاریخیں الگ سے بُک کریں۔","",""
+"page.footer","Booking page (guests)","Booking with {business}. Prices include tax.","{business} کے ساتھ بُکنگ۔ قیمتوں میں ٹیکس شامل ہے۔","",""
+"page.all.lead","Booking page (guests)","Choose your dates once to see the rooms and prices at each of our {n} hotels.","ایک بار تاریخیں چنیں اور ہمارے {n} ہوٹلوں میں سے ہر ایک کے کمرے اور قیمتیں دیکھیں۔","",""
+"page.all.hotels","Booking page (guests)","Our hotels","ہمارے ہوٹل","",""
+"page.all.found","Booking page (guests)","rooms free at {n} of {total} hotels","{total} میں سے {n} ہوٹلوں میں کمرے خالی","",""
+"page.all.about","Booking page (guests)","More about {name}","{name} کے بارے میں مزید","",""
+"page.all.back","Booking page (guests)","All our hotels","ہمارے تمام ہوٹل","",""
+"page.all.cannot","Booking page (guests)","This hotel cannot be booked here for these dates. Call us and we will help.","اس ہوٹل میں ان تاریخوں کے لیے یہاں بُکنگ نہیں ہو سکتی۔ ہمیں فون کریں، ہم مدد کریں گے۔","",""
+"page.stop.title","Booking page (guests)","Stop offers","پیشکشیں بند کریں","",""
+"page.stop.ask","Booking page (guests)","Press the button to stop all offers from this hotel group. Emails about your bookings still come.","اس ہوٹل گروپ کی تمام پیشکشیں بند کرنے کے لیے بٹن دبائیں۔ آپ کی بُکنگ سے متعلق ای میلز آتی رہیں گی۔","",""
+"page.stop.button","Booking page (guests)","Stop offers","پیشکشیں بند کریں","",""
+"page.stop.busy","Booking page (guests)","Stopping…","بند ہو رہی ہیں…","",""
+"page.stop.done","Booking page (guests)","Done. {business} will not send you offers any more.","ہو گیا۔ {business} اب آپ کو پیشکشیں نہیں بھیجے گا۔","",""
+"page.stop.still","Booking page (guests)","You will still get emails about your own bookings.","آپ کو اپنی بُکنگ سے متعلق ای میلز ملتی رہیں گی۔","",""
+"page.stop.bad","Booking page (guests)","This link is not valid. To stop offers, tell the hotel.","یہ لنک درست نہیں۔ پیشکشیں بند کرنے کے لیے ہوٹل کو بتائیں۔","",""
+"page.offersConsent","Booking page (guests): the offers box","Send me offers and news from this hotel by WhatsApp, SMS or email. I can ask you to stop at any time.","مجھے اس ہوٹل کی پیشکشیں اور خبریں واٹس ایپ، ایس ایم ایس یا ای میل پر بھیجیں۔ میں کسی بھی وقت بند کروا سکتا/سکتی ہوں۔","",""
+"email.booked","Email: booked, paying at the hotel","Booking confirmed: CR-1042 at Sunset Creek
+
+Sunset Creek, Karachi
+
+Dear Ayesha Siddiqui,
+
+Thank you for booking at Sunset Creek, Karachi. Your booking is confirmed.
+
+Booking number: CR-1042
+Check-in: Sun, 10 January 2027, from 2:00 pm
+Check-out: Tue, 12 January 2027, by 12:00 pm
+Rooms: 1 × Deluxe (2 adults)
+Total: PKR 23,200 (tax included)
+
+Your booking page: https://stay360.example/#/b/abc
+Directions, payments, changes to your booking and more.
+
+Cancellation
+
+- Free cancellation until 2 days before arrival.
+- One night is charged if you do not arrive.
+
+Finding us
+
+12 Creek Road, Clifton
+
+Phone: 021 3512 3456
+WhatsApp: 0300 1234567
+
+Map: https://maps.example/creek
+
+We look forward to welcoming you.
+
+—
+You agreed to receive offers from Sunset. To stop them at any time:
+https://stay360.example/book/stop-offers?t=abc","بُکنگ کی تصدیق: Sunset Creek میں CR-1042
+
+Sunset Creek, Karachi
+
+محترم Ayesha Siddiqui،
+
+Sunset Creek, Karachi میں بُکنگ کا شکریہ۔ آپ کی بُکنگ کی تصدیق ہو گئی ہے۔
+
+بُکنگ نمبر: CR-1042
+چیک اِن: اتوار، 10 جنوری، 2027، 2:00 PM سے
+چیک آؤٹ: منگل، 12 جنوری، 2027، 12:00 PM تک
+کمرے: 1 × Deluxe (2 بالغ)
+کل رقم: PKR 23,200 (ٹیکس سمیت)
+
+آپ کا بُکنگ صفحہ: https://stay360.example/#/b/abc
+راستہ، ادائیگیاں، بُکنگ میں تبدیلی اور بہت کچھ۔
+
+منسوخی
+
+- Free cancellation until 2 days before arrival.
+- One night is charged if you do not arrive.
+
+پتہ اور رابطہ
+
+12 Creek Road, Clifton
+
+فون: 021 3512 3456
+واٹس ایپ: 0300 1234567
+
+نقشہ: https://maps.example/creek
+
+ہم آپ کے منتظر ہیں۔
+
+—
+آپ نے Sunset کی طرف سے پیشکشیں وصول کرنے کی اجازت دی ہے۔ انہیں کسی بھی وقت بند کرنے کے لیے:
+https://stay360.example/book/stop-offers?t=abc","",""
+"email.bookedTransfer","Email: booked, waiting for the bank transfer","Booked: CR-1042 at Sunset Creek, waiting for your transfer
+
+Sunset Creek, Karachi
+
+Dear Ayesha Siddiqui,
+
+Thank you for booking at Sunset Creek, Karachi. Your rooms are booked. Your booking is confirmed as soon as the hotel receives your transfer.
+
+Booking number: CR-1042
+Check-in: Sun, 10 January 2027, from 2:00 pm
+Check-out: Tue, 12 January 2027, by 12:00 pm
+Rooms: 1 × Deluxe (2 adults)
+Total: PKR 23,200 (tax included)
+
+Transfer PKR 11,600 by Sun, 3 January 2027 at 12:00 pm
+
+Bank: Meezan Bank
+Branch: Clifton
+Account title: Sunset BnB
+Account number: 0101-0102345678
+IBAN: PK71 MEZN 0001 0101 0234 5678
+Reference: CR-1042
+
+Write the booking number CR-1042 in the transfer’s reference, then send the receipt from your booking page. If the transfer has not arrived by then, the booking lapses and the rooms go back on sale.
+
+Your booking page: https://stay360.example/#/b/abc
+Directions, payments, changes to your booking and more.
+
+Cancellation
+
+- Free cancellation until 2 days before arrival.
+- One night is charged if you do not arrive.
+
+Finding us
+
+12 Creek Road, Clifton
+
+Phone: 021 3512 3456
+WhatsApp: 0300 1234567
+
+Map: https://maps.example/creek
+
+We look forward to welcoming you.
+
+—
+You agreed to receive offers from Sunset. To stop them at any time:
+https://stay360.example/book/stop-offers?t=abc","بُک ہو گیا: Sunset Creek میں CR-1042، آپ کی ٹرانسفر کا انتظار ہے
+
+Sunset Creek, Karachi
+
+محترم Ayesha Siddiqui،
+
+Sunset Creek, Karachi میں بُکنگ کا شکریہ۔ آپ کے کمرے بُک ہو گئے ہیں۔ ہوٹل کو آپ کی ٹرانسفر ملتے ہی بُکنگ کی تصدیق ہو جائے گی۔
+
+بُکنگ نمبر: CR-1042
+چیک اِن: اتوار، 10 جنوری، 2027، 2:00 PM سے
+چیک آؤٹ: منگل، 12 جنوری، 2027، 12:00 PM تک
+کمرے: 1 × Deluxe (2 بالغ)
+کل رقم: PKR 23,200 (ٹیکس سمیت)
+
+اتوار، 3 جنوری، 2027 کو 12:00 PM تک PKR 11,600 ٹرانسفر کریں
+
+بینک: Meezan Bank
+برانچ: Clifton
+اکاؤنٹ ٹائٹل: Sunset BnB
+اکاؤنٹ نمبر: 0101-0102345678
+IBAN: PK71 MEZN 0001 0101 0234 5678
+حوالہ: CR-1042
+
+ٹرانسفر کے حوالے میں بُکنگ نمبر CR-1042 لکھیں، پھر اپنے بُکنگ صفحے سے رسید بھیج دیں۔ اگر اس وقت تک ٹرانسفر نہ پہنچی تو بُکنگ ختم ہو جائے گی اور کمرے دوبارہ بُکنگ کے لیے کھل جائیں گے۔
+
+آپ کا بُکنگ صفحہ: https://stay360.example/#/b/abc
+راستہ، ادائیگیاں، بُکنگ میں تبدیلی اور بہت کچھ۔
+
+منسوخی
+
+- Free cancellation until 2 days before arrival.
+- One night is charged if you do not arrive.
+
+پتہ اور رابطہ
+
+12 Creek Road, Clifton
+
+فون: 021 3512 3456
+واٹس ایپ: 0300 1234567
+
+نقشہ: https://maps.example/creek
+
+ہم آپ کے منتظر ہیں۔
+
+—
+آپ نے Sunset کی طرف سے پیشکشیں وصول کرنے کی اجازت دی ہے۔ انہیں کسی بھی وقت بند کرنے کے لیے:
+https://stay360.example/book/stop-offers?t=abc","",""
+"email.confirmed","Email: the transfer arrived, confirmed","Your booking CR-1042 is confirmed
+
+Sunset Creek, Karachi
+
+Dear Ayesha Siddiqui,
+
+Your booking at Sunset Creek, Karachi is now confirmed.
+
+Booking number: CR-1042
+Check-in: Sun, 10 January 2027, from 2:00 pm
+Check-out: Tue, 12 January 2027, by 12:00 pm
+Rooms: 1 × Deluxe (2 adults)
+Total: PKR 23,200 (tax included)
+Paid in advance: PKR 11,600
+Left to pay: PKR 11,600
+
+Your booking page: https://stay360.example/#/b/abc
+Directions, payments, changes to your booking and more.
+
+Cancellation
+
+- Free cancellation until 2 days before arrival.
+- One night is charged if you do not arrive.
+
+Finding us
+
+12 Creek Road, Clifton
+
+Phone: 021 3512 3456
+WhatsApp: 0300 1234567
+
+Map: https://maps.example/creek
+
+We look forward to welcoming you.
+
+—
+You agreed to receive offers from Sunset. To stop them at any time:
+https://stay360.example/book/stop-offers?t=abc","آپ کی بُکنگ CR-1042 کی تصدیق ہو گئی
+
+Sunset Creek, Karachi
+
+محترم Ayesha Siddiqui،
+
+Sunset Creek, Karachi میں آپ کی بُکنگ کی اب تصدیق ہو گئی ہے۔
+
+بُکنگ نمبر: CR-1042
+چیک اِن: اتوار، 10 جنوری، 2027، 2:00 PM سے
+چیک آؤٹ: منگل، 12 جنوری، 2027، 12:00 PM تک
+کمرے: 1 × Deluxe (2 بالغ)
+کل رقم: PKR 23,200 (ٹیکس سمیت)
+پیشگی ادا شدہ: PKR 11,600
+باقی رقم: PKR 11,600
+
+آپ کا بُکنگ صفحہ: https://stay360.example/#/b/abc
+راستہ، ادائیگیاں، بُکنگ میں تبدیلی اور بہت کچھ۔
+
+منسوخی
+
+- Free cancellation until 2 days before arrival.
+- One night is charged if you do not arrive.
+
+پتہ اور رابطہ
+
+12 Creek Road, Clifton
+
+فون: 021 3512 3456
+واٹس ایپ: 0300 1234567
+
+نقشہ: https://maps.example/creek
+
+ہم آپ کے منتظر ہیں۔
+
+—
+آپ نے Sunset کی طرف سے پیشکشیں وصول کرنے کی اجازت دی ہے۔ انہیں کسی بھی وقت بند کرنے کے لیے:
+https://stay360.example/book/stop-offers?t=abc","",""
+"email.reminder","Email: reminder before the transfer is due","Reminder: your transfer for booking CR-1042 is due by Sun, 3 January 2027 at 12:00 pm
+
+Sunset Creek, Karachi
+
+Dear Ayesha Siddiqui,
+
+Your booking at Sunset Creek, Karachi is waiting for your transfer. Please transfer PKR 11,600 by Sun, 3 January 2027 at 12:00 pm, or the booking lapses and the rooms go back on sale.
+
+Booking number: CR-1042
+Check-in: Sun, 10 January 2027, from 2:00 pm
+Check-out: Tue, 12 January 2027, by 12:00 pm
+Rooms: 1 × Deluxe (2 adults)
+Total: PKR 23,200 (tax included)
+
+Transfer PKR 11,600 by Sun, 3 January 2027 at 12:00 pm
+
+Bank: Meezan Bank
+Branch: Clifton
+Account title: Sunset BnB
+Account number: 0101-0102345678
+IBAN: PK71 MEZN 0001 0101 0234 5678
+Reference: CR-1042
+
+Write the booking number CR-1042 in the transfer’s reference, then send the receipt from your booking page. If the transfer has not arrived by then, the booking lapses and the rooms go back on sale.
+
+Already sent it? Send the receipt from your booking page and the hotel will check it. A receipt sent in time keeps your booking.
+
+Your booking page: https://stay360.example/#/b/abc
+Directions, payments, changes to your booking and more.
+
+Finding us
+
+12 Creek Road, Clifton
+
+Phone: 021 3512 3456
+WhatsApp: 0300 1234567
+
+Map: https://maps.example/creek
+
+We look forward to welcoming you.
+
+—
+You agreed to receive offers from Sunset. To stop them at any time:
+https://stay360.example/book/stop-offers?t=abc","یاد دہانی: بُکنگ CR-1042 کی ٹرانسفر اتوار، 3 جنوری، 2027 کو 12:00 PM تک
+
+Sunset Creek, Karachi
+
+محترم Ayesha Siddiqui،
+
+Sunset Creek, Karachi میں آپ کی بُکنگ آپ کی ٹرانسفر کی منتظر ہے۔ براہِ کرم اتوار، 3 جنوری، 2027 کو 12:00 PM تک PKR 11,600 ٹرانسفر کریں، ورنہ بُکنگ ختم ہو جائے گی اور کمرے دوبارہ بُکنگ کے لیے کھل جائیں گے۔
+
+بُکنگ نمبر: CR-1042
+چیک اِن: اتوار، 10 جنوری، 2027، 2:00 PM سے
+چیک آؤٹ: منگل، 12 جنوری، 2027، 12:00 PM تک
+کمرے: 1 × Deluxe (2 بالغ)
+کل رقم: PKR 23,200 (ٹیکس سمیت)
+
+اتوار، 3 جنوری، 2027 کو 12:00 PM تک PKR 11,600 ٹرانسفر کریں
+
+بینک: Meezan Bank
+برانچ: Clifton
+اکاؤنٹ ٹائٹل: Sunset BnB
+اکاؤنٹ نمبر: 0101-0102345678
+IBAN: PK71 MEZN 0001 0101 0234 5678
+حوالہ: CR-1042
+
+ٹرانسفر کے حوالے میں بُکنگ نمبر CR-1042 لکھیں، پھر اپنے بُکنگ صفحے سے رسید بھیج دیں۔ اگر اس وقت تک ٹرانسفر نہ پہنچی تو بُکنگ ختم ہو جائے گی اور کمرے دوبارہ بُکنگ کے لیے کھل جائیں گے۔
+
+ٹرانسفر بھیج چکے ہیں؟ اپنے بُکنگ صفحے سے رسید بھیج دیں، ہوٹل اسے چیک کرے گا۔ وقت پر بھیجی گئی رسید آپ کی بُکنگ برقرار رکھتی ہے۔
+
+آپ کا بُکنگ صفحہ: https://stay360.example/#/b/abc
+راستہ، ادائیگیاں، بُکنگ میں تبدیلی اور بہت کچھ۔
+
+پتہ اور رابطہ
+
+12 Creek Road, Clifton
+
+فون: 021 3512 3456
+واٹس ایپ: 0300 1234567
+
+نقشہ: https://maps.example/creek
+
+ہم آپ کے منتظر ہیں۔
+
+—
+آپ نے Sunset کی طرف سے پیشکشیں وصول کرنے کی اجازت دی ہے۔ انہیں کسی بھی وقت بند کرنے کے لیے:
+https://stay360.example/book/stop-offers?t=abc","",""
+"email.lapsed","Email: the transfer did not come, the booking lapsed","Booking CR-1042 has lapsed
+
+Sunset Creek, Karachi
+
+Dear Ayesha Siddiqui,
+
+The transfer for your booking at Sunset Creek, Karachi did not arrive in time, so the booking has lapsed and the rooms are no longer held for you. Nothing has been charged.
+
+If you have sent the money, call or WhatsApp the hotel with your booking number, and they will sort it out.
+
+Booking number: CR-1042
+Check-in: Sun, 10 January 2027
+
+To book again: https://stay360.example/book/sunset/creek
+
+Finding us
+
+12 Creek Road, Clifton
+
+Phone: 021 3512 3456
+WhatsApp: 0300 1234567
+
+Map: https://maps.example/creek
+
+—
+This email is about your booking. You did not ask for offers, so Sunset will not send you any.","بُکنگ CR-1042 ختم ہو گئی
+
+Sunset Creek, Karachi
+
+محترم Ayesha Siddiqui،
+
+Sunset Creek, Karachi میں آپ کی بُکنگ کی ٹرانسفر وقت پر نہیں پہنچی، اس لیے بُکنگ ختم ہو گئی ہے اور کمرے اب آپ کے لیے روکے نہیں گئے۔ آپ سے کوئی رقم نہیں لی گئی۔
+
+اگر آپ رقم بھیج چکے ہیں تو بُکنگ نمبر کے ساتھ ہوٹل کو فون یا واٹس ایپ کریں، وہ معاملہ حل کر دیں گے۔
+
+بُکنگ نمبر: CR-1042
+چیک اِن: اتوار، 10 جنوری، 2027
+
+دوبارہ بُک کرنے کے لیے: https://stay360.example/book/sunset/creek
+
+پتہ اور رابطہ
+
+12 Creek Road, Clifton
+
+فون: 021 3512 3456
+واٹس ایپ: 0300 1234567
+
+نقشہ: https://maps.example/creek
+
+—
+یہ ای میل آپ کی بُکنگ کے بارے میں ہے۔ آپ نے پیشکشیں نہیں مانگیں، اس لیے Sunset آپ کو کوئی پیشکش نہیں بھیجے گا۔","",""
+"bp.nav","Staff: the booking page screen, Setup check and inbox","Booking page","بکنگ پیج","",""
+"bp.intro","Staff: the booking page screen, Setup check and inbox","Your branch’s own page, where guests book direct with no commission. Set it up here, look at it as guests will, and make a test booking before you turn it on.","آپ کی برانچ کا اپنا صفحہ، جہاں مہمان بغیر کمیشن کے براہِ راست بک کرتے ہیں۔ اسے یہاں ترتیب دیں، مہمانوں کی نظر سے دیکھیں، اور آن کرنے سے پہلے آزمائشی بکنگ کریں۔","",""
+"bp.readOnly","Staff: the booking page screen, Setup check and inbox","You can see this but not change it. Ask a general manager or the owner.","آپ اسے دیکھ سکتے ہیں مگر بدل نہیں سکتے۔ جنرل منیجر یا مالک سے کہیں۔","",""
+"bp.state","Staff: the booking page screen, Setup check and inbox","Page","صفحہ","",""
+"bp.state.OFF","Staff: the booking page screen, Setup check and inbox","Off","بند","",""
+"bp.state.TEST","Staff: the booking page screen, Setup check and inbox","In test","آزمائش میں","",""
+"bp.state.ON","Staff: the booking page screen, Setup check and inbox","On","آن","",""
+"bp.state.PAUSED","Staff: the booking page screen, Setup check and inbox","Paused","عارضی طور پر بند","",""
+"bp.stateHelp.OFF","Staff: the booking page screen, Setup check and inbox","Not in use. Guests who open the address are told there is no page.","استعمال میں نہیں۔ پتہ کھولنے والے مہمانوں کو بتایا جاتا ہے کہ کوئی صفحہ نہیں۔","",""
+"bp.stateHelp.TEST","Staff: the booking page screen, Setup check and inbox","Only you can see it, in the preview below. Guests cannot open it yet.","صرف آپ اسے نیچے پیش نظارے میں دیکھ سکتے ہیں۔ مہمان ابھی اسے نہیں کھول سکتے۔","",""
+"bp.stateHelp.ON","Staff: the booking page screen, Setup check and inbox","Guests can open it and book.","مہمان اسے کھول کر بکنگ کر سکتے ہیں۔","",""
+"bp.stateHelp.PAUSED","Staff: the booking page screen, Setup check and inbox","Closed for now: guests cannot open it. Everything stays as set, ready to turn back on.","فی الحال بند: مہمان اسے نہیں کھول سکتے۔ سب ترتیبات ویسی ہی رہتی ہیں، دوبارہ آن کرنے کے لیے تیار۔","",""
+"bp.notLive","Staff: the booking page screen, Setup check and inbox","This branch is not live yet, so its page cannot be turned on.","یہ برانچ ابھی لائیو نہیں، اس لیے اس کا صفحہ آن نہیں ہو سکتا۔","",""
+"bp.address","Staff: the booking page screen, Setup check and inbox","Address","پتہ","",""
+"bp.copy","Staff: the booking page screen, Setup check and inbox","Copy address","پتہ کاپی کریں","",""
+"bp.copied","Staff: the booking page screen, Setup check and inbox","Address copied.","پتہ کاپی ہو گیا۔","",""
+"bp.open","Staff: the booking page screen, Setup check and inbox","Open in a new tab","نئے ٹیب میں کھولیں","",""
+"bp.allAddress","Staff: the booking page screen, Setup check and inbox","Page of all branches whose page is on: {n} now","ان تمام برانچوں کا صفحہ جن کا صفحہ کھلا ہے: ابھی {n}","",""
+"bp.button","Staff: the booking page screen, Setup check and inbox","Button for your website","آپ کی ویب سائٹ کے لیے بٹن","",""
+"bp.buttonHelp","Staff: the booking page screen, Setup check and inbox","Paste this into your own website. Guests choose dates and guests there, then this booking page opens with the prices. It needs no app, key or frame.","اسے اپنی ویب سائٹ میں لگائیں۔ مہمان وہاں تاریخیں اور مہمانوں کی تعداد چنتے ہیں، پھر یہ بُکنگ صفحہ قیمتوں کے ساتھ کھلتا ہے۔ کسی ایپ، کلید یا فریم کی ضرورت نہیں۔","",""
+"bp.buttonFor","Staff: the booking page screen, Setup check and inbox","The button opens","بٹن یہ صفحہ کھولے","",""
+"bp.buttonThis","Staff: the booking page screen, Setup check and inbox","This branch’s page","اس برانچ کا صفحہ","",""
+"bp.buttonAll","Staff: the booking page screen, Setup check and inbox","The page of all branches","تمام برانچوں کا صفحہ","",""
+"bp.buttonLang","Staff: the booking page screen, Setup check and inbox","Words on the button","بٹن پر الفاظ کی زبان","",""
+"bp.buttonCode","Staff: the booking page screen, Setup check and inbox","Button HTML","بٹن کا HTML","",""
+"bp.buttonPreview","Staff: the booking page screen, Setup check and inbox","How the button looks. Try it: it opens the page in a new tab.","بٹن ایسا دکھے گا۔ آزما کر دیکھیں: صفحہ نئے ٹیب میں کھلتا ہے۔","",""
+"bp.copyCode","Staff: the booking page screen, Setup check and inbox","Copy HTML","HTML کاپی کریں","",""
+"bp.copiedCode","Staff: the booking page screen, Setup check and inbox","HTML copied.","HTML کاپی ہو گیا۔","",""
+"bp.qr","Staff: the booking page screen, Setup check and inbox","QR code for {address}","{address} کا QR کوڈ","",""
+"bp.print","Staff: the booking page screen, Setup check and inbox","Print a card for reception","استقبالیہ کے لیے کارڈ پرنٹ کریں","",""
+"bp.qrHelp","Staff: the booking page screen, Setup check and inbox","Guests scan it with their phone’s camera to open the page. Put the card at the desk, in the rooms or on your social media.","مہمان اپنے فون کے کیمرے سے اسے اسکین کر کے صفحہ کھولتے ہیں۔ کارڈ ڈیسک پر، کمروں میں یا اپنے سوشل میڈیا پر لگائیں۔","",""
+"bp.ready","Staff: the booking page screen, Setup check and inbox","What selling online needs","آن لائن فروخت کے لیے کیا چاہیے","",""
+"bp.readyAll","Staff: the booking page screen, Setup check and inbox","Everything selling online needs is ready.","آن لائن فروخت کے لیے سب کچھ تیار ہے۔","",""
+"bp.readySome","Staff: the booking page screen, Setup check and inbox","{n} still to do.","ابھی {n} کام باقی ہیں۔","",""
+"bp.prices","Staff: the booking page screen, Setup check and inbox","Prices on the page","صفحے پر قیمتیں","",""
+"bp.pricesHelp","Staff: the booking page screen, Setup check and inbox","Your public prices that are sold direct. Untick one to leave it off the page.","آپ کی عوامی قیمتیں جو براہِ راست فروخت ہوتی ہیں۔ کسی قیمت کو صفحے سے ہٹانے کے لیے اس کا نشان ہٹا دیں۔","",""
+"bp.noPrices","Staff: the booking page screen, Setup check and inbox","There is no public price sold direct yet. Add one under Rates.","ابھی کوئی عوامی قیمت براہِ راست فروخت کے لیے نہیں۔ ریٹس میں ایک شامل کریں۔","",""
+"bp.res.RESIDENT","Staff: the booking page screen, Setup check and inbox","Pakistani guests","پاکستانی مہمان","",""
+"bp.res.NON_RESIDENT","Staff: the booking page screen, Setup check and inbox","Guests from abroad","بیرونِ ملک سے مہمان","",""
+"bp.res.ANY","Staff: the booking page screen, Setup check and inbox","Everyone","سب","",""
+"bp.pay","Staff: the booking page screen, Setup check and inbox","How guests pay","مہمان ادائیگی کیسے کرتے ہیں","",""
+"bp.payAtHotel","Staff: the booking page screen, Setup check and inbox","At the hotel","ہوٹل پر","",""
+"bp.bankTransfer","Staff: the booking page screen, Setup check and inbox","By bank transfer","بینک ٹرانسفر سے","",""
+"bp.payNeeded","Staff: the booking page screen, Setup check and inbox","Leave at least one way to pay.","ادائیگی کا کم از کم ایک طریقہ رہنے دیں۔","",""
+"bp.transferHours","Staff: the booking page screen, Setup check and inbox","Hours a guest has to pay by transfer","ٹرانسفر سے ادائیگی کے لیے مہمان کے پاس کتنے گھنٹے","",""
+"bp.transferMinDays","Staff: the booking page screen, Setup check and inbox","Offer transfer only when arrival is at least this many days away","ٹرانسفر صرف تب دیں جب آمد کم از کم اتنے دن بعد ہو","",""
+"bp.account","Staff: the booking page screen, Setup check and inbox","Account guests pay into","وہ اکاؤنٹ جس میں مہمان رقم بھیجتے ہیں","",""
+"bp.accountNone","Staff: the booking page screen, Setup check and inbox","Not chosen yet. Until Finance chooses one, guests are not offered bank transfer.","ابھی منتخب نہیں۔ جب تک فنانس ایک منتخب نہ کرے، مہمانوں کو بینک ٹرانسفر کا اختیار نہیں ملتا۔","",""
+"bp.accountWho","Staff: the booking page screen, Setup check and inbox","Finance chooses this account.","یہ اکاؤنٹ فنانس منتخب کرتا ہے۔","",""
+"bp.accountPick","Staff: the booking page screen, Setup check and inbox","Choose the account","اکاؤنٹ منتخب کریں","",""
+"bp.accountNoChoice","Staff: the booking page screen, Setup check and inbox","No account","کوئی اکاؤنٹ نہیں","",""
+"bp.accountSaved","Staff: the booking page screen, Setup check and inbox","Account saved.","اکاؤنٹ محفوظ ہو گیا۔","",""
+"bp.accountNoChoices","Staff: the booking page screen, Setup check and inbox","No bank account can take guests’ transfers yet: it needs a title and an account number or IBAN, and to be used at this branch. Set one up under Accounts.","ابھی کوئی بینک اکاؤنٹ مہمانوں کے ٹرانسفر نہیں لے سکتا: اس کا عنوان اور اکاؤنٹ نمبر یا IBAN ہونا چاہیے، اور یہ اس برانچ میں استعمال ہوتا ہو۔ اکاؤنٹس میں ایک بنائیں۔","",""
+"bp.rules","Staff: the booking page screen, Setup check and inbox","Booking rules","بکنگ کے اصول","",""
+"bp.holdMinutes","Staff: the booking page screen, Setup check and inbox","Minutes a guest’s rooms are held while they book","بکنگ کے دوران مہمان کے کمرے کتنے منٹ روکے جائیں","",""
+"bp.sameDay","Staff: the booking page screen, Setup check and inbox","Bookings for the same night close at","اسی رات کی بکنگ اس وقت بند ہو","",""
+"bp.sameDayHelp","Staff: the booking page screen, Setup check and inbox","Leave empty to take no same-night bookings online.","آن لائن اسی رات کی بکنگ نہ لینی ہو تو خالی چھوڑ دیں۔","",""
+"bp.maxRooms","Staff: the booking page screen, Setup check and inbox","Most rooms in one booking","ایک بکنگ میں زیادہ سے زیادہ کمرے","",""
+"bp.maxNights","Staff: the booking page screen, Setup check and inbox","Most nights in one booking","ایک بکنگ میں زیادہ سے زیادہ راتیں","",""
+"bp.unpaidShare","Staff: the booking page screen, Setup check and inbox","Share of each room type for bookings not yet paid (%)","ابھی تک بغیر ادائیگی والی بکنگ کے لیے ہر قسم کے کمروں کا حصہ (%)","",""
+"bp.unpaidShareHelp","Staff: the booking page screen, Setup check and inbox","Online bookings that have paid nothing yet, to pay at the hotel or by a transfer still awaited, take at most this share of a room type on any night, and always at least one room. Past it, the page shows those nights as full and gives your phone number. The desk and the channels can still sell them.","وہ آن لائن بکنگ جن پر ابھی کچھ ادا نہیں ہوا، یعنی ہوٹل پر ادائیگی والی یا جن کی بینک ٹرانسفر کا انتظار ہے، کسی بھی رات ایک قسم کے کمروں کا زیادہ سے زیادہ اتنا حصہ لے سکتی ہیں، اور کم از کم ایک کمرہ ہمیشہ۔ اس سے آگے صفحہ ان راتوں کو بھرا ہوا دکھاتا ہے اور آپ کا فون نمبر دیتا ہے۔ ڈیسک اور چینلز یہ کمرے پھر بھی بیچ سکتے ہیں۔","",""
+"bp.texts","Staff: the booking page screen, Setup check and inbox","Words on the page","صفحے پر الفاظ","",""
+"bp.welcome","Staff: the booking page screen, Setup check and inbox","Welcome, in English","خوش آمدید، انگریزی میں","",""
+"bp.welcomeUr","Staff: the booking page screen, Setup check and inbox","Welcome, in Urdu","خوش آمدید، اردو میں","",""
+"bp.benefit","Staff: the booking page screen, Setup check and inbox","Why book direct, in English","براہِ راست بک کیوں کریں، انگریزی میں","",""
+"bp.benefitUr","Staff: the booking page screen, Setup check and inbox","Why book direct, in Urdu","براہِ راست بک کیوں کریں، اردو میں","",""
+"bp.benefitHelp","Staff: the booking page screen, Setup check and inbox","One line, for example: Breakfast is free when you book here.","ایک سطر، مثلاً: یہاں بک کرنے پر ناشتہ مفت ہے۔","",""
+"bp.saved","Staff: the booking page screen, Setup check and inbox","Saved.","محفوظ ہو گیا۔","",""
+"bp.unsaved","Staff: the booking page screen, Setup check and inbox","You have changes that are not saved yet.","آپ کی کچھ تبدیلیاں ابھی محفوظ نہیں ہوئیں۔","",""
+"bp.preview","Staff: the booking page screen, Setup check and inbox","Preview","پیش نظارہ","",""
+"bp.phone","Staff: the booking page screen, Setup check and inbox","Phone","فون","",""
+"bp.computer","Staff: the booking page screen, Setup check and inbox","Computer","کمپیوٹر","",""
+"bp.previewOf","Staff: the booking page screen, Setup check and inbox","Preview of the booking page on a {device}","{device} پر بکنگ پیج کا پیش نظارہ","",""
+"bp.reload","Staff: the booking page screen, Setup check and inbox","Reload preview","پیش نظارہ دوبارہ لوڈ کریں","",""
+"bp.previewHelp","Staff: the booking page screen, Setup check and inbox","What guests see, with the settings as saved, whatever the page’s state. Nothing can be booked in the preview.","مہمان جو دیکھتے ہیں، محفوظ ترتیبات کے ساتھ، صفحہ جس حالت میں بھی ہو۔ پیش نظارے میں بکنگ نہیں ہو سکتی۔","",""
+"bp.trial","Staff: the booking page screen, Setup check and inbox","Test booking","آزمائشی بکنگ","",""
+"bp.trialHelp","Staff: the booking page screen, Setup check and inbox","Makes a whole booking as a guest would (the page, a search, the room held, the guest’s details, the booking), then undoes all of it. Nothing is kept and no email is sent.","ایک پوری بکنگ ویسے ہی کرتا ہے جیسے مہمان کرتا ہے (صفحہ، تلاش، کمرہ روکنا، مہمان کی تفصیل، بکنگ)، پھر سب واپس لے لیتا ہے۔ کچھ محفوظ نہیں ہوتا اور کوئی ای میل نہیں جاتی۔","",""
+"bp.trialRun","Staff: the booking page screen, Setup check and inbox","Make a test booking","آزمائشی بکنگ کریں","",""
+"bp.trialArrival","Staff: the booking page screen, Setup check and inbox","Arrival","آمد","",""
+"bp.trialArrivalHelp","Staff: the booking page screen, Setup check and inbox","Leave empty for the first night that can be booked.","پہلی رات کے لیے جو بک ہو سکے، خالی چھوڑ دیں۔","",""
+"bp.trialNights","Staff: the booking page screen, Setup check and inbox","Nights","راتیں","",""
+"bp.trialAdults","Staff: the booking page screen, Setup check and inbox","Adults","بالغ","",""
+"bp.trialPay","Staff: the booking page screen, Setup check and inbox","Way to pay","ادائیگی کا طریقہ","",""
+"bp.trialPayAuto","Staff: the booking page screen, Setup check and inbox","The first the page offers","جو صفحہ پہلے پیش کرے","",""
+"bp.step.PAGE","Staff: the booking page screen, Setup check and inbox","The page opens","صفحہ کھلتا ہے","",""
+"bp.step.SEARCH","Staff: the booking page screen, Setup check and inbox","A search finds a room","تلاش میں کمرہ ملتا ہے","",""
+"bp.step.HOLD","Staff: the booking page screen, Setup check and inbox","The room is held","کمرہ روکا جاتا ہے","",""
+"bp.step.DETAILS","Staff: the booking page screen, Setup check and inbox","The guest’s details are accepted","مہمان کی تفصیل قبول ہوتی ہے","",""
+"bp.step.BOOK","Staff: the booking page screen, Setup check and inbox","The booking is made","بکنگ ہوتی ہے","",""
+"bp.ms","Staff: the booking page screen, Setup check and inbox","{n} ms","{n} ملی سیکنڈ","",""
+"bp.stepOk","Staff: the booking page screen, Setup check and inbox","Worked","کام کیا","",""
+"bp.stepFailed","Staff: the booking page screen, Setup check and inbox","Stopped here","یہاں رک گیا","",""
+"bp.trialOk","Staff: the booking page screen, Setup check and inbox","Everything worked, and it has all been undone.","سب کچھ کام کیا، اور سب واپس لے لیا گیا۔","",""
+"bp.trialFailed","Staff: the booking page screen, Setup check and inbox","The test booking stopped. Nothing was kept.","آزمائشی بکنگ رک گئی۔ کچھ محفوظ نہیں ہوا۔","",""
+"bp.trialStay","Staff: the booking page screen, Setup check and inbox","{roomType}, {price}: {arrival} to {departure}, adults: {adults}. Total {total}.","{roomType}، {price}: {arrival} سے {departure}، {adults} بالغ۔ کل {total}۔","",""
+"bp.trialBooked","Staff: the booking page screen, Setup check and inbox","It would have been booking {no}, {status}, paid {pay}.","یہ بکنگ {no} ہوتی، {status}، ادائیگی {pay}۔","",""
+"bp.trialAdvance","Staff: the booking page screen, Setup check and inbox","An advance of {amount} would be asked, by {by}.","{by} تک {amount} پیشگی مانگی جاتی۔","",""
+"bp.status.CONFIRMED","Staff: the booking page screen, Setup check and inbox","confirmed","تصدیق شدہ","",""
+"bp.status.AWAITING_TRANSFER","Staff: the booking page screen, Setup check and inbox","waiting for the bank transfer","بینک ٹرانسفر کی منتظر","",""
+"bp.paid.AT_HOTEL","Staff: the booking page screen, Setup check and inbox","at the hotel","ہوٹل پر","",""
+"bp.paid.TRANSFER","Staff: the booking page screen, Setup check and inbox","by bank transfer","بینک ٹرانسفر سے","",""
+"bp.unsent","Staff: the booking page screen, Setup check and inbox","Emails guests did not get","وہ ای میلز جو مہمانوں کو نہیں ملیں","",""
+"bp.unsentHelp","Staff: the booking page screen, Setup check and inbox","From the last 30 days. Tell these guests another way, for example by WhatsApp from their booking.","پچھلے 30 دنوں کی۔ ان مہمانوں کو کسی اور طریقے سے بتائیں، مثلاً ان کی بکنگ سے واٹس ایپ پر۔","",""
+"bp.emailOff","Staff: the booking page screen, Setup check and inbox","Email is not switched on for this system, so guests who book on the page get no email. Send them their booking by WhatsApp from the booking.","اس سسٹم میں ای میل چالو نہیں، اس لیے پیج پر بُک کرنے والے مہمانوں کو کوئی ای میل نہیں جاتی۔ بکنگ سے انہیں واٹس ایپ پر ان کی بکنگ بھیجیں۔","",""
+"bp.mail.BOOKED","Staff: the booking page screen, Setup check and inbox","booking email","بکنگ کی ای میل","",""
+"bp.mail.CONFIRMED","Staff: the booking page screen, Setup check and inbox","confirmation after the transfer","ٹرانسفر کے بعد تصدیق","",""
+"bp.mail.REMINDER","Staff: the booking page screen, Setup check and inbox","transfer reminder","ٹرانسفر کی یاد دہانی","",""
+"bp.mail.LAPSED","Staff: the booking page screen, Setup check and inbox","booking lapsed","بکنگ ختم ہو گئی","",""
+"bp.why.OFF","Staff: the booking page screen, Setup check and inbox","Email was not switched on.","ای میل چالو نہیں تھی۔","",""
+"bp.why.LATE","Staff: the booking page screen, Setup check and inbox","It waited too long to be sent.","بھیجنے میں بہت دیر ہو گئی۔","",""
+"bp.why.NO_ADDRESS","Staff: the booking page screen, Setup check and inbox","The guest gave no usable email address.","مہمان نے کوئی درست ای میل پتہ نہیں دیا۔","",""
+"rd.online","Staff: the booking page screen, Setup check and inbox","Selling online","آن لائن فروخت","",""
+"rd.missing","Staff: the booking page screen, Setup check and inbox","missing for {n}","{n} میں نہیں","",""
+"rd.WEB_OFF","Staff: the booking page screen, Setup check and inbox","Booking page is off. Still needed to sell online: {n}","بکنگ پیج بند ہے۔ آن لائن فروخت کے لیے ابھی درکار: {n}","",""
+"rd.WEB_OFF_READY","Staff: the booking page screen, Setup check and inbox","Booking page is off, and everything it needs is ready","بکنگ پیج بند ہے، اور اس کے لیے سب کچھ تیار ہے","",""
+"rd.WEB_TEST","Staff: the booking page screen, Setup check and inbox","Booking page is in test: only staff can see it","بکنگ پیج آزمائش میں ہے: صرف اسٹاف اسے دیکھ سکتا ہے","",""
+"rd.WEB_ON","Staff: the booking page screen, Setup check and inbox","Booking page is on","بکنگ پیج آن ہے","",""
+"rd.WEB_PAUSED","Staff: the booking page screen, Setup check and inbox","Booking page is paused: guests cannot open it","بکنگ پیج عارضی طور پر بند ہے: مہمان اسے نہیں کھول سکتے","",""
+"rd.WEB_PHOTOS","Staff: the booking page screen, Setup check and inbox","A picture of every room type","ہر قسم کے کمرے کی تصویر","",""
+"rd.WEB_PRICE","Staff: the booking page screen, Setup check and inbox","A public price sold direct, to show on the page","صفحے پر دکھانے کے لیے براہِ راست فروخت کی عوامی قیمت","",""
+"rd.WEB_YEAR","Staff: the booking page screen, Setup check and inbox","A price on every night of the next year","اگلے سال کی ہر رات کی قیمت","",""
+"rd.WEB_POLICY","Staff: the booking page screen, Setup check and inbox","A cancellation rule on every price shown","دکھائی گئی ہر قیمت پر منسوخی کا اصول","",""
+"rd.WEB_TAX","Staff: the booking page screen, Setup check and inbox","A tax rate in force, so prices show their tax","نافذ ٹیکس کی شرح، تاکہ قیمتوں میں ٹیکس دکھے","",""
+"rd.WEB_TRANSFER","Staff: the booking page screen, Setup check and inbox","The bank account guests pay into by transfer","وہ بینک اکاؤنٹ جس میں مہمان ٹرانسفر کرتے ہیں","",""
+"rd.who.rooms","Staff: the booking page screen, Setup check and inbox","Rooms · property managers","کمرے · پراپرٹی منیجر","",""
+"rd.who.rates","Staff: the booking page screen, Setup check and inbox","Rates · revenue and general managers","ریٹس · ریونیو اور جنرل منیجر","",""
+"rd.who.tax","Staff: the booking page screen, Setup check and inbox","Tax · finance","ٹیکس · فنانس","",""
+"rd.who.page","Staff: the booking page screen, Setup check and inbox","Booking page · general managers and owners","بکنگ پیج · جنرل منیجر اور مالکان","",""
+"rd.who.account","Staff: the booking page screen, Setup check and inbox","Booking page · finance","بکنگ پیج · فنانس","",""
+"ib.WEB_BOOKING","Staff: the booking page screen, Setup check and inbox","New booking from the website: {title}","ویب سائٹ سے نئی بکنگ: {title}","",""
+"ib.WEB_BOOKING_TRANSFER","Staff: the booking page screen, Setup check and inbox","New booking from the website, waiting for a bank transfer: {title}","ویب سائٹ سے نئی بکنگ، بینک ٹرانسفر کی منتظر: {title}","",""
+"ib.seen","Staff: the booking page screen, Setup check and inbox","Seen","دیکھ لیا","",""
+"bp.fig","Staff: the booking page screen, Setup check and inbox","How the page is doing","صفحہ کیسا چل رہا ہے","",""
+"bp.figLast","Staff: the booking page screen, Setup check and inbox","Last {n} days","پچھلے {n} دن","",""
+"bp.figPeriod","Staff: the booking page screen, Setup check and inbox","Period","مدت","",""
+"bp.figHelp","Staff: the booking page screen, Setup check and inbox","From the page itself. Searches and visitors are counted as they happen; each hold is shown on the day it was made, as it ended. Your preview and test bookings are not counted. The guide under Help says what to look for.","یہ گنتی خود صفحے سے ہے۔ تلاشیں اور وزیٹر اسی وقت گنے جاتے ہیں؛ ہر ہولڈ اُس دن دکھایا جاتا ہے جس دن بنا، اور جیسے ختم ہوا۔ آپ کا پیش منظر اور ٹیسٹ بکنگز نہیں گنی جاتیں۔ ہیلپ میں گائیڈ بتاتی ہے کہ کیا دیکھنا ہے۔","",""
+"bp.fig.visitors","Staff: the booking page screen, Setup check and inbox","Visitors who searched","تلاش کرنے والے وزیٹر","",""
+"bp.fig.searches","Staff: the booking page screen, Setup check and inbox","{n} searches","{n} تلاشیں","",""
+"bp.fig.booked","Staff: the booking page screen, Setup check and inbox","Bookings","بکنگز","",""
+"bp.fig.perVisitor","Staff: the booking page screen, Setup check and inbox","{n} confirmed: {p} of visitors","{n} پکی: وزیٹرز کا {p}","",""
+"bp.fig.ranOut","Staff: the booking page screen, Setup check and inbox","Holds that ran out","جن ہولڈز کا وقت ختم ہو گیا","",""
+"bp.fig.ofHolds","Staff: the booking page screen, Setup check and inbox","{n} of {m} holds","{m} میں سے {n} ہولڈ","",""
+"bp.fig.transfers","Staff: the booking page screen, Setup check and inbox","Bank transfers lapsed","بینک ٹرانسفر جو وقت پر نہیں آئے","",""
+"bp.fig.transferLine","Staff: the booking page screen, Setup check and inbox","{paid} paid, {waiting} waiting","{paid} ادا ہو گئے، {waiting} کا انتظار","",""
+"bp.fig.callBacks","Staff: the booking page screen, Setup check and inbox","Call-back requests","کال بیک کی درخواستیں","",""
+"bp.fig.toCall","Staff: the booking page screen, Setup check and inbox","{n} still to call","{n} کو ابھی کال کرنی ہے","",""
+"bp.fig.byDay","Staff: the booking page screen, Setup check and inbox","Each day","ہر دن","",""
+"bp.fig.day","Staff: the booking page screen, Setup check and inbox","Day","دن","",""
+"bp.fig.v","Staff: the booking page screen, Setup check and inbox","Visitors","وزیٹر","",""
+"bp.fig.s","Staff: the booking page screen, Setup check and inbox","Searches","تلاشیں","",""
+"bp.fig.none","Staff: the booking page screen, Setup check and inbox","Found nothing","کچھ نہیں ملا","",""
+"bp.fig.h","Staff: the booking page screen, Setup check and inbox","Holds","ہولڈ","",""
+"bp.fig.b","Staff: the booking page screen, Setup check and inbox","Booked","بک ہوئیں","",""
+"bp.fig.r","Staff: the booking page screen, Setup check and inbox","Ran out","وقت ختم","",""
+"bp.fig.w","Staff: the booking page screen, Setup check and inbox","Went back","واپس گئے","",""
+"bp.fig.c","Staff: the booking page screen, Setup check and inbox","Call-backs","کال بیک","",""
+"bp.fig.l","Staff: the booking page screen, Setup check and inbox","Transfers lapsed","ٹرانسفر نہیں آیا","",""
+"bp.own","Staff: the booking page screen, Setup check and inbox","Your own address","آپ کا اپنا پتہ","",""
+"bp.ownIntro","Staff: the booking page screen, Setup check and inbox","Guests can book on a name of your own, such as book.yourhotel.pk, in place of this system’s address. The page of all your branches is then at that name, and each branch at the name followed by its code. It is one address for the whole business.","مہمان اس سسٹم کے پتے کی جگہ آپ کے اپنے نام پر بکنگ کر سکتے ہیں، جیسے book.yourhotel.pk۔ پھر آپ کی تمام برانچوں کا صفحہ اسی نام پر ہوگا، اور ہر برانچ اس نام کے بعد اپنے کوڈ پر۔ یہ پورے کاروبار کا ایک ہی پتہ ہے۔","",""
+"bp.ownName","Staff: the booking page screen, Setup check and inbox","Name","نام","",""
+"bp.ownSet","Staff: the booking page screen, Setup check and inbox","Use this name","یہ نام استعمال کریں","",""
+"bp.ownChange","Staff: the booking page screen, Setup check and inbox","Change the name","نام بدلیں","",""
+"bp.ownRemove","Staff: the booking page screen, Setup check and inbox","Stop using it","استعمال بند کریں","",""
+"bp.ownNameHelp","Staff: the booking page screen, Setup check and inbox","A name under your own domain, such as book.yourhotel.pk; not the domain itself (yourhotel.pk), so your website stays as it is.","آپ کے اپنے ڈومین کے تحت ایک نام، جیسے book.yourhotel.pk؛ خود ڈومین (yourhotel.pk) نہیں، تاکہ آپ کی ویب سائٹ جیسی ہے ویسی رہے۔","",""
+"bp.ownRemoveSure","Staff: the booking page screen, Setup check and inbox","Guests’ links will lead to this system’s address again, and {host} will stop showing your page. Stop using it?","مہمانوں کے لنک پھر سے اس سسٹم کے پتے پر جائیں گے، اور {host} پر آپ کا صفحہ نہیں کھلے گا۔ استعمال بند کریں؟","",""
+"bp.ownRecords","Staff: the booking page screen, Setup check and inbox","Ask whoever looks after your domain (often the company you bought it from) to add these two records. Then press Check the records.","جو آپ کا ڈومین سنبھالتا ہے (اکثر وہ کمپنی جس سے آپ نے اسے خریدا) اس سے یہ دو ریکارڈ شامل کروائیں۔ پھر ""ریکارڈ چیک کریں"" دبائیں۔","",""
+"bp.ownPutBack","Staff: the booking page screen, Setup check and inbox","At the last check, a record below was not found. The address still works for now: put it back so it keeps working.","پچھلی چیک میں نیچے کا ایک ریکارڈ نہیں ملا۔ پتہ ابھی کام کر رہا ہے: اسے واپس لگائیں تاکہ کام کرتا رہے۔","",""
+"bp.ownType","Staff: the booking page screen, Setup check and inbox","Type","قسم","",""
+"bp.ownRecName","Staff: the booking page screen, Setup check and inbox","Name","نام","",""
+"bp.ownValue","Staff: the booking page screen, Setup check and inbox","Value","ویلیو","",""
+"bp.ownCopy","Staff: the booking page screen, Setup check and inbox","Copy","کاپی","",""
+"bp.ownCopied","Staff: the booking page screen, Setup check and inbox","Copied.","کاپی ہو گیا۔","",""
+"bp.ownNotFound","Staff: the booking page screen, Setup check and inbox","Not found","نہیں ملا","",""
+"bp.ownCheck","Staff: the booking page screen, Setup check and inbox","Check the records","ریکارڈ چیک کریں","",""
+"bp.ownChecked","Staff: the booking page screen, Setup check and inbox","Last checked {at}.","آخری چیک {at}۔","",""
+"bp.ownWait","Staff: the booking page screen, Setup check and inbox","Records can take up to an hour to be seen after they are added.","ریکارڈ شامل ہونے کے بعد نظر آنے میں ایک گھنٹہ تک لگ سکتا ہے۔","",""
+"bp.ownStatus.PENDING","Staff: the booking page screen, Setup check and inbox","Waiting for its records","ریکارڈ کا انتظار","",""
+"bp.ownStatus.LIVE","Staff: the booking page screen, Setup check and inbox","In use","استعمال میں","",""
+"bp.ownLive","Staff: the booking page screen, Setup check and inbox","In use since {at}. Guests’ links, emails, the QR code and the website button now lead here.","{at} سے استعمال میں۔ مہمانوں کے لنک، ای میلز، QR کوڈ اور ویب سائٹ کا بٹن اب یہیں آتے ہیں۔","",""
+"bp.ownOwnerOnly","Staff: the booking page screen, Setup check and inbox","Only the owner can choose or change this name.","یہ نام صرف مالک چن یا بدل سکتا ہے۔","",""
+"err.NOT_A_SUB_NAME","Staff: the booking page screen, Setup check and inbox","Type a name such as book.yourhotel.pk: a name under your own domain, not the domain itself.","book.yourhotel.pk جیسا نام لکھیں: آپ کے اپنے ڈومین کے تحت ایک نام، خود ڈومین نہیں۔","",""
+"err.ADDRESS_TAKEN","Staff: the booking page screen, Setup check and inbox","Another business on this system already uses that address.","اس سسٹم پر کوئی اور کاروبار یہ پتہ پہلے سے استعمال کر رہا ہے۔","",""
+"err.TOO_MANY_CHECKS","Staff: the booking page screen, Setup check and inbox","Checked many times in a short while. Records can take up to an hour to be seen: try again in a few minutes.","تھوڑی دیر میں کئی بار چیک کیا گیا۔ ریکارڈ نظر آنے میں ایک گھنٹہ تک لگ سکتا ہے: چند منٹ بعد پھر کوشش کریں۔","",""
+"err.DNS_DOWN","Staff: the booking page screen, Setup check and inbox","The records could not be looked up just now. Try again in a few minutes.","ابھی ریکارڈ نہیں دیکھے جا سکے۔ چند منٹ بعد پھر کوشش کریں۔","",""
+"err.ADDRESSES_OFF","Staff: the booking page screen, Setup check and inbox","Own addresses are not switched on for this system yet. Ask Stay360 support.","اس سسٹم پر اپنے پتے ابھی آن نہیں ہیں۔ Stay360 سپورٹ سے رابطہ کریں۔","",""
+"cbk.intro","Staff: Call-backs","Callers who asked the voice agent for a call back, and guests the booking page could not book by itself. Call them, then note what happened.","وہ کال کرنے والے جنہوں نے وائس ایجنٹ سے کال بیک مانگی، اور وہ مہمان جن کی بکنگ، بکنگ پیج خود نہ کر سکا۔ انہیں کال کریں، پھر نتیجہ لکھیں۔","",""
+"help.webbookings.title","Staff: Help, ""Bookings from the website""","Bookings from the website","ویب سائٹ سے آنے والی بکنگز","",""
+"help.webbookings.what","Staff: Help, ""Bookings from the website""","Guests can book on your branch's own page, at any hour. A booking made there is like any other, marked as from the website.","مہمان آپ کی برانچ کے اپنے صفحے پر کسی بھی وقت بکنگ کر سکتے ہیں۔ وہاں بنی بکنگ باقی بکنگز جیسی ہی ہوتی ہے، بس اس پر ویب سائٹ لکھا ہوتا ہے۔","",""
+"help.webbookings.step1","Staff: Help, ""Bookings from the website""","Each new one waits in the Inbox as ""New booking from the website"", or ""…waiting for a bank transfer"". Open it, check the dates, rooms and guest, then press ""Seen"".","ہر نئی بکنگ ان باکس میں ""ویب سائٹ سے نئی بکنگ"" یا ""…بینک ٹرانسفر کی منتظر"" کے نام سے آتی ہے۔ اسے کھولیں، تاریخیں، کمرے اور مہمان دیکھیں، پھر ""دیکھ لیا"" دبائیں۔","",""
+"help.webbookings.step2","Staff: Help, ""Bookings from the website""","Under Reservations its source is Website. Its rooms are taken like any booking's: a guest paying at the hotel needs nothing more until they arrive.","ریزرویشنز میں اس کا ذریعہ Website ہوتا ہے۔ اس کے کمرے باقی بکنگز کی طرح رکے ہوتے ہیں: ہوٹل پر ادائیگی کرنے والے مہمان کے لیے آمد تک کچھ اور نہیں کرنا۔","",""
+"help.webbookings.step3","Staff: Help, ""Bookings from the website""","The guest gets an email with the booking. One that could not be sent is listed on the Booking page screen under ""Emails guests did not get"": call or message the guest with their booking number.","مہمان کو بکنگ کی ای میل جاتی ہے۔ جو ای میل نہ جا سکے وہ بکنگ پیج کی اسکرین پر ""وہ ای میلز جو مہمانوں کو نہیں ملیں"" میں لکھی ہوتی ہے: مہمان کو بکنگ نمبر کے ساتھ کال یا میسج کریں۔","",""
+"help.webbookings.step4","Staff: Help, ""Bookings from the website""","The page sells only rooms that are free, at the prices set under Rates. A closed room, a stop-sell or a new price shows on the page within a minute.","صفحہ صرف خالی کمرے بیچتا ہے، انہی قیمتوں پر جو ریٹس میں لگی ہیں۔ بند کمرہ، فروخت کی بندش یا نئی قیمت ایک منٹ کے اندر صفحے پر نظر آ جاتی ہے۔","",""
+"help.webbookings.tip1","Staff: Help, ""Bookings from the website""","Change or cancel a web booking as any other, and tell the guest yourself.","ویب بکنگ کو باقی بکنگز کی طرح بدلیں یا منسوخ کریں، اور مہمان کو خود بتائیں۔","",""
+"help.webtransfers.title","Staff: Help, ""Web bookings paid by bank transfer""","Web bookings paid by bank transfer","بینک ٹرانسفر سے ادا ہونے والی ویب بکنگز","",""
+"help.webtransfers.what","Staff: Help, ""Web bookings paid by bank transfer""","A guest who chooses bank transfer has the rooms kept until the time to pay ends (24 hours, unless your manager changed it). The booking confirms itself once the money is found in the bank.","جو مہمان بینک ٹرانسفر چنے، اس کے کمرے ادائیگی کا وقت ختم ہونے تک رکے رہتے ہیں (24 گھنٹے، جب تک مینیجر نے بدلا نہ ہو)۔ بینک میں رقم ملنے پر بکنگ خود پکی ہو جاتی ہے۔","",""
+"help.webtransfers.step1","Staff: Help, ""Web bookings paid by bank transfer""","Until then the booking is an Option, and the Inbox says it is waiting for a bank transfer. The guest was shown the branch's account and asked to quote the booking number.","تب تک بکنگ آپشن رہتی ہے، اور ان باکس بتاتا ہے کہ یہ بینک ٹرانسفر کی منتظر ہے۔ مہمان کو برانچ کا کھاتہ دکھایا گیا اور بکنگ نمبر بطور حوالہ لکھنے کو کہا گیا۔","",""
+"help.webtransfers.step2","Staff: Help, ""Web bookings paid by bank transfer""","A slip the guest sends from their booking page shows under Reservations, Guest requests, ""Bank-transfer slips from guests"". Look at it, then press ""Record the payment"". A slip sent by WhatsApp is recorded on the booking's bill, as a bank transfer.","مہمان اپنے بکنگ صفحے سے جو پرچی بھیجے وہ ریزرویشنز، مہمانوں کی درخواستیں، ""مہمانوں کی بینک ٹرانسفر پرچیاں"" میں نظر آتی ہے۔ اسے دیکھیں، پھر ""ادائیگی درج کریں"" دبائیں۔ واٹس ایپ سے آئی پرچی بکنگ کے بل پر بینک ٹرانسفر کے طور پر درج کریں۔","",""
+"help.webtransfers.step3","Staff: Help, ""Web bookings paid by bank transfer""","Someone else, usually accounts, finds the money on the bank statement and approves it under Finance, Transfers to approve. Only then is the booking confirmed, by itself, and the guest emailed.","کوئی دوسرا شخص، عموماً اکاؤنٹس، بینک اسٹیٹمنٹ میں رقم ڈھونڈ کر فنانس، منظوری کے منتظر ٹرانسفر میں منظور کرتا ہے۔ تب ہی بکنگ خود پکی ہوتی ہے اور مہمان کو ای میل جاتی ہے۔","",""
+"help.webtransfers.step4","Staff: Help, ""Web bookings paid by bank transfer""","If nothing is paid in time, the booking lapses: the rooms go back on sale and the guest is emailed. A booking whose slip waits to be checked does not lapse.","اگر وقت پر ادائیگی نہ ہو تو بکنگ ختم ہو جاتی ہے: کمرے دوبارہ فروخت پر آ جاتے ہیں اور مہمان کو ای میل جاتی ہے۔ جس بکنگ کی پرچی جانچ کی منتظر ہو وہ ختم نہیں ہوتی۔","",""
+"help.webtransfers.tip1","Staff: Help, ""Web bookings paid by bank transfer""","A slip is not money. Never confirm a booking by hand because of a slip: wait for the transfer to be approved.","پرچی رقم نہیں ہے۔ پرچی دیکھ کر بکنگ ہاتھ سے پکی نہ کریں: ٹرانسفر کی منظوری کا انتظار کریں۔","",""
+"help.webtransfers.tip2","Staff: Help, ""Web bookings paid by bank transfer""","Money that came after a booking lapsed: if the rooms are still free, make the booking again and record the payment on it; if not, refund it.","بکنگ ختم ہونے کے بعد آنے والی رقم: اگر کمرے ابھی خالی ہیں تو بکنگ دوبارہ بنائیں اور اس پر ادائیگی درج کریں؛ ورنہ رقم واپس کریں۔","",""
+"help.callbacks.title","Staff: Help, ""Call-back requests""","Call-back requests","کال بیک کی درخواستیں","",""
+"help.callbacks.what","Staff: Help, ""Call-back requests""","People waiting for the hotel to call them: callers who asked the voice agent, and guests the booking page could not book by itself. A guest is told only that the hotel will call; the reason is for staff.","وہ لوگ جو ہوٹل کی کال کے منتظر ہیں: وائس ایجنٹ سے کال بیک مانگنے والے، اور وہ مہمان جن کی بکنگ صفحہ خود نہ کر سکا۔ مہمان کو صرف یہ بتایا جاتا ہے کہ ہوٹل کال کرے گا؛ وجہ صرف عملے کے لیے ہے۔","",""
+"help.callbacks.step1","Staff: Help, ""Call-back requests""","A new request rings the bell and waits under Reservations, Call-backs, with the name, phone, dates and what they asked.","نئی درخواست پر گھنٹی بجتی ہے اور یہ ریزرویشنز، کال بیک میں نام، فون، تاریخوں اور سوال کے ساتھ موجود ہوتی ہے۔","",""
+"help.callbacks.step2","Staff: Help, ""Call-back requests""","One from the booking page starts ""Booking page:"" and ends ""Not booked:"" with the reason: the mobile or email matches a guest marked ""do not rent"", or a compliance rule blocks the booking or needs a manager's approval.","بکنگ پیج سے آنے والی درخواست ""Booking page:"" سے شروع ہوتی ہے اور آخر میں ""Not booked:"" کے بعد وجہ لکھی ہوتی ہے: موبائل یا ای میل کسی ""کرائے پر نہ دیں"" والے مہمان سے ملتا ہے، یا کوئی کمپلائنس اصول بکنگ روکتا ہے یا مینیجر کی منظوری مانگتا ہے۔","",""
+"help.callbacks.step3","Staff: Help, ""Call-back requests""","Call the same day, within the hour when you can. The rooms went back on sale, so check they are still free before you promise them.","اسی دن کال کریں، ہو سکے تو ایک گھنٹے کے اندر۔ کمرے دوبارہ فروخت پر چلے گئے ہیں، اس لیے وعدہ کرنے سے پہلے دیکھ لیں کہ ابھی خالی ہیں۔","",""
+"help.callbacks.step4","Staff: Help, ""Call-back requests""","For ""do not rent"" or a compliance rule, ask the manager before booking. Do not tell the guest they are on a list.","""کرائے پر نہ دیں"" یا کمپلائنس اصول کی صورت میں بکنگ سے پہلے مینیجر سے پوچھیں۔ مہمان کو یہ نہ بتائیں کہ وہ کسی فہرست میں ہیں۔","",""
+"help.callbacks.step5","Staff: Help, ""Call-back requests""","Then press ""Called back"" and write what happened, or ""Not needed"".","پھر ""کال کر لی"" دبائیں اور لکھیں کیا ہوا، یا ""ضرورت نہیں""۔","",""
+"help.bookingpage.title","Staff: Help, ""Your branch's booking page""","Your branch's booking page","آپ کی برانچ کا بکنگ پیج","",""
+"help.bookingpage.what","Staff: Help, ""Your branch's booking page""","Where the manager turns the page on, pauses or turns it off, chooses the prices and ways to pay, makes a test booking and sees how the page is doing.","جہاں مینیجر صفحہ آن، عارضی طور پر بند یا بند کرتا ہے، قیمتیں اور ادائیگی کے طریقے چنتا ہے، آزمائشی بکنگ کرتا ہے اور دیکھتا ہے کہ صفحہ کیسا چل رہا ہے۔","",""
+"help.bookingpage.step1","Staff: Help, ""Your branch's booking page""","Off: not in use. In test: only staff see it, in the preview. On: guests can open it and book. Paused: closed for now, with everything kept. Choose one and press ""Save"".","بند: استعمال میں نہیں۔ آزمائش میں: صرف عملہ پیش منظر میں دیکھتا ہے۔ آن: مہمان کھول کر بک کر سکتے ہیں۔ عارضی طور پر بند: فی الحال بند، سب کچھ محفوظ۔ ایک چنیں اور ""محفوظ کریں"" دبائیں۔","",""
+"help.bookingpage.step2","Staff: Help, ""Your branch's booking page""","To stop selling at once (prices are wrong, the hotel filled up by phone, a problem with the bank account) choose Paused and save. Bookings already made are not touched. Choose On again when it is put right.","فوراً فروخت روکنے کے لیے (قیمتیں غلط ہوں، فون سے ہوٹل بھر گیا ہو، بینک کھاتے میں مسئلہ ہو) عارضی طور پر بند چنیں اور محفوظ کریں۔ پہلے سے بنی بکنگز پر کوئی اثر نہیں پڑتا۔ ٹھیک ہونے پر دوبارہ آن چنیں۔","",""
+"help.bookingpage.step3","Staff: Help, ""Your branch's booking page""","After any change to prices, taxes or ways to pay, make a test booking at the bottom of the screen: it goes through every step a guest's booking takes, then all of it is undone.","قیمتوں، ٹیکس یا ادائیگی کے طریقوں میں کسی بھی تبدیلی کے بعد اسکرین کے نیچے آزمائشی بکنگ کریں: یہ مہمان کی بکنگ کے ہر مرحلے سے گزرتی ہے، پھر سب واپس ہو جاتا ہے۔","",""
+"help.bookingpage.step4","Staff: Help, ""Your branch's booking page""","""How the page is doing"" shows the last days: visitors who searched, bookings and how many of them are confirmed for every 100 visitors, holds that ran out, bank transfers that lapsed, and call-back requests. ""Each day"" lists the days one by one.","""صفحہ کیسا چل رہا ہے"" پچھلے دن دکھاتا ہے: تلاش کرنے والے وزیٹر، بکنگز اور ہر 100 وزیٹرز پر کتنی پکی ہوئیں، جن ہولڈز کا وقت ختم ہو گیا، وقت پر نہ آنے والے بینک ٹرانسفر، اور کال بیک کی درخواستیں۔ ""ہر دن"" میں دن بہ دن دیکھیں۔","",""
+"help.bookingpage.tip1","Staff: Help, ""Your branch's booking page""","Many holds running out: guests leave at their details or at the price. Try the page on a phone yourself. Many lapsed transfers: check the account shown is right, or offer paying at the hotel too.","اگر بہت سے ہولڈز کا وقت ختم ہو: مہمان تفصیلات یا قیمت پر چھوڑ جاتے ہیں۔ خود فون پر صفحہ آزمائیں۔ اگر بہت سے ٹرانسفر نہ آئیں: دیکھیں کہ دکھایا گیا کھاتہ درست ہے، یا ہوٹل پر ادائیگی کا راستہ بھی دیں۔","",""
+"help.bookingpage.tip2","Staff: Help, ""Your branch's booking page""","Each visitor is counted once a day, by a random name their phone gives itself; nobody is identified.","ہر وزیٹر دن میں ایک بار گنا جاتا ہے، ایک بے ترتیب نام سے جو اس کا فون خود کو دیتا ہے؛ کسی کی شناخت نہیں ہوتی۔","",""
+"help.bookingpage.tip3","Staff: Help, ""Your branch's booking page""","Online bookings with nothing paid yet take at most the share set under ""Booking rules"" of each room type on any night, and always at least one room. Past it the page shows those nights as full and gives your phone number, while the desk and the channels can still sell them. A booking stops counting once anything is paid on it. If the page is full while rooms are free, ask the oldest of those bookings for the advance, or raise the share.","جن آن لائن بکنگز پر ابھی کچھ ادا نہیں ہوا، وہ کسی بھی رات ہر قسم کے کمروں کا زیادہ سے زیادہ وہ حصہ لے سکتی ہیں جو ""بکنگ کے اصول"" میں طے ہے، اور کم از کم ایک کمرہ ہمیشہ۔ اس سے آگے صفحہ ان راتوں کو بھرا ہوا دکھاتا ہے اور آپ کا فون نمبر دیتا ہے، جبکہ ڈیسک اور چینلز یہ کمرے پھر بھی بیچ سکتے ہیں۔ کسی بکنگ پر کچھ بھی ادا ہو جائے تو وہ گنتی سے نکل جاتی ہے۔ اگر کمرے خالی ہوں مگر صفحہ بھرا دکھائے تو ان میں سب سے پرانی بکنگ سے ایڈوانس مانگیں، یا حصہ بڑھا دیں۔","",""
+"help.bookingpage.tip4","Staff: Help, ""Your branch's booking page""","The page can have your own address, such as book.yourhotel.pk, under ""Your own address"". The owner types the name; whoever looks after your domain adds the two records shown; then press ""Check the records"". Once it is in use, guests' links, emails and the QR code lead there. Print new cards for reception then: the old ones still work, and go on to it.","صفحے کا اپنا پتہ ہو سکتا ہے، جیسے book.yourhotel.pk، ""آپ کا اپنا پتہ"" میں۔ مالک نام لکھتا ہے؛ جو آپ کا ڈومین سنبھالتا ہے وہ دکھائے گئے دو ریکارڈ شامل کرتا ہے؛ پھر ""ریکارڈ چیک کریں"" دبائیں۔ استعمال میں آنے کے بعد مہمانوں کے لنک، ای میلز اور QR کوڈ وہیں جاتے ہیں۔ تب ریسیپشن کے لیے نئے کارڈ پرنٹ کریں: پرانے بھی کام کرتے ہیں اور وہیں لے جاتے ہیں۔","",""
+"help.faq.web1.q","Staff: Help, questions","A guest says the website told them to call us.","مہمان کہتا ہے کہ ویب سائٹ نے ہمیں کال کرنے کو کہا۔","",""
+"help.faq.web1.a","Staff: Help, questions","Book them by phone as usual. The page asks a guest to call when no room fits their search, when online bookings not yet paid have taken their share of that room for those nights, when the page is paused, or when one phone or connection has held or booked rooms many times today. If you expected rooms to show, tell the manager.","انہیں معمول کے مطابق فون پر بک کریں۔ صفحہ مہمان کو کال کرنے کو تب کہتا ہے جب ان کی تلاش کے مطابق کوئی کمرہ نہ ہو، جب بغیر ادائیگی والی آن لائن بکنگز نے ان راتوں کے لیے اس کمرے کا اپنا حصہ لے لیا ہو، جب صفحہ عارضی طور پر بند ہو، یا جب ایک فون یا کنکشن نے آج کئی بار کمرے روکے یا بک کیے ہوں۔ اگر آپ کے خیال میں کمرے نظر آنے چاہیے تھے تو مینیجر کو بتائیں۔","",""

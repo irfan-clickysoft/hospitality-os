@@ -12,7 +12,7 @@ import { AuthorizationService } from '../authz/authorization.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { FolioService } from '../folio/folio.service.js';
-import { loadRefundRequests } from '../folio/refund-request-view.js';
+import { loadRefundRequests, waitingVoids } from '../folio/refund-request-view.js';
 import { HousekeepingService } from '../housekeeping/housekeeping.service.js';
 import { HORIZON_DAYS, InventoryService } from '../inventory/inventory.service.js';
 import { MaintenanceExtrasService } from '../maintenance/maintenance-extras.service.js';
@@ -30,7 +30,8 @@ type Trx = Transaction<DB>;
 type Kind = (typeof import('./schemas.js'))['EXCEPTION_KINDS'][number];
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
 const fmt = (m: bigint | string | number, cur: string) => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
-const STALE_RUN_MS = 5 * 60_000;
+/** A run that has not moved for this long has stopped (its server went away): it can be started again. */
+export const STALE_RUN_MS = 5 * 60_000;
 const EARLY_BEFORE_HOUR = 20;
 const BATCH = 25;
 
@@ -77,13 +78,14 @@ export class NightAuditService {
       const out: AuditException[] = [];
       const push = (kind: Kind, severity: 'BLOCKING' | 'WARNING', overridable: boolean, message: string, items: Array<Record<string, unknown>>) => { if (items.length) out.push({ kind, severity, overridable, count: items.length, items: items.slice(0, 50), message }); };
 
-      const sessions = await trx.selectFrom('cashier_session as s').innerJoin('staff_user as u', 'u.id', 's.user_id').select(['s.id', 's.register_name', 'u.full_name']).where('s.property_id', '=', propertyId).where('s.status', '=', 'OPEN').execute();
-      push('OPEN_CASHIER_SESSION', 'BLOCKING', false, 'Every cashier session must be closed and counted before the day can be closed.', sessions.map((s) => ({ sessionId: s.id, register: s.register_name, cashier: s.full_name })));
+      const sessions = await trx.selectFrom('cashier_session as s').innerJoin('staff_user as u', 'u.id', 's.user_id').select(['s.id', 's.user_id', 's.register_name', 's.opened_at', 'u.full_name']).where('s.property_id', '=', propertyId).where('s.status', '=', 'OPEN').execute();
+      push('OPEN_CASHIER_SESSION', 'BLOCKING', false, 'Every cashier session must be closed and counted before the day can be closed.', 
+        await Promise.all(sessions.map(async (s) => ({ sessionId: s.id, cashierId: s.user_id, register: s.register_name, cashier: s.full_name, openedAt: s.opened_at, waitingVoids: await waitingVoids(trx, s.id) }))));
 
-      const overdue = await sql<{ confirmation_no: string; departure: string; room: string | null }>`SELECT r.confirmation_no, l.departure::text AS departure,
+      const overdue = await sql<{ reservation_id: string; confirmation_no: string; departure: string; room: string | null }>`SELECT l.reservation_id, r.confirmation_no, l.departure::text AS departure,
           (SELECT rm.number FROM room_assignment a JOIN room rm ON rm.id = a.room_id WHERE a.assignment_ref = l.id AND a.status = 'IN_HOUSE' LIMIT 1) AS room
         FROM reservation_room l JOIN reservation r ON r.id = l.reservation_id WHERE l.tenant_id = ${currentTenant().tenantId} AND l.property_id = ${propertyId} AND l.status = 'CHECKED_IN' AND l.departure <= ${bd}::date ORDER BY l.departure`.execute(trx);
-      push('DEPARTURE_OVERDUE', 'BLOCKING', true, 'These guests were due to leave. Check them out or extend the stay — otherwise their extra night is not charged.', overdue.rows.map((r) => ({ confirmationNo: r.confirmation_no, room: r.room, departure: r.departure })));
+      push('DEPARTURE_OVERDUE', 'BLOCKING', true, 'These guests were due to leave. Check them out or extend the stay — otherwise their extra night is not charged.', overdue.rows.map((r) => ({ reservationId: r.reservation_id, confirmationNo: r.confirmation_no, room: r.room, departure: r.departure })));
 
       // D4: a day-use guest still in the room. The audit charges the day price; a guest who stays the night should pay for it, so day use comes off first
       const dayUse = await sql<{ reservation_id: string; confirmation_no: string; guest: string; to: string; room: string | null }>`SELECT l.reservation_id, r.confirmation_no, g.full_name AS guest, to_char(l.day_use_to, 'HH24:MI') AS to,
@@ -140,7 +142,7 @@ export class NightAuditService {
       const reopened = await trx.selectFrom('night_audit_run as n').leftJoin('staff_user as u', 'u.id', 'n.reopened_by').select(['n.reopened_at', 'n.reopen_reason', 'u.full_name'])
         .where('n.property_id', '=', propertyId).where('n.business_date', '=', pre.businessDate).where('n.status', '=', 'REOPENED').orderBy('n.reopened_at', 'desc').limit(1).executeTakeFirst();
       const blocking = pre.exceptions.filter((e) => e.severity === 'BLOCKING');
-      return { businessDate: pre.businessDate, lastCompleted: last ? { businessDate: last.business_date, completedAt: last.completed_at, runId: last.id } : null,
+      return { businessDate: pre.businessDate, lastCompleted: last ? { businessDate: last.business_date, completedAt: last.completed_at, runId: last.id, automatic: last.mode === 'AUTO' } : null,
         currentRun: cur ? { id: cur.id, status: cur.status, startedAt: cur.started_at, error: cur.error } : null,
         reopened: reopened ? { at: reopened.reopened_at, by: reopened.full_name, reason: reopened.reopen_reason } : null,
         exceptions: pre.exceptions, canStart: !blocking.some((e) => !e.overridable), needsOverride: blocking.filter((e) => e.overridable).map((e) => e.kind) };
@@ -148,7 +150,8 @@ export class NightAuditService {
   }
 
   // ───────────── starting and resuming ─────────────
-  async start(propertyId: string, userId: string, i: z.infer<typeof S.StartRun>) {
+  /** `mode` AUTO: started by the clock (automatic.ts), under the name of whoever switched that on. A person who finishes a run the clock began is the one who closed the day. */
+  async start(propertyId: string, userId: string, i: z.infer<typeof S.StartRun>, mode: 'MANUAL' | 'AUTO' = 'MANUAL') {
     const existing = await this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId);
       return trx.selectFrom('night_audit_run').selectAll().where('property_id', '=', propertyId).where('business_date', '=', p.business_date).where('status', 'in', ['RUNNING', 'FAILED']).orderBy('started_at', 'desc').executeTakeFirst();
@@ -158,7 +161,8 @@ export class NightAuditService {
       const stale = existing.status === 'RUNNING' && this.clock.now() - new Date(existing.updated_at).getTime() > STALE_RUN_MS;
       if (existing.status === 'RUNNING' && !stale) throw fail(409, 'AUDIT_RUNNING', 'A night audit is already running for this day.');
       runId = existing.id;                                                                       // resume: completed steps are not repeated
-      await this.tdb.tx((trx) => trx.updateTable('night_audit_run').set({ status: 'RUNNING', error: null, resumed_count: existing.resumed_count + 1, updated_at: new Date(this.clock.now()) }).where('id', '=', runId).execute());
+      await this.tdb.tx((trx) => trx.updateTable('night_audit_run').set({ status: 'RUNNING', error: null, resumed_count: existing.resumed_count + 1, updated_at: new Date(this.clock.now()),
+        ...(mode === 'MANUAL' && existing.mode === 'AUTO' ? { mode, started_by: userId } : {}) }).where('id', '=', runId).execute());
       await this.tdb.tx((trx) => this.audit.record(trx, { action: 'night_audit.resume', resourceType: 'night_audit_run', resourceId: runId, propertyId, note: stale ? 'resumed a stalled run' : 'resumed after a failed step' }));
     } else {
       const pre = await this.precheck(propertyId);
@@ -175,26 +179,12 @@ export class NightAuditService {
         });
       }
       if (used.length) await this.res.requireFreshMfa();
-      runId = await this.createRun(propertyId, userId, pre.businessDate, used);
+      runId = await this.createRun(propertyId, userId, pre.businessDate, used, mode);
     }
     return this.execute(propertyId, runId, userId);
   }
 
-  /**
-   * D4 slice 5 (18.17): the automatic run. It starts only when nothing would stop a person — every blocking exception makes it wait, as do the warnings if
-   * the branch asked for that — and it never overrides anything. It runs in the name of the person who turned it on (the caller checks they still may).
-   * A day that already has a run (going, stopped or done) is left to the people.
-   */
-  async startAutomatic(propertyId: string, userId: string, waitOnWarnings: boolean): Promise<{ outcome: 'WAITING'; businessDate: string; reasons: Array<{ kind: string; severity: string; count: number; message: string }> } | { outcome: 'STARTED'; businessDate: string; runId: string }> {
-    const pre = await this.precheck(propertyId);
-    const reasons = pre.exceptions.filter((e) => e.severity === 'BLOCKING' || waitOnWarnings).map((e) => ({ kind: e.kind, severity: e.severity, count: e.count, message: e.message }));
-    if (reasons.length) return { outcome: 'WAITING', businessDate: pre.businessDate, reasons };
-    const runId = await this.createRun(propertyId, userId, pre.businessDate, [], 'AUTO');
-    await this.execute(propertyId, runId, userId).catch((e: unknown) => { if (!(e instanceof HttpException)) throw e; });   // a step that fails stops the run (FAILED): the desk resumes it
-    return { outcome: 'STARTED', businessDate: pre.businessDate, runId };
-  }
-
-  private async createRun(propertyId: string, userId: string, bd: string, overrides: Array<{ kind: string; reason: string }>, mode: 'MANUAL' | 'AUTO' = 'MANUAL'): Promise<string> {
+  private async createRun(propertyId: string, userId: string, bd: string, overrides: Array<{ kind: string; reason: string }>, mode: 'MANUAL' | 'AUTO'): Promise<string> {
     return this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId, true);
       if (p.business_date !== bd) throw fail(409, 'STALE_BUSINESS_DATE', 'The business date changed while you were checking. Look again.');
@@ -207,7 +197,7 @@ export class NightAuditService {
         throw e;
       }
       await trx.insertInto('night_audit_step').values(STEPS.map((k, n) => ({ tenant_id: currentTenant().tenantId, run_id: run.id, step_key: k, seq: n + 1 }))  as never).execute();
-      await this.audit.record(trx, { action: 'night_audit.start', resourceType: 'night_audit_run', resourceId: run.id, propertyId, after: { businessDate: bd, overrides, mode }, reasonCode: overrides.length ? 'AUDIT_OVERRIDE' : undefined, note: (mode === 'AUTO' ? 'started by itself at the set time' : overrides.map((o) => `${o.kind}: ${o.reason}`).join('; ')) || undefined });
+      await this.audit.record(trx, { action: 'night_audit.start', resourceType: 'night_audit_run', resourceId: run.id, propertyId, after: { businessDate: bd, overrides, ...(mode === 'AUTO' ? { automatic: true } : {}) }, reasonCode: overrides.length ? 'AUDIT_OVERRIDE' : undefined, note: overrides.map((o) => `${o.kind}: ${o.reason}`).join('; ') || (mode === 'AUTO' ? 'by itself, at the hour set for this branch' : undefined) });
       return run.id;
     });
   }
@@ -344,7 +334,7 @@ export class NightAuditService {
         (SELECT count(*)::int FROM late_arrival_hold WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${bd}::date AND outcome = 'HELD') AS held,
         (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_in_business_date = ${bd}::date) AS arrivals,
         (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_out_business_date = ${bd}::date) AS departures,
-        (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'CHECKED_IN') AS in_house,
+        (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'CHECKED_IN' AND arrival <= ${bd}::date) AS in_house,
         (SELECT count(*)::int FROM reservation_history h WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.action = 'NO_SHOW' AND h.occurred_at > ${since} AND ${notUndone}) AS no_shows,
         (SELECT count(*)::int FROM reservation_history h WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.action = 'CANCEL' AND h.occurred_at > ${since} AND ${notUndone}) AS cancellations`.execute(trx)).rows[0]!;
     const rev = await sql<{ txn_code: string; room_type_id: string | null; source: string | null; n: number; amount: string }>`
@@ -393,13 +383,14 @@ export class NightAuditService {
   /**
    * What reopening the most recent closed day would do, and what stands in the way. A day can be reopened only while nothing has been recorded on the
    * day after it (no bill entries, payments, check-ins or check-outs, cashier drawers, deposits or orders), so nothing dated on that day has to move.
+   * A guest who arrived on that day before the late audit was run does not count: their stay started ahead of the open day, and may again.
    */
   async reopenCheck(propertyId: string) { return this.tdb.tx((trx) => this.reopenPlan(trx, propertyId, false)); }
 
   private async reopenPlan(trx: Trx, propertyId: string, lock: boolean) {
     const p = await this.prop(trx, propertyId, lock);
     const t = currentTenant().tenantId;
-    const run = await trx.selectFrom('night_audit_run as n').innerJoin('staff_user as u', 'u.id', 'n.started_by').select(['n.id', 'n.business_date', 'n.started_at', 'n.completed_at', 'n.summary', 'u.full_name'])
+    const run = await trx.selectFrom('night_audit_run as n').innerJoin('staff_user as u', 'u.id', 'n.started_by').select(['n.id', 'n.business_date', 'n.started_at', 'n.completed_at', 'n.summary', 'n.mode', 'u.full_name'])
       .where('n.property_id', '=', propertyId).where('n.status', '=', 'COMPLETED').orderBy('n.business_date', 'desc').limit(1).executeTakeFirst();
     const blockers: Array<{ kind: string; count: number }> = [];
     if (!run) return { canReopen: false, businessDate: p.business_date, run: null, blockers: [{ kind: 'NOTHING_CLOSED', count: 0 }], noShows: [] as ReopenNoShow[] };
@@ -408,8 +399,8 @@ export class NightAuditService {
     const c = (await sql<Record<string, number>>`SELECT
         (SELECT count(*)::int FROM folio_posting WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${next}::date) AS postings,
         (SELECT count(*)::int FROM payment WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${next}::date) AS payments,
-        (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_in_business_date = ${next}::date) AS check_ins,
-        (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_out_business_date = ${next}::date) AS check_outs,
+        (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_in_business_date = ${next}::date AND checked_in_at > ${run.completed_at}) AS check_ins,
+        (SELECT count(*)::int FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND checked_out_business_date = ${next}::date AND checked_out_at > ${run.completed_at}) AS check_outs,
         (SELECT count(*)::int FROM cashier_session WHERE tenant_id = ${t} AND property_id = ${propertyId} AND (opened_business_date = ${next}::date OR status = 'OPEN')) AS cashier,
         (SELECT count(*)::int FROM cash_handover WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${next}::date) AS handovers,
         (SELECT count(*)::int FROM security_deposit_event WHERE tenant_id = ${t} AND property_id = ${propertyId} AND business_date = ${next}::date) AS deposits,
@@ -430,7 +421,7 @@ export class NightAuditService {
     const noShows: ReopenNoShow[] = ns.rows.map((x) => ({ reservationId: x.reservation_id, lineId: x.line_id, confirmationNo: x.confirmation_no, guest: x.guest, roomType: x.room_type, arrival: x.arrival, departure: x.departure,
       fee: fmt(fees.filter((f) => f.reservation_id === x.reservation_id).reduce((a, f) => a + BigInt(f.amount_minor), 0n), p.currency) }));
     return { canReopen: blockers.length === 0, businessDate: next, reopensTo: day,
-      run: { id: run.id, businessDate: day, closedAt: run.completed_at, closedBy: run.full_name, summary: run.summary }, blockers, noShows };
+      run: { id: run.id, businessDate: day, closedAt: run.completed_at, closedBy: run.full_name, automatic: run.mode === 'AUTO', summary: run.summary }, blockers, noShows };
   }
 
   /** The no-show fees this run charged (not yet taken back), by reservation. */
@@ -501,7 +492,7 @@ export class NightAuditService {
       const run = await trx.selectFrom('night_audit_run').selectAll().where('id', '=', runId).where('property_id', '=', propertyId).executeTakeFirst();
       if (!run) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Night audit run not found' });
       const steps = await trx.selectFrom('night_audit_step').selectAll().where('run_id', '=', runId).orderBy('seq').execute();
-      return { id: run.id, businessDate: run.business_date, status: run.status, mode: run.mode, startedBy: run.started_by, startedAt: run.started_at, completedAt: run.completed_at, resumedCount: run.resumed_count, overrides: run.overrides, error: run.error, summary: run.summary,
+      return { id: run.id, businessDate: run.business_date, status: run.status, mode: run.mode, automatic: run.mode === 'AUTO', startedBy: run.started_by, startedAt: run.started_at, completedAt: run.completed_at, resumedCount: run.resumed_count, overrides: run.overrides, error: run.error, summary: run.summary,
         reopened: run.reopened_at ? { at: run.reopened_at, by: run.reopened_by, reason: run.reopen_reason, result: run.reopen_result } : null,
         steps: steps.map((s) => ({ key: s.step_key, status: s.status, attempts: s.attempts, startedAt: s.started_at, finishedAt: s.finished_at, result: s.result, error: s.error })) };
     });
@@ -509,7 +500,7 @@ export class NightAuditService {
   async runs(propertyId: string, limit: number) {
     return this.tdb.tx(async (trx) => {
       await this.prop(trx, propertyId);
-      const rows = await trx.selectFrom('night_audit_run').select(['id', 'business_date', 'status', 'started_at', 'completed_at', 'resumed_count', 'error', 'reopened_at', 'reopen_reason']).where('property_id', '=', propertyId).orderBy('business_date', 'desc').orderBy('started_at', 'desc').limit(limit).execute();
+      const rows = await trx.selectFrom('night_audit_run').select(['id', 'business_date', 'status', 'mode', 'started_at', 'completed_at', 'resumed_count', 'error', 'reopened_at', 'reopen_reason']).where('property_id', '=', propertyId).orderBy('business_date', 'desc').orderBy('started_at', 'desc').limit(limit).execute();
       return { items: rows.map((r) => ({ id: r.id, businessDate: r.business_date, status: r.status, startedAt: r.started_at, completedAt: r.completed_at, resumedCount: r.resumed_count, error: r.error, reopenedAt: r.reopened_at, reopenReason: r.reopen_reason })) };
     });
   }

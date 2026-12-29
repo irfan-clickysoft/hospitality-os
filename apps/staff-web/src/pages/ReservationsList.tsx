@@ -6,6 +6,7 @@ import { money, shortDate } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { NewBooking } from '../desk/NewBooking.js';
 import { WalkIn } from '../desk/WalkIn.js';
+import { useHotelDay } from '../lib/hotel-day.js';
 import type { ListItem } from '../desk/types.js';
 import { ResStatus, StatusBadge } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
@@ -30,7 +31,7 @@ export function ReservationsList() {
   const { t, locale } = useT();
   const { property, can } = useAuth();
   const route = useRoute(); const setQuery = useSetQuery();
-  const bd = property!.businessDate; const base = `/v1/properties/${property!.id}`;
+  const day = useHotelDay(); const bd = day.businessDate; const base = `/v1/properties/${property!.id}`;
   const view = VIEWS.find((v) => v === route.query.get('view')) ?? 'upcoming';
   const q = route.query.get('q') ?? '';
   const [dlg, setDlg] = useState<'new' | 'walkin' | null>(null);
@@ -95,8 +96,8 @@ export function ReservationsList() {
       {picking && <RecentRuns key={runs} />}
       {changing && <BulkChange items={[...picked.values()]} onDone={() => { list.reload(); setRuns((n) => n + 1); }} onClose={() => { setChanging(false); setPicked(new Map()); list.reload(); }} />}
       {cursor && <p className="center"><button disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? t('common.loading') : t('rl.more')}</button></p>}
-      {dlg === 'new' && <NewBooking initial={{ arrival: bd }} businessDate={bd} onClose={() => { setDlg(null); list.reload(); }} onOpenReservation={(id) => { setDlg(null); navigate(`/reservations/${id}`); }} />}
-      {dlg === 'walkin' && <WalkIn businessDate={bd} onClose={() => { setDlg(null); list.reload(); }} onOpenReservation={(id) => { setDlg(null); navigate(`/reservations/${id}`); }} />}
+      {dlg === 'new' && day.ready && <NewBooking initial={{ arrival: day.arrivalDate }} businessDate={day.businessDate} today={day.arrivalDate} onClose={() => { setDlg(null); list.reload(); }} onOpenReservation={(id) => { setDlg(null); navigate(`/reservations/${id}`); }} />}
+      {dlg === 'walkin' && day.ready && <WalkIn businessDate={day.businessDate} arrivalDate={day.arrivalDate} onClose={() => { setDlg(null); list.reload(); }} onOpenReservation={(id) => { setDlg(null); navigate(`/reservations/${id}`); }} />}
     </section>
   );
 }

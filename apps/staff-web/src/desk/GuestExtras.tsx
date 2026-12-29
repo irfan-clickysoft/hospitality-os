@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
@@ -15,26 +15,61 @@ interface Level { id: string; code: string; name: string; nameUr: string | null;
 interface Lists { preferences: Option[]; vipLevels: Level[] }
 interface Amount { amount: string; currency: string }
 interface Merge { id: string; keepId: string; keepName: string; mergeId: string; mergeName: string; reason: string; by: string | null; at: string; mine: boolean; status?: string; moved?: Record<string, number> | null }
+interface Food { most: Array<{ name: string; quantity: number; orders: number; last: string }>; lastStay: { reservationId: string; branch: string; items: Array<{ on: string; name: string; variant: string | null; quantity: number; extras: string[]; without: string[]; note: string | null }> } | null }
 interface Profile {
-  guestId: string; mergedInto: string | null; vipLevel: Level | null;
+  guestId: string; mergedInto: string | null; vipLevel: Level | null; company: { id: string; name: string } | null; designation: string | null; food: Food;
   preferences: Array<{ optionId: string; category: string; code: string; name: string; nameUr: string | null; roomMatch: string | null; note: string | null; source?: 'STAFF' | 'GUEST' }>;
   consent: Array<{ channel: string; purpose: string; granted: boolean; source: string; at: string; by: string | null }>;
   summary: { stays: number; nights: number; firstStay: string | null; lastStay: string | null; spend: { total: Amount; byType: Array<{ type: string; amount: Amount }> } };
   duplicates: Array<{ id: string; fullName: string; phone: string | null; email: string | null; reasons: string[] }>;
   pendingMerges: Merge[];
 }
-const CATS = ['ROOM', 'FLOOR', 'PILLOW', 'DIET', 'OTHER'] as const;
+const CATS = ['DRINK', 'DIET', 'PARKING', 'ROOM', 'FLOOR', 'PILLOW', 'OTHER'] as const;
+/** Owners and top executives: staff are reminded that a VIP level can be given. It is never given by itself. */
+export const TOP_JOB = /\b(owner|founder|co-?founder|partner|chair(man|woman|person)?|president|director|md|managing director|chief|c[a-z]o)\b/i;
 const CHANNELS = ['WHATSAPP', 'SMS', 'EMAIL'] as const;
 const PURPOSES = ['SERVICE', 'MARKETING'] as const;
 export const nameIn = (x: { name: string; nameUr: string | null }, locale: string) => (locale === 'ur' && x.nameUr ? x.nameUr : x.name);
 /** The business's preference list and VIP levels, kept for ten minutes: the same for every branch. */
 export const useGuestLists = () => useLive<Lists>('/v1/guest-lists', 600_000, 'guest-lists');
 
-/** The parts of a guest's profile beyond contact details: what they spent, their VIP level, preferences, consent, and other profiles that may be the same person. */
-export function GuestExtras({ id, editable, onChanged, onOpen }: { id: string; editable: boolean; onChanged: () => void; onOpen?: (id: string) => void }) {
+/** What was ordered, as the kitchen saw it: "2 × Steak (large): without onion · Well done". */
+const dishText = (x: NonNullable<Food['lastStay']>['items'][number], t: (k: Key, p?: Record<string, string | number>) => string) =>
+  [`${x.quantity} × ${x.name}${x.variant ? ` (${x.variant})` : ''}`, ...x.extras, x.without.length ? t('gx.without', { what: x.without.join(', ') }) : '', x.note ?? ''].filter(Boolean).join(' · ');
+
+/** On the booking and at check-in: who the guest is at their company, what they like, and what they ate last time. Nothing is shown for a guest nothing is known about. */
+export function GuestKnown({ guestId, heading = 'h2' }: { guestId: string; heading?: 'h2' | 'h3' }) {
   const { t, locale } = useT();
+  const { can } = useAuth();
+  const d = useLive<Profile>(can('guest.view') ? `/v1/guests/${guestId}/profile` : null, 60_000).data;
+  if (!d) return null;
+  const job = [d.designation, d.company?.name].filter(Boolean).join(', ');
+  if (!job && !d.vipLevel && !d.preferences.length && !d.food.most.length) return null;
+  const H = heading;
+  return (
+    <section className="ctx-card" aria-labelledby="ctx-known"><H id="ctx-known">{t('gx.known')}</H>
+      {d.vipLevel && <p><StatusBadge tone="info" icon="info">{nameIn(d.vipLevel, locale)}</StatusBadge></p>}
+      {job && <p className="small">{job}</p>}
+      {d.preferences.length > 0 && <ul className="plain small">{d.preferences.map((x) => <li key={x.optionId}>{nameIn(x, locale)}{x.note ? `: ${x.note}` : ''}</li>)}</ul>}
+      {d.food.most.length > 0 && <p className="small">{t('gx.usually', { what: d.food.most.slice(0, 4).map((x) => x.name).join(', ') })}</p>}
+    </section>
+  );
+}
+
+/** A note on a chosen preference ("steak medium, biryani", the car's number), saved when the field is left. */
+function PrefNote({ label, value, disabled, onSave }: { label: string; value: string; disabled: boolean; onSave: (v: string) => void }) {
+  const { t } = useT();
+  const [v, setV] = useState(value);
+  return <label className="small">{t('gx.noteFor', { what: label })}<input value={v} maxLength={200} disabled={disabled} onChange={(e) => setV(e.target.value)} onBlur={() => { if (v.trim() !== value.trim()) onSave(v); }} /></label>;
+}
+
+/** The parts of a guest's profile beyond contact details: what they spent, their VIP level, preferences, consent, and other profiles that may be the same person. */
+export function GuestExtras({ id, saves = 0, editable, onChanged, onOpen }: { id: string; saves?: number; editable: boolean; onChanged: () => void; onOpen?: (id: string) => void }) {
+  const { t, locale } = useT();
+  const { can } = useAuth();
   const p = useLive<Profile>(`/v1/guests/${id}/profile`, 60_000);
   const lists = useGuestLists();
+  useEffect(() => { if (saves) p.reload(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [saves]);
   const { busy, problem, run, clear } = useAction();
   const [mine, setMine] = useState<Map<string, string> | null>(null);     // the ticks as just changed, shown at once while they are saved
   if (!p.data || !lists.data) return <Waiting on={[p, lists]} rows={3} />;
@@ -56,6 +91,17 @@ export function GuestExtras({ id, editable, onChanged, onOpen }: { id: string; e
         </>)}
       </section>
 
+      <section className="card inner stack" aria-labelledby={`gx-f-${id}`}>
+        <h3 id={`gx-f-${id}`}>{t('gx.food')}</h3>
+        {!d.food.lastStay ? <p className="muted small">{t('gx.noFood')}</p> : (<>
+          <h4 className="small">{t('gx.most')}</h4>
+          <ul className="plain small">{d.food.most.map((x) => <li key={x.name} className="row between"><span>{x.name}</span><span className="muted">{t('gx.times', { n: x.orders, date: shortDate(x.last, locale) })}</span></li>)}</ul>
+          <h4 className="small">{t('gx.lastFood', { branch: d.food.lastStay.branch })}</h4>
+          <ul className="plain small">{d.food.lastStay.items.map((x, i) => <li key={i} className="row between"><span>{dishText(x, t)}</span><span className="muted">{shortDate(x.on, locale)}</span></li>)}</ul>
+          <p className="muted small">{t('gx.foodHint')}</p>
+        </>)}
+      </section>
+
       <section className="card inner stack" aria-labelledby={`gx-v-${id}`}>
         <h3 id={`gx-v-${id}`}>{t('gx.vip')}</h3>
         <label>{t('gx.level')}
@@ -64,6 +110,8 @@ export function GuestExtras({ id, editable, onChanged, onOpen }: { id: string; e
             {L.vipLevels.filter((l) => l.active || l.id === d.vipLevel?.id).map((l) => <option key={l.id} value={l.id}>{nameIn(l, locale)}</option>)}
           </select>
         </label>
+        {d.company && !can('company.view') && <p className="small">{t('gp.company')}: {d.company.name}</p>}   {/* the list of companies is not theirs to see, so there is no box to choose from */}
+        {!d.vipLevel && d.designation && TOP_JOB.test(d.designation) && <p className="small"><StatusBadge tone="info" icon="info">{t('gx.topJob', { job: d.designation })}</StatusBadge></p>}
         {d.vipLevel && <p className="muted small">{[d.vipLevel.amenity && t('gx.amenity', { what: d.vipLevel.amenity }), d.vipLevel.arrivalAlert && t('gx.alert', { what: d.vipLevel.arrivalAlert })].filter(Boolean).join(' · ')}</p>}
       </section>
 
@@ -78,6 +126,7 @@ export function GuestExtras({ id, editable, onChanged, onOpen }: { id: string; e
               <div className="row wrap">{opts.map((o) => (
                 <label key={o.id} className="check"><input type="checkbox" checked={chosen.has(o.id)} disabled={!editable} onChange={(e) => { const n = new Map(chosen); if (e.target.checked) n.set(o.id, ''); else n.delete(o.id); void setPrefs(n); }} /> {nameIn(o, locale)}{o.roomMatch && <span className="muted small"> ({t('gx.usedForRoom')})</span>}</label>))}
               </div>
+              {opts.filter((o) => chosen.has(o.id)).map((o) => <PrefNote key={`${o.id}:${chosen.get(o.id)}`} label={nameIn(o, locale)} value={chosen.get(o.id)!} disabled={!editable} onSave={(v) => void setPrefs(new Map(chosen).set(o.id, v))} />)}
             </fieldset>);
         })}
         {d.preferences.some((x) => x.source === 'GUEST') && <p className="muted small">{t('gx.fromGuest', { list: d.preferences.filter((x) => x.source === 'GUEST').map((x) => nameIn(x, locale)).join(', ') })}</p>}
@@ -99,7 +148,7 @@ export function GuestExtras({ id, editable, onChanged, onOpen }: { id: string; e
                     {!v && <option value="">{t('gx.notAsked')}</option>}
                     <option value="yes">{t('gx.yes')}</option><option value="no">{t('gx.no')}</option>
                   </select>
-                  {v && <div className="muted small">{v.by ?? ''}</div>}
+                  {v && <div className="muted small">{v.by ?? (v.source === 'BOOKING_PAGE' || v.source === 'EMAIL_LINK' ? t(`gx.src.${v.source}` as Key) : '')}</div>}   {/* the guest's own word has no staff member */}
                 </td>);
             })}</tr>))}</tbody>
         </table>
@@ -186,6 +235,7 @@ export function GuestLists() {
   const lists = useGuestLists();
   const { busy, problem, run, clear } = useAction();
   const [pref, setPref] = useState({ category: 'OTHER', name: '', nameUr: '', roomMatch: '' });
+  const [edit, setEdit] = useState<{ id: string; rank: string; amenity: string; arrivalAlert: string } | null>(null);
   const [lvl, setLvl] = useState({ name: '', rank: '2', amenity: '', arrivalAlert: '' });
   const editable = !!me?.grants.some((g) => g.permission === 'property.manage' && g.scopeType === 'TENANT');
   if (!lists.data) return <Waiting on={[lists]} />;
@@ -201,7 +251,15 @@ export function GuestLists() {
         <li key={l.id} className={`card inner stack${l.active ? '' : ' struck'}`}>
           <div className="row between"><strong>{nameIn(l, locale)}</strong><span className="muted small">{t('gl.rank', { n: l.rank })}</span></div>
           <p className="muted small">{[l.amenity && t('gx.amenity', { what: l.amenity }), l.arrivalAlert && t('gx.alert', { what: l.arrivalAlert })].filter(Boolean).join(' · ') || t('gl.nothingExtra')}</p>
-          {editable && <div className="actions"><button disabled={busy} onClick={() => void go(() => api('PATCH', `/v1/guest-lists/vip-levels/${l.id}`, { active: !l.active }))}>{l.active ? t('seg.switchOff') : t('seg.switchOn')}</button></div>}
+          {editable && edit?.id !== l.id && <div className="actions"><button disabled={busy} onClick={() => setEdit({ id: l.id, rank: String(l.rank), amenity: l.amenity ?? '', arrivalAlert: l.arrivalAlert ?? '' })}>{t('gl.edit')}</button><button disabled={busy} onClick={() => void go(() => api('PATCH', `/v1/guest-lists/vip-levels/${l.id}`, { active: !l.active }))}>{l.active ? t('seg.switchOff') : t('seg.switchOn')}</button></div>}
+          {editable && edit?.id === l.id && (
+            <div className="stack">
+              <label>{t('gl.rankLabel')}<input type="number" min={1} max={9} dir="ltr" value={edit.rank} onChange={(e) => setEdit({ ...edit, rank: e.target.value })} /></label>
+              <label>{t('gl.amenity')}<input value={edit.amenity} maxLength={200} onChange={(e) => setEdit({ ...edit, amenity: e.target.value })} /></label>
+              <label>{t('gl.arrivalAlert')}<input value={edit.arrivalAlert} maxLength={300} onChange={(e) => setEdit({ ...edit, arrivalAlert: e.target.value })} /></label>
+              <p className="muted small">{t('gl.editHint')}</p>
+              <div className="actions"><button onClick={() => setEdit(null)}>{t('common.cancel')}</button><button className="primary" disabled={busy} onClick={() => void go(() => api('PATCH', `/v1/guest-lists/vip-levels/${l.id}`, { rank: Math.min(9, Math.max(1, Number(edit.rank) || 1)), amenity: edit.amenity.trim() || null, arrivalAlert: edit.arrivalAlert.trim() || null }), () => setEdit(null))}>{t('gl.save')}</button></div>
+            </div>)}
         </li>))}</ul>
       {editable && (
         <fieldset className="card inner stack"><legend>{t('gl.addLevel')}</legend>

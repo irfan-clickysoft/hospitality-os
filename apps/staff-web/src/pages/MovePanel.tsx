@@ -3,7 +3,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { addDays, money } from '../lib/format.js';
+import { addDays, money, houseCurrency } from '../lib/format.js';
 import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive, useWork } from '../state.js';
 import type { Amount, RackRoom } from '../desk/types.js';
@@ -66,7 +66,7 @@ export function MovePanel({ stay, onClose, onDone }: { stay: Stay; onClose: () =
     return cur;
   };
   const priceOk = pm === 'KEEP' || (!!pre.data && !!pre.data.nights.length && (pm === 'ADD' ? amtOk : (pAmt.trim() === '' || (/^\d{1,9}(\.\d{1,2})?$/.test(pAmt.trim()) && (pOff !== 'PCT' || Number(pAmt) <= 100)))) && (pm !== 'NEW_RATE' || pre.data.nights.every((n) => n.newRate)) && !!pWhy.code);
-  const showMoney = (minor: number) => money({ amount: (minor / 100).toFixed(2), currency: pre.data?.nights[0]?.current.currency ?? 'PKR' });
+  const showMoney = (minor: number) => money({ amount: (minor / 100).toFixed(2), currency: pre.data?.nights[0]?.current.currency ?? houseCurrency() });
   const needAccept = !!chosen && chosen.group === 'cleaning';
   const dueOut = (rack.data?.rooms ?? []).filter((x) => x.roomTypeId === ln.roomType.id && x.dueOutToday).length;
   const age = rack.updatedAt ? Math.max(0, Math.round((Date.now() - rack.updatedAt) / 1000)) : null;

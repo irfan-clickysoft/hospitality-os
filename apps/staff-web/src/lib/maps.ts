@@ -1,4 +1,4 @@
-import { type Locale } from '../i18n/index.js';
+import { type Locale } from './format.js';
 /** Where a branch is on Google Maps, worked out from the link and address staff entered in the branch's settings. */
 
 /** Coordinates written in a Google Maps link: a pin (`!3d…!4d…`), a search or place query (`?q=33.6,73.0`), or the view it was copied from (`@33.6,73.0,17z`). */

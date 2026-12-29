@@ -1,6 +1,6 @@
--- Phase 2, work package D2, slice 1: several contacts per company, each with roles (07.05, 11.12), and links between profiles: a guest who works for a
--- company, and guests who are family (07.17). A link shows on both profiles. The company's one contact so far becomes its first contact, for bookings
--- and bills; the old columns stay as they are, so nothing that reads them changes.
+-- Phase 2, work package D2, slice 1: several contacts per company, each with roles (07.05, 11.12), and links between profiles: guests who are family
+-- (07.17). A link shows on both profiles. The company a guest works for is the guest's own company and designation (0146). The company's one contact so
+-- far becomes its first contact, for bookings and bills; the old columns stay as they are, so nothing that reads them changes.
 
 CREATE TABLE company_contact (
   tenant_id    uuid NOT NULL REFERENCES tenant(id),
@@ -35,25 +35,21 @@ CREATE TABLE guest_link (
   tenant_id      uuid NOT NULL REFERENCES tenant(id),
   id             uuid NOT NULL DEFAULT gen_random_uuid(),
   guest_id       uuid NOT NULL,
-  kind           text NOT NULL CHECK (kind IN ('WORKS_FOR', 'FAMILY')),
-  company_id     uuid,
-  other_guest_id uuid,
-  relation       text CHECK (relation IS NULL OR length(relation) BETWEEN 2 AND 40),   -- "spouse", "son", "Finance manager": as the desk writes it
+  kind           text NOT NULL CHECK (kind IN ('FAMILY')),                             -- room for other kinds of link later
+  other_guest_id uuid NOT NULL,
+  relation       text CHECK (relation IS NULL OR length(relation) BETWEEN 2 AND 40),   -- "spouse", "son": as the desk writes it
   created_by     uuid,
   created_at     timestamptz NOT NULL DEFAULT now(),
   removed_by     uuid,
   removed_at     timestamptz,
   PRIMARY KEY (tenant_id, id),
   FOREIGN KEY (tenant_id, guest_id) REFERENCES guest (tenant_id, id),
-  FOREIGN KEY (tenant_id, company_id) REFERENCES company (tenant_id, id),
   FOREIGN KEY (tenant_id, other_guest_id) REFERENCES guest (tenant_id, id),
-  CHECK ((kind = 'WORKS_FOR' AND company_id IS NOT NULL AND other_guest_id IS NULL) OR (kind = 'FAMILY' AND other_guest_id IS NOT NULL AND company_id IS NULL AND other_guest_id <> guest_id)),
+  CHECK (other_guest_id <> guest_id),
   CHECK ((removed_at IS NULL) = (removed_by IS NULL))
 );
-CREATE UNIQUE INDEX guest_link_company_uq ON guest_link (tenant_id, guest_id, company_id) WHERE kind = 'WORKS_FOR' AND removed_at IS NULL;
 CREATE UNIQUE INDEX guest_link_family_uq ON guest_link (tenant_id, least(guest_id, other_guest_id), greatest(guest_id, other_guest_id)) WHERE kind = 'FAMILY' AND removed_at IS NULL;
 CREATE INDEX guest_link_other ON guest_link (tenant_id, other_guest_id) WHERE removed_at IS NULL;
-CREATE INDEX guest_link_company ON guest_link (tenant_id, company_id) WHERE removed_at IS NULL;
 ALTER TABLE guest_link ENABLE ROW LEVEL SECURITY;
 ALTER TABLE guest_link FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON guest_link USING (tenant_id = current_tenant_id()) WITH CHECK (tenant_id = current_tenant_id());

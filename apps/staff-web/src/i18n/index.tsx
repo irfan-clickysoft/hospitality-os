@@ -3,7 +3,8 @@ import { en, type Key } from './en.js';
 import { ur } from './ur.js';
 import { ar } from './ar.js';
 
-export type Locale = 'en' | 'ur' | 'ar';
+import { intlTag, type Locale } from '../lib/format.js';                 // kept in lib/format.ts: the public booking page needs them, and none of the texts
+export { intlTag, type Locale };
 export const LOCALES: readonly Locale[] = ['en', 'ur', 'ar'];
 /** Each language named in itself, as a person looking for theirs reads it. */
 export const LANGUAGE_NAMES: Record<Locale, string> = { en: 'English', ur: 'اردو', ar: 'العربية' };
@@ -11,8 +12,6 @@ export const LANGUAGE_NAMES: Record<Locale, string> = { en: 'English', ur: 'ار
 export const DICTIONARIES: Record<Locale, Partial<Record<Key, string>>> = { en, ur, ar };
 export const isRtl = (l: Locale): boolean => l === 'ur' || l === 'ar';
 const isLocale = (v: unknown): v is Locale => v === 'en' || v === 'ur' || v === 'ar';
-/** The tag for dates and numbers in a language. Digits stay 0–9 in every language, as on bills and receipts. */
-export const intlTag = (l: Locale): string => (l === 'ur' ? 'ur-PK-u-nu-latn' : l === 'ar' ? 'ar-u-nu-latn' : 'en-GB');
 
 /** {name} placeholders. Missing values stay visible rather than silently disappearing. */
 export function translate(locale: Locale, key: Key, vars: Record<string, string | number> = {}): string {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client.js';
 import { useT, intlTag } from '../i18n/index.js';
-import { addDays, money } from '../lib/format.js';
+import { addDays, money, houseCurrency } from '../lib/format.js';
 import { useAuth } from '../state.js';
 import { navigate, useRoute, useSetQuery } from '../shell/router.js';
 import { ErrorLine, Spinner, problemOf } from '../ui/kit.js';
@@ -28,7 +28,7 @@ export function ReportView({ item }: { item: CatalogItem }) {
     return () => { dead = true; };
   }, [pid, item.id, search]);
   const m = data?.meta; const from = m?.from ?? ''; const to = m?.to ?? '';
-  const cur = m?.currency ?? 'PKR';
+  const cur = m?.currency ?? houseCurrency();
   const csvHref = `${root}/${item.id}?${new URLSearchParams([...new URLSearchParams(search).entries(), ['format', 'csv']]).toString()}`;
   const saveView = () => { const name = window.prompt(t('ins.viewName')); if (!name?.trim()) return; const next = [...views.filter((v) => v.name !== name.trim()), { name: name.trim(), q: search }]; setViews(next); try { localStorage.setItem(viewsKey(pid, item.id), JSON.stringify(next)); } catch { /* not saved */ } };
   const applyView = (q: string) => { const p = new URLSearchParams(q); const patch: Record<string, string | null> = { basis: null, from: null, to: null, view: null, group: null }; p.forEach((v, k) => { patch[k] = v; }); setQuery(patch); };

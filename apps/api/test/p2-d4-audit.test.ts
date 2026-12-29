@@ -1,11 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { NightAuditAutoService } from '../src/night-audit/auto.js';
-import { runWithTenant } from '../src/tenancy/tenant-context.js';
 import { testClock } from './harness.js';
 import { p1Kit } from './p1-kit.js';
 
-// Phase 2, work package D4, slice 5 (docs/opera-gap-analysis/03-phase-2-plan.md): the night audit on a schedule when its pre-checks pass (18.17), and the
-// income audit the morning after, with each line marked as checked or corrected and the day signed off (18.18).
+// Phase 2, work package D4, slice 5 (docs/opera-gap-analysis/03-phase-2-plan.md): the income audit the morning after, with each line marked as checked or
+// corrected and the day signed off (18.18). The night audit running by itself (18.17) is main's automatic night run (night-run-automatic.test.ts).
 const K = p1Kit('dau5');
 const { call, ok, code, key, at, hotel, u, setBd, staff, guest, checkIn, adminDb } = K;
 beforeAll(() => K.setup());
@@ -18,90 +16,10 @@ const book = async (w: W, arrival: string, departure: string) => {
   const opt = q.options.find((x: any) => x.roomType.code === 'STD' && x.plan.code === 'BAR');
   return ok(call('POST', u(w, 'reservations'), O(), { guestId: await guest(), source: 'PHONE', lines: [{ quoteToken: opt.quoteToken }] }, key()), 201) as Promise<{ id: string; confirmationNo: string; lines: Array<{ id: string }> }>;
 };
-const round = () => runWithTenant({ tenantId: K.k.T.tenantId, requestId: 'test' }, () => K.k.app.get(NightAuditAutoService).roundForTenant());
 const bdOf = async (w: W) => (await adminDb.selectFrom('property').select('business_date').where('id', '=', w.pid).executeTakeFirstOrThrow()).business_date;
 const inbox = async (w: W, h = O()) => (await ok(call('GET', u(w, 'inbox'), h))).items as Array<{ id: string; kind: string; count?: number; title?: string }>;
 const audits = (w: W, action: string) => adminDb.selectFrom('audit_log').select(['note']).where('property_id', '=', w.pid).where('action', '=', action).execute();
 const checkOut = (w: W, r: { id: string; lines: Array<{ id: string }> }, body: Record<string, unknown> = {}) => ok(call('POST', u(w, `reservations/${r.id}/rooms/${r.lines[0].id}/check-out`), OM(), body));
-
-describe('the night audit on a schedule', () => {
-  it('runs by itself at the set time when nothing stands in the way, waits while something does, and stays within its window', async () => {
-    const w = await hotel({ rooms: 4 });
-    await setBd(w, '2026-11-04'); at('2026-11-04', '12:00');
-    const late = await book(w, '2026-11-04', '2026-11-05');
-    await checkIn(w, late, w.room['101']!);
-    await setBd(w, '2026-11-05');                                                               // the guest should have left today: an overdue departure stops the audit
-    const desk = await staff(w, 'front_desk_agent'), auditor = await staff(w, 'night_auditor');
-
-    expect(await ok(call('GET', u(w, 'night-audit/auto'), O()))).toMatchObject({ at: null, by: null, due: null, tries: [] });
-    await code(call('PUT', u(w, 'night-audit/auto'), desk, { at: '02:00' }), 403, 'PERMISSION_DENIED');
-    await code(call('PUT', u(w, 'night-audit/auto'), auditor, { at: '02:00' }), 403, 'PERMISSION_DENIED');   // may run it, may not schedule it
-    await code(call('PUT', u(w, 'night-audit/auto'), O(), { at: '15:00' }), 400, 'VALIDATION_FAILED');     // the day is not over at 15:00
-    await code(call('PUT', u(w, 'night-audit/auto'), O(), { at: '2am' }), 400, 'VALIDATION_FAILED');
-    const set = await ok(call('PUT', u(w, 'night-audit/auto'), O(), { at: '02:00' }));
-    expect(set).toMatchObject({ at: '02:00', waitOnWarnings: false, by: { active: true }, due: { businessDate: '2026-11-05', date: '2026-11-06', time: '02:00' } });
-    expect(await audits(w, 'night_audit.schedule')).toHaveLength(1);
-
-    // not yet due: nothing happens
-    at('2026-11-05', '23:30');
-    expect(await round()).toEqual({ started: 0, waiting: 0 });
-
-    // due, but the overdue guest stops it: it waits, says why, and tries again at each round without writing the log again
-    at('2026-11-06', '02:05');
-    expect(await round()).toEqual({ started: 0, waiting: 1 });
-    expect(await bdOf(w)).toBe('2026-11-05');
-    let v = await ok(call('GET', u(w, 'night-audit/auto'), O()));
-    expect(v.tries[0]).toMatchObject({ businessDate: '2026-11-05', outcome: 'WAITING', tries: 1, runId: null });
-    expect(v.tries[0].reasons.map((x: any) => x.kind)).toEqual(['DEPARTURE_OVERDUE']);
-    expect((await inbox(w)).find((x) => x.kind === 'AUDIT_AUTO_WAITING')).toMatchObject({ id: 'AUDIT_AUTO_WAITING:2026-11-05', count: 1 });
-    at('2026-11-06', '02:10'); await round();
-    expect((await ok(call('GET', u(w, 'night-audit/auto'), O()))).tries[0].tries).toBe(2);
-    expect(await audits(w, 'night_audit.auto_waiting')).toHaveLength(1);
-
-    // the desk sorts it out: the next round closes the day, as the manager who turned it on, and says it ran by itself
-    await checkOut(w, late, { balanceReason: 'test: settled elsewhere' });
-    at('2026-11-06', '02:15');
-    expect(await round()).toEqual({ started: 1, waiting: 0 });
-    expect(await bdOf(w)).toBe('2026-11-06');
-    v = await ok(call('GET', u(w, 'night-audit/auto'), O()));
-    expect(v.tries[0]).toMatchObject({ businessDate: '2026-11-05', outcome: 'STARTED', tries: 3 });
-    const run = await ok(call('GET', u(w, `night-audit/runs/${v.tries[0].runId}`), O()));
-    expect(run).toMatchObject({ status: 'COMPLETED', mode: 'AUTO', startedBy: K.k.T.ownerUserId, businessDate: '2026-11-05' });
-    expect((await audits(w, 'night_audit.start'))[0]!.note).toBe('started by itself at the set time');
-    expect((await inbox(w)).some((x) => x.kind.startsWith('AUDIT_AUTO'))).toBe(false);
-    expect(v.due).toEqual({ businessDate: '2026-11-06', date: '2026-11-07', time: '02:00' });
-    expect(await round()).toEqual({ started: 0, waiting: 0 });                                   // the new day is not due until tomorrow night
-
-    // waiting for the warnings too, if the branch asks: a guest not arrived holds it; turned back, the audit marks the no-show as a person's would
-    await ok(call('PUT', u(w, 'night-audit/auto'), O(), { at: '21:00', waitOnWarnings: true }));
-    const noShow = await book(w, '2026-11-06', '2026-11-08');
-    at('2026-11-06', '21:05');
-    expect(await round()).toEqual({ started: 0, waiting: 1 });
-    expect((await ok(call('GET', u(w, 'night-audit/auto'), O()))).tries[0].reasons.map((x: any) => [x.kind, x.severity])).toEqual([['ARRIVAL_PENDING', 'WARNING']]);
-    await ok(call('PUT', u(w, 'night-audit/auto'), O(), { at: '21:00', waitOnWarnings: false }));
-    at('2026-11-06', '21:20');
-    expect(await round()).toEqual({ started: 1, waiting: 0 });
-    expect(await bdOf(w)).toBe('2026-11-07');
-    expect((await ok(call('GET', u(w, `reservations/${noShow.id}`), O()))).status).toBe('NO_SHOW');
-
-    // twelve hours after the set time it no longer starts: the day is late, and a person closes it
-    at('2026-11-08', '09:30');
-    expect(await round()).toEqual({ started: 0, waiting: 0 });
-    expect(await bdOf(w)).toBe('2026-11-07');
-    expect((await inbox(w)).some((x) => x.kind === 'AUDIT_MISSED')).toBe(true);
-
-    // it runs in the name of the person who turned it on: once they may no longer, it waits for someone to turn it on in their own name
-    const gm = await staff(w, 'general_manager');
-    const mine = await ok(call('PUT', u(w, 'night-audit/auto'), gm, { at: '23:00' }));
-    await setBd(w, '2026-11-08'); at('2026-11-08', '23:10');
-    await adminDb.updateTable('staff_user').set({ status: 'DISABLED' }).where('id', '=', mine.by.id).execute();
-    expect(await round()).toEqual({ started: 0, waiting: 1 });
-    expect((await ok(call('GET', u(w, 'night-audit/auto'), O()))).tries[0]).toMatchObject({ businessDate: '2026-11-08', outcome: 'NO_RIGHT' });
-    expect((await inbox(w)).find((x) => x.kind === 'AUDIT_AUTO_NO_RIGHT')).toMatchObject({ id: 'AUDIT_AUTO_WAITING:2026-11-08' });
-    expect(await ok(call('PUT', u(w, 'night-audit/auto'), O(), { at: null }))).toMatchObject({ at: null, by: null, due: null });
-    expect(await round()).toEqual({ started: 0, waiting: 0 });
-  });
-});
 
 describe('the income audit', () => {
   it('lists the lines of the closed day that need a look, takes a mark for each, signs the day off, and asks again when the day is closed again', async () => {

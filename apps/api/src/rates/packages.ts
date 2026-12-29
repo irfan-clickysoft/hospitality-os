@@ -22,6 +22,8 @@ type Trx = Transaction<DB>;
 const fail = (status: number, code: string, message: string, extra: Record<string, unknown> = {}) => new HttpException({ code, message, ...extra }, status);
 const me = () => currentTenant().actorId!;
 const P = { scope: (req: { params: Record<string, string> }) => ({ propertyId: req.params.propertyId }) };
+/** The most one part can cost, in minor units: package_part.price_minor's CHECK. */
+const MAX_PART_MINOR = 100_000_000n;
 const PART_CODES = Object.keys(MANUAL_CHARGE_CODES) as [keyof typeof MANUAL_CHARGE_CODES, ...Array<keyof typeof MANUAL_CHARGE_CODES>];
 
 const Part = z.object({
@@ -97,9 +99,11 @@ export class PackagesService {
     return pkgs.map((p) => this.view(p, parts.filter((x) => x.package_id === p.id), links.filter((l) => l.package_id === p.id).map((l) => ({ id: l.id, name: l.name })), cur));
   }
   private async insertParts(trx: Trx, packageId: string, parts: Array<z.infer<typeof Part>>, cur: string) {
-    await trx.insertInto('package_part').values(parts.map((x, k) => ({ tenant_id: currentTenant().tenantId, package_id: packageId, sort_order: k, name: x.name, txn_code: x.txnCode,
-      price_minor: Money.parse(x.price, cur).minor.toString(), basis: x.basis, rhythm: x.rhythm,
-      used_on: x.usedOn ?? (Money.parse(x.price, cur).minor > 0n ? 'SAME_DAY' : 'NOT_COUNTED') }))).execute();
+    const priced = parts.map((x) => ({ ...x, minor: Money.parse(x.price, cur).minor }));
+    const over = priced.find((x) => x.minor > MAX_PART_MINOR);            // the database's own limit on a part's price (migration 0136), said in words before it is reached
+    if (over) throw fail(422, 'VALIDATION_FAILED', `The price of "${over.name}" is too high: a part can cost at most ${Money.ofMinor(MAX_PART_MINOR, cur).toDecimalString()} ${cur}`);
+    await trx.insertInto('package_part').values(priced.map((x, k) => ({ tenant_id: currentTenant().tenantId, package_id: packageId, sort_order: k, name: x.name, txn_code: x.txnCode,
+      price_minor: x.minor.toString(), basis: x.basis, rhythm: x.rhythm, used_on: x.usedOn ?? (x.minor > 0n ? 'SAME_DAY' : 'NOT_COUNTED') }))).execute();
   }
 
   async list(propertyId: string) {

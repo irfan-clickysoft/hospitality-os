@@ -17,6 +17,7 @@ import { mergeSettings, QuoteSettingsBody } from './defaults.js';
 import { renderQuotation } from './render.js';
 import type * as S from './schemas.js';
 import { shown } from '../rates/currencies.js';
+import { assertAgent } from '../reservations/agents.js';
 
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
 const TOKEN = /^[0-9a-f]{32}-[0-9a-f]{32}$/;
@@ -151,7 +152,7 @@ export class QuotationsService {
   private async check(trx: Parameters<Parameters<TenantDb['tx']>[0]>[0], i: z.infer<typeof S.QuotationBody>, bd: string) {
     if (i.validUntil < bd) throw fail(422, 'VALIDATION_FAILED', 'The quotation cannot be valid until a day that has passed');
     if (i.companyId && !(await trx.selectFrom('company').select('id').where('id', '=', i.companyId).executeTakeFirst())) throw fail(422, 'REFERENCE_INVALID', 'Company not found');
-    if (i.agentId) await this.rates.companies.assertAgent(trx, i.agentId);
+    if (i.agentId) await assertAgent(trx, i.agentId);
     if (i.guestId && !(await trx.selectFrom('guest').select('id').where('id', '=', i.guestId).executeTakeFirst())) throw fail(422, 'REFERENCE_INVALID', 'Guest not found');
   }
 

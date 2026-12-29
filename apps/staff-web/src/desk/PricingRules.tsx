@@ -19,9 +19,9 @@ const NUM = /^\d{1,9}(\.\d{1,2})?$/;
 
 /** What a rule does, in words: "When 80% or more of rooms is sold: up 15%". */
 export function ruleWords(t: ReturnType<typeof useT>['t'], r: Pick<Rule, 'kind' | 'threshold' | 'adjustPct' | 'adjustAmount' | 'currency'>) {
-  const when = r.kind === 'OCCUPANCY' ? t('pr.saysOcc', { pct: String(r.threshold) }) : t('pr.saysLos', { n: String(r.threshold) });
+  const when = r.kind === 'OCCUPANCY' ? t('prl.saysOcc', { pct: String(r.threshold) }) : t('prl.saysLos', { n: String(r.threshold) });
   const amt = r.adjustAmount ? money({ amount: r.adjustAmount.replace('-', ''), currency: r.currency }) : '';
-  const what = r.adjustPct !== null ? t(r.adjustPct > 0 ? 'pr.upPct' : 'pr.downPct', { v: String(Math.abs(r.adjustPct)) }) : t(r.adjustAmount!.startsWith('-') ? 'pr.downAmt' : 'pr.upAmt', { v: amt });
+  const what = r.adjustPct !== null ? t(r.adjustPct > 0 ? 'prl.upPct' : 'prl.downPct', { v: String(Math.abs(r.adjustPct)) }) : t(r.adjustAmount!.startsWith('-') ? 'prl.downAmt' : 'prl.upAmt', { v: amt });
   return `${when}: ${what}`;
 }
 
@@ -47,53 +47,53 @@ export function PricingRules() {
   const act = async (fn: () => Promise<unknown>) => { if (await a.run(fn)) { setOff(null); rules.reload(); } };
   const edit = (r: Rule) => setF({ id: r.id, version: r.version, name: r.name, kind: r.kind, threshold: String(r.threshold), how: r.adjustPct !== null ? 'PCT' : 'AMT',
     dir: (r.adjustPct ?? Number(r.adjustAmount)) < 0 ? 'DOWN' : 'UP', value: r.adjustPct !== null ? String(Math.abs(r.adjustPct)) : r.adjustAmount!.replace('-', ''), planIds: r.plans.map((p) => p.id), validFrom: r.validFrom ?? '', validTo: r.validTo ?? '' });
-  const dates = (r: Rule) => r.validFrom && r.validTo ? t('pr.dates', { from: shortDate(r.validFrom, locale), to: shortDate(r.validTo, locale) }) : r.validFrom ? t('pr.fromOnly', { from: shortDate(r.validFrom, locale) }) : r.validTo ? t('pr.toOnly', { to: shortDate(r.validTo, locale) }) : t('pr.everyNight');
+  const dates = (r: Rule) => r.validFrom && r.validTo ? t('prl.dates', { from: shortDate(r.validFrom, locale), to: shortDate(r.validTo, locale) }) : r.validFrom ? t('prl.fromOnly', { from: shortDate(r.validFrom, locale) }) : r.validTo ? t('prl.toOnly', { to: shortDate(r.validTo, locale) }) : t('prl.everyNight');
   return (
     <section className="stack">
       <h2>{t('prr.title')}</h2>
       <p className="muted">{t('prr.intro')}</p>
-      {can('rate.manage') && !f && <div><button className="primary" onClick={() => setF({ ...empty })}>{t('pr.new')}</button></div>}
+      {can('rate.manage') && !f && <div><button className="primary" onClick={() => setF({ ...empty })}>{t('prl.new')}</button></div>}
       {f && (
-        <section className="card stack" aria-label={f.id ? t('pr.editing') : t('pr.new')}>
-          <h3>{f.id ? t('pr.editing') : t('pr.new')}</h3>
+        <section className="card stack" aria-label={f.id ? t('prl.editing') : t('prl.new')}>
+          <h3>{f.id ? t('prl.editing') : t('prl.new')}</h3>
           <div className="grid2">
-            <label>{t('pr.name')}<input value={f.name} maxLength={80} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
-            <label>{t('pr.kind')}<select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as Rule['kind'], threshold: e.target.value === 'OCCUPANCY' ? '80' : '7' })}>
-              <option value="OCCUPANCY">{t('pr.k.OCCUPANCY')}</option><option value="LENGTH_OF_STAY">{t('pr.k.LENGTH_OF_STAY')}</option></select></label>
-            <label>{f.kind === 'OCCUPANCY' ? t('pr.thOcc') : t('pr.thLos')}<input inputMode="numeric" dir="ltr" value={f.threshold} onChange={(e) => setF({ ...f, threshold: e.target.value.replace(/\D/g, '') })} /></label>
-            <label>{t('pr.how')}<select value={f.how} onChange={(e) => setF({ ...f, how: e.target.value as Form['how'] })}><option value="PCT">{t('pr.h.PCT')}</option><option value="AMT">{t('pr.h.AMT')}</option></select></label>
-            <label>{t('pr.dir')}<select value={f.dir} onChange={(e) => setF({ ...f, dir: e.target.value as Form['dir'] })}><option value="UP">{t('pr.up')}</option><option value="DOWN">{t('pr.down')}</option></select></label>
-            <label>{t('pr.value')}{f.how === 'PCT' ? ' (%)' : ''}<input inputMode="decimal" dir="ltr" value={f.value} onChange={(e) => setF({ ...f, value: e.target.value.replace(/[^\d.]/g, '') })} /></label>
-            <label>{t('pr.from')}<input type="date" value={f.validFrom} onChange={(e) => setF({ ...f, validFrom: e.target.value })} /></label>
-            <label>{t('pr.to')}<input type="date" value={f.validTo} min={f.validFrom || undefined} onChange={(e) => setF({ ...f, validTo: e.target.value })} /></label>
+            <label>{t('prl.name')}<input value={f.name} maxLength={80} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+            <label>{t('prl.kind')}<select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as Rule['kind'], threshold: e.target.value === 'OCCUPANCY' ? '80' : '7' })}>
+              <option value="OCCUPANCY">{t('prl.k.OCCUPANCY')}</option><option value="LENGTH_OF_STAY">{t('prl.k.LENGTH_OF_STAY')}</option></select></label>
+            <label>{f.kind === 'OCCUPANCY' ? t('prl.thOcc') : t('prl.thLos')}<input inputMode="numeric" dir="ltr" value={f.threshold} onChange={(e) => setF({ ...f, threshold: e.target.value.replace(/\D/g, '') })} /></label>
+            <label>{t('prl.how')}<select value={f.how} onChange={(e) => setF({ ...f, how: e.target.value as Form['how'] })}><option value="PCT">{t('prl.h.PCT')}</option><option value="AMT">{t('prl.h.AMT')}</option></select></label>
+            <label>{t('prl.dir')}<select value={f.dir} onChange={(e) => setF({ ...f, dir: e.target.value as Form['dir'] })}><option value="UP">{t('prl.up')}</option><option value="DOWN">{t('prl.down')}</option></select></label>
+            <label>{t('prl.value')}{f.how === 'PCT' ? ' (%)' : ''}<input inputMode="decimal" dir="ltr" value={f.value} onChange={(e) => setF({ ...f, value: e.target.value.replace(/[^\d.]/g, '') })} /></label>
+            <label>{t('prl.from')}<input type="date" value={f.validFrom} onChange={(e) => setF({ ...f, validFrom: e.target.value })} /></label>
+            <label>{t('prl.to')}<input type="date" value={f.validTo} min={f.validFrom || undefined} onChange={(e) => setF({ ...f, validTo: e.target.value })} /></label>
           </div>
-          <fieldset className="stack"><legend>{t('pr.plans')}</legend>
+          <fieldset className="stack"><legend>{t('prl.plans')}</legend>
             {live.map((p) => <label key={p.id} className="check"><input type="checkbox" checked={f.planIds.includes(p.id)} onChange={(e) => setF({ ...f, planIds: e.target.checked ? [...f.planIds, p.id] : f.planIds.filter((x) => x !== p.id) })} /> {p.name} <span className="muted small" dir="ltr">{p.code}</span></label>)}
-            {f.planIds.length === 0 && <span className="muted small">{t('pr.allPublic')}</span>}
+            {f.planIds.length === 0 && <span className="muted small">{t('prl.allPublic')}</span>}
           </fieldset>
           <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
-          <div className="actions"><button className="primary" disabled={a.busy || f.name.trim().length < 2 || !valueOk || !thOk} onClick={save}>{t('pr.save')}</button><button onClick={() => { setF(null); a.clear(); }}>{t('common.cancel')}</button></div>
+          <div className="actions"><button className="primary" disabled={a.busy || f.name.trim().length < 2 || !valueOk || !thOk} onClick={save}>{t('prl.save')}</button><button onClick={() => { setF(null); a.clear(); }}>{t('common.cancel')}</button></div>
         </section>
       )}
       {!f && <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />}
-      {rules.data.items.length === 0 ? <p className="muted">{t('pr.none')}</p> : (
+      {rules.data.items.length === 0 ? <p className="muted">{t('prl.none')}</p> : (
         <table className="table">
-          <thead><tr><th>{t('pr.name')}</th><th>{t('pr.how')}</th><th>{t('pr.plans')}</th><th>{t('fin.status')}</th><th /></tr></thead>
+          <thead><tr><th>{t('prl.name')}</th><th>{t('prl.how')}</th><th>{t('prl.plans')}</th><th>{t('fin.status')}</th><th /></tr></thead>
           <tbody>{rules.data.items.map((r) => (
             <tr key={r.id}>
               <th scope="row">{r.name}<div className="muted small">{dates(r)}</div></th>
               <td>{ruleWords(t, r)}</td>
-              <td>{r.plans.length ? r.plans.map((p) => p.name).join(', ') : t('pr.everyPublic')}</td>
-              <td><Badge tone={r.status === 'ACTIVE' ? 'clean' : r.status === 'DRAFT' ? 'warn' : 'neutral'}>{t(`pr.st.${r.status}` as Key)}</Badge>
-                <div className="muted small">{t('pr.by', { name: r.createdBy.name ?? '?' })}{r.approvedBy ? ` · ${t('pr.approvedBy', { name: r.approvedBy.name ?? '?' })}` : ''}{r.offBy ? ` · ${t('pr.offBy', { name: r.offBy.name ?? '?', reason: r.offReason ?? '' })}` : ''}</div>
+              <td>{r.plans.length ? r.plans.map((p) => p.name).join(', ') : t('prl.everyPublic')}</td>
+              <td><Badge tone={r.status === 'ACTIVE' ? 'clean' : r.status === 'DRAFT' ? 'warn' : 'neutral'}>{t(`prl.st.${r.status}` as Key)}</Badge>
+                <div className="muted small">{t('prl.by', { name: r.createdBy.name ?? '?' })}{r.approvedBy ? ` · ${t('prl.approvedBy', { name: r.approvedBy.name ?? '?' })}` : ''}{r.offBy ? ` · ${t('prl.offBy', { name: r.offBy.name ?? '?', reason: r.offReason ?? '' })}` : ''}</div>
                 {r.status === 'DRAFT' && r.createdBy.id === me?.user.id && <div className="muted small">{t('prr.yours')}</div>}</td>
               <td><div className="actions">
-                {r.status === 'DRAFT' && can('rate.approve') && r.createdBy.id !== me?.user.id && <button className="primary" disabled={a.busy} onClick={() => act(() => api('POST', `${base}/pricing-rules/${r.id}/approve`))}>{t('pr.approve')}</button>}
-                {r.status === 'DRAFT' && can('rate.manage') && <button disabled={a.busy} onClick={() => edit(r)}>{t('pr.edit')}</button>}
+                {r.status === 'DRAFT' && can('rate.approve') && r.createdBy.id !== me?.user.id && <button className="primary" disabled={a.busy} onClick={() => act(() => api('POST', `${base}/pricing-rules/${r.id}/approve`))}>{t('prl.approve')}</button>}
+                {r.status === 'DRAFT' && can('rate.manage') && <button disabled={a.busy} onClick={() => edit(r)}>{t('prl.edit')}</button>}
                 {r.status !== 'OFF' && can('rate.manage') && (off?.id === r.id
-                  ? <><label className="sr-only" htmlFor={`off-${r.id}`}>{t('pr.offReason')}</label><input id={`off-${r.id}`} placeholder={t('pr.offReason')} value={off.reason} onChange={(e) => setOff({ id: r.id, reason: e.target.value })} />
-                    <button disabled={a.busy || off.reason.trim().length < 3} onClick={() => act(() => api('POST', `${base}/pricing-rules/${r.id}/switch-off`, { reason: off.reason.trim() }))}>{t('pr.off')}</button></>
-                  : <button disabled={a.busy} onClick={() => setOff({ id: r.id, reason: '' })}>{t('pr.off')}</button>)}
+                  ? <><label className="sr-only" htmlFor={`off-${r.id}`}>{t('prl.offReason')}</label><input id={`off-${r.id}`} placeholder={t('prl.offReason')} value={off.reason} onChange={(e) => setOff({ id: r.id, reason: e.target.value })} />
+                    <button disabled={a.busy || off.reason.trim().length < 3} onClick={() => act(() => api('POST', `${base}/pricing-rules/${r.id}/switch-off`, { reason: off.reason.trim() }))}>{t('prl.off')}</button></>
+                  : <button disabled={a.busy} onClick={() => setOff({ id: r.id, reason: '' })}>{t('prl.off')}</button>)}
               </div></td>
             </tr>))}</tbody>
         </table>

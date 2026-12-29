@@ -6,14 +6,14 @@ export interface CommissionStatement {
   issuer: { name: string; property: string }; currency: string; month: string; generated: string;
   sections: Array<{
     source: string; agent?: { id: string; name: string; iataCode: string | null } | null; label: string; stays: number; base: string; commission: string; settled: string; owed: string;
-    rows: Array<{ kind?: 'STAY' | 'FEE'; confirmationNo: string; guest: string; arrival: string; checkout: string; base: string; pct: number; amount: string; status: string; settledOn: string | null; reference: string | null }>;
+    rows: Array<{ earnedOn?: 'STAY' | 'FEE'; confirmationNo: string; guest: string; arrival: string; checkout: string; base: string; pct: number; rate: string; amount: string; status: string; settledOn: string | null; reference: string | null }>;
     settlements: Array<{ reference: string; how: string; settledOn: string; accrued: string; paid: string; difference: string }>;
   }>;
   total: { stays: number; commission: string; settled: string; owed: string };
 }
 export function renderCommissionStatementHtml(v: CommissionStatement): string {
   const sec = v.sections.map((s) => `<h2>${esc(s.label)}</h2>
-<table><thead><tr><th>Booking</th><th>Guest</th><th>Stay</th><th class="r">Charge (before tax)</th><th class="r">Rate</th><th class="r">Commission</th><th>Status</th></tr></thead><tbody>${s.rows.map((r) => `<tr><td>${esc(r.confirmationNo)}</td><td>${esc(r.guest)}</td><td>${r.kind === 'FEE' ? `Cancellation or no-show fee, charged by ${esc(r.checkout)}` : `${esc(r.arrival)} → ${esc(r.checkout)}`}</td><td class="r">${money(r.base)}</td><td class="r">${esc(r.pct)}%</td><td class="r">${money(r.amount)}</td><td>${r.status === 'SETTLED' ? `Settled${r.settledOn ? ` ${esc(r.settledOn)}` : ''}${r.reference ? ` · ${esc(r.reference)}` : ''}` : 'Not yet settled'}</td></tr>`).join('')}</tbody>
+<table><thead><tr><th>Booking</th><th>Guest</th><th>Stay</th><th class="r">Charge (before tax)</th><th class="r">Rate</th><th class="r">Commission</th><th>Status</th></tr></thead><tbody>${s.rows.map((r) => `<tr><td>${esc(r.confirmationNo)}</td><td>${esc(r.guest)}</td><td>${r.earnedOn === 'FEE' ? `Cancellation or no-show fee, charged by ${esc(r.checkout)}` : `${esc(r.arrival)} → ${esc(r.checkout)}`}</td><td class="r">${money(r.base)}</td><td class="r">${esc(r.rate)}</td><td class="r">${money(r.amount)}</td><td>${r.status === 'SETTLED' ? `Settled${r.settledOn ? ` ${esc(r.settledOn)}` : ''}${r.reference ? ` · ${esc(r.reference)}` : ''}` : 'Not yet settled'}</td></tr>`).join('')}</tbody>
 <tfoot><tr><td colspan="3"><strong>${s.stays} stay(s)</strong></td><td class="r"><strong>${money(s.base)}</strong></td><td></td><td class="r"><strong>${money(s.commission)}</strong></td><td></td></tr></tfoot></table>
 <table class="totals"><tr><td>Commission this month</td><td class="r">${money(s.commission)}</td></tr><tr><td>Settled</td><td class="r">${money(s.settled)}</td></tr><tr class="grand"><td>Still owed / to be kept by them</td><td class="r">${money(s.owed)}</td></tr></table>
 ${s.settlements.length ? `<table><thead><tr><th>Settlement</th><th>How</th><th>Date</th><th class="r">Accrued</th><th class="r">Paid / kept</th><th class="r">Difference</th></tr></thead><tbody>${s.settlements.map((x) => `<tr><td>${esc(x.reference)}</td><td>${x.how === 'PAID' ? 'Paid against their invoice' : 'Kept by them'}</td><td>${esc(x.settledOn)}</td><td class="r">${money(x.accrued)}</td><td class="r">${money(x.paid)}</td><td class="r">${money(x.difference)}</td></tr>`).join('')}</tbody></table>` : ''}`).join('');
@@ -28,5 +28,5 @@ footer { margin-top: 24px; font-size: 11px; color: #5d6b72; } @media print { bod
 <div class="head"><div><h1>COMMISSION STATEMENT</h1><div class="muted">${esc(v.month)} · stays checked out in the month · amounts in ${esc(v.currency)}</div></div><div><strong>${esc(v.issuer.name)}</strong><br>${esc(v.issuer.property)}</div></div>
 ${sec || '<p class="muted">No commission for this month.</p>'}
 <table class="totals"><tr><td>All sources: commission</td><td class="r">${money(v.total.commission)}</td></tr><tr><td>Settled</td><td class="r">${money(v.total.settled)}</td></tr><tr class="grand"><td>Still owed / to be kept by them</td><td class="r">${money(v.total.owed)}</td></tr></table>
-<footer>Computer-generated statement on ${esc(v.generated)}. Commission is worked out on the room charge before tax, at the rate in force on each stay's arrival date.</footer></body></html>`;
+<footer>Computer-generated statement on ${esc(v.generated)}. Commission is worked out on the room charge before tax, at the rate in force on each stay's arrival date. An agent's commission follows the terms agreed when the agent was put on the booking.</footer></body></html>`;
 }

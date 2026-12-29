@@ -14,6 +14,7 @@
     "seed:sunset-accounts": "tsx --env-file=../../.env src/cli/seed-sunset-accounts.ts",
     "seed:sunset-tax": "tsx --env-file=../../.env src/cli/seed-sunset-tax.ts",
     "seed:demo-staff": "tsx --env-file=../../.env src/cli/seed-demo-staff.ts",
+    "seed:demo-hotel": "tsx --env-file=../../.env src/cli/seed-demo-hotel.ts",
     "roles:sync": "tsx --env-file=../../.env src/cli/sync-roles.ts",
     "events": "tsx --env-file=../../.env src/cli/events.ts"
   },

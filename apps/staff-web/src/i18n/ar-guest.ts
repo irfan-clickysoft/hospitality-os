@@ -504,4 +504,17 @@ export const arGuest: Partial<Record<Key, string>> = {
   'gk.err.PROGRAMME_OFF': 'الانضمام غير متاح حاليًا.',
   'gk.err.JOIN_NOT_OFFERED': 'يرجى أن تطلب من الاستقبال تسجيلك.',
   'gk.err.MEMBERSHIP_CLOSED': 'عضويتك مغلقة. يرجى مراجعة الاستقبال.',
+  // main's bank transfer details and the guest's company on the guest's own pages
+  'gk.tr.title': 'الدفع بتحويل بنكي',
+  'gk.tr.bank': 'البنك',
+  'gk.tr.accountTitle': 'اسم الحساب',
+  'gk.tr.accountNumber': 'رقم الحساب',
+  'gk.tr.reference': 'المرجع',
+  'gk.tr.hint': 'اكتب رقم الحجز {no} في مرجع التحويل، ثم أرسل لنا الإيصال.',
+  'gk.tr.copy': 'نسخ: {what}',
+  'gk.tr.copied': 'تم النسخ',
+  'gp.company': 'الشركة',
+  'gp.companyHint': 'الشركة التي يسافر هذا الضيف لحسابها.',
+  'gp.noCompany': 'لا شيء',
+  'gp.designation': 'المسمى الوظيفي',
 };

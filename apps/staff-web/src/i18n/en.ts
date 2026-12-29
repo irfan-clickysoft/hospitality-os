@@ -20,7 +20,10 @@ import { d10En } from './d10.js';
 import { f1En } from './f1.js';
 import { f1cEn } from './f1c.js';
 import { f1bEn } from './f1b.js';
+import { agEn } from './ag.js';
 import { a8En } from './a8.js';
+import { bpEn } from './bp.js';
+import { prEn } from './pr.js';
 /** English strings. Urdu (ur.ts) must define exactly the same keys — the compiler and a test enforce it. */
 export const en = {
   'app.name': 'Stay360',
@@ -252,6 +255,17 @@ export const en = {
   'rack.l.CHECKED_IN': 'In house',
   'rack.l.DEPARTED': 'Left',
   'cash.none': 'You have no open cashier session.',
+  'cash.closeFor': 'Count and close for {name}', 'cash.cashier': 'Cashier', 'cash.openSince': 'open since {at}',
+  'cash.closeForHelp': '{name} left this session open, and the night audit cannot run until it is closed. Count the cash in the drawer and enter what you count.',
+  'cash.closeForReview': '{name} is told that you closed it. Someone else reviews it, because you counted it.',
+  'cash.closeForWhy': 'Why are you closing it?', 'cash.closeForWhyPh': 'Went home without closing it',
+  'cash.closeForLocked': 'If you cannot open the drawer, call {name}, enter the amount they tell you, and write that as the reason.',
+  'cash.closeNoteOther': 'Why they closed it', 'cash.closedBy': 'Closed by {by}, not by the cashier',
+  'cash.closedForYou': '{by} counted and closed your last session ({register}) on {at}. Cash counted: {counted}.',
+  'cash.youCounted': 'You counted this drawer, so someone else has to review it.',
+  'err.CLOSE_NOTE_REQUIRED': 'Write why you are closing someone else’s session.', 'err.NOT_YOUR_SESSION': 'Only the cashier, a manager, or whoever runs the night audit can close this session.',
+  'err.SELF_REVIEW': 'Someone else must review this session: you were its cashier, or you counted it.', 'err.SESSION_NOT_OPEN': 'This session is already closed.',
+  'au.closeYours': 'Count and close your session', 'au.openBooking': 'Open booking',
   'cash.open': 'Open cashier session',
   'cash.open.badge': 'Open',
   'cash.since': 'since',
@@ -343,7 +357,7 @@ export const en = {
   'err.ROOM_OCCUPIED': 'There is still a guest in this room.',
   'err.ROOM_BLOCKED': 'This room is out of order for the stay.',
   'err.ROOM_REQUIRED': 'Choose a room first.',
-  'err.TOO_EARLY': 'This booking has not reached its arrival date.',
+  'err.TOO_EARLY': 'This booking starts on a later date. Until 6 AM it is still the night before: if the guest takes that night too, change the arrival date first.',
   'err.STAY_ENDED': 'The stay dates have passed. Extend the stay first.',
   'err.ID_INVALID': 'The ID number is not valid.',
   'err.PASSPORT_REQUIRED': 'Foreign guests must be registered with a passport.',
@@ -597,6 +611,8 @@ export const en = {
   ...a6En,
   ...a7En,
   ...a8En,
+  ...bpEn,
+  ...prEn,
   ...d1En,
   ...d2En,
   ...d3En,
@@ -610,5 +626,6 @@ export const en = {
   ...f1En,
   ...f1cEn,
   ...f1bEn,
+  ...agEn,
 } as const;
 export type Key = keyof typeof en;

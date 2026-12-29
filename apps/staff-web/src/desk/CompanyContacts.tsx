@@ -72,7 +72,7 @@ function ContactForm({ path, contact, onDone, onCancel }: { path: string; contac
 /** The guests whose profile says they work for this company. */
 export function CompanyPeople({ companyId }: { companyId: string }) {
   const { t } = useT();
-  const d = useLive<{ items: Array<{ linkId: string; relation: string | null; guest: { id: string; fullName: string; phone: string | null; vip: boolean } }> }>(`/v1/companies/${companyId}/people`, 120_000);
+  const d = useLive<{ items: Array<{ designation: string | null; guest: { id: string; fullName: string; phone: string | null; vip: boolean } }> }>(`/v1/companies/${companyId}/people`, 120_000);
   if (!d.data) return <Waiting on={d} rows={1} />;
   return (
     <section className="stack" aria-labelledby={`cp-${companyId}`}>
@@ -80,7 +80,7 @@ export function CompanyPeople({ companyId }: { companyId: string }) {
       <p className="muted small">{t('cc.peopleHelp')}</p>
       {d.data.items.length === 0 ? <p className="muted small">{t('cc.noPeople')}</p> : (
         <ul className="plain small">{d.data.items.map((p) => (
-          <li key={p.linkId} className="row between wrap"><span>{p.guest.fullName}{p.relation ? <span className="muted"> · {p.relation}</span> : null}</span><span dir="ltr" className="muted">{p.guest.phone}</span></li>))}</ul>)}
+          <li key={p.guest.id} className="row between wrap"><span>{p.guest.fullName}{p.designation ? <span className="muted"> · {p.designation}</span> : null}</span><span dir="ltr" className="muted">{p.guest.phone}</span></li>))}</ul>)}
     </section>
   );
 }

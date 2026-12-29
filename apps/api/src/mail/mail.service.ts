@@ -33,7 +33,7 @@ class DevOutboxTransport implements MailTransport {
   async send(m: { from: string; fromName: string; replyTo: string | null; to: string; subject: string; text: string; html?: string }) {
     const { appendFile } = await import('node:fs/promises');
     const id = `dev-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    await appendFile(this.path, `${JSON.stringify({ id, at: new Date().toISOString(), to: m.to, subject: m.subject, text: m.text })}\n`);
+    await appendFile(this.path, `${JSON.stringify({ id, at: new Date().toISOString(), to: m.to, subject: m.subject, text: m.text, ...(m.html ? { html: m.html } : {}) })}\n`);
     return { id };
   }
 }
@@ -66,6 +66,7 @@ export class MailService {
       else if (i.purpose === 'REPORT') { if (!(await trx.selectFrom('report_delivery').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Delivery not found' }); }
       else if (i.purpose === 'SIGN_IN') { if (!(await trx.selectFrom('guest_login_code').select('id').where('id', '=', i.refId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Sign-in request not found' }); }
       else if (i.purpose === 'DIGEST') { if (!(await trx.selectFrom('owner_digest').select('id').where('id', '=', i.refId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Summary not found' }); }
+      else if (i.purpose === 'NIGHT_RUN') { if (!(await trx.selectFrom('night_run_attempt').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Night audit not found' }); }
       else if (i.purpose === 'BRIEF') { if (!(await trx.selectFrom('daily_brief').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Summary not found' }); }
       else if (i.purpose === 'GROUP') { if (!(await trx.selectFrom('group_letter').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Letter not found' }); }
       else if (i.purpose === 'PROPOSAL') { if (!(await trx.selectFrom('rate_proposal').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Proposal not found' }); }

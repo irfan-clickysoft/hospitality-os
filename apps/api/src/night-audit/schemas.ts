@@ -11,3 +11,5 @@ export const ReportsQuery = z.object({ from: businessDate.optional(), to: busine
 export const RunParam = z.object({ id: uuid });
 /** Reopening the last closed day: the run being reopened (as the person saw it) and why. */
 export const ReopenDay = z.object({ runId: uuid, reason: z.string().trim().min(5).max(500) }).strict();
+/** The night audit that runs by itself at this branch: on or off, the hour (on the branch's clock, the morning after), and whether guests who have not come are marked as no-shows or left for a person to look at. */
+export const Automatic = z.object({ active: z.boolean(), hour: z.number().int().min(0).max(8).default(5), missingGuests: z.enum(['NO_SHOW', 'WAIT']).default('NO_SHOW') }).strict();

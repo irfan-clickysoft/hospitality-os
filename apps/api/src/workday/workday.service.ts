@@ -7,7 +7,10 @@ import { Money, addDays, civilDateIn } from '@hos/domain-types';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { TenantDb } from '../db/tenant-db.js';
+import { loadBillCorrections } from '../folio/bill-correction-view.js';
 import { FolioService } from '../folio/folio.service.js';
+import { arrivalDay } from '../folio/leaving-date.js';
+import { autoState } from '../night-audit/automatic-window.js';
 import { openRejections } from '../folio/open-rejections.js';
 import { otherSales } from '../folio/other-sales.js';
 import { requestNeeded } from '../guest-portal/request-needed.js';
@@ -50,7 +53,9 @@ export class WorkdayService {
     const run = await trx.selectFrom('night_audit_run').select(['status', 'updated_at']).where('property_id', '=', propertyId).where('business_date', '=', bd).where('status', 'in', ['RUNNING', 'FAILED']).orderBy('started_at', 'desc').limit(1).executeTakeFirst();
     const stopped = !!run && (run.status === 'FAILED' || now - new Date(run.updated_at).getTime() > AUDIT_STALL_MS);
     const live = p.status === 'LIVE';
-    return { localDate, daysBehind: live ? daysBehind : 0, due: live && !run && daysBehind === 0 && localDate === bd && hour >= AUDIT_DUE_HOUR, stopped: live && stopped, running: !!run && !stopped };
+    // where the night audit runs by itself, nobody needs to run it: until its hour, and while it keeps trying, they need to clear its way
+    const auto = live && daysBehind <= 1 ? await autoState(trx, propertyId, bd, p.timezone, now) : null;
+    return { automatic: auto && auto.phase !== 'OVER' && (daysBehind === 1 || (localDate === bd && hour >= AUDIT_DUE_HOUR)) ? { time: auto.time, until: auto.until, trying: auto.phase === 'TRYING', waitingFor: auto.attempt?.status === 'WAITING' ? auto.attempt.reasons.map((r) => r.kind) : [] } : null, localDate, daysBehind: live ? daysBehind : 0, due: live && !run && daysBehind === 0 && localDate === bd && hour >= AUDIT_DUE_HOUR, stopped: live && stopped, running: !!run && !stopped };
   }
 
   /** What the branch has sold and taken for one business day (today by default): room nights, food and other charges, and cancellation and no-show charges on their own, then the money received by how it was paid.
@@ -69,7 +74,8 @@ export class WorkdayService {
       const credit = await one(sql`SELECT coalesce(sum(amount_minor), 0)::text AS v, count(*)::int AS n FROM ar_item WHERE tenant_id = ${t} AND property_id = ${propertyId} AND item_date = ${bd}::date`);
       const by = (m: string) => BigInt(pay.rows.find((x) => x.method === m)?.v ?? '0');
       const collected = pay.rows.reduce((a, x) => a + BigInt(x.v), 0n);
-      const roomsV = BigInt(rooms.v ?? '0'), otherV = BigInt(other.other ?? '0'), feesV = BigInt(other.fees ?? '0');
+      // the room nights are at their booked prices, which already hold what the rate includes (breakfast, a transfer): those parts are not counted again
+      const roomsV = BigInt(rooms.v ?? '0'), otherV = BigInt(other.other ?? '0') - BigInt(other.in_room ?? '0'), feesV = BigInt(other.fees ?? '0');
       return { date: bd, businessDate: p.business_date, currency: cur, nights: Number(rooms.nights ?? 0),
         sales: { rooms: fmt(roomsV, cur), other: fmt(otherV, cur), fees: fmt(feesV, cur), total: fmt(roomsV + otherV + feesV, cur) },
         collected: { cash: fmt(by('CASH'), cur), card: fmt(by('CARD_SLIP'), cur), bankTransfer: fmt(by('BANK_TRANSFER'), cur), wallet: fmt(by('WALLET'), cur), total: fmt(collected, cur), refunds: fmt(BigInt(refunds.v ?? '0'), cur), net: fmt(collected - BigInt(refunds.v ?? '0'), cur) },
@@ -121,30 +127,33 @@ export class WorkdayService {
   async today(propertyId: string) {
     return this.tdb.tx(async (trx) => {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
+      // while last night's audit is late, the guests of today are listed too: they can be checked in (from today) and out
+      const tz = (await trx.selectFrom('property').select('timezone').where('id', '=', propertyId).executeTakeFirstOrThrow()).timezone;
+      const day = arrivalDay({ businessDate: bd, timezone: tz, now: this.clock.now() });
       const arr = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; status: string; guest: string; vip: boolean; do_not_rent: boolean; residency: string; source: string; at_risk: boolean; special: string | null; eta: string | null;
         type_code: string; type_name: string; arrival: string; departure: string; adults: number; children: number; room_id: string | null; room_no: string | null; hk: string | null; blocked: boolean; deposit_paid: string; deposit_required: string; pre_checkin: boolean; held_late: boolean; du_from: string | null; du_to: string | null }>`
         SELECT r.id AS reservation_id, l.id AS line_id, r.confirmation_no, l.status, g.full_name AS guest, g.vip, g.do_not_rent, r.residency, r.source, r.at_risk, r.special_requests AS special, to_char(r.expected_arrival, 'HH24:MI') AS eta,
           rt.code AS type_code, rt.name AS type_name, l.arrival::text, l.departure::text, l.adults, l.children, rm.id AS room_id, rm.number AS room_no, rm.hk_status AS hk,
           to_char(l.day_use_from, 'HH24:MI') AS du_from, to_char(l.day_use_to, 'HH24:MI') AS du_to,
-          (rm.id IS NOT NULL AND EXISTS (SELECT 1 FROM room_block b WHERE b.tenant_id = rm.tenant_id AND b.room_id = rm.id AND b.cancelled_at IS NULL AND b.start_date <= ${bd}::date AND b.end_date > ${bd}::date)) AS blocked,
+          (rm.id IS NOT NULL AND EXISTS (SELECT 1 FROM room_block b WHERE b.tenant_id = rm.tenant_id AND b.room_id = rm.id AND b.cancelled_at IS NULL AND b.start_date <= GREATEST(l.arrival, ${bd}::date) AND b.end_date > GREATEST(l.arrival, ${bd}::date))) AS blocked,
           r.deposit_paid_minor::text AS deposit_paid, r.deposit_required_minor::text AS deposit_required,
           EXISTS (SELECT 1 FROM pre_checkin pc WHERE pc.tenant_id = r.tenant_id AND pc.reservation_id = r.id) AS pre_checkin,
           EXISTS (SELECT 1 FROM late_arrival_hold h WHERE h.tenant_id = l.tenant_id AND h.reservation_room_id = l.id AND h.business_date = ${addDays(bd, -1)}::date AND h.outcome IN ('HELD','ARRIVED')) AS held_late
         FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id JOIN room_type rt ON rt.id = l.room_type_id
         LEFT JOIN room_assignment a ON a.assignment_ref = l.id AND a.status IN ('ASSIGNED','IN_HOUSE') LEFT JOIN room rm ON rm.id = a.room_id
         WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.status IN ('CONFIRMED','CHECKED_IN')
-          AND (l.arrival = ${bd}::date                                                       -- and late arrivals the night audit kept the room for last night
+          AND (l.arrival BETWEEN ${bd}::date AND ${day}::date                                  -- and late arrivals the night audit kept the room for last night
             OR EXISTS (SELECT 1 FROM late_arrival_hold h WHERE h.tenant_id = l.tenant_id AND h.reservation_room_id = l.id AND h.business_date = ${addDays(bd, -1)}::date AND h.outcome IN ('HELD','ARRIVED')))
         ORDER BY l.status DESC, g.full_name`.execute(trx);
       const dep = await sql<{ reservation_id: string; line_id: string; confirmation_no: string; status: string; guest: string; vip: boolean; type_code: string; arrival: string; departure: string; room_no: string | null; balance: string | null; folio_status: string | null; others_stay: boolean; du_from: string | null; du_to: string | null }>`
         SELECT r.id AS reservation_id, l.id AS line_id, r.confirmation_no, l.status, g.full_name AS guest, g.vip, rt.code AS type_code, l.arrival::text, l.departure::text, rm.number AS room_no, f.balance_minor::text AS balance, f.status AS folio_status,
           to_char(l.day_use_from, 'HH24:MI') AS du_from, to_char(l.day_use_to, 'HH24:MI') AS du_to,
-          EXISTS (SELECT 1 FROM reservation_room o WHERE o.tenant_id = l.tenant_id AND o.reservation_id = l.reservation_id AND o.id <> l.id AND o.status = 'CHECKED_IN' AND o.departure > ${bd}::date) AS others_stay
+          EXISTS (SELECT 1 FROM reservation_room o WHERE o.tenant_id = l.tenant_id AND o.reservation_id = l.reservation_id AND o.id <> l.id AND o.status = 'CHECKED_IN' AND o.departure > ${day}::date) AS others_stay
         FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id JOIN room_type rt ON rt.id = l.room_type_id
         LEFT JOIN room_assignment a ON a.assignment_ref = l.id AND ((l.status = 'CHECKED_IN' AND a.status = 'IN_HOUSE') OR (l.status = 'CHECKED_OUT' AND a.status = 'ENDED' AND a.end_reason = 'CHECK_OUT')) LEFT JOIN room rm ON rm.id = a.room_id
         LEFT JOIN folio f ON f.tenant_id = r.tenant_id AND f.reservation_id = r.id AND f.folio_type = 'GUEST' AND f.status <> 'VOID'
-        WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND ((l.status = 'CHECKED_IN' AND (l.departure <= ${bd}::date OR (l.day_use_from IS NOT NULL AND l.arrival = ${bd}::date)))   -- a day use (D4) leaves the day it came
-          OR (l.status = 'CHECKED_OUT' AND l.checked_out_business_date = ${bd}::date))
+        WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND ((l.status = 'CHECKED_IN' AND (l.departure <= ${day}::date OR (l.day_use_from IS NOT NULL AND l.arrival <= ${day}::date))) OR   -- a day use (D4) leaves the day it came
+          (l.status = 'CHECKED_OUT' AND l.checked_out_business_date >= ${bd}::date))
         ORDER BY l.status DESC, l.departure, g.full_name`.execute(trx);
       const inHouse = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM reservation_room WHERE tenant_id = ${t} AND property_id = ${propertyId} AND status = 'CHECKED_IN'`.execute(trx)).rows[0]!.n;
       const noShows = (await sql<{ n: number }>`SELECT count(*)::int AS n FROM reservation_room l WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.status = 'CONFIRMED' AND l.arrival < ${bd}::date
@@ -165,7 +174,7 @@ export class WorkdayService {
         }
         blockers.sort((x, y) => RANK[x.level] - RANK[y.level]);
         return { reservationId: a.reservation_id, lineId: a.line_id, confirmationNo: a.confirmation_no, status: a.status, guest: { name: a.guest, vip: a.vip }, roomType: { code: a.type_code, name: a.type_name }, adults: a.adults, children: a.children, dayUse: a.du_from ? { from: a.du_from, to: a.du_to } : null,
-          room: a.room_id ? { id: a.room_id, number: a.room_no!, hkStatus: a.hk! } : null, specialRequests: a.special, expectedArrival: a.eta, source: a.source, blockers, preCheckin: a.pre_checkin, depositPaid: fmt(a.deposit_paid, cur), nights: Math.round((Date.parse(a.departure) - Date.parse(a.arrival)) / 86_400_000) };
+          room: a.room_id ? { id: a.room_id, number: a.room_no!, hkStatus: a.hk! } : null, specialRequests: a.special, expectedArrival: a.eta, source: a.source, blockers, preCheckin: a.pre_checkin, arrival: a.arrival, depositPaid: fmt(a.deposit_paid, cur), nights: Math.round((Date.parse(a.departure) - Date.parse(a.arrival)) / 86_400_000) };
       });
       const departures = dep.rows.map((d) => {
         const blockers: Blocker[] = []; const bal = BigInt(d.balance ?? '0');
@@ -181,7 +190,7 @@ export class WorkdayService {
       });
       const worst = (xs: Array<{ blockers: Blocker[] }>) => xs.filter((x) => x.blockers.some((b) => b.level !== 'INFO')).length;
       const closing = await this.closing(trx, propertyId, bd);
-      return { businessDate: bd, closing, summary: { arrivalsPending: arrivals.filter((a) => a.status === 'CONFIRMED').length, arrivalsDone: arrivals.filter((a) => a.status === 'CHECKED_IN').length, departuresPending: departures.filter((d) => d.status === 'CHECKED_IN').length,
+      return { businessDate: bd, arrivalDate: day, closing, summary: { arrivalsPending: arrivals.filter((a) => a.status === 'CONFIRMED').length, arrivalsDone: arrivals.filter((a) => a.status === 'CHECKED_IN').length, departuresPending: departures.filter((d) => d.status === 'CHECKED_IN').length,
         departuresDone: departures.filter((d) => d.status === 'CHECKED_OUT').length, inHouse, noShowCandidates: noShows, arrivalsWithProblems: worst(arrivals.filter((a) => a.status === 'CONFIRMED')), departuresWithProblems: worst(departures.filter((d) => d.status === 'CHECKED_IN')) }, arrivals, departures };
     });
   }
@@ -193,12 +202,15 @@ export class WorkdayService {
       const p = await this.folios.property(trx, propertyId); const bd = p.business_date; const t = currentTenant().tenantId; const cur = p.currency;
       const items: InboxItem[] = [];
       // closing the day: a night audit that stopped, a night that was never closed (everything since is recorded on the old date), or tonight's audit now due
-      if (runAudit || manage) {
-        const c = await this.closing(trx, propertyId, bd);
-        // D4 slice 5: the automatic audit tried and is waiting for something to be sorted out (or its manager can no longer run it)
-        const auto = !c.stopped && !c.running ? await trx.selectFrom('night_audit_auto_try').select(['outcome', 'reasons']).where('property_id', '=', propertyId).where('business_date', '=', bd).where('outcome', 'in', ['WAITING', 'NO_RIGHT']).executeTakeFirst() : undefined;
-        if (c.stopped && runAudit) items.push({ id: `AUDIT_STOPPED:${bd}`, kind: 'AUDIT_STOPPED', level: 'BLOCKER', at: null, title: bd });
-        else if (auto) items.push({ id: `AUDIT_AUTO_WAITING:${bd}`, kind: auto.outcome === 'NO_RIGHT' ? 'AUDIT_AUTO_NO_RIGHT' : 'AUDIT_AUTO_WAITING', level: 'BLOCKER', at: null, count: (auto.reasons as unknown[]).length, title: bd });
+      const c = runAudit || manage || take ? await this.closing(trx, propertyId, bd) : null;
+      // it closes by itself in the morning, and a drawer left open is what stops it most: its cashier hears it from 23:00 on, and while it waits
+      if (c?.automatic && take) {
+        const mine = await trx.selectFrom('cashier_session').select('id').where('property_id', '=', propertyId).where('user_id', '=', userId).where('status', '=', 'OPEN').limit(1).executeTakeFirst();
+        if (mine) items.push({ id: `DRAWER_BEFORE_AUDIT:${mine.id}`, kind: 'DRAWER_BEFORE_AUDIT', level: c.automatic.trying ? 'BLOCKER' : 'ACTION', at: null, title: c.automatic.trying ? c.automatic.until : c.automatic.time });
+      }
+      if (c && (runAudit || manage)) {
+        if (c.automatic && !c.stopped) { if (c.automatic.waitingFor.length) items.push({ id: `AUDIT_WAITING:${bd}`, kind: 'AUDIT_WAITING', level: 'BLOCKER', at: null, title: bd }); }
+        else if (c.stopped && runAudit) items.push({ id: `AUDIT_STOPPED:${bd}`, kind: 'AUDIT_STOPPED', level: 'BLOCKER', at: null, title: bd });
         else if (c.daysBehind > 0 && !c.running) items.push({ id: `AUDIT_MISSED:${bd}`, kind: 'AUDIT_MISSED', level: 'BLOCKER', at: null, count: c.daysBehind, title: bd });
         else if (c.due && runAudit) items.push({ id: `AUDIT_DUE:${bd}`, kind: 'AUDIT_DUE', level: 'ACTION', at: null, title: bd });
       }
@@ -225,6 +237,12 @@ export class WorkdayService {
         const answered = await sql<{ id: string; number: string; customer_name: string; status: string; responded_at: Date }>`SELECT id, number, customer_name, status, responded_at FROM quotation WHERE tenant_id = ${t} AND property_id = ${propertyId}
           AND status IN ('ACCEPTED','DECLINED') AND responded_at IS NOT NULL AND desk_seen_at IS NULL ORDER BY responded_at`.execute(trx);
         for (const x of answered.rows) items.push({ id: `QUOTATION_${x.status}:${x.id}`, kind: `QUOTATION_${x.status}`, level: x.status === 'ACCEPTED' ? 'ACTION' : 'INFO', at: x.responded_at.toISOString(), guest: x.customer_name, title: x.number });
+        // a booking a guest made on the booking page, until someone at the desk has looked at it (docs/booking-page.md, step 6); once the stay has begun or ended, it leaves
+        const web = await sql<{ id: string; reservation_id: string; confirmation_no: string; guest: string | null; status: string; at: Date }>`
+          SELECT h.id, h.reservation_id, r.confirmation_no, g.full_name AS guest, r.status, h.ended_at AS at FROM booking_hold h
+          JOIN reservation r ON r.tenant_id = h.tenant_id AND r.id = h.reservation_id LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
+          WHERE h.tenant_id = ${t} AND h.property_id = ${propertyId} AND h.status = 'CONVERTED' AND h.desk_seen_at IS NULL AND r.status IN ('OPTION','CONFIRMED') ORDER BY h.ended_at, r.confirmation_no LIMIT 50`.execute(trx);
+        for (const w of web.rows) items.push({ id: `WEB_BOOKING:${w.id}`, kind: w.status === 'OPTION' ? 'WEB_BOOKING_TRANSFER' : 'WEB_BOOKING', level: 'ACTION', at: new Date(w.at).toISOString(), reservationId: w.reservation_id, guest: w.guest ?? undefined, title: w.confirmation_no });
         const reqs = await sql<{ id: string; kind: string; created_at: Date; reservation_id: string; guest: string | null }>`
           SELECT q.id, q.kind, q.created_at, q.reservation_id, g.full_name AS guest FROM guest_request q JOIN reservation r ON r.tenant_id = q.tenant_id AND r.id = q.reservation_id
           LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id WHERE q.tenant_id = ${t} AND q.property_id = ${propertyId} AND q.status = 'NEW' AND ${requestNeeded(bd)} ORDER BY q.created_at LIMIT 30`.execute(trx);
@@ -333,6 +351,20 @@ export class WorkdayService {
         else if (r.reporter_id === userId && r.status === 'NEEDS_INFO') items.push({ id: `FEEDBACK_NEEDS_INFO:${r.id}`, kind: 'FEEDBACK_NEEDS_INFO', level: 'ACTION', at: r.created_at.toISOString(), title: `${no} ${r.title}` });
         else if (r.reporter_id === userId && r.status === 'FIXED') items.push({ id: `FEEDBACK_FIXED:${r.id}`, kind: 'FEEDBACK_FIXED', level: 'INFO', at: r.created_at.toISOString(), title: `${no} ${r.title}` });
       }
+      // payroll: pay runs waiting for someone who had no hand in them, and the ones sent back to whoever prepared them. No amounts here.
+      {
+        const [ap, pre] = await Promise.all([this.authz.allowedBranches(userId, 'payroll.approve'), this.authz.allowedBranches(userId, 'payroll.prepare')]);
+        const covers = (sc: typeof ap, b: string | null) => sc.all || (b !== null && sc.ids.includes(b));
+        const runs = ap.all || ap.ids.length || pre.all || pre.ids.length ? (await sql<{ id: string; seq: number; month: string; title: string | null; status: string; property_id: string | null; branch: string | null; mine: boolean; prepared: boolean; at: Date; note: string | null }>`
+          SELECT r.id, r.seq, to_char(r.month, 'YYYY-MM') AS month, r.title, r.status, r.property_id, p.name AS branch, coalesce(r.decided_at, r.submitted_at, r.created_at) AS at, r.decision_note AS note, r.created_by = ${userId} AS prepared,
+            (r.created_by = ${userId} OR coalesce(r.submitted_by = ${userId}, false) OR EXISTS (SELECT 1 FROM payroll_line l WHERE l.tenant_id = r.tenant_id AND l.run_id = r.id AND l.updated_by = ${userId})) AS mine
+          FROM payroll_run r LEFT JOIN property p ON p.tenant_id = r.tenant_id AND p.id = r.property_id WHERE r.tenant_id = ${t} AND (r.status = 'SUBMITTED' OR (r.status = 'DRAFT' AND r.decision_note IS NOT NULL)) ORDER BY r.seq`.execute(trx)).rows : [];
+        for (const r of runs) {
+          const what = `PR-${String(r.seq).padStart(4, '0')} · ${r.title ? `${r.title}, ` : ''}${r.month}${r.branch ? ` · ${r.branch}` : ''}`;
+          if (r.status === 'SUBMITTED' && !r.mine && covers(ap, r.property_id)) items.push({ id: `PAYROLL_TO_APPROVE:${r.id}`, kind: 'PAYROLL_TO_APPROVE', level: 'ACTION', at: r.at.toISOString(), title: what });
+          else if (r.status === 'DRAFT' && r.prepared && covers(pre, r.property_id)) items.push({ id: `PAYROLL_RETURNED:${r.id}`, kind: 'PAYROLL_RETURNED', level: 'ACTION', at: r.at.toISOString(), title: `${what}: ${(r.note ?? '').slice(0, 160)}` });
+        }
+      }
       // petty cash: the summaries waiting for approval (from every branch the approver covers), and at this branch what its keeper and finance must do next
       {
         const claims = await sql<{ id: string; seq: number; property_id: string; branch: string; submitted_at: Date; submitted_by: string; spent: string; currency: string }>`
@@ -377,6 +409,17 @@ export class WorkdayService {
           else if (q.status === 'APPROVED' && q.method !== null && q.method !== 'CASH' && (await approves(q.property_id))) items.push({ id: `REFUND_TO_SEND:${q.id}`, kind: 'REFUND_TO_SEND', level: 'ACTION', at: q.decided_at?.toISOString() ?? null, title: `${no} · ${q.guest ?? ''} · ${q.branch}`, amount });
           else if (q.status === 'APPROVED' && q.method === 'CASH' && q.property_id === propertyId && paysHere) items.push({ id: `REFUND_TO_PAY:${q.id}`, kind: 'REFUND_TO_PAY', level: 'ACTION', at: q.decided_at?.toISOString() ?? null, reservationId: q.reservation_id ?? undefined, guest: q.guest ?? undefined, title: no, amount });
           else if (q.status === 'REJECTED' && q.requested_by === userId) items.push({ id: `REFUND_TURNED_DOWN:${q.id}`, kind: 'REFUND_TURNED_DOWN', level: 'INFO', at: q.decided_at?.toISOString() ?? null, reservationId: q.reservation_id ?? undefined, guest: q.guest ?? undefined, title: `${no}: ${(q.decision_note ?? '').slice(0, 160)}`, amount });
+        }
+      }
+      // wrong lines on a bill: what the desks asked to have corrected, for whoever approves refunds there; and a request of yours that was turned down
+      {
+        const sc = await this.authz.allowedBranches(userId, 'refund.approve');
+        const mayDecide = sc.all ? sql`true` : sc.ids.length ? sql`q.property_id IN (${sql.join(sc.ids.map((i) => sql`${i}::uuid`))})` : sql`false`;
+        const fixes = await loadBillCorrections(trx, sql`AND ((q.status = 'REQUESTED' AND q.requested_by <> ${userId} AND ${mayDecide}) OR (q.status = 'REJECTED' AND q.requested_by = ${userId} AND q.decided_at > ${new Date(this.clock.now() - 3 * 86_400_000)}))`, userId, 100);
+        for (const q of fixes) {
+          const guest = q.guest ?? undefined; const reservationId = q.reservationId ?? undefined;
+          if (q.status === 'REQUESTED') items.push({ id: `BILL_FIX_TO_APPROVE:${q.id}`, kind: 'BILL_FIX_TO_APPROVE', level: 'ACTION', at: q.requestedAt, title: `${q.line.description} · ${q.guest ?? ''} · ${q.branch.name}`, amount: q.line.amount });
+          else items.push({ id: `BILL_FIX_TURNED_DOWN:${q.id}`, kind: 'BILL_FIX_TURNED_DOWN', level: 'INFO', at: q.decidedAt, reservationId, guest, title: `${q.line.description}: ${(q.decisionNote ?? '').slice(0, 160)}`, amount: q.line.amount });
         }
       }
       items.sort((a, b) => RANK[a.level] - RANK[b.level]);

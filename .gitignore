@@ -9,3 +9,4 @@ backups/
 .local/
 apps/staff-web/*.png
 apps/api/data/
+e2e-shots/

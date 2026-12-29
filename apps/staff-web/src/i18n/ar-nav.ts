@@ -95,7 +95,7 @@ export const arNav: Partial<Record<Key, string>> = {
   'sea.nav': 'المواسم',
   'fx.nav': 'العملات',
   'bc.nav': 'النسخ من فرع آخر',
-  'pr.nav': 'قواعد التسعير',
+  'prl.nav': 'قواعد التسعير',
   'nav.tax': 'الضريبة',
   'nav.accounts': 'الحسابات',
   'nav.messages': 'رسائل النزلاء',

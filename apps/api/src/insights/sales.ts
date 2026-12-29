@@ -50,16 +50,16 @@ export const agents: Def = {
     { term: 'Still owed', text: 'Of that commission, what is not yet settled (paid, or kept by the agent).' },
   ],
   async run(c: Ctx) {
-    const a = await sql<Record<string, any>>`SELECT r.agent_id AS k, count(DISTINCT l.id)::int AS lines, count(*)::int AS nights, coalesce(sum(n.total_minor), 0)::text AS rev
-      FROM stay_night n JOIN reservation_room l ON l.tenant_id = n.tenant_id AND l.id = n.reservation_room_id JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id
-      WHERE n.tenant_id = ${c.tenantId} AND n.property_id = ${c.propertyId} AND n.business_date BETWEEN ${c.from}::date AND ${c.to}::date AND l.status IN ('CONFIRMED','CHECKED_IN','CHECKED_OUT') AND r.agent_id IS NOT NULL GROUP BY 1`.execute(c.trx);
-    const b = await sql<Record<string, any>>`SELECT r.agent_id AS k, count(*) FILTER (WHERE l.status IN ('CANCELLED','NO_SHOW'))::int AS lost, count(*) FILTER (WHERE l.status <> 'OPTION')::int AS all_lines
-      FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id
-      WHERE l.tenant_id = ${c.tenantId} AND l.property_id = ${c.propertyId} AND l.arrival BETWEEN ${c.from}::date AND ${c.to}::date AND r.agent_id IS NOT NULL GROUP BY 1`.execute(c.trx);
+    const a = await sql<Record<string, any>>`SELECT ra.agent_id AS k, count(DISTINCT l.id)::int AS lines, count(*)::int AS nights, coalesce(sum(n.total_minor), 0)::text AS rev
+      FROM stay_night n JOIN reservation_room l ON l.tenant_id = n.tenant_id AND l.id = n.reservation_room_id JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN reservation_agent ra ON ra.tenant_id = r.tenant_id AND ra.reservation_id = r.id
+      WHERE n.tenant_id = ${c.tenantId} AND n.property_id = ${c.propertyId} AND n.business_date BETWEEN ${c.from}::date AND ${c.to}::date AND l.status IN ('CONFIRMED','CHECKED_IN','CHECKED_OUT') GROUP BY 1`.execute(c.trx);
+    const b = await sql<Record<string, any>>`SELECT ra.agent_id AS k, count(*) FILTER (WHERE l.status IN ('CANCELLED','NO_SHOW'))::int AS lost, count(*) FILTER (WHERE l.status <> 'OPTION')::int AS all_lines
+      FROM reservation_room l JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id JOIN reservation_agent ra ON ra.tenant_id = r.tenant_id AND ra.reservation_id = r.id
+      WHERE l.tenant_id = ${c.tenantId} AND l.property_id = ${c.propertyId} AND l.arrival BETWEEN ${c.from}::date AND ${c.to}::date GROUP BY 1`.execute(c.trx);
     const k = await sql<Record<string, any>>`SELECT a.agent_id AS k, coalesce(sum(a.amount_minor), 0)::text AS com, coalesce(sum(a.amount_minor) FILTER (WHERE a.status = 'ACCRUED'), 0)::text AS owed
       FROM commission_accrual a WHERE a.tenant_id = ${c.tenantId} AND a.property_id = ${c.propertyId} AND a.agent_id IS NOT NULL AND a.status <> 'CANCELLED' AND a.checkout_date BETWEEN ${c.from}::date AND ${c.to}::date GROUP BY 1`.execute(c.trx);
     const ids = [...new Set([...a.rows, ...b.rows, ...k.rows].map((x) => String(x.k)))];
-    const names = ids.length ? (await sql<Record<string, any>>`SELECT id::text AS id, name, iata_code FROM company WHERE tenant_id = ${c.tenantId} AND id = ANY(${ids}::uuid[])`.execute(c.trx)).rows : [];
+    const names = ids.length ? (await sql<Record<string, any>>`SELECT id::text AS id, name, iata_code FROM booking_agent WHERE tenant_id = ${c.tenantId} AND id = ANY(${ids}::uuid[])`.execute(c.trx)).rows : [];
     type E = { lines: number; nights: number; rev: bigint; lost: number; all: number; com: bigint; owed: bigint };
     const m = new Map<string, E>(ids.map((id) => [id, { lines: 0, nights: 0, rev: 0n, lost: 0, all: 0, com: 0n, owed: 0n }]));
     for (const x of a.rows) { const e = m.get(String(x.k))!; e.lines += x.lines; e.nights += x.nights; e.rev += BigInt(x.rev); }
@@ -138,27 +138,31 @@ export const commission: Def = {
   definitions: [
     { term: 'Room revenue', text: 'Room charges for confirmed, in-house and checked-out nights with a stay date in the period, before tax.' },
     { term: 'Commission rate', text: 'The percentage set for the source under Reports → Budgets. A source with no rate set counts as 0%.' },
-    { term: 'Commission', text: 'Room revenue × the source’s rate. An estimate from the rate, not an invoice from the agent.' },
+    { term: 'Commission', text: 'Room revenue × the source’s rate. A booking with a commission agent uses the agent’s own terms instead (a per-booking amount is counted on its first night). An estimate from the rate, not an invoice from the agent.' },
     { term: 'Net revenue', text: 'Room revenue − commission.' },
   ],
   async run(c: Ctx) {
-    const a = await sql<Record<string, any>>`SELECT r.source, to_char(n.business_date, 'YYYY-MM') AS mo, count(*)::int AS nights, coalesce(sum(n.total_minor), 0)::text AS rev
-      FROM ${FROM} WHERE n.tenant_id = ${c.tenantId} AND n.property_id = ${c.propertyId} AND n.business_date BETWEEN ${c.from}::date AND ${c.to}::date AND l.status IN ('CONFIRMED','CHECKED_IN','CHECKED_OUT') GROUP BY 1, 2`.execute(c.trx);
+    const a = await sql<Record<string, any>>`SELECT r.source, to_char(n.business_date, 'YYYY-MM') AS mo, count(*)::int AS nights, coalesce(sum(n.total_minor), 0)::text AS rev, coalesce(sum(n.total_minor) FILTER (WHERE ra.agent_id IS NULL), 0)::text AS plain,
+        coalesce(sum(CASE ra.kind WHEN 'PERCENT' THEN round(n.total_minor * ra.pct / 100) WHEN 'PER_NIGHT' THEN ra.amount_minor
+          WHEN 'PER_BOOKING' THEN CASE WHEN (n.reservation_room_id, n.business_date) = (SELECT n2.reservation_room_id, n2.business_date FROM stay_night n2 JOIN reservation_room l2 ON l2.tenant_id = n2.tenant_id AND l2.id = n2.reservation_room_id
+            WHERE n2.tenant_id = n.tenant_id AND l2.reservation_id = r.id AND l2.status IN ('CONFIRMED','CHECKED_IN','CHECKED_OUT') ORDER BY n2.business_date, l2.line_no LIMIT 1) THEN ra.amount_minor ELSE 0 END END), 0)::numeric(20,0)::text AS agent_com
+      FROM ${FROM} LEFT JOIN reservation_agent ra ON ra.tenant_id = r.tenant_id AND ra.reservation_id = r.id
+      WHERE n.tenant_id = ${c.tenantId} AND n.property_id = ${c.propertyId} AND n.business_date BETWEEN ${c.from}::date AND ${c.to}::date AND l.status IN ('CONFIRMED','CHECKED_IN','CHECKED_OUT') GROUP BY 1, 2`.execute(c.trx);
     const rt = await sql<Record<string, any>>`SELECT source, pct::text AS pct FROM source_commission WHERE tenant_id = ${c.tenantId} AND property_id = ${c.propertyId}`.execute(c.trx);
     const rate = new Map(rt.rows.map((x) => [x.source, Number(x.pct)]));
     // Commission in basis points of a percent (two decimals) keeps it exact in minor units.
     const comm = (rev: bigint, src: string) => (rev * BigInt(Math.round((rate.get(src) ?? 0) * 100)) + 5000n) / 10000n;
     const g = c.params.group ?? 'source'; const m = new Map<string, { nights: number; rev: bigint; com: bigint }>();
-    for (const x of a.rows) { const k = g === 'month' ? x.mo : SRC[x.source] ?? x.source; const e = m.get(k) ?? { nights: 0, rev: 0n, com: 0n }; const rev = BigInt(x.rev); e.nights += x.nights; e.rev += rev; e.com += comm(rev, x.source); m.set(k, e); }
+    for (const x of a.rows) { const k = g === 'month' ? x.mo : SRC[x.source] ?? x.source; const e = m.get(k) ?? { nights: 0, rev: 0n, com: 0n }; const rev = BigInt(x.rev); e.nights += x.nights; e.rev += rev; e.com += comm(BigInt(x.plain), x.source) + BigInt(x.agent_com); m.set(k, e); }
     const tot = [...m.values()].reduce((s, e) => ({ rev: s.rev + e.rev, com: s.com + e.com, nights: s.nights + e.nights }), { rev: 0n, com: 0n, nights: 0 });
     const rows: Row[] = [...m.entries()].sort((p, q) => (g === 'month' ? p[0].localeCompare(q[0]) : p[1].com < q[1].com ? 1 : p[1].com > q[1].com ? -1 : p[0].localeCompare(q[0]))).map(([k, e]) => ({ what: k, nights: e.nights, rev: e.rev.toString(), com: e.com.toString(), net: (e.rev - e.com).toString(), pct: e.rev > 0n ? Math.round(Number((e.com * 1000n) / e.rev)) / 10 : 0 }));
-    const unset = [...new Set(a.rows.filter((x) => !rate.has(x.source) && BigInt(x.rev) > 0n).map((x) => SRC[x.source] ?? x.source))];
+    const unset = [...new Set(a.rows.filter((x) => !rate.has(x.source) && BigInt(x.plain) > 0n).map((x) => SRC[x.source] ?? x.source))];
     return {
       kpis: [{ key: 'rev', label: 'Room revenue', value: dec(tot.rev), type: 'money', definition: 'Room revenue for the stay dates, before tax.' }, { key: 'com', label: 'Commission', value: dec(tot.com), type: 'money', definition: 'Room revenue × each source’s rate.' }, { key: 'net', label: 'Net revenue', value: dec(tot.rev - tot.com), type: 'money', definition: 'Room revenue − commission.' }, { key: 'pct', label: 'Commission as share of revenue', value: tot.rev > 0n ? Math.round(Number((tot.com * 1000n) / tot.rev)) / 10 : 0, type: 'pct', definition: 'Commission ÷ room revenue.' }],
       columns: [{ key: 'what', label: g === 'month' ? 'Month' : 'Booking source' }, { key: 'nights', label: 'Room nights', type: 'int', total: true }, { key: 'rev', label: 'Room revenue', type: 'money', total: true }, { key: 'com', label: 'Commission', type: 'money', total: true }, { key: 'net', label: 'Net revenue', type: 'money', total: true }, { key: 'pct', label: 'Commission share', type: 'pct' }],
       rows, chart: { kind: 'bar', x: 'what', series: [{ key: 'net', label: 'Net revenue' }, { key: 'com', label: 'Commission' }] },
       warnings: unset.length ? [`No commission rate is set for: ${unset.join(', ')}. They are counted at 0%.`] : [],
-      notes: ['Commission is worked out from the rate set for each source, not from agent statements. Room revenue only: extras, food and beverage and tax are not included.'],
+      notes: ['Commission is worked out from the rate set for each source, or the terms of the booking’s agent, not from agent statements. Room revenue only: extras, food and beverage and tax are not included.'],
     };
   },
 };

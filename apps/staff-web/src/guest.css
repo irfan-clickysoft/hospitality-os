@@ -196,3 +196,8 @@ html[data-contrast="high"] .bk :is(.bk-sec, .bk-room, .bk-ticket, .bk-sidecard) 
 
 /* the other languages, next to the globe in the top bar (D7) */
 .bk-langs { display: inline-flex; align-items: center; gap: 2px; }
+
+/* ── the account for a bank transfer, in full (B-7) ── */
+.bk-transfer { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; }
+.bk-transfer dl { margin: 0; display: grid; gap: 8px; } .bk-transfer dl > div { display: grid; gap: 2px; } .bk-transfer dt { color: var(--muted); font-size: .9rem; }
+.bk-transfer dd { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-weight: 650; } .bk-transfer dd bdi { font-variant-numeric: tabular-nums; letter-spacing: .02em; }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, branchNames, dayRange, isNegative, isZero, money, nightsBetween, whatsappNumber, dateTime, deadlineText } from './format.js';
+import { addDays, branchNames, dayRange, isNegative, isZero, money, setHouseCurrency, nightsBetween, whatsappNumber, dateTime, deadlineText, wallInput, fromWallInput } from './format.js';
 import { policyLines } from '../desk/policy.js';
 import { translate, type Locale } from '../i18n/index.js';
 
@@ -14,6 +14,12 @@ describe('money display', () => {
   it('shows whole rupees without paisa, keeps paisa when there are some, groups thousands, marks negatives', () => {
     expect(money({ amount: '12000.00', currency: 'PKR' })).toBe('PKR 12,000'); expect(money('1234567.50')).toBe('PKR 1,234,567.50'); expect(money({ amount: '-6000.00', currency: 'PKR' })).toBe('−PKR 6,000'); expect(money('0.00')).toBe('PKR 0');
     expect(isZero({ amount: '0.00' })).toBe(true); expect(isZero({ amount: '-0.00' })).toBe(true); expect(isNegative({ amount: '-5.00' })).toBe(true); expect(isNegative({ amount: '5.00' })).toBe(false);
+  });
+});
+describe('the branch\'s currency', () => {
+  it('shows an amount that does not say its currency in that of the branch on screen, and PKR when none is known', () => {
+    setHouseCurrency('USD'); expect(money('389.00')).toBe('USD 389'); expect(money({ amount: '1250.50' })).toBe('USD 1,250.50'); expect(money({ amount: '5.00', currency: 'PKR' })).toBe('PKR 5');
+    setHouseCurrency(undefined); expect(money('389.00')).toBe('PKR 389');
   });
 });
 describe('WhatsApp numbers', () => {
@@ -57,5 +63,15 @@ describe('moments on the hotel’s clock', () => {
     expect(plain(deadlineText('2026-12-22T23:54:00Z', 'en', 'Asia/Karachi')).toLowerCase()).toBe('23 december, 4:54 am');
     expect(plain(deadlineText('2026-12-23T11:54:00Z', 'en', 'Asia/Karachi')).toLowerCase()).toBe('23 december, 4:54 pm');
     expect(plain(deadlineText('2026-12-22T23:54:00Z', 'ur', 'Asia/Karachi'))).toMatch(/^23 .+، .*4:54/);
+  });
+  it('reads a time typed into a form on the hotel’s clock, and fills the form the same way', () => {
+    expect(fromWallInput('2026-12-28T06:00', 'Asia/Karachi')).toBe('2026-12-28T01:00:00.000Z');         // "by 6 tomorrow morning" is the hotel's 6
+    expect(fromWallInput('2026-12-28T00:30', 'Asia/Karachi')).toBe('2026-12-27T19:30:00.000Z');         // just after midnight is still the day the person typed
+    expect(wallInput(Date.parse('2026-12-27T19:30:00Z'), 'Asia/Karachi')).toBe('2026-12-28T00:30');
+    expect(wallInput(Date.parse('2026-12-27T19:00:00Z'), 'Asia/Karachi')).toBe('2026-12-28T00:00');      // midnight is 00, not 24
+    expect(fromWallInput('2026-07-01T09:00', 'Europe/London')).toBe('2026-07-01T08:00:00.000Z');         // summer time
+    expect(fromWallInput('2026-12-01T09:00', 'Europe/London')).toBe('2026-12-01T09:00:00.000Z');
+    expect(fromWallInput(wallInput(Date.parse('2026-03-29T01:30:00Z'), 'Europe/London'), 'Europe/London')).toBe('2026-03-29T01:30:00.000Z');
+    expect(() => fromWallInput('tomorrow', 'Asia/Karachi')).toThrow();
   });
 });

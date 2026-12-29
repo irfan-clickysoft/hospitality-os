@@ -1,6 +1,6 @@
 # Deliverable N — Founder Decision Register
 
-Each decision has a recommended default. **If you simply agree, answer "defaults accepted" and name the exceptions.** **Answered on 23 December 2026: N-02 (a product for sale) and N-19 (first larger customers).** All others are open.
+Each decision has a recommended default. **If you simply agree, answer "defaults accepted" and name the exceptions.** **Answered on 23 December 2026: N-02 (a product for sale) and N-19 (first larger customers).** **Answered on 26 December 2026, with the booking page plan ([`docs/booking-page.md`](../booking-page.md), B-1, B-2, B-4): N-03, N-05 and N-13, all as their defaults.** All others are open.
 
 ---
 
@@ -10,9 +10,9 @@ Each decision has a recommended default. **If you simply agree, answer "defaults
 |---|---|---|---|
 | **N-01** | How to reach the OTAs | Hybrid, through Channex if it passes five conditions | Phase 0 trial |
 | **N-02** ✔ | Product for sale, or tool for Sunset only | **Decided 23 December 2026: product for sale** | – |
-| **N-03** | Order of work | Core fixes, booking page, channel engine overlapping | Phase 1 |
+| **N-03** ✔ | Order of work | **Decided 26 December 2026: core fixes, booking page, channel engine overlapping** | – |
 | **N-04** | Team and budget | Six people; approve Phases 0 and 1 now, Phase 2 after the trial | Phase 1 |
-| **N-05** | Payment on the booking page at launch | Pay at hotel and bank transfer; online when PayFast is ready | Phase 1 |
+| **N-05** ✔ | Payment on the booking page at launch | **Decided 26 December 2026: pay at hotel and bank transfer; online when PayFast's testing is finished** | – |
 | **N-06** | Virtual cards | Never inside Stay360; staff charge them in the terminal | Phase 1 (principle), Phase 3 (detail) |
 | **N-07** | Queue technology | PostgreSQL; replaces BullMQ in the Phase 0 plan | Phase 1 |
 | **N-08** | First hotel and first channel | Creek. **Channel decided 23 December 2026: Agoda first, Booking.com last** | Phase 2 (hotel) |
@@ -20,7 +20,7 @@ Each decision has a recommended default. **If you simply agree, answer "defaults
 | **N-10** | Planned overbooking | None | Phase 3 |
 | **N-11** | Who may move a guest to another hotel, and spend what | GM; a fixed limit per case | Phase 3 |
 | **N-12** | Who sets prices | Revenue manager proposes, GM approves above 30% | Phase 2 |
-| **N-13** | Different prices on website and OTAs | Same public price; benefits for direct guests | Phase 3 |
+| **N-13** ✔ | Different prices on website and OTAs | **Decided 26 December 2026: same public price; benefits for direct guests** | – |
 | **N-14** | Deposit links to OTA guests | Off until the contracts are read | Phase 3 |
 | **N-15** | Where guest data is stored: **the deployment appears to contradict your earlier decision** | Confirm the region now; move before OTA guest data arrives | **Now** |
 | **N-16** | Tax and accounting of OTA-collected stays | Guest's price as revenue; adviser confirms | Phase 3 |
@@ -47,7 +47,8 @@ Each decision has a recommended default. **If you simply agree, answer "defaults
 **Consequences of Sunset only:** then **do not build this.** Do the core fixes (P1-01 to P1-05) and the booking page, and connect the three hotels through an existing product (Option B). It costs a fraction.
 **What follows from it:** the build case in M §M.1 applies. Provider conditions 1 and 2 in D §D.6 (use under Stay360's brand, service in Pakistan) cannot be waived, because other hotels will depend on them. The place of storage (N-15) now concerns other hotels' guests too. Two outside pilot hotels are needed by the end of Phase 3 (M §M.8). **It does not approve the architecture, the budget or contact with providers;** those are still open (N-01, N-04, F).
 
-### N-03 Order of work
+### N-03 Order of work ✔ DECIDED
+**Decision of the founder, 26 December 2026: the default.** The booking page is built now, before the channel engine (booking page plan, B-1).
 **Options:** **core fixes, booking page, channel engine overlapping (recommended)** · channels first · strictly one after another.
 **Consequences:** page about week 17, first OTA about week 36. *Channels first* brings the OTA about four weeks earlier and the page about 26 weeks later. The page earns bookings without commission and is needed for Google.
 
@@ -56,7 +57,8 @@ Each decision has a recommended default. **If you simply agree, answer "defaults
 **Consequences of a smaller team:** with one backend, one frontend and half a tester the first OTA moves to about week 62. **Consequences of a larger one:** one more backend engineer and tester bring it to about week 28.
 **Missing from you:** hourly rates. Every USD 10 of average rate is about USD 55,000 for Phases 0–3.
 
-### N-05 Payment on the booking page at launch
+### N-05 Payment on the booking page at launch ✔ DECIDED
+**Decision of the founder, 26 December 2026: the default.** The page opens with pay at hotel and bank transfer by a deadline. Online payment follows once PayFast's testing is finished (booking page plan, B-2).
 **Default:** launch with *pay at hotel* and *bank transfer with a deadline*; add online payment when PayFast delivers documents and a test account.
 **Consequences:** the page can start earlier; more no-shows until deposits work online. **Otherwise** the page waits for a third party.
 
@@ -105,7 +107,8 @@ Each decision has a recommended default. **If you simply agree, answer "defaults
 **Default:** prices need a second person above ±30% (as today); every plan gets a lowest and highest price; price suggestions by software always need approval.
 **From you:** the lowest and highest price per room type. Without them channel prices cannot be switched on.
 
-### N-13 Different prices on website and OTAs
+### N-13 Different prices on website and OTAs ✔ DECIDED
+**Decision of the founder, 26 December 2026: the default.** The same price on the booking page as everywhere else; each branch may name one benefit for booking direct (booking page plan, B-4).
 **Default:** the same public price everywhere. Direct guests get benefits instead: free breakfast or airport pick-up, late check-out, or a price for signed-in members.
 **Consequences:** safe if a contract contains a parity clause. If the contracts for Pakistan contain none (C Q8), a lower website price becomes possible, and **you** decide.
 

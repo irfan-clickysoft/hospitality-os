@@ -187,7 +187,7 @@ describe('rates for members only', () => {
   });
 
   it('do not lock the travel agent of a booking, as a contracted rate does', async () => {
-    const sky = await ok(call('POST', '/v1/companies', O(), { kind: 'TRAVEL_AGENT', name: 'Sky Travels' }), 201);
+    const sky = await ok(call('POST', '/v1/booking-agents', O(), { name: 'Sky Travels', terms: { kind: 'PERCENT', pct: 10 } }), 201);
     const d = await ok(call('GET', u(w, `reservations/${ids.memRes}`), O()));
     const r = await ok(call('PATCH', u(w, `reservations/${ids.memRes}`), O(), { agentId: sky.id, version: d.version }));
     expect(r.agentId ?? r.agent?.id).toBe(sky.id);

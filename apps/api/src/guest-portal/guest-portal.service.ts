@@ -31,6 +31,28 @@ const toUuid = (h: string) => `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 
 const MAX_REQUESTS = 20, MAX_PER_HOUR = 6;
 const OPEN = ['CONFIRMED', 'OPTION', 'CHECKED_IN'];
 
+/**
+ * The accounts a guest of this branch may pay into. Each by its bank, title and last four digits, except the one Finance chose for guests'
+ * transfers (docs/booking-page.md, change 6): that one comes first, with its account number and IBAN in full, as the guest must type them.
+ */
+export async function payIntoFor(trx: Trx, propertyId: string, currency: string) {
+  const chosen = (await trx.selectFrom('guest_bank_account').select('payment_account_id').where('property_id', '=', propertyId).executeTakeFirst())?.payment_account_id ?? null;
+  const rows = await trx.selectFrom('payment_account').select(['id', 'name', 'bank_name', 'account_title', 'account_number', 'iban', sql<string | null>`coalesce(last4, right(account_number, 4), right(iban, 4))`.as('last4')])
+    .where('kind', '=', 'BANK').where('status', '=', 'ACTIVE').where('currency', '=', currency).where(usableAt(propertyId)).orderBy('name').execute();
+  return rows.map((a) => ({ id: a.id, bankName: a.bank_name ?? a.name, title: a.account_title, last4: a.last4, ...(a.id === chosen ? { forTransfers: true, accountNumber: a.account_number, iban: a.iban } : {}) }))
+    .sort((a, b) => Number(b.id === chosen) - Number(a.id === chosen));
+}
+
+/** The booking's guest-page token, made the first time it is asked for, inside the caller's transaction. Null if the booking is not at this property. */
+export async function guestTokenIn(trx: Trx, propertyId: string, reservationId: string): Promise<string | null> {
+  const r = await trx.selectFrom('reservation').select(['id', 'guest_token']).where('id', '=', reservationId).where('property_id', '=', propertyId).executeTakeFirst();
+  if (!r) return null;
+  if (r.guest_token) return r.guest_token;
+  const token = `${currentTenant().tenantId.replace(/-/g, '')}-${randomBytes(16).toString('hex')}`;
+  await trx.updateTable('reservation').set({ guest_token: token }).where('id', '=', reservationId).execute();
+  return token;
+}
+
 @Injectable()
 export class GuestPortalService {
   constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(OutboxService) private readonly outbox: OutboxService,
@@ -40,13 +62,9 @@ export class GuestPortalService {
 
   /** The private link's secret for staff to put in the message. Made on first use for bookings that pre-date the page. */
   async tokenFor(propertyId: string, reservationId: string) {
-    const tenantId = currentTenant().tenantId;
     return this.tdb.tx(async (trx) => {
-      const r = await trx.selectFrom('reservation').select(['id', 'guest_token']).where('id', '=', reservationId).where('property_id', '=', propertyId).executeTakeFirst();
-      if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' });
-      if (r.guest_token) return { token: r.guest_token };
-      const token = `${tenantId.replace(/-/g, '')}-${randomBytes(16).toString('hex')}`;
-      await trx.updateTable('reservation').set({ guest_token: token }).where('id', '=', reservationId).execute();
+      const token = await guestTokenIn(trx, propertyId, reservationId);
+      if (!token) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' });
       return { token };
     });
   }
@@ -130,10 +148,9 @@ export class GuestPortalService {
         }),
         slips: (await trx.selectFrom('payment_slip').select(['id', 'status', 'claimed_amount_minor', 'reference', 'reject_reason', 'submitted_at']).where('reservation_id', '=', reservationId).where('source', '=', 'GUEST').orderBy('submitted_at').execute())
           .map((x) => ({ id: x.id, status: x.status, claimed: x.claimed_amount_minor === null ? null : fmt(x.claimed_amount_minor, r.currency), reference: x.reference, rejectReason: x.reject_reason, submittedAt: x.submitted_at })),
-        // the hotel accounts a guest can pay into, so the slip says which one: bank, title and the last four digits only, never the full number
-        payInto: (await trx.selectFrom('payment_account').select(['id', 'name', 'bank_name', 'account_title', sql<string | null>`coalesce(last4, right(account_number, 4), right(iban, 4))`.as('last4')])
-          .where('kind', '=', 'BANK').where('status', '=', 'ACTIVE').where('currency', '=', r.currency).where(usableAt(r.property_id)).orderBy('name').execute())
-          .map((a) => ({ id: a.id, bankName: a.bank_name ?? a.name, title: a.account_title, last4: a.last4 })),
+        // the hotel accounts a guest can pay into, so the slip says which one: bank, title and the last four digits only, never the full number;
+        // except the one account Finance chose for this branch's guests to pay into by transfer, which is shown in full, first
+        payInto: await payIntoFor(trx, r.property_id, r.currency),
         requests: reqs.map((q) => ({ id: q.id, kind: q.kind, neededOn: q.needed_on, neededTime: q.needed_time, flightNo: q.flight_no, passengers: q.passengers, note: q.note, status: q.status, staffNote: q.staff_note, createdAt: q.created_at, change: q.change ?? null })),
       };
     });

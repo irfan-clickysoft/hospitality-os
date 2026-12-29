@@ -3,7 +3,8 @@ import { testClock } from './harness.js';
 import { p1Kit } from './p1-kit.js';
 
 // Phase 2, work package D2, slice 1 (docs/opera-gap-analysis/03-phase-2-plan.md): several contacts per company with their roles (07.05, 11.12), and
-// profile links: the company a guest works for and family (07.17). A link shows on both sides and follows a merged profile.
+// profile relationships (07.17): family links, which show on both sides and follow a merged profile, and the company's people, the guests whose profile
+// names it as the company they work for.
 const K = p1Kit('dcon');
 const { call, ok, code, hotel, staff, adminDb, guest } = K;
 beforeAll(K.setup);
@@ -69,27 +70,26 @@ describe('profile links', () => {
     const zara = await guest({ fullName: 'Zara Farooq' });
     const adam = await guest({ fullName: 'Adam Farooq' });
 
-    const a = await ok(call('POST', `/v1/guests/${omar}/links`, O(), { kind: 'WORKS_FOR', companyId: id, relation: 'Finance manager' }), 201);
-    expect(a.worksFor.map((x: any) => [x.company.id, x.relation])).toEqual([[id, 'Finance manager']]);
-    await code(call('POST', `/v1/guests/${omar}/links`, O(), { kind: 'WORKS_FOR', companyId: id }), 409, 'LINK_EXISTS');
+    // the company a guest works for is on their profile, with their designation; the company lists them among its people
+    const v = (await ok(call('GET', `/v1/guests/${omar}`, O()))).version;
+    await ok(call('PATCH', `/v1/guests/${omar}`, O(), { companyId: id, designation: 'Finance manager', version: v }));
+    await code(call('POST', `/v1/guests/${omar}/links`, O(), { kind: 'WORKS_FOR', companyId: id }), 400, 'VALIDATION_FAILED');      // no longer a link
     await ok(call('POST', `/v1/guests/${omar}/links`, O(), { kind: 'FAMILY', guestId: zara, relation: 'wife' }), 201);
     await ok(call('POST', `/v1/guests/${adam}/links`, O(), { kind: 'FAMILY', guestId: omar, relation: 'father' }), 201);
     // the same pair, added from the other side, is the same link
     await code(call('POST', `/v1/guests/${zara}/links`, O(), { kind: 'FAMILY', guestId: omar }), 409, 'LINK_EXISTS');
     await code(call('POST', `/v1/guests/${zara}/links`, O(), { kind: 'FAMILY', guestId: zara }), 400, 'VALIDATION_FAILED');
-    await code(call('POST', `/v1/guests/${zara}/links`, O(), { kind: 'WORKS_FOR', companyId: '00000000-0000-4000-8000-000000000000' }), 422, 'COMPANY_NOT_FOUND');
     await code(call('POST', `/v1/guests/${zara}/links`, O(), { kind: 'FRIEND', guestId: omar }), 400, 'VALIDATION_FAILED');
 
     const om = await ok(call('GET', `/v1/guests/${omar}/links`, O()));
     expect(om.family.map((f: any) => [f.guest.fullName, f.relation, f.reads])).toEqual([['Adam Farooq', 'father', 'THIS'], ['Zara Farooq', 'wife', 'THEIRS']]);
     const zs = await ok(call('GET', `/v1/guests/${zara}/links`, O()));
     expect(zs.family.map((f: any) => [f.guest.fullName, f.reads])).toEqual([['Omar Farooq', 'THIS']]);
-    expect(zs.worksFor).toEqual([]);
-    expect((await ok(call('GET', `/v1/companies/${id}/people`, O()))).items.map((p: any) => [p.guest.fullName, p.relation])).toEqual([['Omar Farooq', 'Finance manager']]);
+    expect((await ok(call('GET', `/v1/companies/${id}/people`, O()))).items.map((p: any) => [p.guest.fullName, p.designation])).toEqual([['Omar Farooq', 'Finance manager']]);
 
     // the desk links family (it manages guests) but cannot see the company's people list; a link is removed from either side
     const desk = await staff(w, 'front_desk_agent', 'TENANT');
-    expect((await ok(call('GET', `/v1/guests/${omar}/links`, desk))).worksFor).toHaveLength(1);
+    expect((await ok(call('GET', `/v1/guests/${omar}/links`, desk))).family).toHaveLength(2);
     await code(call('GET', `/v1/companies/${id}/people`, desk), 403, 'PERMISSION_DENIED');
     const wife = om.family.find((f: any) => f.guest.fullName === 'Zara Farooq').linkId;
     const after = await ok(call('DELETE', `/v1/guests/${zara}/links/${wife}`, desk));
@@ -100,20 +100,16 @@ describe('profile links', () => {
     await ok(call('POST', `/v1/guests/${zara}/links`, desk, { kind: 'FAMILY', guestId: omar, relation: 'husband' }), 201);
 
     const audit = await adminDb.selectFrom('audit_log').select(['action', 'resource_id']).where('action', 'like', 'guest.link_%').where('resource_id', 'in', [omar, zara, adam]).execute();
-    expect(audit.filter((x) => x.action === 'guest.link_add')).toHaveLength(7);       // a family link is written on both guests' histories
+    expect(audit.filter((x) => x.action === 'guest.link_add')).toHaveLength(6);       // a family link is written on both guests' histories
     expect(audit.filter((x) => x.action === 'guest.link_remove')).toHaveLength(1);
   });
 
   it('merging two profiles carries their links to the kept one, without repeating a link or linking it to itself', async () => {
     const w = await hotel();
-    const co1 = await company(); const co2 = await company();
     const keep = await guest({ fullName: 'Nadia Hussain', phone: '03007770001' });
     const gone = await guest({ fullName: 'Nadia Husain', phone: '03007770002' });
     const sister = await guest({ fullName: 'Rabia Hussain' });
     const mother = await guest({ fullName: 'Shazia Hussain' });
-    await ok(call('POST', `/v1/guests/${keep}/links`, O(), { kind: 'WORKS_FOR', companyId: co1 }), 201);
-    await ok(call('POST', `/v1/guests/${gone}/links`, O(), { kind: 'WORKS_FOR', companyId: co1 }), 201);   // the same company on both: one stays
-    await ok(call('POST', `/v1/guests/${gone}/links`, O(), { kind: 'WORKS_FOR', companyId: co2 }), 201);
     await ok(call('POST', `/v1/guests/${keep}/links`, O(), { kind: 'FAMILY', guestId: sister, relation: 'sister' }), 201);
     await ok(call('POST', `/v1/guests/${sister}/links`, O(), { kind: 'FAMILY', guestId: gone, relation: 'sister' }), 201);   // the same sister, from her side
     await ok(call('POST', `/v1/guests/${mother}/links`, O(), { kind: 'FAMILY', guestId: gone, relation: 'daughter' }), 201);
@@ -122,15 +118,14 @@ describe('profile links', () => {
     const req = await ok(call('POST', '/v1/guest-merges', O(), { keepId: keep, mergeId: gone, reason: 'Same person, spelt twice' }), 201);
     const gm = await staff(w, 'general_manager', 'TENANT');
     const done = await ok(call('POST', `/v1/guest-merges/${req.id}/approve`, gm, {}));
-    expect(done.status).toBe('DONE'); expect(done.moved.links).toBe(2);       // the second company and the mother
+    expect(done.status).toBe('DONE'); expect(done.moved.links).toBe(1);       // the mother
 
     const kl = await ok(call('GET', `/v1/guests/${keep}/links`, O()));
-    expect(kl.worksFor.map((x: any) => x.company.id).sort()).toEqual([co1, co2].sort());
     expect(kl.family.map((f: any) => [f.guest.fullName, f.relation])).toEqual([['Rabia Hussain', 'sister'], ['Shazia Hussain', 'daughter']]);
     expect((await ok(call('GET', `/v1/guests/${mother}/links`, O()))).family.map((f: any) => f.guest.id)).toEqual([keep]);
     expect((await ok(call('GET', `/v1/guests/${sister}/links`, O()))).family.map((f: any) => f.guest.id)).toEqual([keep]);
-    expect((await ok(call('GET', `/v1/guests/${gone}/links`, O())))).toEqual({ worksFor: [], family: [] });
-    await code(call('POST', `/v1/guests/${gone}/links`, O(), { kind: 'WORKS_FOR', companyId: co2 }), 409, 'GUEST_MERGED');
+    expect((await ok(call('GET', `/v1/guests/${gone}/links`, O())))).toEqual({ family: [] });
+    await code(call('POST', `/v1/guests/${gone}/links`, O(), { kind: 'FAMILY', guestId: mother }), 409, 'GUEST_MERGED');
     await code(call('POST', `/v1/guests/${sister}/links`, O(), { kind: 'FAMILY', guestId: gone }), 409, 'GUEST_MERGED');
   });
 });

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { en } from './en.js';
 import { ur } from './ur.js';
@@ -31,6 +31,17 @@ import { f1bEn, f1bUr } from './f1b.js';
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
 describe('translations', () => {
+  it('no text is defined twice: the later one would silently replace the text of another screen', () => {
+    // every file here adds its own texts to one list. "Promotion codes" and "Petty Cash" once shared a key, and the Petty Cash screen was headed "Promotion codes"
+    const dir = new URL('./', import.meta.url); const where = new Map<string, string>(); const twice: string[] = [];
+    // the Arabic files (ar.ts, ar-*.ts) give the same keys again in Arabic: the Arabic test below keeps each of them in one file
+    for (const f of readdirSync(dir).filter((x) => x.endsWith('.ts') && !x.endsWith('.test.ts') && x !== 'ur.ts' && !/^ar(-[\w]+)?\.ts$/.test(x))) {
+      const text = readFileSync(new URL(f, dir), 'utf8'); const urdu = text.search(/^export const \w*Ur\b/m);      // the same keys follow in Urdu
+      for (const m of (urdu < 0 ? text : text.slice(0, urdu)).matchAll(/(?:^\s*|[,{]\s*)'([\w.-]+)':\s/gm)) { const k = m[1]!; if (where.has(k)) twice.push(`${k} (${where.get(k)} and ${f})`); else where.set(k, f); }
+    }
+    expect(where.size).toBe(Object.keys(en).length);
+    expect(twice).toEqual([]);
+  });
   it('Urdu defines exactly the English keys', () => {
     expect(Object.keys(ur).sort()).toEqual(Object.keys(en).sort());
   });
@@ -58,7 +69,7 @@ describe('translations', () => {
     for (const [k, v] of [...inline.matchAll(/'([\w.-]+)': '((?:[^'\\]|\\.)*)'/g)].map((m): [string, string] => [m[1]!, m[2]!.replace(/\\'/g, "'")])) expect((en as Record<string, string>)[k], k).toBe(v);
   });
   it('Arabic: only real keys, same {placeholders}, translated, and every text of the guest\'s own pages is in Arabic', () => {
-    const brand = ['app.name', 'src.OTA_BOOKING_COM', 'src.OTA_AIRBNB', 'src.OTA_AGODA', 'pr.night'];
+    const brand = ['app.name', 'src.OTA_BOOKING_COM', 'src.OTA_AIRBNB', 'src.OTA_AGODA', 'prl.night'];
     for (const [k, v] of Object.entries(ar)) {
       const e = (en as Record<string, string>)[k];
       expect(e, `${k} is not an English key`).toBeDefined();

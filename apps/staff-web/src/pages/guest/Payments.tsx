@@ -37,6 +37,30 @@ export function MoneySummary({ page, children }: { page: Page; children?: ReactN
   );
 }
 
+/** The account Finance chose for guests' transfers, in full, with the booking number to quote (docs/booking-page.md, B-7). Every other account shows its last four digits only. */
+function TransferTo({ a, no }: { a: Page['payInto'][number]; no: string }) {
+  const { t } = useT();
+  const row = (label: string, value: string, copy?: string) => <div><dt>{label}</dt><dd><bdi dir="ltr">{value}</bdi>{copy && <CopyButton text={copy} what={label} />}</dd></div>;
+  return (
+    <div className="bk-transfer">
+      <h3>{t('gk.tr.title')}</h3>
+      <dl>
+        {row(t('gk.tr.bank'), a.bankName)}
+        {a.title && row(t('gk.tr.accountTitle'), a.title)}
+        {a.accountNumber && row(t('gk.tr.accountNumber'), a.accountNumber, a.accountNumber.replace(/\s/g, ''))}
+        {a.iban && row(t('pa.iban'), a.iban.replace(/(.{4})/g, '$1 ').trim(), a.iban)}
+        {row(t('gk.tr.reference'), no, no)}
+      </dl>
+      <p className="muted small">{t('gk.tr.hint', { no })}</p>
+    </div>
+  );
+}
+function CopyButton({ text, what }: { text: string; what: string }) {
+  const { t } = useT(); const [done, setDone] = useState(false);
+  const go = async () => { try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 2500); } catch { /* it is on the screen to read out */ } };
+  return <button type="button" className="bk-round noprint" onClick={() => void go()} aria-label={done ? t('gk.tr.copied') : t('gk.tr.copy', { what })}><GIcon name={done ? 'tick' : 'copy'} size={18} /></button>;
+}
+
 const STATE: Record<PayItem['state'], 'ok' | 'warn' | 'bad' | 'plain'> = { RECEIVED: 'ok', CHECKING: 'warn', NOT_RECEIVED: 'bad', PAID_BACK: 'plain', PAYING_BACK: 'warn', NOT_ACCEPTED: 'bad' };
 const icon = (x: PayItem): GuestIcon => (x.type === 'SLIP' ? 'slip' : x.method === 'CASH' ? 'cash' : x.method.startsWith('CARD') || x.method === 'ONLINE' ? 'card' : 'bank');
 export const methodName = (t: (k: Key) => string, m: string) => { const k = `gk.m.${m}` as Key; return t(k) === k ? t('gk.m.OTHER') : t(k); };
@@ -45,6 +69,7 @@ export const methodName = (t: (k: Key) => string, m: string) => { const k = `gk.
 export function PaymentSection({ page, token, had, onSent }: { page: Page; token: string; had: number | null; onSent: () => void }) {
   const { t, locale } = useT(); const [open, setOpen] = useState<PayItem | null>(null); const [sending, setSending] = useState(false); const [thanks, setThanks] = useState(false);
   const pr = page.pricing; const m = useMoney(page); const items = page.payments?.items ?? []; const dep = m?.deposit; const online = page.onlinePayment;
+  const transfer = page.payInto.find((x) => x.forTransfers && (x.accountNumber || x.iban));
   if (!pr && !items.length && !page.closed && !online) return null;
   if (pr?.billedTo === 'COMPANY') return <Section id="bk-pay" icon="wallet" title={t('gp.price')}><p>{pr.company ? t('gp.billedTo', { company: pr.company }) : t('gp.billedToCompany')}</p></Section>;
   return (
@@ -56,6 +81,7 @@ export function PaymentSection({ page, token, had, onSent }: { page: Page; token
       {dep?.outstanding && !m?.checking && !online && <p className="bk-note warn"><GIcon name="hourglass" /><span>{dep.dueBy ? t('gp.depositDueBy', { amount: money(dep.outstanding), when: moment(dep.dueBy, locale) }) : t('gp.depositDue', { amount: money(dep.outstanding) })}</span></p>}
       {dep?.received && !arrivedSince(page, had) && <p className="bk-note ok"><GIcon name="tick" /><span>{t('gp.depositPaid', { amount: money(dep.required) })}</span></p>}
       {thanks && <p className="bk-note ok" role="status"><GIcon name="tick" /><span>{t('doc.guestSent')}</span></p>}
+      {transfer && !page.closed && !['CANCELLED', 'NO_SHOW', 'CHECKED_OUT'].includes(page.booking.status) && ((m && !isZero(m.left) && !isNegative(m.left)) || dep?.outstanding) && <TransferTo a={transfer} no={page.booking.confirmationNo} />}
       {items.length > 0 && (
         <div><h3>{t('gk.payments')}</h3>
           <ul className="bk-pays">{items.map((x) => (

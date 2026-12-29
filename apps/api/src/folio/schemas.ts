@@ -11,7 +11,7 @@ export const ManualCharge = z.object({
   description: z.string().trim().min(2).max(120), note: z.string().max(300).nullish(),
 });
 export const DiscountPosting = z.object({ pct: z.number().min(0.01).max(100), reason, code: z.enum(DISCOUNT_CODES).optional() });
-export const ReversePosting = z.object({ reason });
+export const ReversePosting = z.object({ reason, /** the right amount before tax: a line for it takes the wrong one's place */ rightAmount: money.optional() });
 /**
  * Cash in a foreign currency the branch takes (D6): what the guest hands over, the rate the desk showed them, and any change given back in the branch's
  * own currency. The payment is the cash at that rate less the change.

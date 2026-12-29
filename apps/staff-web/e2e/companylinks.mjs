@@ -1,6 +1,6 @@
 // Browser test, Phase 2 D2 slice 1: on a company's sheet the manager adds contacts with what they look after, changes one and removes one; on a guest's
-// profile the manager links the company the guest works for and a family member; the link shows on the other guest and on the company; the desk can add
-// family but is not offered companies; phone width and Urdu. The company is archived at the end.
+// profile the manager sets the company the guest works for and their designation (main's profile fields) and links a family member; the family link shows on
+// the other guest, and the company lists the guest among its people; the desk can link family; phone width and Urdu. The company is archived at the end.
 import { chromium } from 'playwright';
 import { BASE, PASSWORD, session } from './lib.mjs';
 const fail = []; const check = (name, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + name); if (!cond) fail.push(name); };
@@ -62,32 +62,29 @@ try {
   check('the contact shows what they look after', await contacts.getByRole('listitem', { name: 'Ali Raza' }).getByText('Sales').isVisible());
   if (shots) await contacts.screenshot({ path: `${shots}/d2c-1-contacts.png` });
 
-  // 2. the guest's links: the company they work for and family
+  // 2. the guest's profile: the company they work for with their designation, and family
   await go(page, `/guests?guest=${omar.id}`);
-  const links = page.getByRole('region', { name: 'Links' });
+  const links = page.getByRole('region', { name: 'Family', exact: true });
   await links.waitFor({ timeout: 10000 });
-  check('a guest with no links says so', await links.getByText('No links yet.').isVisible());
-  await links.getByRole('button', { name: 'Add a link' }).click();
-  await links.getByLabel('Find a company').fill(`Linktest Traders ${tag}`);
-  await links.getByRole('button', { name: `Choose Linktest Traders ${tag}` }).click();
-  await links.getByLabel('Their job (optional)').fill('Finance manager');
-  await links.getByRole('button', { name: 'Add link' }).click();
-  await links.getByText(`Linktest Traders ${tag}`).waitFor();
-  await links.getByRole('button', { name: 'Add a link' }).click();
-  await links.getByRole('combobox', { name: /^Link to/ }).selectOption('FAMILY');
+  check('a guest with no family linked says so', await links.getByText('No family linked yet.').isVisible());
+  await page.getByLabel('Company', { exact: true }).selectOption({ label: `Linktest Traders ${tag}` });
+  await page.getByLabel('Designation', { exact: true }).fill('Finance manager');
+  for (let i = 0; i < 20; i++) { const g = await mgr.get(`/v1/guests/${omar.id}`); if (g.companyId === co.id && g.designation === 'Finance manager') break; await page.waitForTimeout(500); }
+  await links.getByRole('button', { name: 'Link a family member' }).click();
   await links.getByLabel('Find a guest by name or phone').fill(`Linkguest Zara ${tag}`);
   await links.getByRole('button', { name: `Choose Linkguest Zara ${tag}` }).click();
   await links.getByLabel('What they are to this guest (optional)').fill('wife');
   await links.getByRole('button', { name: 'Add link' }).click();
   await links.getByRole('button', { name: `Open Linkguest Zara ${tag}` }).waitFor();
   const om = await mgr.get(`/v1/guests/${omar.id}/links`);
-  check('the guest works for the company, with their job', om.worksFor.length === 1 && om.worksFor[0].relation === 'Finance manager');
+  const og = await mgr.get(`/v1/guests/${omar.id}`);
+  check('the guest works for the company, with their designation', og.companyId === co.id && og.designation === 'Finance manager');
   check('and has a wife', om.family.length === 1 && om.family[0].relation === 'wife');
   check('the link reads on the guest as "wife"', await links.getByText('· wife').isVisible());
   if (shots) await links.screenshot({ path: `${shots}/d2c-2-links.png` });
   // the other guest's profile shows the same link, read from her side
   await links.getByRole('button', { name: `Open Linkguest Zara ${tag}` }).click();
-  const zl = page.getByRole('region', { name: 'Links' });
+  const zl = page.getByRole('region', { name: 'Family', exact: true });
   await zl.getByText(`Linkguest Omar ${tag}`).waitFor({ timeout: 10000 });
   check('the wife\'s profile shows the link the other way round', await zl.getByText('this guest is their wife').isVisible());
 
@@ -106,13 +103,12 @@ try {
   if (shots) await page.screenshot({ path: `${shots}/d2c-3-phone.png`, fullPage: false });
   await page.setViewportSize({ width: 1366, height: 1000 });
 
-  // 5. the desk: adds family, is not offered companies
+  // 5. the desk links family too
   const desk = await signIn('hira@sunset.local');
   await go(desk, `/guests?guest=${adam.id}`);
-  const dl = desk.getByRole('region', { name: 'Links' });
+  const dl = desk.getByRole('region', { name: 'Family', exact: true });
   await dl.waitFor({ timeout: 10000 });
-  await dl.getByRole('button', { name: 'Add a link' }).click();
-  check('the desk is not offered a company', (await dl.getByRole('combobox', { name: /^Link to/ }).locator('option').count()) === 1);
+  await dl.getByRole('button', { name: 'Link a family member' }).click();
   await dl.getByLabel('Find a guest by name or phone').fill(`Linkguest Omar ${tag}`);
   await dl.getByRole('button', { name: `Choose Linkguest Omar ${tag}` }).click();
   await dl.getByLabel('What they are to this guest (optional)').fill('father');
@@ -124,9 +120,9 @@ try {
   await go(page, '/guests'); await page.keyboard.press('Escape'); await page.waitForTimeout(500);
   await page.getByRole('button', { name: 'Your profile' }).click(); await page.getByRole('button', { name: 'اردو' }).click();
   await page.waitForTimeout(800); await go(page, `/guests?guest=${omar.id}`);
-  await page.getByRole('heading', { name: 'تعلقات' }).waitFor({ timeout: 10000 }).catch(() => {});
-  check('the links block has its Urdu title', await page.getByRole('heading', { name: 'تعلقات' }).isVisible());
-  if (shots) await page.getByRole('region', { name: 'تعلقات' }).screenshot({ path: `${shots}/d2c-4-urdu.png` }).catch(() => {});
+  await page.getByRole('heading', { name: 'خاندان', exact: true }).waitFor({ timeout: 10000 }).catch(() => {});
+  check('the family block has its Urdu title', await page.getByRole('heading', { name: 'خاندان', exact: true }).isVisible());
+  if (shots) await page.getByRole('region', { name: 'خاندان', exact: true }).screenshot({ path: `${shots}/d2c-4-urdu.png` }).catch(() => {});
   check('the page reads right to left', await page.evaluate(() => document.documentElement.dir === 'rtl'));
   await page.getByRole('button', { name: 'آپ کی پروفائل' }).click().catch(() => {}); await page.getByRole('button', { name: 'English' }).click().catch(() => {});
 } catch (e) { console.log('ERROR', e.message.split('\n')[0]); fail.push(e.message.split('\n')[0]); if (shots && cur) await cur.screenshot({ path: `${shots}/d2c-error.png`, fullPage: true }).catch(() => {}); } finally {

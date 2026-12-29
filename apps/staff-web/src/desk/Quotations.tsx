@@ -3,7 +3,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { addDays, money, nightsBetween, shortDate, whatsappNumber } from '../lib/format.js';
+import { addDays, money, nightsBetween, shortDate, whatsappNumber, houseCurrency } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, Chip, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { Link } from '../shell/router.js';
@@ -65,7 +65,8 @@ function QuotationEditor({ base, initial, onClose, onSaved }: { base: string; in
   const { t } = useT(); const { property, can } = useAuth(); const { busy, problem, run } = useAction();
   const pb = `/v1/properties/${property!.id}`; const bd = property!.businessDate;
   const types = useLive<{ items: RoomType[] }>(`${pb}/room-types`, 300_000); const rooms = useLive<{ items: Room[] }>(`${pb}/rooms`, 300_000);
-  const companies = useLive<{ items: Array<{ id: string; name: string; status: string; kind?: string; iataCode?: string | null }> }>(can('company.view') ? '/v1/companies' : null, 300_000);
+  const companies = useLive<{ items: Array<{ id: string; name: string; status: string }> }>(can('company.view') ? '/v1/companies' : null, 300_000);
+  const agents = useLive<{ items: Array<{ id: string; name: string }> }>('/v1/booking-agents', 300_000);       // the agent the quotation comes through (D5)
   const fxList = useLive<{ base: string; items: Array<{ currency: string; status: string; today: { rate: string } | null }> }>(`${pb}/currencies`, 300_000);      // the guest's currency (D6)
   const tList = (types.data?.items ?? []).filter((x) => x.status === 'ACTIVE');
   const [f, setF] = useState(() => initial ? {
@@ -109,8 +110,10 @@ function QuotationEditor({ base, initial, onClose, onSaved }: { base: string; in
         <div className="qe-form stack">
           <fieldset className="guestcard"><legend>{t('qt.customer')}</legend>
             <div className="grid2">
-              {can('company.view') && <label>{t('qt.company')}<select value={f.companyId} onChange={(e) => setCo(e.target.value)}><option value="">{t('qt.individual')}</option>{(companies.data?.items ?? []).filter((c) => c.status === 'ACTIVE' && c.kind !== 'TRAVEL_AGENT').map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
-              {can('company.view') && (companies.data?.items ?? []).some((c) => c.kind === 'TRAVEL_AGENT' && c.status === 'ACTIVE') && <label>{t('ag.agent')}<select value={f.agentId} onChange={(e) => { const a = companies.data?.items.find((x) => x.id === e.target.value); setF((x) => ({ ...x, agentId: e.target.value, customerName: a && !x.customerName ? a.name : x.customerName })); }}><option value="">{t('ag.none')}</option>{(companies.data?.items ?? []).filter((c) => c.kind === 'TRAVEL_AGENT' && c.status === 'ACTIVE').map((c) => <option key={c.id} value={c.id}>{c.name}{c.iataCode ? ` · IATA ${c.iataCode}` : ''}</option>)}</select></label>}
+              {can('company.view') && <label>{t('qt.company')}<select value={f.companyId} onChange={(e) => setCo(e.target.value)}><option value="">{t('qt.individual')}</option>{(companies.data?.items ?? []).filter((c) => c.status === 'ACTIVE').map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
+              {((agents.data?.items ?? []).length > 0 || f.agentId) && <label>{t('ag.agent')}<select value={f.agentId} onChange={(e) => { const a = agents.data?.items.find((x) => x.id === e.target.value); setF((x) => ({ ...x, agentId: e.target.value, customerName: a && !x.customerName ? a.name : x.customerName })); }}><option value="">{t('ag.noAgent')}</option>
+                {f.agentId && !(agents.data?.items ?? []).some((a) => a.id === f.agentId) && <option value={f.agentId}>{t('ag.off')}</option>}
+                {(agents.data?.items ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>}
               <label>{t('qt.customerName')}<input value={f.customerName} onChange={(e) => setF({ ...f, customerName: e.target.value })} maxLength={120} /></label>
               <label>{t('qt.contact')}<input value={f.contactName} onChange={(e) => setF({ ...f, contactName: e.target.value })} maxLength={120} /></label>
               <label>{t('bk.phone')}<input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} dir="ltr" inputMode="tel" /></label>
@@ -221,7 +224,7 @@ function QuotationView({ id, base, onClose, onEdit }: { id: string; base: string
     try { const r = await run(() => api<Detail & { bookings: Array<{ id: string; confirmationNo: string }> }>('POST', `${base}/${id}/convert`, { acceptNewPrice })); if (r) { setMade(r.bookings); d.reload(); } }
     catch { /* shown below */ }
   };
-  useEffect(() => { if (problem?.code === 'PRICE_CHANGED') { api<Detail>('GET', `${base}/${id}`).then((x) => setNewPrice({ was: x.pricing?.total ?? '0', now: '', currency: x.pricing?.currency ?? 'PKR' })).catch(() => undefined); } }, [problem, base, id]);
+  useEffect(() => { if (problem?.code === 'PRICE_CHANGED') { api<Detail>('GET', `${base}/${id}`).then((x) => setNewPrice({ was: x.pricing?.total ?? '0', now: '', currency: x.pricing?.currency ?? houseCurrency() })).catch(() => undefined); } }, [problem, base, id]);
   useEffect(() => { if (q?.response && !q.response.seen) void api('POST', `${base}/${id}/seen`, {}).catch(() => undefined); }, [q?.response?.at]);   // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Sheet title={q ? `${q.number} · ${q.customerName}` : '…'} onClose={onClose} wide>

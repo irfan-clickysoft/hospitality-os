@@ -2,10 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, ApiError, NetworkError, onUnauthenticated, setCsrf } from './api/client.js';
 import { LocalStore, OfflineQueue, type Dropped, type QueuedAction, type SendResult } from './api/queue.js';
 import { LocaleProvider, type Locale } from './i18n/index.js';
+import { setHouseCurrency } from './lib/format.js';
 
 export interface Grant { permission: string; scopeType: string; scopeId: string | null }
 export interface Me { user: { id: string; email: string; fullName: string; locale: Locale; mfaEnabled?: boolean }; session: { state: string }; csrfToken: string | null; grants: Grant[] }
-export interface Property { id: string; code: string; name: string; defaultLocale?: Locale; businessDate: string; timezone: string; status: string; city?: string | null; mapsUrl?: string | null; checkInTime?: string; checkOutTime?: string; letterhead?: Letterhead }
+export interface Property { id: string; code: string; name: string; defaultLocale?: Locale; businessDate: string; timezone: string; currency?: string; status: string; city?: string | null; mapsUrl?: string | null; checkInTime?: string; checkOutTime?: string; letterhead?: Letterhead }
 /** The branch's look on paper (D7, 26.07): the colour, logo, address and phone its receipts carry, also at the head of a printed report. */
 export interface Letterhead { color: string; logoUrl: string | null; address: string | null; phone: string | null }
 type Status = 'loading' | 'out' | 'mfa' | 'in';
@@ -52,6 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [load]);
 
   const property = useMemo(() => properties.find((p) => p.id === propertyId) ?? properties[0] ?? null, [properties, propertyId]);
+  setHouseCurrency(property?.currency);                       // before the screens below are drawn, so that each shows the branch's money
   const setPropertyId = useCallback((id: string) => { setPid(id); try { localStorage.setItem('hos.property', id); } catch { /* ignore */ } }, []);
   const can = useCallback((permission: string) => !!me?.grants.some((g) => g.permission === permission && (g.scopeType === 'TENANT' || g.scopeType === 'LEGAL_ENTITY' || (g.scopeType === 'PROPERTY' && g.scopeId === property?.id))), [me, property]);
 

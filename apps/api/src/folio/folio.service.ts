@@ -16,6 +16,7 @@ import { currentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
 import { SYSTEM_CODES } from './txn-codes.js';
 import { loadRefundRequests } from './refund-request-view.js';
+import { loadBillCorrections } from './bill-correction-view.js';
 import { openRejections } from './open-rejections.js';
 import { chargedUntil, leavingChoices, leavingDates } from './leaving-date.js';
 import { nightParts, nightTaxLines, readSnap } from '../rates/package-split.js';
@@ -331,6 +332,8 @@ export class FolioService {
             leavesOn: leaves.get(l.id)!, leaveChoices: leavingChoices(leaves.get(l.id)!, p.business_date, l).map((d) => ({ date: d, nights: diffDays(d, l.arrival), due: fmt(sum(before(l, d)), cur) })) })) },
         // refunds and voids asked for on this bill: open ones first is the order they were asked in, newest first
         requests: folio ? await loadRefundRequests(trx, sql`AND q.folio_id = ${folio.id}`, currentTenant().actorId ?? null, 50) : [],
+        // lines the desk says are wrong, newest first
+        corrections: folio ? await loadBillCorrections(trx, sql`AND q.folio_id = ${folio.id}`, currentTenant().actorId ?? null, 50) : [],
         postings: postings.map((x) => ({ id: x.id, lineId: roomOf(x), type: x.posting_type, txnCode: x.txn_code, description: x.description, amount: fmt(x.amount_minor, cur), quantity: Number(x.quantity), businessDate: x.business_date, postedAt: x.posted_at,
           sourceType: x.source_type, parentId: x.parent_posting_id, reversesId: x.reverses_posting_id, reversed: reversed.has(x.id), paymentId: x.payment_id, reason: x.note, createdBy: x.created_by })),
         payments: payments.map((x) => { const a = x.payment_account_id ? accts.get(x.payment_account_id) : undefined; return { ...this.paymentView(x, cur), needsAction: rejOpen.has(x.id), online: online.has(x.id), voidedByName: x.voided_by ? voiderName.get(x.voided_by) ?? null : null, account: a ? { name: a.name, bankName: a.bank_name, last4: a.last4 } : null }; }),
@@ -345,10 +348,16 @@ export class FolioService {
   }
 
   // ───────────── manual charges, discounts, reversals ─────────────
-  async charge(propertyId: string, folioId: string, userId: string, i: z.infer<typeof S.ManualCharge>) {
+  /** With a `key`, the same request sent twice (the connection dropped before the answer came) is one charge: the second gets the first one's answer. */
+  async charge(propertyId: string, folioId: string, userId: string, i: z.infer<typeof S.ManualCharge>, key?: string) {
+    const idempotencyKey = key ? `chg:${folioId}:${key}` : undefined;
     return this.tdb.tx(async (trx) => {
       const p = await this.property(trx, propertyId);
       const f = await this.folioRow(trx, propertyId, folioId, true);
+      if (idempotencyKey) {
+        const prior = await trx.selectFrom('folio_posting').select(['id', 'amount_minor']).where('idempotency_key', '=', idempotencyKey).executeTakeFirst();
+        if (prior) return { postingId: prior.id, total: fmt(prior.amount_minor, f.currency), balance: fmt(f.balance_minor, f.currency), replayed: true };
+      }
       if (f.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed');
       const unit = Money.parse(i.amount, f.currency).minor;
       const qtyMilli = BigInt(Math.round(i.quantity * 1000));
@@ -357,7 +366,7 @@ export class FolioService {
       const d = await this.authz.check(userId, { permission: 'folio.post', scope: { propertyId }, amountMinor: total });
       if (d.effect !== 'ALLOW') throw fail(403, 'APPROVAL_REQUIRED', 'This charge is above your posting limit and needs a manager');
       const id = await this.post(trx, { folioId, propertyId, currency: f.currency, type: 'CHARGE', txnCode: i.txnCode, amount: total, quantity: i.quantity, unitPrice: unit, businessDate: p.business_date,
-        sourceType: 'MANUAL', description: i.description, note: i.note ?? undefined, userId });
+        sourceType: 'MANUAL', description: i.description, note: i.note ?? undefined, userId, idempotencyKey });
       await this.audit.record(trx, { action: 'folio.charge', resourceType: 'folio', resourceId: folioId, propertyId, after: { postingId: id, txnCode: i.txnCode, total: total.toString() } });
       await this.outbox.publish(trx, { aggregateType: 'folio', aggregateId: folioId, eventType: 'FolioPosted', propertyId, businessDate: p.business_date, payload: { folioId, postingId: id, txnCode: i.txnCode, amountMinor: total.toString(), currency: f.currency } });
       return { postingId: id, total: fmt(total, f.currency), balance: fmt((await this.folioRow(trx, propertyId, folioId)).balance_minor, f.currency) };
@@ -410,20 +419,41 @@ export class FolioService {
     return base > 0n ? Number((off * 10000n) / base) / 100 : 100;
   }
 
-  /** Corrections never edit: a reversal posting cancels the original (and anything hanging off it), and the original stays visible. */
-  async reverse(propertyId: string, folioId: string, postingId: string, userId: string, reason: string) {
-    return this.tdb.tx(async (trx) => {
-      const p = await this.property(trx, propertyId);
-      const f = await this.folioRow(trx, propertyId, folioId, true);
-      if (f.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed');
-      const orig = await trx.selectFrom('folio_posting').selectAll().where('id', '=', postingId).where('folio_id', '=', folioId).executeTakeFirst();
-      if (!orig) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Posting not found' });
-      if (['PAYMENT', 'DEPOSIT_RECEIVED', 'REFUND', 'REVERSAL'].includes(orig.posting_type)) throw fail(422, 'USE_PAYMENT_FLOW', 'Payments are cancelled by voiding or refunding the payment, not by reversing the posting');
-      const ids = await this.reverseTreeIn(trx, p.business_date, f, orig, userId, reason, 'REVERSAL');
-      await this.audit.record(trx, { action: 'folio.reverse', resourceType: 'folio', resourceId: folioId, propertyId, before: { postingId, txnCode: orig.txn_code, amount: orig.amount_minor }, after: { reversals: ids }, reasonCode: 'REVERSAL', note: reason });
-      await this.outbox.publish(trx, { aggregateType: 'folio', aggregateId: folioId, eventType: 'FolioPostingReversed', propertyId, businessDate: p.business_date, payload: { folioId, postingId, reversals: ids, reason } });
-      return { reversals: ids, balance: fmt((await this.folioRow(trx, propertyId, folioId)).balance_minor, f.currency) };
-    });
+  /**
+   * Corrections never edit: a reversal posting cancels the original (and anything hanging off it), and the original stays visible.
+   * With the right amount, a line for it is added in the same step.
+   */
+  async reverse(propertyId: string, folioId: string, postingId: string, userId: string, reason: string, rightAmount?: string) {
+    return this.tdb.tx((trx) => this.correctIn(trx, { propertyId, folioId, postingId, userId, reason, rightAmount }));
+  }
+  /** Whether this line may be corrected, and what the right amount comes to. Said when the desk asks, and again when the correction is made. */
+  async wrongLineIn(trx: Trx, propertyId: string, folioId: string, postingId: string, rightAmount?: string | null) {
+    const f = await this.folioRow(trx, propertyId, folioId, true);
+    if (f.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed');
+    const orig = await trx.selectFrom('folio_posting').selectAll().where('id', '=', postingId).where('folio_id', '=', folioId).executeTakeFirst();
+    if (!orig) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Posting not found' });
+    if (['PAYMENT', 'DEPOSIT_RECEIVED', 'REFUND', 'REVERSAL'].includes(orig.posting_type)) throw fail(422, 'USE_PAYMENT_FLOW', 'Payments are cancelled by voiding or refunding the payment, not by reversing the posting');
+    // the other half is on the other bill: taking off one half would make money appear or vanish
+    if (orig.source_type === 'GROUP_TRANSFER') throw fail(422, 'USE_GROUP_BILL', 'This line moved an amount between a guest’s bill and the group’s. Take it back on the group bill, so that both change.');
+    if (orig.source_type === 'BRANCH_MOVE') throw fail(422, 'USE_BRANCH_MOVE', 'This is the deposit that moved between branches with the booking. The other half is on the other branch’s bill, so it cannot be taken off here.');
+    if (await trx.selectFrom('folio_posting').select('id').where('reverses_posting_id', '=', postingId).executeTakeFirst()) throw fail(409, 'ALREADY_REVERSED', 'This posting was already reversed');
+    if (rightAmount === undefined || rightAmount === null) return { f, orig, right: null };
+    if (orig.posting_type !== 'CHARGE' || orig.source_type !== 'MANUAL') throw fail(422, 'RIGHT_AMOUNT_NOT_ALLOWED', 'Only a charge that staff typed in can be given another amount. Take this line off instead.');
+    const right = Money.parse(rightAmount, f.currency).minor;
+    if (right <= 0n) throw fail(422, 'AMOUNT_INVALID', 'The right amount must be more than zero. To remove the line, take it off the bill.', { field: 'rightAmount' });
+    if (right === BigInt(orig.amount_minor)) throw fail(422, 'SAME_AMOUNT', 'That is the amount already on the bill', { field: 'rightAmount' });
+    return { f, orig, right };
+  }
+  async correctIn(trx: Trx, i: { propertyId: string; folioId: string; postingId: string; userId: string; reason: string; rightAmount?: string | null }) {
+    const p = await this.property(trx, i.propertyId);
+    const { f, orig, right } = await this.wrongLineIn(trx, i.propertyId, i.folioId, i.postingId, i.rightAmount);
+    const ids = await this.reverseTreeIn(trx, p.business_date, f, orig, i.userId, i.reason, 'REVERSAL');
+    const newId = right === null ? null : await this.post(trx, { folioId: f.id, propertyId: i.propertyId, currency: f.currency, type: 'CHARGE', txnCode: orig.txn_code, amount: right, unitPrice: right, businessDate: p.business_date,
+      sourceType: 'MANUAL', description: orig.description ?? undefined, reasonCode: 'CORRECTION', note: i.reason, userId: i.userId, lineId: orig.reservation_room_id ?? undefined, noRoute: true });   // on the bill the wrong line was on, even if charges of its kind now go to another window
+    await this.audit.record(trx, { action: 'folio.reverse', resourceType: 'folio', resourceId: f.id, propertyId: i.propertyId, before: { postingId: orig.id, txnCode: orig.txn_code, amount: orig.amount_minor }, after: { reversals: ids, ...(newId ? { postingId: newId, amount: right!.toString() } : {}) }, reasonCode: 'REVERSAL', note: i.reason });
+    await this.outbox.publish(trx, { aggregateType: 'folio', aggregateId: f.id, eventType: 'FolioPostingReversed', propertyId: i.propertyId, businessDate: p.business_date, payload: { folioId: f.id, postingId: orig.id, reversals: ids, reason: i.reason } });
+    if (newId) await this.outbox.publish(trx, { aggregateType: 'folio', aggregateId: f.id, eventType: 'FolioPosted', propertyId: i.propertyId, businessDate: p.business_date, payload: { folioId: f.id, postingId: newId, txnCode: orig.txn_code, amountMinor: right!.toString(), currency: f.currency } });
+    return { reversals: ids, postingId: newId, balance: fmt((await this.folioRow(trx, i.propertyId, f.id)).balance_minor, f.currency) };
   }
 
   /** Reverses a posting and everything that hangs off it, however deep (a discount's own tax hangs off the discount, which hangs off the charge). Parts already reversed are skipped. */
@@ -445,6 +475,8 @@ export class FolioService {
         ...(x.tax_code ? { tax: { code: x.tax_code, versionId: x.tax_version_id, rateBp: x.tax_rate_bp, taxableMinor: x.taxable_minor === null ? null : -BigInt(x.taxable_minor) } } : {}) });
       ids.push(rid); reversalOf.set(x.id, rid);
     }
+    // a line the desk had asked to have corrected is off the bill now, whichever way it went: the request is answered
+    await trx.updateTable('bill_correction').set({ status: 'DONE', decided_by: userId, decided_at: new Date(this.clock.now()) }).where('posting_id', 'in', all.map((x) => x.id)).where('status', '=', 'REQUESTED').execute();
     return ids;
   }
 
@@ -530,20 +562,22 @@ export class FolioService {
     await this.post(trx, { folioId: f.id, propertyId, currency: f.currency, type: 'CHARGE', txnCode: kind, amount, businessDate: p.business_date, sourceType: 'PENALTY',
       idempotencyKey: `penalty:${reservationId}:${kind}:${cumulative}${undone ? `:after${undone}` : ''}`, description: SYSTEM_CODES[kind], userId: userId ?? undefined });
   }
-  /** Takes the booking's cancellation and no-show fees off the bill, each with its tax and any discount given on it. Those already taken off are skipped. */
-  async reversePenalties(trx: Trx, propertyId: string, reservationId: string, userId: string, reason: string, reasonCode: 'REINSTATED' | 'FEE_WAIVED' = 'REINSTATED') {
+  /** Takes the booking's cancellation and no-show fees off the bill (or only one of the two), each with its tax and any discount given on it. Those already taken off are skipped. Answers what the fees taken off came to, without tax. */
+  async reversePenalties(trx: Trx, propertyId: string, reservationId: string, userId: string, reason: string, reasonCode: 'REINSTATED' | 'FEE_WAIVED' = 'REINSTATED', only?: 'CANCEL_FEE' | 'NOSHOW_FEE'): Promise<bigint> {
     const f = await trx.selectFrom('folio').selectAll().where('reservation_id', '=', reservationId).where('folio_type', '=', 'GUEST').where('status', '<>', 'VOID').executeTakeFirst();
-    if (!f) return;
-    const pen = await trx.selectFrom('folio_posting').selectAll().where('folio_id', '=', f.id).where('source_type', '=', 'PENALTY').where('posting_type', '=', 'CHARGE').execute();
-    if (!pen.length) return;
+    if (!f) return 0n;
+    const pen = (await trx.selectFrom('folio_posting').selectAll().where('folio_id', '=', f.id).where('source_type', '=', 'PENALTY').where('posting_type', '=', 'CHARGE').execute()).filter((x) => !only || x.txn_code === only);
+    if (!pen.length) return 0n;
     const done = new Set((await trx.selectFrom('folio_posting').select('reverses_posting_id').where('reverses_posting_id', 'in', pen.map((x) => x.id)).execute()).map((x) => x.reverses_posting_id));
     const p = await this.property(trx, propertyId);
     await this.folioRow(trx, propertyId, f.id, true);
     if (f.status === 'CLOSED') await trx.updateTable('folio').set({ status: 'OPEN', closed_at: null }).where('id', '=', f.id).execute();
+    let off = 0n;
     for (const x of pen) {
       if (done.has(x.id)) continue;
-      await this.reverseTreeIn(trx, p.business_date, f, x, userId, reason, reasonCode);
+      await this.reverseTreeIn(trx, p.business_date, f, x, userId, reason, reasonCode); off += BigInt(x.amount_minor);
     }
+    return off;
   }
   /** What the booking's cancellation and no-show fees still come to on its bill, with their tax and less any discount given on them. Zero once they were waived or taken off. */
   async penaltyOnBill(trx: Trx, reservationId: string): Promise<bigint> {
