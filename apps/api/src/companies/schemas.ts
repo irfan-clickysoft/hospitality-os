@@ -27,13 +27,18 @@ export const BillToCompany = z.object({
 export const VoidItem = z.object({ reason });
 
 export const RecordReceipt = z.object({
-  method: z.enum(['BANK_TRANSFER', 'CHEQUE', 'WALLET']), amount: money, reference: z.string().trim().min(3).max(80), counterparty: text(120).nullish(),
+  method: z.enum(['BANK_TRANSFER', 'CHEQUE', 'PAY_ORDER', 'WALLET']), amount: money, reference: z.string().trim().min(3).max(80), counterparty: text(120).nullish(),
   receivedOn: businessDate, note: text(300).nullish(),
   /** Tax the company withheld from this payment. It settles what is owed too, and needs the certificate or challan number. */
   withheld: money.default('0'), withholdingRef: text(80).nullish(),
   applyTo: z.array(uuid).max(200).default([]), paymentAccountId: uuid.nullish(),
+  /** A cheque or pay order: the bank it is drawn on, the date written on it, and the day it was paid into the account above (left out while the hotel still holds it). */
+  drawnOn: z.string().trim().min(2).max(80).nullish(), chequeDate: businessDate.nullish(), depositedOn: businessDate.nullish(), expectedOn: businessDate.nullish(),
 });
-export const VerifyReceipt = z.object({ approve: z.boolean(), note: text(300).nullish() });
+/** `clearedOn`: the day the bank statement shows a cheque's money. `returned`: the bank sent the cheque back unpaid. */
+export const VerifyReceipt = z.object({ approve: z.boolean(), note: text(300).nullish(), clearedOn: businessDate.nullish(), returned: z.boolean().optional() });
+export const DepositReceipt = z.object({ depositedOn: businessDate, paymentAccountId: uuid.nullish(), expectedOn: businessDate.nullish() });
+export const ClearingQuery = z.object({ depositedOn: businessDate, drawnOn: z.string().trim().max(80).optional(), accountId: uuid.optional() });
 export const StatementQuery = z.object({ from: businessDate.optional(), to: businessDate.optional() });
 export const AgingQuery = z.object({ asOf: businessDate.optional() });
 export const IdParam = z.object({ id: uuid });

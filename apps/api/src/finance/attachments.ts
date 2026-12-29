@@ -14,12 +14,12 @@ type Trx = Transaction<DB>;
 const ANY = { anyScope: true } as const;
 const err = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
 const MAX_PER_OWNER = 10;
-type Owner = 'VOUCHER' | 'REQUEST' | 'BOOK_ENTRY' | 'PETTY_ENTRY';
+type Owner = 'VOUCHER' | 'REQUEST' | 'BOOK_ENTRY' | 'PETTY_ENTRY' | 'AR_RECEIPT';
 /** A petty cash entry is a book entry kept by the branch: its bills are stored the same way and added by whoever keeps the petty cash. */
 const DB_TYPE = (t: Owner) => (t === 'PETTY_ENTRY' ? 'BOOK_ENTRY' : t);
 /** Who may see an owner's papers, and who may add or take them away. */
-const PERM: Record<Owner, { view: string; edit: string }> = { VOUCHER: { view: 'finance.view', edit: 'finance.prepare' }, REQUEST: { view: 'finance.view', edit: 'finance.prepare' }, BOOK_ENTRY: { view: 'books.view', edit: 'books.record' }, PETTY_ENTRY: { view: 'books.view', edit: 'pettycash.keep' } };
-const RESOURCE: Record<Owner, string> = { VOUCHER: 'voucher', REQUEST: 'expense_request', BOOK_ENTRY: 'book_entry', PETTY_ENTRY: 'book_entry' };
+const PERM: Record<Owner, { view: string; edit: string }> = { VOUCHER: { view: 'finance.view', edit: 'finance.prepare' }, REQUEST: { view: 'finance.view', edit: 'finance.prepare' }, BOOK_ENTRY: { view: 'books.view', edit: 'books.record' }, PETTY_ENTRY: { view: 'books.view', edit: 'pettycash.keep' }, AR_RECEIPT: { view: 'company.view', edit: 'ar.receipt' } };
+const RESOURCE: Record<Owner, string> = { VOUCHER: 'voucher', REQUEST: 'expense_request', BOOK_ENTRY: 'book_entry', PETTY_ENTRY: 'book_entry', AR_RECEIPT: 'ar_receipt' };
 
 /** Copies of invoices and receipts kept with a voucher (a bill, a payment, any entry) or an expense request. Stored on the server's private disk folder and opened only through a route that checks the branch. */
 @Injectable()
@@ -40,6 +40,11 @@ export class AttachmentsService {
       // once a petty cash summary is sent, its bills are what the approver is looking at: they stay until it is sent back
       const of = e.cash_account_id ? await branchesOf(trx, e.cash_account_id) : null;                    // a cash account's papers belong to the branches that hand their cash over there
       return { branches: of ? (of.length ? of : [null]) : [e.property_id], locked: !!e.voided_at || e.claim === 'SUBMITTED' || e.claim === 'APPROVED' };
+    }
+    if (type === 'AR_RECEIPT') {
+      // a company's payment belongs to no branch: whoever may see (or record) company payments may see (or add) its papers
+      const r = await trx.selectFrom('ar_receipt').select('status').where('id', '=', id).executeTakeFirst(); if (!r) throw err(404, 'NOT_FOUND', 'No such payment');
+      return { branches: [], locked: r.status !== 'PENDING_VERIFICATION' };
     }
     const r = await trx.selectFrom('expense_request').select(['property_id', 'status']).where('id', '=', id).executeTakeFirst(); if (!r) throw err(404, 'NOT_FOUND', 'No such request');
     return { branches: [r.property_id], locked: r.status === 'BILLED' || r.status === 'REJECTED' || r.status === 'CANCELLED' };
@@ -139,4 +144,15 @@ export class PettyFilesController {
   @Post('entries/:id/files') @RequirePermission('pettycash.keep', ANY) async add(@Param('id', uuid()) id: string, @Req() req: FastifyRequest) { const f = await file(req); return this.svc.add(this.me(), 'PETTY_ENTRY', id, f.name, f.data); }
   @Get('entries/:id/files/:fid') @RequirePermission('books.view', ANY) async get(@Param('id', uuid()) id: string, @Param('fid', uuid()) fid: string, @Res({ passthrough: true }) reply: FastifyReply) { return sendFile(await this.svc.open('PETTY_ENTRY', id, fid), reply); }
   @Delete('entries/:id/files/:fid') @HttpCode(200) @RequirePermission('pettycash.keep', ANY) del(@Param('id', uuid()) id: string, @Param('fid', uuid()) fid: string) { return this.svc.remove(this.me(), 'PETTY_ENTRY', id, fid); }
+}
+
+/** The picture of a company's cheque or pay order, the bank's deposit slip, or the proof of a transfer. */
+@Controller('v1/ar/receipts')
+export class CompanyPaymentFilesController {
+  constructor(@Inject(AttachmentsService) private readonly svc: AttachmentsService) {}
+  private me() { return currentTenant().actorId!; }
+  @Get(':id/files') @RequirePermission('company.view', ANY) list(@Param('id', uuid()) id: string) { return this.svc.list('AR_RECEIPT', id); }
+  @Post(':id/files') @RequirePermission('ar.receipt', ANY) async add(@Param('id', uuid()) id: string, @Req() req: FastifyRequest) { const f = await file(req); return this.svc.add(this.me(), 'AR_RECEIPT', id, f.name, f.data); }
+  @Get(':id/files/:fid') @RequirePermission('company.view', ANY) async get(@Param('id', uuid()) id: string, @Param('fid', uuid()) fid: string, @Res({ passthrough: true }) reply: FastifyReply) { return sendFile(await this.svc.open('AR_RECEIPT', id, fid), reply); }
+  @Delete(':id/files/:fid') @HttpCode(200) @RequirePermission('ar.receipt', ANY) del(@Param('id', uuid()) id: string, @Param('fid', uuid()) fid: string) { return this.svc.remove(this.me(), 'AR_RECEIPT', id, fid); }
 }

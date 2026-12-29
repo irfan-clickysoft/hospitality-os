@@ -3,7 +3,7 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { money } from '../lib/format.js';
+import { money, shortDate } from '../lib/format.js';
 import { Link, useRoute } from '../shell/router.js';
 import { useAuth } from '../state.js';
 import { ErrorLine, Sheet, Spinner } from '../ui/kit.js';
@@ -28,7 +28,7 @@ interface Line {
 interface Day { date: string; opening: Amount; in: Amount; out: Amount; closing: Amount }
 interface Result {
   book: Book; currency: string; from: string; to: string; startsOn: string | null; partial: boolean; opening: Amount | null; closing: Amount | null; net: Amount; totals: { in: Amount; out: Amount };
-  lines: Line[]; days: Day[]; pending?: { count: number; amount: Amount } | null; account?: { id: string; label: string; title: string | null }; branch?: { id: string; name: string };
+  lines: Line[]; days: Day[]; pending?: { count: number; amount: Amount } | null; clearing?: { count: number; amount: Amount; by: string | null } | null; account?: { id: string; label: string; title: string | null }; branch?: { id: string; name: string };
 }
 
 const firstOfMonth = (d: string) => `${d.slice(0, 8)}01`;
@@ -53,7 +53,7 @@ export function BankBook() { return <BookScreen book="BANK" />; }
 export function CashBook() { return <BookScreen book="CASH" />; }
 
 function BookScreen({ book }: { book: Book }) {
-  const { t } = useT(); const { property, can } = useAuth(); const { problem, run } = useAction(); const { query } = useRoute();
+  const { t, locale } = useT(); const { property, can } = useAuth(); const { problem, run } = useAction(); const { query } = useRoute();
   const bd = property!.businessDate;
   const [setup, setSetup] = useState<Setup | null>(null);
   const [sel, setSel] = useState(''); const [branch, setBranch] = useState('');
@@ -132,6 +132,7 @@ function BookScreen({ book }: { book: Book }) {
         {!res.startsOn && !res.partial && <p className="warnbox no-print">{t('bk.noOpening')} {mayOpen && <button className="link" onClick={() => setSheet('opening')}>{t('bk.setOpening')}</button>}</p>}
         {res.startsOn && <p className="muted small">{t('bk.startsOn', { d: res.startsOn })} {mayOpen && <button className="link no-print" onClick={() => setSheet('opening')}>{t('bk.changeOpening')}</button>}</p>}
         {res.pending && <p className="warnbox no-print">{t('bk.pending', { n: res.pending.count, a: money(res.pending.amount) })} {can('payment.verify') && <Link to="/finance?tab=transfers">{t('tv.title')}</Link>}</p>}
+        {res.clearing && <p className="warnbox no-print">{t('bk.clearing', { n: res.clearing.count, a: money(res.clearing.amount), d: res.clearing.by ? shortDate(res.clearing.by, locale) : '—' })} {can('ar.verify') && <Link to="/finance?tab=transfers">{t('tv.title')}</Link>}</p>}
 
         {book === 'CASH' && res.days.length > 0 && (
           <details className="card inner" open={res.days.length <= 7}>

@@ -125,8 +125,11 @@ export class BooksService {
       const book = await this.assemble(trx, 'BANK', moves, a.currency, q.from, q.to, o ? { asOf: o.as_of, minor: BigInt(o.amount_minor) } : null, branches, partial);
       const pend = (await sql<{ n: number; s: string }>`SELECT count(*)::int AS n, coalesce(sum(amount_minor),0)::text AS s FROM (
           SELECT p.amount_minor FROM payment p WHERE p.payment_account_id = ${a.id} AND p.status = 'PENDING_VERIFICATION' AND p.kind <> 'REFUND' AND p.currency = ${a.currency} ${branches ? sql`AND p.property_id IN (${sql.join(branches.map((b) => sql`${b}::uuid`))})` : sql``}
-          UNION ALL SELECT r.amount_minor FROM ar_receipt r WHERE r.payment_account_id = ${a.id} AND r.status = 'PENDING_VERIFICATION' AND r.currency = ${a.currency} ${branches ? sql`AND false` : sql``}) x`.execute(trx)).rows[0]!;
-      return { book: 'BANK' as const, account: { id: a.id, kind: a.kind, label: accountLabel(a), name: a.name, title: a.account_title }, branchId: q.branchId ?? null, ...book, pending: pend.n ? { count: pend.n, amount: fmt(pend.s, a.currency) } : null };
+          UNION ALL SELECT r.amount_minor FROM ar_receipt r WHERE r.payment_account_id = ${a.id} AND r.status = 'PENDING_VERIFICATION' AND r.method NOT IN ('CHEQUE', 'PAY_ORDER') AND r.currency = ${a.currency} ${branches ? sql`AND false` : sql``}) x`.execute(trx)).rows[0]!;
+      // cheques paid in and not in the account yet: money to come, never part of the balance
+      const chq = branches ? { n: 0, s: '0', by: null } : (await sql<{ n: number; s: string; by: string | null }>`SELECT count(*)::int AS n, coalesce(sum(amount_minor), 0)::text AS s, max(expected_on)::text AS by FROM ar_receipt
+          WHERE payment_account_id = ${a.id} AND status = 'PENDING_VERIFICATION' AND method IN ('CHEQUE', 'PAY_ORDER') AND deposited_on IS NOT NULL AND currency = ${a.currency}`.execute(trx)).rows[0]!;
+      return { book: 'BANK' as const, account: { id: a.id, kind: a.kind, label: accountLabel(a), name: a.name, title: a.account_title }, branchId: q.branchId ?? null, ...book, pending: pend.n ? { count: pend.n, amount: fmt(pend.s, a.currency) } : null, clearing: chq.n ? { count: chq.n, amount: fmt(chq.s, a.currency), by: chq.by } : null };
     });
   }
 
@@ -167,7 +170,7 @@ export class BooksService {
         LEFT JOIN guest fg ON fg.tenant_id = f.tenant_id AND fg.id = f.guest_id LEFT JOIN company c ON c.tenant_id = f.tenant_id AND c.id = coalesce(f.company_id, r.company_id)
       WHERE p.payment_account_id = ${accountId} AND p.status = 'CAPTURED' AND p.currency = ${cur}
       UNION ALL
-      SELECT 'COMPANY', x.id, x.received_on::text, x.created_at, NULL, NULL, co.name, 'COMPANY_RECEIPT', NULL, NULL, x.reference, x.method, x.amount_minor, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL
+      SELECT 'COMPANY', x.id, coalesce(x.cleared_on, x.received_on)::text, x.created_at, NULL, NULL, co.name, 'COMPANY_RECEIPT', NULL, NULL, x.reference, x.method, x.amount_minor, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL
       FROM ar_receipt x JOIN company co ON co.tenant_id = x.tenant_id AND co.id = x.company_id
       WHERE x.payment_account_id = ${accountId} AND x.status = 'CAPTURED' AND x.currency = ${cur}
       UNION ALL ${this.depositMoves(sql`d.payment_account_id = ${accountId}`, sql`e.payment_account_id = ${accountId}`, cur)}
