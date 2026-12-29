@@ -117,4 +117,54 @@ describe('commission agents', () => {
     const one = await ok(call('GET', u(w, `commission/statement?month=2026-11&agentId=${night.id}`), O)); expect(one.sections).toHaveLength(1); expect(one.sections[0].rows[0].rate).toBe('500.00 per night');
     expect((await call('GET', u(w, `commission/statement/print?month=2026-11&agentId=${night.id}`), O)).body).toContain('Agent: Per night');
   });
+
+  it('lets the agent be changed until the day of check-out closes, and not afterwards: a stay that ended with none is not given one (D-100)', async () => {
+    const w = await hotel();                                                  // the business's books keep commission from 1 November (the test before)
+    const fdId = await addUser(T.tenantId, `fd${++n}@agents.test`); await assignRole(T.tenantId, fdId, 'front_desk_agent', 'PROPERTY', w.pid); const FD = as(T.tenantId, fdId);
+    const pct = await agent('Five percent', { kind: 'PERCENT', pct: 5 }), nightly = await agent('Nightly', { kind: 'PER_NIGHT', amount: '3000' }), once = await agent('Once', { kind: 'PER_BOOKING', amount: '5000' });
+    const setAgent = async (id: string, agentId: string | null) => call('PATCH', u(w, `reservations/${id}`), FD, { agentId, version: (await detail(w, id)).version });
+
+    // a phone booking with no agent, checked out on 7 November: that day, the desk may still name one, or take it off again
+    const b = await ok(book(w, {}), 201); await stay(w, b);
+    await ok(setAgent(b.id, pct.id)); await ok(setAgent(b.id, null));
+    // the day closes; the next day, and three weeks later, the desk may no longer name one
+    await setBd(w, '2026-11-08'); at('2026-11-08', '10:00');
+    await code(setAgent(b.id, nightly.id), 409, 'AGENT_STAY_CLOSED');
+    await setBd(w, '2026-11-28'); at('2026-11-28', '10:00');
+    await code(setAgent(b.id, nightly.id), 409, 'AGENT_STAY_CLOSED');
+    expect((await detail(w, b.id)).agent).toBeNull();
+
+    // a booking brought by the 5% agent: once its day of check-out has closed, the agent is neither swapped nor taken off
+    const c = await ok(book(w, { agentId: pct.id }), 201); await stay(w, c);
+    await setBd(w, '2026-11-08'); at('2026-11-08', '10:00');
+    await code(setAgent(c.id, once.id), 409, 'AGENT_STAY_CLOSED');
+    await code(setAgent(c.id, null), 409, 'AGENT_STAY_CLOSED');
+    expect((await detail(w, c.id)).agent).toMatchObject({ id: pct.id });
+    // so commission goes only to the agent who brought the guest: 5% of 24,000
+    expect(await ok(call('POST', u(w, 'commission/accrue'), O), 201)).toMatchObject({ accrued: 1, total: '1200.00' });
+    const owed = (await ok(call('GET', u(w, 'commission/agents'), O))).items as Array<{ id: string; owed: string }>;
+    expect(owed.filter((x) => Number(x.owed) > 0).map((x) => [x.id, x.owed])).toEqual([[pct.id, '1200.00']]);
+  });
+
+  it('matches a travel agent\'s statement to that agent\'s stays only: one settlement never pays two agents (D-103)', async () => {
+    const w = await hotel();
+    const a = await agent(`Alpha ${n}`, { kind: 'PER_BOOKING', amount: '2000' }), b = await agent(`Bravo ${n}`, { kind: 'PERCENT', pct: 10 });
+    const ba = await ok(book(w, { source: 'TRAVEL_AGENT', agentId: a.id }), 201); await stay(w, ba);
+    const bb = await ok(book(w, { source: 'TRAVEL_AGENT', agentId: b.id }), 201); await stay(w, bb);
+    expect(await ok(call('POST', u(w, 'commission/accrue'), O), 201)).toMatchObject({ accrued: 2, total: '4400.00' });   // 2,000 + 10% of 24,000
+    const all = (await ok(call('GET', u(w, 'commission/accruals'), O))).items as Array<{ id: string }>;
+    await code(call('POST', u(w, 'commission/settle'), OM, { ids: all.map((x) => x.id), how: 'PAID', method: 'BANK_TRANSFER', reference: 'MIX-1' }), 409, 'COMMISSION_MIXED_AGENTS');
+    // Alpha's statement lists Bravo's stay as well: Alpha's row is settled, Bravo's is shown as another agent's and left
+    const rows = [{ ref: ba.confirmationNo, commission: '2000' }, { ref: bb.confirmationNo, commission: '2400' }];
+    const pv = await ok(call('POST', u(w, 'commission/matching/preview'), O, { source: 'TRAVEL_AGENT', reference: 'ALPHA-NOV', method: 'BANK_TRANSFER', rows }));
+    expect(pv.rows.map((r: { status: string }) => r.status)).toEqual(['MATCHED', 'OTHER_AGENT']);
+    expect(pv.summary).toMatchObject({ willSettle: 1, statementTotal: '2000.00' });
+    const done = await ok(call('POST', u(w, 'commission/matching'), OM, { source: 'TRAVEL_AGENT', reference: 'ALPHA-NOV', method: 'BANK_TRANSFER', rows }), 201);
+    expect(done).toMatchObject({ settled: 1, left: 1, statement: '2000.00' });
+    const left = await adminDb.selectFrom('commission_accrual').select(['agent_id', 'status', 'settlement_id']).where('property_id', '=', w.pid).execute();
+    expect(left.map((x) => [x.agent_id, x.status]).sort()).toEqual([[a.id, 'SETTLED'], [b.id, 'ACCRUED']].sort());
+    // Alpha's own statement shows what Alpha was paid, and nothing of Bravo's
+    const st = await ok(call('GET', u(w, `commission/statement?month=2026-11&agentId=${a.id}`), O));
+    expect(st.sections[0].settlements[0]).toMatchObject({ accrued: '2000.00', paid: '2000.00' });
+  });
 });

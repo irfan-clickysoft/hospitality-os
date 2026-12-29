@@ -534,8 +534,10 @@ Next, the owner chose that each business may give its page a name under its own 
 - **Only a sub-name, by CNAME:** never a bare domain. The CNAME points to the page's own address (`BOOK_ADDRESS`), or the staff app's name
   where there is none; a TXT record at `_stay360.<name>` holds a proof made for this business when the name was typed.
 - **What was built:**
-  - **Table** `booking_domain` (migration `0148_booking_domain.sql`): one per business, the name unique across businesses, PENDING or
-    LIVE, what the last check did not find, and a lookup by name before the business is known (as for a business's slug).
+  - **Table** `booking_domain` (migration `0148_booking_domain.sql`): one per business, PENDING or LIVE, what the last check did not find,
+    and a lookup by name before the business is known (as for a business's slug). A name is LIVE for one business at most
+    (`0156_booking_domain_claims.sql`): any number may wait on it, so typing another hotel's name first holds nothing, and the one whose
+    proof is found turns LIVE.
   - **API** (`booking-page/hotel-address.ts`): `GET`, `PUT`, `DELETE /v1/booking-page-address` and `POST …/check`; the check asks DNS for
     both records (a LIVE address whose records went missing stays LIVE and says so); audited. `GET /v1/public-domains/allowed?domain=` for
     the web server. Off until `HOTEL_ADDRESSES=on`.

@@ -161,6 +161,28 @@ describe('the run', () => {
     expect(sent.find((m) => m.to === gm.email)!.text).toContain(`Room 102, ${b.conf}, due to leave 5 November`);
   });
 
+  it('runs in the name of the manager who switched it on only while they may: not once they have left, or lost the role; the others are told (D-104)', async () => {
+    const w = await hotel(); at('2026-11-05', '12:00'); await setBd(w, '2026-11-05');
+    const gm = await staff(w, 'general_manager'), other = await staff(w, 'general_manager');
+    await ok(call('PUT', u(w, 'night-audit/automatic'), gm.hm, { active: true }));
+    // the manager leaves: the account is switched off and the role taken away
+    await adminDb.updateTable('staff_user').set({ status: 'DISABLED' as never }).where('id', '=', gm.id).execute();
+    await adminDb.deleteFrom('role_assignment').where('user_id', '=', gm.id).execute();
+    at('2026-11-06', '05:00'); expect(await round()).toMatchObject({ closed: 0, waiting: 1 });
+    expect(await bdOf(w)).toBe('2026-11-05'); expect(await runs(w)).toEqual([]);
+    expect(await attempt(w)).toMatchObject({ status: 'WAITING', reasons: [{ kind: 'SETTER_GONE', count: 1 }] });
+    const m = sent.find((x) => x.to === other.email)!; expect(m.subject).toBe(`${w.name}: 5 November could not close by itself`);
+    expect(m.text).toContain('can no longer manage the night audit here'); expect(sent.filter((x) => x.to === gm.email)).toEqual([]);
+    // another manager switches it on again: it runs the next round, in their name
+    await ok(call('PUT', u(w, 'night-audit/automatic'), other.hm, { active: true }));
+    at('2026-11-06', '05:10'); expect(await round()).toMatchObject({ closed: 1 });
+    expect(await runs(w)).toEqual([expect.objectContaining({ status: 'COMPLETED', mode: 'AUTO', started_by: other.id, business_date: '2026-11-05' })]);
+    // still active, but no longer a manager here: the next night waits too
+    await adminDb.deleteFrom('role_assignment').where('user_id', '=', other.id).execute();
+    at('2026-11-07', '05:00'); expect(await round()).toMatchObject({ closed: 0, waiting: 1 });
+    expect(await bdOf(w)).toBe('2026-11-06');
+  });
+
   it('leaves alone a day a manager reopened', async () => {
     const w = await switchedOn(); at('2026-11-06', '01:00'); const r = await ok(call('POST', u(w, 'night-audit/runs'), O, {}));
     await ok(call('POST', u(w, 'night-audit/reopen'), OM, { runId: r.id, reason: 'A charge for the wrong day' }));

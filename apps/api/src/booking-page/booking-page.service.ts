@@ -129,10 +129,10 @@ export class BookingPageService {
   }
   /** The prices the page shows: its public prices, less those the manager left off. */
   async shownPlans(trx: Trx, propertyId: string, s: Settings) { return (await this.publicPlans(trx, propertyId)).filter((x) => !s.hidden_plan_ids.includes(x.id)); }
-  /** The public prices a page can offer: active, for everyone, sold direct, not tied to a company. */
+  /** The public prices a page can offer: active, for everyone, sold direct, not tied to a company, and not one only a promotion code opens (the page has no box for a code). */
   private publicPlans(trx: Trx, propertyId: string) {
     return trx.selectFrom('rate_plan').select(['id', 'name', 'meal_plan', 'residency', 'cancellation_rule', 'no_show_rule', 'deposit_rule'])
-      .where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').where('audience', '=', 'PUBLIC').where(sql<boolean>`'DIRECT' = ANY(channels)`).where(sql<boolean>`cardinality(company_ids) = 0`)
+      .where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').where('audience', '=', 'PUBLIC').where(sql<boolean>`'DIRECT' = ANY(channels)`).where(sql<boolean>`cardinality(company_ids) = 0`).where('promo_only', '=', false)
       .orderBy('sort_order').orderBy('code').execute();
   }
   private async branchOf(trx: Trx, propertyId: string) {

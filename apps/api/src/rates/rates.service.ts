@@ -432,6 +432,8 @@ export class RatesService {
    * signed token, as publicOffers gives it, but without counting rooms (the page's hold already has them). Not sellable: the reasons.
    */
   async pagePrice(trx: Trx, propertyId: string, planId: string, r: { roomTypeId: string; arrival: string; departure: string; adults: number; children: number; residency: 'RESIDENT' | 'NON_RESIDENT' }) {
+    // the page has no box for a promotion code: a price made code-only after a guest chose it is not sold on the page (D-99)
+    if ((await this.planRow(trx, propertyId, planId)).promo_only) return { sellable: false as const, reasons: ['PROMO_CODE_NEEDED'] };
     const { quote: q, currency } = await this.priceOne(trx, propertyId, planId, { ...r, extraBeds: 0, channel: 'DIRECT', companyId: null });
     if (q.reasons.length || !q.sellable) return { sellable: false as const, reasons: q.reasons.map((x) => x.code) };
     const today = (await this.prop(trx, propertyId)).business_date;

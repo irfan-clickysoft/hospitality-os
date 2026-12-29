@@ -231,3 +231,38 @@ describe('switched on', () => {
     } finally { delete process.env.HOTEL_BASE_URL; await send('DELETE', '/v1/booking-page-address', {}, H.OM); }
   });
 });
+
+describe('a name another business typed first (D-101)', () => {
+  const LAGOON = 'book.lagoon-hotel.test';
+  beforeAll(() => { process.env.HOTEL_ADDRESSES = 'on'; });
+
+  it('takes nothing from the hotel that proves it: the first to type a name does not hold it, and is not told who else did', async () => {
+    // ha-other types the lagoon's name first, and points it to the system; it cannot add the lagoon's proof
+    const first = await name(LAGOON, G.OM); expect(first.statusCode, first.body).toBe(200);
+    zone.cname.set(LAGOON, ['stay.example.']);
+    // the lagoon's owner (ha-creek here) types its own name: accepted, with a proof of its own
+    const mine = await name(LAGOON, H.OM); expect(mine.statusCode, mine.body).toBe(200);
+    const proof = mine.json().address.records[1].value as string;
+    expect(proof).not.toBe(first.json().address.records[1].value);
+    expect((await at(LAGOON, '/')).statusCode).toBe(404);                         // waiting: no page, and no business named
+    expect(meta((await at(LAGOON, '/')).body)).toBeNull();
+    // the domain's owner adds the lagoon's proof: the lagoon's check turns it LIVE; the other business's never can
+    zone.txt.set(`_stay360.${LAGOON}`, [proof]);
+    expect((await check(H.O)).json().address).toMatchObject({ host: LAGOON, status: 'LIVE', problems: [] });
+    expect((await check(G.O)).json().address).toMatchObject({ host: LAGOON, status: 'PENDING', problems: ['TXT'] });
+    expect(meta((await at(LAGOON, '/')).body)).toBe('ha-creek');
+    expect((await at('api:3000', `/v1/public-domains/allowed?domain=${LAGOON}`)).json()).toEqual({ allowed: true });
+    // a LIVE name is on the internet for all to see: only then is it "taken"
+    const again = await name('book2.lagoon-hotel.test', G.OM); expect(again.statusCode).toBe(200);
+    expect((await name(LAGOON, G.OM)).json().code).toBe('ADDRESS_TAKEN');
+    // even if both proofs were there, only one business can have the name LIVE
+    await H.ok(name('book2.lagoon-hotel.test'));
+    zone.cname.set('book2.lagoon-hotel.test', ['stay.example.']);
+    const gProof = (await own(G.O)).json().address.records[1].value as string, hProof = (await own()).json().address.records[1].value as string;
+    zone.txt.set('_stay360.book2.lagoon-hotel.test', [gProof, hProof]);
+    expect((await check(G.O)).json().address.status).toBe('LIVE');
+    const late = await check(H.O); expect(late.statusCode).toBe(409); expect(late.json().code).toBe('ADDRESS_TAKEN');
+    expect((await own()).json().address).toMatchObject({ host: 'book2.lagoon-hotel.test', status: 'PENDING', problems: [] });
+    for (const h of [H.OM, G.OM]) expect((await send('DELETE', '/v1/booking-page-address', {}, h)).statusCode).toBe(204);
+  });
+});

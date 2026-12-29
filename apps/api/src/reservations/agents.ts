@@ -84,12 +84,17 @@ export class AgentsService {
     if (source.startsWith('OTA_')) throw err(422, 'AGENT_NOT_FOR_OTA', 'A booking from an online travel agency cannot also have a commission agent');
   }
 
-  /** Puts an agent on a booking with the terms they have now, changes the agent, or (null) takes them off. Not once commission has been worked out for the stay. */
+  /** Puts an agent on a booking with the terms they have now, changes the agent, or (null) takes them off. Not once commission has been worked out for the stay,
+   *  nor once a room has checked out on a day that has since closed: commission is worked out for the day of check-out, so a stay that ended with none
+   *  (a direct booking) is not given an agent afterwards (D-100). */
   async setOn(trx: Trx, b: { propertyId: string; reservationId: string; source: string; currency: string }, agentId: string | null, userId: string | null) {
     const now = await this.onBooking(trx, b.reservationId);
     if ((now?.id ?? null) === agentId) return;
     const used = await trx.selectFrom('commission_accrual').select('id').where('reservation_id', '=', b.reservationId).limit(1).executeTakeFirst();
     if (used) throw err(409, 'AGENT_LOCKED', 'Commission has already been worked out for this stay, so its agent can no longer be changed');
+    const ended = await trx.selectFrom('reservation_room as l').innerJoin('property as p', (j) => j.onRef('p.tenant_id', '=', 'l.tenant_id').onRef('p.id', '=', 'l.property_id')).select('l.id')
+      .where('l.reservation_id', '=', b.reservationId).where('l.status', '=', 'CHECKED_OUT').whereRef('l.checked_out_business_date', '<', 'p.business_date').limit(1).executeTakeFirst();
+    if (ended) throw err(409, 'AGENT_STAY_CLOSED', 'A room of this booking checked out on a day that has since closed, so its agent can no longer be changed');
     await trx.deleteFrom('reservation_agent').where('reservation_id', '=', b.reservationId).execute();
     if (!agentId) return;
     this.checkSource(b.source);

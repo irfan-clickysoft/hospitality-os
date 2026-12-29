@@ -88,7 +88,11 @@ let lookupDb: Kysely<DB> | null = null;
 export const hotelHosts = {
   attach(db: Kysely<DB>) { lookupDb = db; },
   forget() { byHost.clear(); bySlug.clear(); },
-  /** The business a request's name belongs to, if it is a hotel's address (live or not); null for the system's own names. */
+  /**
+   * The business a request's name belongs to, if it is a hotel's address; null for the system's own names. Only a LIVE address names its
+   * business: several businesses may wait on one name (0156), and none of them is the name's until its proof is found, so a name that is
+   * only waiting answers as a hotel's address that is not open, belonging to nobody.
+   */
   async of(hostHeader: string | undefined): Promise<HotelHost | null> {
     if (!hotelAddressesOn() || !lookupDb || !hostHeader) return null;
     const host = hostHeader.toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
@@ -97,8 +101,9 @@ export const hotelHosts = {
     if (hit && Date.now() - hit.at < TTL_MS) return hit.v;
     const v = await lookupDb.transaction().execute(async (trx) => {
       await sql`SELECT set_config('app.lookup_host', ${host}, true)`.execute(trx);
-      const d = await trx.selectFrom('booking_domain').select(['tenant_id', 'status']).where('host', '=', host).executeTakeFirst();
+      const d = await trx.selectFrom('booking_domain').select(['tenant_id', 'status']).where('host', '=', host).orderBy(sql`status = 'LIVE'`, 'desc').limit(1).executeTakeFirst();
       if (!d) return null;
+      if (d.status !== 'LIVE') return { tenantId: '', slug: '', host, live: false };
       await sql`SELECT set_config('app.tenant_id', ${d.tenant_id}, true)`.execute(trx);
       const t = await trx.selectFrom('tenant').select(['slug', 'status']).where('id', '=', d.tenant_id).executeTakeFirst();
       return t ? { tenantId: d.tenant_id, slug: String(t.slug).toLowerCase(), host, live: d.status === 'LIVE' && !CLOSED_BUSINESS.includes(t.status) } : null;
@@ -164,6 +169,15 @@ function newToken(): string {
 }
 
 const NOT_ON = () => new ConflictException({ code: 'ADDRESSES_OFF', message: 'Own addresses are not switched on for this system yet.' });
+const TAKEN = () => new ConflictException({ code: 'ADDRESS_TAKEN', message: 'Another business on this system already uses that address.' });
+
+/** Whether another business has this name LIVE. Reads across businesses by the name alone, as the look-up does, and then reads as before. */
+async function liveElsewhere(trx: Transaction<DB>, host: string, tenantId: string): Promise<boolean> {
+  await sql`SELECT set_config('app.lookup_host', ${host}, true)`.execute(trx);
+  try {
+    return !!(await trx.selectFrom('booking_domain').select('tenant_id').where('host', '=', host).where('status', '=', 'LIVE').where('tenant_id', '<>', tenantId).executeTakeFirst());
+  } finally { await sql`SELECT set_config('app.lookup_host', '', true)`.execute(trx); }
+}
 
 @Injectable()
 export class BookingAddresses implements OnModuleInit {
@@ -205,12 +219,15 @@ export class BookingAddresses implements OnModuleInit {
     await this.tdb.tx(async (trx) => {
       const before = await trx.selectFrom('booking_domain').select(['host', 'status']).forUpdate().executeTakeFirst();
       if (before?.host === host) return;
+      // taken: only when another business has it LIVE, which anyone can see on the internet. Another business that typed it and has not
+      // proved it takes nothing from this one, and is not told of (D-101).
+      if (await liveElsewhere(trx, host, tenantId)) throw TAKEN();
       const row = { host, token: newToken(), status: 'PENDING' as const, checked_at: null, problems: [] as Array<'CNAME' | 'TXT'>, live_since: null, updated_by: actorId ?? null, updated_at: new Date(this.clock.now()) };
       try {
         await trx.insertInto('booking_domain').values({ tenant_id: tenantId, ...row })
           .onConflict((oc) => oc.column('tenant_id').doUpdateSet({ ...row, version: sql`booking_domain.version + 1` })).execute();
       } catch (e) {
-        if ((e as { code?: string }).code === '23505') throw new ConflictException({ code: 'ADDRESS_TAKEN', message: 'Another business on this system already uses that address.' });
+        if ((e as { code?: string }).code === '23505') throw TAKEN();
         throw e;
       }
       await this.audit.record(trx, { action: 'booking_page.address', resourceType: 'booking_domain', resourceId: tenantId, before: before ?? null, after: { host, status: 'PENDING' } });
@@ -239,17 +256,22 @@ export class BookingAddresses implements OnModuleInit {
       if (e instanceof DnsDown) throw new HttpException({ code: 'DNS_DOWN', message: 'DNS could not be asked just now. Try again in a few minutes.' }, 503);
       throw e;
     }
-    await this.tdb.tx(async (trx) => {
+    const takenMeanwhile = await this.tdb.tx(async (trx) => {
       const now = new Date(this.clock.now());
-      const row = await trx.selectFrom('booking_domain').select(['host', 'status']).where('host', '=', d.host).forUpdate().executeTakeFirst();
-      if (!row) return;                                                     // changed meanwhile: the check was of the old name
-      const live = row.status === 'LIVE' || problems.length === 0;
+      await sql`SELECT pg_advisory_xact_lock(hashtext(${`booking_domain:${d.host}`}))`.execute(trx);   // two businesses proving one name take turns
+      const row = await trx.selectFrom('booking_domain').select(['host', 'status']).where('host', '=', d.host).where('tenant_id', '=', tenantId).forUpdate().executeTakeFirst();
+      if (!row) return false;                                               // changed meanwhile: the check was of the old name
+      // both records found, but the name is already LIVE for another business (its owner proved it to both): this one stays waiting
+      const taken = row.status !== 'LIVE' && problems.length === 0 && await liveElsewhere(trx, d.host, tenantId);
+      const live = row.status === 'LIVE' || (problems.length === 0 && !taken);
       await trx.updateTable('booking_domain').set({ checked_at: now, problems, ...(live && row.status !== 'LIVE' ? { status: 'LIVE', live_since: now } : {}) })
-        .where('host', '=', d.host).execute();
+        .where('host', '=', d.host).where('tenant_id', '=', tenantId).execute();
       if (row.status !== 'LIVE' && live)
         await this.audit.record(trx, { action: 'booking_page.address_live', resourceType: 'booking_domain', resourceId: tenantId, before: { host: d.host, status: 'PENDING' }, after: { host: d.host, status: 'LIVE' } });
+      return taken;
     });
     hotelHosts.forget();
+    if (takenMeanwhile) throw TAKEN();
     return this.read(canChange);
   }
 

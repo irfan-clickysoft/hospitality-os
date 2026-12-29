@@ -175,17 +175,15 @@ export class CommissionAccrualService {
     }
   }
   async settle(propertyId: string, userId: string, i: z.infer<typeof Settle>) { 
-    return this.tdb.tx(async (trx) => {
-      const whose = await trx.selectFrom('commission_accrual').select('agent_id').distinct().where('property_id', '=', propertyId).where('id', 'in', i.ids).execute();
-      if (whose.length > 1) throw err(409, 'COMMISSION_MIXED_AGENTS', 'Pay each agent on their own: these stays are not all for the same agent');
-      return this.settleIn(trx, propertyId, userId, i);
-    });
+    return this.tdb.tx((trx) => this.settleIn(trx, propertyId, userId, i));
   }
+  /** One settlement pays one agent (or one OTA), whichever way it is made: here, or by matching a statement (ota-statements.ts, D-103). */
   async settleIn(trx: Trx, propertyId: string, userId: string, i: z.infer<typeof Settle>) {
     {
       const bd = await this.businessDate(trx, propertyId); const cur = (await trx.selectFrom('property').select('currency').where('id', '=', propertyId).executeTakeFirstOrThrow()).currency;
       const rows = await trx.selectFrom('commission_accrual').selectAll().where('property_id', '=', propertyId).where('id', 'in', i.ids).forUpdate().execute();
       if (rows.length !== new Set(i.ids).size) throw err(404, 'NOT_FOUND', 'One of these commission entries was not found');
+      if (new Set(rows.map((r) => r.agent_id ?? null)).size > 1) throw err(409, 'COMMISSION_MIXED_AGENTS', 'Pay each agent on their own: these stays are not all for the same agent');
       if (rows.some((r) => r.status !== 'ACCRUED')) throw err(409, 'COMMISSION_SETTLED', 'One of these is already settled');
       const want = i.how === 'PAID' ? 'WE_PAY' : 'THEY_DEDUCT'; if (rows.some((r) => r.settlement !== want)) throw err(409, 'COMMISSION_WRONG_KIND', i.how === 'PAID' ? 'Only commission that we pay can be marked paid; commission the OTA keeps is marked as deducted' : 'Only commission the OTA keeps out of its payment can be marked deducted');
       const accrued = rows.reduce((s, r) => s + BigInt(r.amount_minor), 0n);

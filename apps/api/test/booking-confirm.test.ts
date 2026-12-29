@@ -348,3 +348,31 @@ describe('the account guests transfer to', () => {
     await H.ok(H.call('PUT', H.u('booking-page/transfer-account'), { paymentAccountId: accountId }, H.OM));
   });
 });
+
+describe('a price only a promotion code opens (D-99)', () => {
+  const planOf = async (code: string) => adminDb.selectFrom('rate_plan').select(['id', 'version']).where('property_id', '=', H.pid).where('code', '=', code).executeTakeFirstOrThrow();
+  const promoOnly = async (code: string, on: boolean) => { const p = await planOf(code); await H.ok(H.call('PATCH', H.u(`rate-plans/${p.id}`), { promoOnly: on, version: p.version })); };
+
+  it('is never offered or sold on the page, which has no box for a code; one made code-only after the guest chose it is refused before booking', async () => {
+    // 30% below BAR, public and sold direct, but only for guests who have its code: the desk leaves it out without the code
+    const bar = await planOf('BAR');
+    await H.ok(H.call('POST', H.u('rate-plans'), { code: 'PROMO30', name: 'Promo 30', residency: 'RESIDENT', promoOnly: true, derive: { parentPlanId: bar.id, type: 'PERCENT', value: -3000, roundTo: '1' } }));
+    const desk = (await H.ok(H.call('POST', H.u('quotes'), { arrival: '2026-11-10', departure: '2026-11-12', adults: 2 }))).options as Array<{ plan: { code: string }; roomType: { code: string } }>;
+    expect(desk.filter((o) => o.roomType.code === 'STD').map((o) => o.plan.code).sort()).toEqual(['BAR', 'WEB']);
+
+    const found = await ok(inject('GET', `${page}/offers?arrival=2026-11-10&departure=2026-11-12&adults=2`));
+    expect((found.offers as Array<{ roomType: { name: string }; price: { name: string }; total: string }>).filter((o) => o.roomType.name === 'STD').map((o) => o.price.name).sort()).toEqual(['BAR', 'WEB']);
+    expect(((await H.ok(H.call('GET', H.u('booking-page')))).prices as Array<{ name: string }>).map((p) => p.name)).not.toContain('Promo 30');
+
+    // a guest holds WEB; the manager then makes WEB a promotion-only price: the page will not book it without the code
+    const h = await hold({ price: 'WEB' });
+    await promoOnly('WEB', true);
+    const before = await adminDb.selectFrom('reservation').select('id').where('property_id', '=', H.pid).where('source', '=', 'WEBSITE').execute();
+    await refused(details(h, me()), 409, 'NOT_SELLABLE');
+    expect(await adminDb.selectFrom('reservation').select('id').where('property_id', '=', H.pid).where('source', '=', 'WEBSITE').execute()).toHaveLength(before.length);
+    expect((await offer({ price: 'BAR' })).priceToken).toEqual(expect.any(String));        // the other prices are still sold
+    await promoOnly('WEB', false);
+    const promo = await planOf('PROMO30');
+    await H.ok(H.call('PATCH', H.u(`rate-plans/${promo.id}`), { status: 'INACTIVE', version: promo.version }));
+  });
+});

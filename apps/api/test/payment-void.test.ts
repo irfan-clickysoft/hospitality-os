@@ -184,6 +184,26 @@ describe('cancelling a payment', () => {
     await clean(b);
   });
 
+  it('whoever cancels cash in another cashier\'s open drawer does not count that drawer: someone else does, and finds the cash (D-102)', async () => {
+    const b = await branch(); await setBd(b, '2026-11-05');
+    const drawerId = await openDrawer(b);                                                       // the desk's drawer, 1,000 float
+    const g = await guestPaidInFull(b, { method: 'CASH', amount: '10000' });                   // the guest pays 10,000 cash at the desk
+    // the cashier has gone home; a branch finance manager cancels the guest's cash while the drawer is still open (allowed)
+    await ok(voidIt(b, g.paymentId, b.bfm.hm, 'Entered twice'));
+    // and may then not count it: the count would leave out the 10,000 and match
+    await code(call('POST', u(b, `cashier/sessions/${drawerId}/close`), b.bfm.h, { counted: '1000', note: 'Cashier went home' }), 403, 'CANCELLED_IN_DRAWER');
+    expect((await drawer(b, drawerId, b.gm.h)).status).toBe('OPEN');
+    // the general manager counts it instead and finds the cash still there: the difference is for the reviewer to explain
+    expect(await ok(call('POST', u(b, `cashier/sessions/${drawerId}/close`), b.gm.h, { counted: '11000', note: 'Cashier went home' })))
+      .toMatchObject({ status: 'CLOSED', closedBy: b.gm.id, variance: { amount: '10000.00' } });
+    await code(call('POST', u(b, `cashier/sessions/${drawerId}/review`), b.finance.h, {}), 422, 'NOTE_REQUIRED');
+    // the cashier may still close their own drawer after a manager cancelled cash in it
+    const own = await openDrawer(b);
+    const p2 = await ok(call('POST', u(b, `reservations/${g.id}/payments`), b.desk.h, { method: 'CASH', amount: '500' }, key()), 201);
+    await ok(voidIt(b, p2.payment.id, b.bfm.hm, 'Entered twice'));
+    expect(await closeDrawer(b, own, '1000')).toMatchObject({ status: 'CLOSED', variance: { amount: '0.00' } });
+  });
+
   it('paid twice: the second payment is cancelled while its refund was waiting, and the bill closes', async () => {
     const b = await branch(); const g = await guestPaidInFull(b, CARD());
     const twice = await ok(call('POST', u(b, `reservations/${g.id}/payments`), b.desk.h, { ...CARD(), amount: '12000' }, key()), 201);

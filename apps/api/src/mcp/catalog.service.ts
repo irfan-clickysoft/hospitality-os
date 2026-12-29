@@ -82,10 +82,10 @@ export class CatalogService {
     });
   }
 
-  /** The public plan a walk-in or website guest is offered: active, public, sold direct, not tied to a company. */
+  /** The public plan a walk-in or website guest is offered: active, public, sold direct, not tied to a company, not one only a promotion code opens. */
   private async publicPlans(trx: Trx, propertyId: string) {
     return trx.selectFrom('rate_plan').select(['id', 'kind', 'parent_rate_plan_id', 'name', 'meal_plan', 'residency', 'cancellation_rule', 'no_show_rule', 'deposit_rule', 'extra_bed_minor', 'sort_order'])
-      .where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').where('audience', '=', 'PUBLIC').where(sql<boolean>`'DIRECT' = ANY(channels)`).where(sql<boolean>`cardinality(company_ids) = 0`).orderBy('sort_order').orderBy('code').execute();
+      .where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').where('audience', '=', 'PUBLIC').where(sql<boolean>`'DIRECT' = ANY(channels)`).where(sql<boolean>`cardinality(company_ids) = 0`).where('promo_only', '=', false).orderBy('sort_order').orderBy('code').execute();
   }
 
   async policies(reach: Reach, input?: string | null) {

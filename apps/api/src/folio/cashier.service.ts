@@ -176,6 +176,10 @@ export class CashierService {
       if (!own && !(await this.canCloseForAnother(userId, propertyId))) throw fail(403, 'NOT_YOUR_SESSION', 'Only the cashier who owns this session, a manager, or whoever runs the night audit can close it');
       if (s.status !== 'OPEN') throw fail(409, 'SESSION_NOT_OPEN', 'This session is already closed');
       if (!own && (i.note ?? '').trim().length < 3) throw fail(422, 'CLOSE_NOTE_REQUIRED', 'This is someone else’s drawer. Write why you are closing it.', { field: 'note' });
+      // whoever counts another's drawer may not cancel its cash once it is closed (void-facts.ts, OWN_DRAWER); nor first, while it is open, and then
+      // count what is left: the count would match and the reviewer would see nothing (D-102)
+      if (!own && await trx.selectFrom('payment').select('id').where('cashier_session_id', '=', id).where('method', '=', 'CASH').where('status', '=', 'VOIDED').where('voided_by', '=', userId).limit(1).executeTakeFirst())
+        throw fail(403, 'CANCELLED_IN_DRAWER', 'You cancelled cash in this drawer, so someone else must count it: its cashier, another manager or whoever runs the night audit');
       const counted = Money.parse(i.counted, p.currency).minor;
       const f = await this.figures(trx, id, s.opening_float_minor);
       const variance = counted - f.expected;
