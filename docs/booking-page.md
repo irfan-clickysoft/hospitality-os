@@ -574,7 +574,9 @@ booking page at this address", and `book.sunsetbb.com` was not found. The owner 
   with the business's name, each open branch's name, city and numbers (at a branch's address, that branch's alone; a branch with no number
   is not named), and whether another branch takes bookings (`booking-page.service.ts`, `notOnline`). The page (`book/Away.tsx`) says
   "Sunset BnB is not taking bookings online at the moment. To book, call the hotel." with a call and a WhatsApp button for each branch, and,
-  where another branch takes bookings, a button to the page of all branches. An unknown or closed business, the searches, holds and
+  where another branch takes bookings, a button to the page of all branches. Since 31 December 2026 a branch with a mobile and a landline
+  has a call button for each (`book/flow.ts`, `callNumbers`): the owner asked for it on seeing the live page, where ringing is the only way
+  to book. The other screens still show one number, the mobile, or the landline where there is no mobile. An unknown or closed business, the searches, holds and
   bookings still answer `NOT_FOUND`, and the page's HTML is still a 404 with `noindex`. Security review: T12.
 - **`BOOK_HOME` opens one business's page at the page's own name.** With `BOOK_HOME=sunset`, `https://book.sunsetbb.com/` goes to
   `/book/sunset` with what the link carried (302, `no-store`: which business it opens may change). Without it, or with a value that is not an
@@ -583,7 +585,8 @@ booking page at this address", and `book.sunsetbb.com` was not found. The owner 
 - **Tests:** `booking-page` (the branch's answer in each state, another business's branch, a closed business), `booking-business` (the
   page of all branches with no branch open), `booking-isolation` (another business's branch under this business's address), `booking-site`
   (`/` with and without `BOOK_HOME`). The browser test (`e2e/bookingpage.mjs`) opens Ramna's page while it is off (the hotel's name, the
-  button to the branches that take bookings, the accessibility check) and asks for `/` on the page's own name. Words: three new texts in
+  button to the branches that take bookings, a call button for its mobile and one for its landline, the accessibility check) and asks for
+  `/` on the page's own name. Words: three new texts in
   English and Urdu; the Urdu review sheet has them (412 texts).
 - To know: on the live system `BOOK_HOME` goes in SSM (`/platform/production/stay360/BOOK_HOME`) and in the stay360 compose files in
   `clickysoft-platform`, whose smoke check `book / 404` must then expect 302 (docs/hosting.md, "The booking page's own address").

@@ -115,6 +115,13 @@ export function phoneOk(raw: string): boolean {
 }
 export const emailOk = (raw: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw.trim());
 
+/** The numbers a guest can ring: the mobile, else the landline. With `both`, the landline as well, where it is another number than the mobile. */
+export function callNumbers(b: { phone: string | null; landline: string | null }, both = false): string[] {
+  const dial = (n: string) => n.replace(/[^\d+]/g, ''); const first = b.phone ?? b.landline;
+  if (!first) return [];
+  return both && b.phone && b.landline && dial(b.landline) !== dial(b.phone) ? [b.phone, b.landline] : [first];
+}
+
 /** Where the guest's own booking page is, from the answer's link (#/b/<token>): the staff app's page, at the site's root. */
 /** The guest's own booking page, in the staff app: the API gives it in full once the booking page has an address of its own (site.ts there). */
 export const guestPageHref = (link: string): string => (/^https?:\/\//.test(link) ? link : `/${link.startsWith('#') ? link : `#${link}`}`);
