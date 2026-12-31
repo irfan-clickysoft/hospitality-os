@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { visitName, type BranchPage, type BusinessPage, type Offer } from './api.js';
 import { limitsOf } from './Business.js';
-import { addressOf, announcement, askedSearch, branchHref, businessHref, businessOf, byRoom, hotelOf, pageAt, clockText, emailOk, firstSearch, fits, guestPageHref, holdTokens, phoneOk, roomChoices, searchProblem, withinRooms, withoutSearch } from './flow.js';
+import { addressOf, announcement, askedSearch, branchHref, businessHref, businessOf, byRoom, callNumbers, hotelOf, pageAt, clockText, emailOk, firstSearch, fits, guestPageHref, holdTokens, phoneOk, roomChoices, searchProblem, withinRooms, withoutSearch } from './flow.js';
 import { firstLocale, say } from './locale.js';
 import { en, troubleKey, ur } from './words.js';
 
@@ -145,6 +145,16 @@ describe('the booking page’s rules', () => {
     for (const ok of ['0300 1234567', '(773) 555-0123', '+92 300 1234567', '0092-300-1234567', '+44 20 7946 0958']) expect(phoneOk(ok), ok).toBe(true);
     for (const bad of ['+12 345', 'abc', '', '12', '0300 12345678901234567']) expect(phoneOk(bad), bad).toBe(false);
     expect(emailOk('a@b.pk')).toBe(true); expect(emailOk('a@b')).toBe(false); expect(emailOk('a b@c.com')).toBe(false);
+  });
+  it('rings the mobile, or the landline where there is no mobile; the page that takes no bookings gets both, once each', () => {
+    const mobile = '+92 333 7725555', landline = '+92 21 33391758';
+    expect(callNumbers({ phone: mobile, landline })).toEqual([mobile]);
+    expect(callNumbers({ phone: null, landline })).toEqual([landline]);
+    expect(callNumbers({ phone: null, landline: null }, true)).toEqual([]);
+    expect(callNumbers({ phone: mobile, landline }, true)).toEqual([mobile, landline]);
+    expect(callNumbers({ phone: mobile, landline: null }, true)).toEqual([mobile]);
+    expect(callNumbers({ phone: null, landline }, true)).toEqual([landline]);
+    expect(callNumbers({ phone: mobile, landline: '+923337725555' }, true), 'the same number written another way').toEqual([mobile]);
   });
   it('sends the guest to their own booking page at the site’s root', () => {
     expect(guestPageHref('#/b/abc')).toBe('/#/b/abc');
