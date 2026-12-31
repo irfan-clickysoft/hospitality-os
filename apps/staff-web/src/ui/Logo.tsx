@@ -3,6 +3,9 @@ import { useId } from 'react';
 /**
  * The Stay360 logo, drawn as vectors so it stays sharp at any size and follows day or night mode: the roof, the window and the word "Stay" take the text colour,
  * the waves and "360" keep the brand blue. `LogoMark` is the roof, window and waves alone (for small places); `Logo` adds the name and the tagline.
+ * The words are placed by their left edge, so the logo is always drawn left to right: on an Urdu or Arabic page it would otherwise take the page's
+ * right-to-left direction, and each word would be laid out leftwards from its x. Its letter spacing is kept in Arabic too (see `.logo-full` in modern.css),
+ * and it names its own letter shapes, which the Urdu page does not set, so the words are drawn the same in every language.
  */
 function Gradient({ id }: { id: string }) {
   return <defs><linearGradient id={id} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#19c4ff" /><stop offset="1" stopColor="#1769e0" /></linearGradient></defs>;
@@ -30,7 +33,7 @@ export function LogoMark({ size = 32, title }: { size?: number; title?: string }
 export function Logo({ height = 56, tagline = true, title = 'Stay360' }: { height?: number; tagline?: boolean; title?: string }) {
   const g = useId();
   return (
-    <svg height={height} viewBox="0 0 1040 280" role="img" aria-label={`${title}${tagline ? ' — Hospitality. Simplified.' : ''}`} className="logo-full" style={{ width: 'auto', maxWidth: '100%' }}>
+    <svg height={height} viewBox="0 0 1040 280" role="img" aria-label={`${title}${tagline ? ' — Hospitality. Simplified.' : ''}`} className="logo-full" style={{ width: 'auto', maxWidth: '100%', direction: 'ltr', fontFeatureSettings: '"cv11", "ss03"' }}>
       <Gradient id={g} />
       <g transform="translate(0 6) scale(.93)"><Mark g={g} /></g>
       <text x="300" y="178" fontSize="168" fontWeight="800" fill="currentColor" letterSpacing="-6" style={{ fontFamily: '"Inter Variable", Inter, system-ui, sans-serif' }}>Stay</text>
