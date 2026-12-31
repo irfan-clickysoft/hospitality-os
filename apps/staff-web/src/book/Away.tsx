@@ -10,7 +10,8 @@ const whereOf = (b: NotOnline['branches'][number]) => (b.city && !b.name.toLower
 
 /**
  * A page address of a business that is there, but takes no bookings (its page is off, in test or paused; which one is not said): the
- * hotel's name, how to call it, and the page of all branches when another branch takes bookings. Any other address says only "not found".
+ * hotel's name, how to call it (its mobile and its landline, each with a button), and the page of all branches when another branch takes
+ * bookings. Any other address says only "not found".
  */
 export function Away({ business, hotel }: { business: string; hotel: NotOnline }) {
   const { t } = useWords();
@@ -24,7 +25,7 @@ export function Away({ business, hotel }: { business: string; hotel: NotOnline }
         {calls.length > 0 && <p>{t('away.call')}</p>}
         {calls.length > 0 && (
           <ul className="bp-away-list">
-            {calls.map((b, i) => <li key={i}>{calls.length > 1 && <h2>{whereOf(b)}</h2>}<CallButtons page={{ branch: b }} /></li>)}
+            {calls.map((b, i) => <li key={i}>{calls.length > 1 && <h2>{whereOf(b)}</h2>}<CallButtons page={{ branch: b }} both /></li>)}
           </ul>
         )}
       </main>
