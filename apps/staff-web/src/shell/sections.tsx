@@ -49,13 +49,14 @@ export const SECTIONS: Section[] = [
   ] },
   { id: 'calendar', path: '/calendar', label: 'nav.calendar', icon: 'calendar', show: any('reservation.view'), tabs: [{ id: 'rack', label: 'nav.rack', show: any('reservation.view'), Page: L(() => import('../desk/Rack.js'), 'Rack') }] },
   { id: 'rooms', path: '/rooms', label: 'nav.rooms2', icon: 'rooms', show: any('reservation.view') },
-  { id: 'housekeeping', path: '/housekeeping', label: 'nav.housekeeping', icon: 'housekeeping', show: any('housekeeping.update', 'housekeeping.view'), primary: true, tabs: [
+  { id: 'housekeeping', path: '/housekeeping', label: 'nav.housekeeping', icon: 'housekeeping', show: any('housekeeping.update', 'housekeeping.view', 'linen.view'), primary: true, tabs: [
     { id: 'mine', label: 'nav.myRooms', show: any('housekeeping.update'), Page: L(() => import('../screens/MyRooms.js'), 'MyRooms') },
     { id: 'board', label: 'nav.board', show: any('housekeeping.view'), Page: L(() => import('../screens/Board.js'), 'Board') },
     { id: 'issues', label: 'nav.issues', show: any('housekeeping.view'), Page: L(() => import('../screens/Issues.js'), 'Issues') },
     { id: 'lost', label: 'nav.lostFound', show: any('housekeeping.view'), Page: L(() => import('../screens/LostFound.js'), 'LostFound') },
     { id: 'traces', label: 'tr.nav', show: any('housekeeping.view'), Page: L(() => import('../desk/DeskServices.js'), 'HousekeepingTraces') },
     { id: 'charges', label: 'hc.nav', show: any('housekeeping.post_charge'), Page: L(() => import('../screens/HkExtras.js'), 'HkCharges') },
+    { id: 'linen', label: 'ln.nav', show: any('linen.view'), Page: L(() => import('../screens/Linen.js'), 'Linen') },
   ] },
   { id: 'guests', path: '/guests', label: 'nav.guests', icon: 'guests', show: any('guest.view') },
   // Phase 2 D10: the sales team's pipeline, leads and follow-ups

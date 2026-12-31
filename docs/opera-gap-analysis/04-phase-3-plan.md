@@ -6,9 +6,9 @@ This plan covers area 31 of the register only: the 25 Stay360 differentiators th
 
 ## Where the Priority 3 list stands
 
-10 of the 25 are done, 7 are partly done and 8 are missing or wait on an outside system: **54%**. Of the 15 open items:
+11 of the 25 are done, 8 are partly done and 6 are missing or wait on an outside system: **60%**. Of the 14 open items:
 
-- **7 need no outside decision.** They are the rest of Track G below: linen, laundry, utilities, purchase orders, staff incentives, management insights and the revenue manager. Staff attendance and leave (G1) are done.
+- **6 need no outside decision.** They are the rest of Track G below: guest laundry, utilities, purchase orders, staff incentives, management insights and the revenue manager. Staff attendance and leave (G1) and the hotel's linen (G2, slice 1) are done.
 - **2 need a provider.** Review management needs access to Google's Business Profile API and to Booking.com's reviews; competitor rate monitoring needs a rate-shopping provider. They are Track H.
 - **6 are already planned in Phases 1 and 2 and wait on those gates**: WhatsApp reservations (31.01, Meta's verification), advance payment collection and the wallets (31.02, 31.03, PayFast signed off), the assistant booking with a payment link (31.05, PayFast), CNIC and passport scanning (31.07, the owner's choice of reader) and police reports (31.08, the formats from the owner). They are not repeated here.
 
@@ -19,8 +19,9 @@ The score is the register's. Area 31 is outside the OPERA scope (areas 2–30), 
 | When | Founder's Priority 3 list (area 31) |
 |---|---:|
 | When this plan was written, 29 December 2026 | 52% |
-| Now, 31 December 2026, with G1 (staff attendance and leave) done | 54% |
-| After G2, linen and laundry | 62% |
+| With G1 (staff attendance and leave) done, 31 December 2026 | 54% |
+| Now, 31 December 2026, with the hotel's linen and its laundry batches as well (G2, slice 1) | 60% |
+| After the rest of G2, guest laundry tickets | 62% |
 | After G3, utilities | 66% |
 | After G4, purchase orders | 68% |
 | After G5, staff incentives | 70% |
@@ -129,5 +130,6 @@ The same as Phase 2's ([definition of done](03-phase-2-plan.md#definition-of-don
 | WP | Status | Pull request | Notes |
 |---|---|---|---|
 | G1 | Done 31 December 2026 | – | Slice 1, attendance: each person's day at their branch, marked by hand, clocked on the screen or loaded from the attendance machine's file. The monthly pay run takes unpaid days and overtime from it; the owner sets the working day and the overtime rate under Payroll, Accounts for payroll. Slice 2, leave (Administration, Leave): the owner's kinds of leave with the days of each a year; a request is entered at the branch and approved or refused by someone else, who finds it in their inbox; approved days go on the attendance sheet and cannot be changed by hand; each person's balance shows what they had, took and have left, in proportion in the year they joined; leave beyond the balance is unpaid and comes off the pay run; approved leave can be cancelled or ended early until that month's pay run is submitted. Not built: carrying unused days into the next year, and half days of leave. 31.16 is Completed. |
-| G2–G7 | Not started | – | |
+| G2 | In progress | – | Slice 1, the hotel's own linen (Housekeeping, Linen): a manager sets each branch's linen items with the pieces a room takes, the sets to hold, what a piece costs and what the laundry charges; the screen shows what is in the store, on the floors and at the laundry against the number wanted. The housekeeping supervisor enters new linen, issues to the floors, linen brought back, write-offs with a reason, and counts; a place's first count is its opening stock, a later count's shortage is a loss. Linen goes to the laundry in numbered batches (LB-0001) that come back in parts; closing a batch counts what is still out as lost at the laundry; the laundry's bill is typed in and compared with what came back at the price on the day it went; a batch past its day is in the supervisor's inbox. The year's losses are shown by month, item and reason, valued at cost. Nothing is edited or deleted: a wrong entry is put right by another. Not built: linen that turns up after its batch is closed is entered at the next count, not against the batch; the bill is only compared, it is paid in Finance as any supplier's bill. 31.12 is Completed; 31.13 is Partially completed. Slice 2, guest laundry tickets, is next. |
+| G3–G7 | Not started | – | |
 | H1, H2 | Waiting for gate | – | |

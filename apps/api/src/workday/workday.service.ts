@@ -370,6 +370,15 @@ export class WorkdayService {
           WHERE r.tenant_id = ${t} AND r.status = 'REQUESTED' AND r.requested_by <> ${userId} ORDER BY r.requested_at LIMIT 50`.execute(trx)).rows : [];
         for (const r of waiting) if (ap.all || ap.ids.includes(r.property_id)) items.push({ id: `LEAVE_TO_APPROVE:${r.id}`, kind: 'LEAVE_TO_APPROVE', level: 'ACTION', at: r.at.toISOString(), title: `L-${String(r.seq).padStart(4, '0')} · ${r.name} · ${r.kind} · ${r.f}${r.t === r.f ? '' : ` to ${r.t}`} · ${r.branch}` });
       }
+      // linen: laundry batches past the day they were due back, at the branches where this person keeps the linen
+      {
+        const lm = await this.authz.allowedBranches(userId, 'linen.manage');
+        const late = lm.all || lm.ids.length ? (await sql<{ id: string; seq: number; laundry: string; due: string; out: number; property_id: string; branch: string; at: Date }>`
+          SELECT x.id, x.seq, x.laundry, x.due_on::text AS due, (SELECT coalesce(sum(l.sent - l.returned), 0)::int FROM linen_batch_line l WHERE l.tenant_id = x.tenant_id AND l.batch_id = x.id) AS out, x.property_id, p.name AS branch, x.created_at AS at
+          FROM linen_batch x JOIN property p ON p.tenant_id = x.tenant_id AND p.id = x.property_id
+          WHERE x.tenant_id = ${t} AND x.status = 'OPEN' AND x.due_on < (now() AT TIME ZONE p.timezone)::date ORDER BY x.due_on LIMIT 50`.execute(trx)).rows : [];
+        for (const r of late) if (lm.all || lm.ids.includes(r.property_id)) items.push({ id: `LINEN_BATCH_LATE:${r.id}`, kind: 'LINEN_BATCH_LATE', level: 'ACTION', at: r.at.toISOString(), title: `LB-${String(r.seq).padStart(4, '0')} · ${r.laundry} · ${r.out} out · due ${r.due} · ${r.branch}` });
+      }
       // payroll: pay runs waiting for someone who had no hand in them, and the ones sent back to whoever prepared them. No amounts here.
       {
         const [ap, pre] = await Promise.all([this.authz.allowedBranches(userId, 'payroll.approve'), this.authz.allowedBranches(userId, 'payroll.prepare')]);
