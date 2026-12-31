@@ -13,6 +13,12 @@ import { FinanceScope } from './scope.js';
 type Trx = Transaction<DB>;
 const ANY = { anyScope: true } as const;
 const err = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
+/** A voucher that another module keeps and undoes: reversing it by hand would leave that module and the ledger telling two stories, and its own undo would then post it again. */
+const keptElsewhere = (module: string | null | undefined) =>
+  module?.startsWith('BOOK_') ? err(409, 'FROM_BOOK', 'This voucher comes from the Bank Book, Cash Book or Petty Cash. Void the entry there, and the ledger is corrected with it.')
+  : module === 'CARD_SETTLEMENT' || module === 'CARD_SETTLEMENT_UNDO' ? err(409, 'FROM_SETTLEMENT', 'This voucher comes from Card settlements. Undo the settlement there (or settle the money again), and the ledger is corrected with it.')
+  : module?.startsWith('PAYROLL') ? err(409, 'FROM_PAYROLL', 'This voucher comes from payroll. Reverse the pay run there, and the ledger is corrected with it.')
+  : null;
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-11-20');
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-11');
 const amount = z.string().trim().regex(/^\d{1,13}(\.\d{1,2})?$/, 'Use an amount like 15000 or 15000.50');
@@ -270,6 +276,7 @@ export class FinanceService {
     return this.tdb.tx(async (trx) => {
       const v = await this.load(trx, id);
       if (v.status !== 'SUBMITTED') throw err(409, 'VOUCHER_NOT_SUBMITTED', 'Only a submitted voucher can be approved');
+      if (v.reverses_voucher_id) { const kept = keptElsewhere((await this.load(trx, v.reverses_voucher_id)).source_module); if (kept) throw kept; }   // a reversal drafted before the rule
       const s = await this.settings(trx);
       const ownerTitled = await sql<{ n: number }>`SELECT count(*)::int AS n FROM voucher_line l JOIN payment_account b ON b.tenant_id = l.tenant_id AND b.gl_account_id = l.account_id WHERE l.voucher_id = ${id} AND b.owner_type <> 'COMPANY'`.execute(trx);
       if (v.created_by === userId && (ownerTitled.rows[0]!.n > 0 || v.voucher_type === 'IBEV' || v.voucher_type === 'IBTV' || BigInt(v.total_minor) > BigInt(s.self_approve_limit_minor))) throw err(403, 'FINANCE_SELF_APPROVAL', 'You prepared this voucher, so someone else has to approve it');
@@ -332,8 +339,7 @@ export class FinanceService {
     return this.tdb.tx(async (trx) => {
       const v = await this.load(trx, id);
       if (v.status !== 'POSTED') throw err(409, 'NOT_POSTED', 'Only a posted voucher can be reversed');
-      if (v.source_module?.startsWith('BOOK_')) throw err(409, 'FROM_BOOK', 'This voucher comes from the Bank Book, Cash Book or Petty Cash. Void the entry there, and the ledger is corrected with it.');
-      if (v.source_module?.startsWith('PAYROLL')) throw err(409, 'FROM_PAYROLL', 'This voucher comes from payroll. Reverse the pay run there, and the ledger is corrected with it.');
+      const kept = keptElsewhere(v.source_module); if (kept) throw kept;
       await this.guardBranches('finance.prepare', await this.voucherBranches(trx, id), v.voucher_type);
       if (v.voucher_type === 'SBV') { const b = await trx.selectFrom('supplier_bill').select(['id', 'paid_minor']).where('voucher_id', '=', id).executeTakeFirst(); const pend = b ? await sql<{ n: number }>`SELECT count(*)::int AS n FROM supplier_payment_alloc a JOIN supplier_payment p ON p.tenant_id = a.tenant_id AND p.id = a.payment_id JOIN voucher pv ON pv.tenant_id = p.tenant_id AND pv.id = p.voucher_id WHERE a.bill_id = ${b.id} AND pv.status IN ('DRAFT','SUBMITTED','REJECTED','POSTED') AND NOT EXISTS (SELECT 1 FROM voucher r WHERE r.reverses_voucher_id = pv.id AND r.status = 'POSTED')`.execute(trx) : null; if (b && (BigInt(b.paid_minor) > 0n || (pend?.rows[0]?.n ?? 0) > 0)) throw err(409, 'SUPPLIER_BILL_HAS_PAYMENTS', 'This bill has payments against it. Reverse those first.'); }
       const live = await trx.selectFrom('voucher').select('id').where('reverses_voucher_id', '=', id).where('status', 'in', ['DRAFT', 'SUBMITTED', 'POSTED']).executeTakeFirst();

@@ -86,7 +86,7 @@ try {
   at(first, '08:00');
 
   for (const h of HOTELS) {
-    const p = await call(O, 'POST', 'properties', { legalEntityId: t.legalEntityId, code: h.code, name: h.name, timezone: h.tz, currency: 'USD', openingBusinessDate: first });
+    const p = await call(O, 'POST', 'properties', { legalEntityId: t.legalEntityId, code: h.code, name: h.name, timezone: h.tz, currency: 'USD', country: 'US', openingBusinessDate: first });
     const x: Hotel = { ...h, id: p.id, rt: {}, roomId: {}, stays: [], dishes: [], card: '', gm: e(h.code === 'CHI' ? 'gm.chicago' : 'gm.miami'), desk: e(h.code === 'CHI' ? 'frontdesk' : 'frontdesk.miami'), hk: e(h.code === 'CHI' ? 'housekeeping' : 'housekeeping.miami'), maid: h.code === 'CHI' ? [e('attendant'), e('attendant2')] : [e('attendant.miami')], chef: e(h.code === 'CHI' ? 'chef' : 'chef.miami') };
     hotels.push(x);
     for (const [i, ty] of h.types.entries()) {
@@ -207,13 +207,13 @@ function plan(h: Hotel, first: string, today: string): Stay[] {
 async function book(h: Hotel, d: string) {
   for (const s of h.stays.filter((x) => x.booked === d && x.state === 'NEW')) {
     const by = s.source === 'CORPORATE' || s.source === 'TRAVEL_AGENT' ? SALES : h.desk;
-    const channel = ({ WEBSITE: 'DIRECT', PHONE: 'PHONE', WALK_IN: 'WALKIN', CORPORATE: 'CORPORATE', TRAVEL_AGENT: 'AGENT' } as Record<string, string>)[s.source] ?? 'OTA';
-    const q = await call(by, 'POST', `properties/${h.id}/quotes`, { arrival: s.arrival, departure: s.departure, adults: s.adults, channel, residency: 'NON_RESIDENT', roomTypeId: h.rt[s.type], ...(s.company !== undefined ? { companyId: companyIds[s.company] } : {}) });
-    const o = q.options.find((x: any) => x.ratePlan?.code === (s.company !== undefined ? 'CORP' : chance(0.25) ? 'BB' : 'FLEX')) ?? q.options[0];
-    if (!o) { s.state = 'GONE'; continue; }
     const n = ++keys, back = s.source !== 'WALK_IN' && chance(0.12) ? h.stays.find((x) => x.state === 'GONE' && x.guestId) : undefined;       // some guests come back
     if (back) { s.guestId = back.guestId; s.name = back.name; s.country = back.country; }
-    else s.guestId = (await call(by, 'POST', 'guests', { fullName: s.name, phone: `+1 ${pick(['212', '312', '305', '415', '617', '202'])} 555 01${String(n % 100).padStart(2, '0')}`, email: `${s.name.toLowerCase().replace(/ /g, '.')}.${n}@example.com`, nationality: s.country, allowDuplicate: true })).id;
+    const channel = ({ WEBSITE: 'DIRECT', PHONE: 'PHONE', WALK_IN: 'WALKIN', CORPORATE: 'CORPORATE', TRAVEL_AGENT: 'AGENT' } as Record<string, string>)[s.source] ?? 'OTA';
+    const q = await call(by, 'POST', `properties/${h.id}/quotes`, { arrival: s.arrival, departure: s.departure, adults: s.adults, channel, residency: s.country === 'US' ? 'RESIDENT' : 'NON_RESIDENT', roomTypeId: h.rt[s.type], ...(s.company !== undefined ? { companyId: companyIds[s.company] } : {}) });
+    const o = q.options.find((x: any) => x.ratePlan?.code === (s.company !== undefined ? 'CORP' : chance(0.25) ? 'BB' : 'FLEX')) ?? q.options[0];
+    if (!o) { s.state = 'GONE'; continue; }
+    if (!back) s.guestId = (await call(by, 'POST', 'guests', { fullName: s.name, phone: `+1 ${pick(['212', '312', '305', '415', '617', '202'])} 555 01${String(n % 100).padStart(2, '0')}`, email: `${s.name.toLowerCase().replace(/ /g, '.')}.${n}@example.com`, nationality: s.country, allowDuplicate: true })).id;
     const r = await call(by, 'POST', `properties/${h.id}/reservations`, { guestId: s.guestId, source: s.source, lines: [{ quoteToken: o.quoteToken }], ...(s.company !== undefined ? { companyId: companyIds[s.company] } : {}),
       ...(s.source.startsWith('OTA') ? { externalRef: `${s.source === 'OTA_OTHER' ? 'EXP' : 'BDC'}-${4_100_000 + n}` } : {}), ...(chance(0.2) ? { specialRequests: pick(['High floor, away from the elevator', 'Late arrival, after 10 PM', 'Feather-free bedding', 'Celebrating an anniversary', 'Crib in the room']) } : {}), expectedArrival: pick(['15:00', '16:30', '18:00', '20:30']) });
     s.id = r.id; s.line = r.lines[0].id; s.state = 'BOOKED';
@@ -264,8 +264,7 @@ async function arrive(h: Hotel, d: string, live: boolean) {
   for (const [i, s] of due.entries()) {
     if (h.stays.some((x) => x.state === 'IN' && x.room === s.room)) continue;       // today: the guest before them has not left yet
     if (live && i % 2 === 1) { await extra('a room given ahead', () => call(h.desk, 'PUT', `properties/${h.id}/reservations/${s.id}/rooms/${s.line}/assignment`, { roomId: h.roomId[s.room] })); continue; }   // today half are still on their way
-    // the system asks every guest who is not Pakistani for a passport, Americans in America included: noted for the reviewer in docs/demo/us-hotel-demo.md
-    const people = [{ fullName: s.name, isPrimary: true, idType: 'PASSPORT', idNumber: `P${7_000_000 + ++keys}`, nationality: s.country }, ...(s.adults > 1 ? [{ fullName: `${pick(FIRST)} ${s.name.split(' ').pop()}`, nationality: s.country, relationship: 'Spouse' }] : [])];
+    const people = [{ fullName: s.name, isPrimary: true, ...(s.country === 'US' ? { idType: 'DRIVING_LICENSE', idNumber: `D${400_0000_0000 + ++keys}` } : { idType: 'PASSPORT', idNumber: `P${7_000_000 + ++keys}` }), nationality: s.country }, ...(s.adults > 1 ? [{ fullName: `${pick(FIRST)} ${s.name.split(' ').pop()}`, nationality: s.country, relationship: 'Spouse' }] : [])];
     const done = await extra(`the check-in to ${h.code} ${s.room} on ${d}`, () => call(h.gm, 'POST', `properties/${h.id}/reservations/${s.id}/rooms/${s.line}/check-in`, { roomId: h.roomId[s.room], occupants: people, purposeOfVisit: s.company !== undefined ? 'Business' : 'Leisure', allowNotReady: true }));
     if (done) s.state = 'IN';
   }
@@ -328,7 +327,7 @@ async function present(d: string) {
     const big = h.types[0]!; const go = addDays(d, 35);
     await extra('a group', () => call(SALES, 'POST', `properties/${h.id}/groups`, { name: h.code === 'CHI' ? 'Northwind Analytics annual kickoff' : 'Harper and Reynolds wedding', contactName: h.code === 'CHI' ? 'Laura Chen' : 'Harper Reynolds', contactPhone: '+1 312 555 0119', contactEmail: 'events@example.com', ...(h.code === 'CHI' ? { companyId: companyIds[0] } : {}), cutoffDate: addDays(d, 21), notes: 'Welcome reception on the first evening.', blocks: [{ roomTypeId: h.rt[big.code], arrival: go, departure: addDays(go, 3), rooms: h.code === 'CHI' ? 10 : 6 }] }));
     await extra('the event', async () => { const s = (await call(SALES, 'GET', `properties/${h.id}/spaces`)).items[0]; await call(SALES, 'POST', `properties/${h.id}/spaces/bookings`, { spaceId: s.id, eventName: h.code === 'CHI' ? 'Northwind kickoff dinner' : 'Wedding reception', hostName: h.code === 'CHI' ? 'Laura Chen' : 'Harper Reynolds', attendees: 140, date: go, startTime: '17:00', endTime: '23:00', pricing: 'FULL_DAY', billTo: 'SEPARATE' }); });
-    await extra('a quotation', () => call(SALES, 'POST', `properties/${h.id}/quotations`, { customerName: 'Bluefield Medical Group', companyId: companyIds[1], contactName: 'Dr. Samuel Ortiz', phone: '+1 617 555 0155', email: 'travel@bluefield.example.com', residency: 'NON_RESIDENT', title: 'Regional physicians’ meeting', validUntil: addDays(d, 14), discount: { kind: 'PCT', value: '8' }, discountReason: 'Volume of rooms', deposit: { kind: 'PCT', value: '25' }, lines: [{ roomTypeId: h.rt[big.code], rooms: 5, arrival: addDays(d, 42), departure: addDays(d, 44), adults: 1 }] }));
+    await extra('a quotation', () => call(SALES, 'POST', `properties/${h.id}/quotations`, { customerName: 'Bluefield Medical Group', companyId: companyIds[1], contactName: 'Dr. Samuel Ortiz', phone: '+1 617 555 0155', email: 'travel@bluefield.example.com', residency: 'RESIDENT', title: 'Regional physicians’ meeting', validUntil: addDays(d, 14), discount: { kind: 'PCT', value: '8' }, discountReason: 'Volume of rooms', deposit: { kind: 'PCT', value: '25' }, lines: [{ roomTypeId: h.rt[big.code], rooms: 5, arrival: addDays(d, 42), departure: addDays(d, 44), adults: 1 }] }));
     await extra('the waiting list', () => call(h.desk, 'POST', `properties/${h.id}/waitlist`, { guestName: 'Theodore Banks', phone: '+1 415 555 0161', roomTypeId: h.rt[h.types[h.types.length - 1]!.code], arrival: addDays(d, 4), departure: addDays(d, 6), adults: 2 }));
     const coming = h.stays.filter((x) => x.state === 'BOOKED' && x.arrival >= d && x.guestId).slice(0, 3), inside = h.stays.filter((x) => x.state === 'IN');
     for (const [i, s] of coming.entries()) if (levels[i]) await extra('a VIP', () => call(h.gm, 'PUT', `guests/${s.guestId}/vip-level`, { levelId: levels[i].id }));

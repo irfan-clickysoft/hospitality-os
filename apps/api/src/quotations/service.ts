@@ -3,6 +3,7 @@ import { HttpException, Inject, Injectable, NotFoundException } from '@nestjs/co
 import { sql } from 'kysely';
 import type { z } from 'zod';
 import { Money } from '@hos/domain-types';
+import { homeCountry } from '../common/home-country.js';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -157,6 +158,7 @@ export class QuotationsService {
   }
 
   async create(propertyId: string, userId: string, i: z.infer<typeof S.QuotationBody>) {
+    if (i.companyId) await this.authz.requireCompanyChoice(userId);       // the booking made from it is the company's
     const pricing = await this.price(propertyId, userId, i);
     return this.tdb.tx(async (trx) => {
       const p = await trx.selectFrom('property').select(['code', 'business_date']).where('id', '=', propertyId).executeTakeFirstOrThrow();
@@ -175,6 +177,7 @@ export class QuotationsService {
     const cur = await this.tdb.tx((trx) => this.load(trx, propertyId, id));
     if (cur.q.status !== 'DRAFT') throw fail(409, 'WRONG_STATE', 'Only a draft can be edited. Use "Revise" to open a sent quotation again.');
     if (cur.q.version !== i.version) throw fail(412, 'VERSION_CONFLICT', 'Someone else changed this quotation. Reload it and try again.');
+    if (i.companyId && i.companyId !== cur.q.company_id) await this.authz.requireCompanyChoice(userId);   // keeping the company it already has is fine
     const pricing = await this.price(propertyId, userId, i, cur.lines.map((l) => l.id));
     return this.tdb.tx(async (trx) => {
       const bd = await this.bd(trx, propertyId); await this.check(trx, i, bd);
@@ -185,7 +188,7 @@ export class QuotationsService {
       const { q, lines } = await this.load(trx, propertyId, id); return this.view(q, lines, bd);
     });
   }
-  async priceOnly(propertyId: string, userId: string, i: z.infer<typeof S.QuotationBody>) { const p = await this.price(propertyId, userId, i); return { ...p, needsManager: !(await this.mayGive(propertyId, userId, p)) }; }
+  async priceOnly(propertyId: string, userId: string, i: z.infer<typeof S.QuotationBody>) { if (i.companyId) await this.authz.requireCompanyChoice(userId); const p = await this.price(propertyId, userId, i); return { ...p, needsManager: !(await this.mayGive(propertyId, userId, p)) }; }
 
   // ───────────── the limit on discounts ─────────────
   /** May this person give the discount in these figures? The room with the deepest cut decides, as when a booking is made. */
@@ -321,8 +324,8 @@ export class QuotationsService {
     let guestId = i.guestId ?? cur.q.guest_id;
     if (!guestId) {
       if (cur.q.residency === 'NON_RESIDENT') throw fail(422, 'GUEST_NEEDED', 'This quotation is for a foreign guest. Choose the guest first (open Guests to add them).');
-      const phone = cur.q.phone && /^[+\d][\d\s\-()+]{5,24}$/.test(cur.q.phone) ? cur.q.phone : null;
-      guestId = (await this.tdb.tx((trx) => this.guests.createIn(trx, { fullName: (cur.q.contact_name ?? cur.q.customer_name).trim().padEnd(2, ' '), phone, email: cur.q.email, nationality: 'PK', vip: false, allowDuplicate: true } as never))).id;
+      const phone = cur.q.phone && /^[+(\d][\d\s\-()+]{5,24}$/.test(cur.q.phone) ? cur.q.phone : null;
+      guestId = (await this.tdb.tx(async (trx) => this.guests.createIn(trx, { fullName: (cur.q.contact_name ?? cur.q.customer_name).trim().padEnd(2, ' '), phone, email: cur.q.email, nationality: await homeCountry(trx), vip: false, allowDuplicate: true } as never))).id;
     }
     await this.tdb.tx((trx) => trx.updateTable('quotation').set({ guest_id: guestId } as never).where('id', '=', id).execute());
     for (const [k, l] of cur.lines.entries()) if (fresh.lines[k]!.roomsLeft < l.rooms) throw fail(409, 'NOT_AVAILABLE', `${fresh.lines[k]!.roomTypeName} is not available for ${l.arrival} → ${l.departure} in that number: ${l.rooms} asked, ${fresh.lines[k]!.roomsLeft} free. Change the quotation or free the rooms.`);

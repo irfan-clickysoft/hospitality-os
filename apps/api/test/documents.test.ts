@@ -174,6 +174,13 @@ describe('bank-transfer slips', () => {
     expect((await upload(`/v1/guest/booking/${token}/slips`, {}, Buffer.from('this is not a picture or a pdf at all'))).statusCode).toBe(400);
     expect((await upload('/v1/guest/booking/nope/slips', {}, PNG)).statusCode).toBe(404);
     const page = await app.inject({ method: 'GET', url: `/v1/guest/booking/${token}` });
+    // the link is checked before the file is read, and a file is read no further than its limit
+    const madeUp = `${token.slice(0, 33)}${'0'.repeat(32)}`;                      // well formed, this tenant, no such booking
+    const big = Buffer.concat([PNG, Buffer.alloc(41 * 1024 * 1024)]);
+    expect((await upload(`/v1/guest/booking/${madeUp}/slips`, {}, big)).statusCode).toBe(404);
+    expect((await app.inject({ method: 'POST', url: `/v1/guest/booking/${madeUp}/slips`, headers: { 'content-type': 'application/json' }, payload: '{}' })).statusCode).toBe(404);
+    const over = await upload(`/v1/guest/booking/${token}/slips`, {}, big.subarray(0, 11 * 1024 * 1024), { amount: '1', reference: 'IBFT 1', bank: 'Meezan' });
+    expect(over.statusCode).toBe(413); expect(over.json()).toMatchObject({ code: 'MEDIA_TOO_LARGE' });
     expect(page.json().slips).toMatchObject([{ status: 'SUBMITTED', reference: 'IBFT 55501', claimed: { amount: '12000.00' } }]);
     const list = await ok(call('GET', u(w, 'payment-slips'), O));
     expect(list.items).toMatchObject([{ id: slipId, status: 'SUBMITTED', claimed: { amount: '12000.00' }, bank: 'Meezan', confirmationNo: expect.any(String), guest: expect.any(String) }]);

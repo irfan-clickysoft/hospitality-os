@@ -105,7 +105,7 @@ export function Capabilities() {
 // ───────────── payment policies ─────────────
 interface Requirement { method: string; nights?: number; amountMinor?: string; percentBp?: number; due: { at: 'BOOKING'; withinHours: number } | { at: 'FREE_CANCEL_END'; withinHours?: number } | { at: 'BEFORE_ARRIVAL'; days: number } }
 interface Policy { id: string; key: string; version: number; allBranches: boolean; name: string; priority: number; conditions: Record<string, unknown>; requirement: Requirement; status: 'DRAFT' | 'PUBLISHED' | 'RETIRED'; note: string | null;
-  createdBy: string | null; createdAt: string; publishedBy: string | null; publishedAt: string | null; mine: boolean; bookings: number }
+  createdBy: string | null; createdAt: string; editedBy?: string[]; publishedBy: string | null; publishedAt: string | null; mine: boolean; bookings: number }
 const SOURCES = ['PHONE', 'WHATSAPP', 'WEBSITE', 'WALK_IN', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'CORPORATE', 'TRAVEL_AGENT', 'OTHER'];
 const METHODS = ['NONE', 'FIRST_NIGHT', 'NIGHTS', 'PERCENT', 'FIXED', 'PER_ROOM', 'FULL', 'CORPORATE_CREDIT'];
 const CLASSES = ['NEW', 'RETURNING', 'VIP', 'CORPORATE', 'PRIOR_NO_SHOW'];
@@ -142,7 +142,7 @@ export function Policies() {
           <div className="row between wrap"><strong>{p.name} <span className="muted small" dir="ltr">{p.key} v{p.version}</span></strong><StatusBadge tone={tone(p.status)} icon={p.status === 'PUBLISHED' ? 'check' : p.status === 'DRAFT' ? 'half' : 'x'}>{t(`rvp.ps.${p.status}` as Key)}</StatusBadge></div>
           <span className="small">{describe(t, p.requirement)}</span>
           {!!(p.conditions as { riskLevels?: string[] }).riskLevels?.length && <span className="small">{t('rvp.pol.forRisk', { levels: (p.conditions as { riskLevels: string[] }).riskLevels.map((l) => t(`rvp.risk.${l}` as Key)).join(', ') })}</span>}
-          <span className="muted small">{[p.allBranches ? t('rvp.pol.allBranches') : t('rvp.pol.thisBranch'), t('rvp.pol.priority', { n: p.priority }), t('rvp.pol.bookings', { n: p.bookings }), t('rvp.pol.by', { who: p.createdBy ?? '—', when: when(p.createdAt) }), p.publishedBy && t('rvp.pol.publishedBy', { who: p.publishedBy, when: when(p.publishedAt) })].filter(Boolean).join(' · ')}</span>
+          <span className="muted small">{[p.allBranches ? t('rvp.pol.allBranches') : t('rvp.pol.thisBranch'), t('rvp.pol.priority', { n: p.priority }), t('rvp.pol.bookings', { n: p.bookings }), t('rvp.pol.by', { who: p.createdBy ?? '—', when: when(p.createdAt) }), !!p.editedBy?.length && t('rvp.pol.changedBy', { who: p.editedBy.join(', ') }), p.publishedBy && t('rvp.pol.publishedBy', { who: p.publishedBy, when: when(p.publishedAt) })].filter(Boolean).join(' · ')}</span>
           <div className="actions">
             {p.status === 'DRAFT' && can('revenue_protect.policy_publish') && !p.mine && <button className="primary" disabled={busy} onClick={() => void act(p, 'publish')}>{t('rvp.pol.publish')}</button>}
             {p.status === 'DRAFT' && p.mine && <span className="muted small">{t('rvp.pol.otherPublishes')}</span>}
@@ -393,6 +393,7 @@ function NoShowRiskForm({ base, data, may, onSaved }: { base: string; data: Sett
         <label>{t('rvp.set.cutoff')}<input type="time" value={cutoff} onChange={(e) => setCutoff(e.target.value)} /></label>
         <label>{t('rvp.set.grace')}<input type="number" min={0} max={720} value={grace} onChange={(e) => setGrace(e.target.value)} /></label>
       </div>
+      <p className="muted small">{t('rvp.set.cutoffHelp')}</p>
       <p className="muted small">{t('rvp.set.riskHelp')}</p>
       <div className="row wrap">{(['medium', 'high', 'critical'] as const).map((k) => <label key={k}>{t(`rvp.risk.${k.toUpperCase()}` as Key)}<input type="number" min={1} max={500} value={th[k]} onChange={(e) => setTh({ ...th, [k]: num(e.target.value, th[k]) })} /></label>)}</div>
       <p className="muted small">{t('rvp.set.ratesHelp')}</p>

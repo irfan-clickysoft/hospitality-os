@@ -58,6 +58,8 @@ export function AlertsBlock({ r, onChanged }: { r: ReservationDetail; onChanged:
   const inHouse = r.status === 'CHECKED_IN';
   const [moment, setMoment] = useState<Moment>(inHouse ? 'CHECK_OUT' : 'CHECK_IN'); const [message, setMessage] = useState('');
   const mayAdd = can('reservation.modify') && !CLOSED.includes(r.status);
+  // marking one done lets that check-in or check-out go ahead: for whoever may do that step, or change the booking (the server checks the same)
+  const mayDo = (m: Moment) => can(m === 'CHECK_IN' ? 'frontdesk.check_in' : 'frontdesk.check_out') || can('reservation.modify');
   if (open.length === 0 && !mayAdd) return null;
   const submit = async () => { if (await a.add(inHouse ? 'CHECK_OUT' : moment, message.trim())) setMessage(''); };
   return (
@@ -68,7 +70,7 @@ export function AlertsBlock({ r, onChanged }: { r: ReservationDetail; onChanged:
           <li key={x.id} className="row between">
             <span><StatusBadge tone="warn" icon="alert">{t(x.moment === 'CHECK_IN' ? 'alert.CHECK_IN' : 'alert.CHECK_OUT')}</StatusBadge> {x.message}{x.createdBy && <span className="muted small"> · {t('alert.by', { name: x.createdBy })}</span>}</span>
             <span className="actions">
-              <button disabled={a.busy} onClick={() => void a.done(x.id)}>{t('alert.done')}</button>
+              {mayDo(x.moment) && <button disabled={a.busy} onClick={() => void a.done(x.id)}>{t('alert.done')}</button>}
               {can('reservation.modify') && <button disabled={a.busy} onClick={() => void a.remove(x.id)}>{t('alert.remove')}</button>}
             </span>
           </li>))}</ul>)}

@@ -50,6 +50,11 @@ export class SessionService {
     return trx.updateTable('user_session').set({ revoked_at: sql`now()` as never }).where('id', '=', sessionId).where('revoked_at', 'is', null).execute();
   }
 
+  /** Ends every sign-in of the user that is still waiting for its second-factor code. */
+  revokePendingForUser(trx: Transaction<DB>, userId: string) {
+    return trx.updateTable('user_session').set({ revoked_at: sql`now()` as never }).where('user_id', '=', userId).where('state', '=', 'PENDING_MFA').where('revoked_at', 'is', null).execute();
+  }
+
   revokeAllForUser(trx: Transaction<DB>, userId: string, exceptSessionId?: string) {
     let q = trx.updateTable('user_session').set({ revoked_at: sql`now()` as never }).where('user_id', '=', userId).where('revoked_at', 'is', null);
     if (exceptSessionId) q = q.where('id', '!=', exceptSessionId);

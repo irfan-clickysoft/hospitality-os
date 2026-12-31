@@ -6,6 +6,7 @@ import { addDays, money, shortDate } from '../lib/format.js';
 import { Link } from '../shell/router.js';
 import { useAuth, useLive } from '../state.js';
 import { ErrorLine, Sheet } from '../ui/kit.js';
+import { DueAlerts, dueAlerts } from './Alerts.js';
 import { ApprovalBox } from './ComplianceBits.js';
 import { DiscountReasonField, noWhy, whyBody, type DiscountWhy } from './DiscountApproval.js';
 import { OpenFood, type OpenOrder } from './OpenFood.js';
@@ -88,15 +89,19 @@ export function StayOnSheet({ r, line, onDone, onClose }: { r: ReservationDetail
  * Housekeeping is not asked to clean the room and the guest keeps the key; the people registered on the group booking are carried over.
  * Kitchen orders that nobody marked as handed over go with the guest, unless the desk puts them on the group booking's bill here.
  */
-export function ChangeoverSheet({ r, line, today, onDone, onClose }: { r: ReservationDetail; line: Line; /** the day it is at the branch, also while last night's audit is late */ today: string; onDone: () => void; onClose: () => void }) {
+export function ChangeoverSheet({ r, line, today, onDone, onChanged, onClose }: { r: ReservationDetail; line: Line; /** the day it is at the branch, also while last night's audit is late */ today: string; onDone: () => void; onChanged: () => void; onClose: () => void }) {
   const { t, locale } = useT(); const { property, can } = useAuth();
   const next = line.stayOn!;
   const [done, setDone] = useState<{ id: string; confirmationNo: string; room: string } | null>(null);
   const { busy, problem, run } = useAction();
   const pre = useLive<{ foodOpen?: OpenOrder[] }>(can('frontdesk.check_out') && !done ? `/v1/properties/${property!.id}/reservations/${r.id}/rooms/${line.id}/check-out-preview` : null, 15_000);
   const orders = (pre.data?.foodOpen ?? []).filter((o) => o.room === line.assignedRoom?.number);   // only this room's go with the guest
+  // the guest leaves the group booking and arrives on their own: what the desk was asked to do at each moment is done first, as at check-out and check-in
+  const own = useLive<ReservationDetail>(!done ? `/v1/properties/${property!.id}/reservations/${next.reservationId}` : null, 30_000);
+  const waiting = dueAlerts(r, 'CHECK_OUT').length + dueAlerts(own.data, 'CHECK_IN').length > 0 || (!own.data && !own.error);   // the server checks again
   const go = async (complianceReason?: string) => {
     const out = await run(() => api<{ reservation: ReservationDetail }>('POST', `/v1/properties/${property!.id}/reservations/${r.id}/rooms/${line.id}/changeover`, complianceReason ? { complianceApproval: { reason: complianceReason } } : {}));
+    if (!out) { onChanged(); own.reload(); }                                                       // an alert added meanwhile shows up
     // the room is read from the guest's own booking: the group booking, now checked out, no longer holds one
     if (out) { setDone({ id: out.reservation.id, confirmationNo: out.reservation.confirmationNo, room: out.reservation.lines[0]?.assignedRoom?.number ?? line.assignedRoom?.number ?? '' }); onDone(); }
   };
@@ -112,10 +117,12 @@ export function ChangeoverSheet({ r, line, today, onDone, onClose }: { r: Reserv
         {early && <p className="warnbox">{t('cv.onDay', { date: shortDate(line.departure, locale) })}</p>}
         {onHold && <p className="warnbox">{t('cv.hold', { no: next.confirmationNo })} <Link to={`/reservations/${next.reservationId}`}>{t('so.openIt', { no: next.confirmationNo })}</Link></p>}
         <OpenFood items={orders} title={t('cv.foodTitle')} busy={busy} run={run} onChanged={pre.reload}>{t('cv.food', { no: next.confirmationNo })}</OpenFood>
+        <DueAlerts r={r} moment="CHECK_OUT" onChanged={onChanged} />
+        {own.data && <DueAlerts r={own.data} moment="CHECK_IN" onChanged={own.reload} />}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         {problem?.code === 'BALANCE_DUE' && <p className="small">{t('cv.balance')}{r.group && <> <Link to="/reservations?tab=groups">{t('grp.title')}</Link></>}</p>}
         <ApprovalBox problem={problem} busy={busy} onApprove={(reason) => void go(reason)} />
-        <div className="actions"><button className="primary" disabled={busy || early || onHold} onClick={() => void go()}>{t('cv.confirm', { no: next.confirmationNo })}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
+        <div className="actions"><button className="primary" disabled={busy || early || onHold || waiting} onClick={() => void go()}>{t('cv.confirm', { no: next.confirmationNo })}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
       </div>)}
     </Sheet>
   );

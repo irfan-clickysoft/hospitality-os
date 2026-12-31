@@ -84,7 +84,7 @@ services:
     ports: ["80:80", "443:443"]
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS}
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-private_ranges}          # who may tell the visitor's own address (deploy/Caddyfile)
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}                        # who may tell the visitor's own address: nobody, as visitors reach this Caddy themselves (deploy/Caddyfile)
       BOOK_SITE: ${BOOK_ADDRESS:-}                                 # the booking page's own name: Caddy gets its certificate too (deploy/Caddyfile)
       BOOK_HOST: ${BOOK_ADDRESS:-}
       BOOK_ORIGIN: ${BOOK_ADDRESS:+https://${BOOK_ADDRESS}}

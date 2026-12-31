@@ -21,9 +21,11 @@ Each requirement names where it is built and which test shows it. API tests are 
 |---|---|
 | T-1 | When a booking is made, the engine decides its terms from: the published policies that apply to the branch (its own and those for all branches), the OTA profile of the source, whether it is a hold that confirms on payment, and the rate plan's deposit rule |
 | T-2 | Precedence. Among the published policies whose conditions all hold: highest **priority**, then most **specific** (one point per condition, one more for a branch's own policy), then the larger advance, then the earlier due time, then the most recently published. Two policies equal on priority and specificity are reported as a tie (`POLICY_TIE`) in the reasons and on the policy screen. With no policy, the rate plan's rule (`basis = RATE_PLAN`). Then who collects: a company booking is billed to the company (unless the policy is aimed at companies); a walk-in pays at check-in; where an OTA profile says the OTA collects, nothing is asked; where it does not allow payment requests, the guest pays at the property |
-| T-3 | Amounts are worked out per booking line and shared across lines by whole minor units. The sum is never off by a rounding unit (`shareFixed`) |
-| T-4 | Due rules: within N hours of booking; at the end of free cancellation (plus N hours); N days before arrival. A booking made too close to arrival is due within `lateBookingHours` |
+| T-3 | Amounts are worked out per booking line and shared across lines by whole minor units. A booking-wide amount (a fixed amount, a schedule's first instalment) is shared in proportion to the lines' totals, never more than a line's own total; what rounding leaves goes to the lines with the largest remainders that have room for it, so the sum is never off by a rounding unit (`shareFixed`). A schedule's advance is exactly its first instalment. Where nothing is asked of the guest (walk-in, company billed, OTA collects) a schedule keeps no instalments; where a flexible OTA booking waits, no instalment falls due before the first |
+| T-4 | Due rules: within N hours of booking (kept as set, at least an hour: no booking is late for it); at the end of free cancellation (plus N hours); N days before arrival. Against the last two, a booking made past or close to the deadline is due within `lateBookingHours` of being made |
 | T-5 | A request to pay is not sent before `request_from` (for example, not before free cancellation ends) |
+| T-5a | Refundability is read as billing charges a cancellation (rates `cancellationFee`): free while the hours to check-in are at least the rule's free hours, so 0 hours is free until check-in time on the day of arrival. A booking is non-refundable when every room's free cancellation had already ended when it was made |
+| T-5b | A company-credit policy applies only to a booking that names a company. Otherwise it is passed over (the next policy or the rate plan's advance applies) and the reasons say so (`CORPORATE_CREDIT_NEEDS_COMPANY`) |
 | T-6 | The terms are written to `reservation_payment_terms` as version 1 with the policy id and version, the reasons and who booked it. A change to dates or rooms writes a new version **from the same policy version**, never a newer policy |
 | T-7 | Card methods (`CARD_GUARANTEE`, `CARD_PREAUTH`) are refused unless `approvedCardMethods()` allows them. Today it allows none |
 | T-8 | A policy that would not change anything (for example 0%) or contradicts itself is refused with the reason (`POLICY_INVALID`) |
@@ -66,7 +68,7 @@ Each requirement names where it is built and which test shows it. API tests are 
 
 | # | Requirement |
 |---|---|
-| N-1 | Checks: not checked in; the arrival day has come; the expected time plus grace (or the branch's cut-off) has passed; no late arrival promised; guaranteed rooms; OTA report deadline; fee limit |
+| N-1 | Checks: not checked in; the arrival day has come; the expected time plus grace (or the branch's cut-off) has passed (a cut-off or expected time earlier than check-in time is the night after the arrival day: 00:30 means half past midnight that night); no late arrival promised; guaranteed rooms; OTA report deadline; fee limit |
 | N-2 | The most that may be charged is the sum of the lines' no-show fees less what was already posted. The deposit held is shown beside it |
 | N-3 | An OTA booking is reported to the OTA (a case step with its reference) before it is marked a no-show (`NOT_YET_A_NO_SHOW` otherwise) |
 
@@ -74,7 +76,7 @@ Each requirement names where it is built and which test shows it. API tests are 
 
 | # | Requirement |
 |---|---|
-| R-1 | 15 factors, 11 that add points and 4 that take them away. Weights and thresholds per branch. The result is a level, a score and the factors with their points |
+| R-1 | 15 factors, 11 that add points and 4 that take them away. Weights and thresholds per branch. The result is a level, a score and the factors with their points. Failed payment attempts count only while the advance is still owed |
 | R-2 | Inputs are only facts about this booking and this guest's history at this branch. No nationality, gender, religion, age or other protected characteristic is an input, and none can be added through settings |
 | R-3 | Hidden when the plan does not include risk (`risk: null`) |
 

@@ -175,7 +175,7 @@ describe('wash schedules (19.20)', () => {
     expect(v2.wash[1]).toMatchObject({ released: 2 }); expect(v2.summary).toMatchObject({ roomNightsPickedUp: 2, roomNightsWaiting: 0 });
     expect((await blocked(wa, '2026-11-20')).blocked).toBe(0);
     expect(await issues(wa)).toEqual([]);
-    const a = await adminDb.selectFrom('audit_log').select(['after']).where('resource_id', '=', g).where('action', '=', 'group.wash').execute();
+    const a = await adminDb.selectFrom('audit_log').select(['after']).where('resource_id', '=', g).where('action', '=', 'group.wash').orderBy('occurred_at').orderBy('id').execute();
     expect(a.map((x) => (x.after as any).roomNights)).toEqual([4, 2]);
   });
 

@@ -1,8 +1,8 @@
 // Browser test: Finance → load the chart, prepare a journal voucher, send it for approval; the preparer cannot approve it; the trial balance agrees.
-// Run after scripts/reset-dev.sh: it enrols the owner's second factor.
+// Run after scripts/reset-dev.sh: it sets up the owner's authenticator app, and takes it away again when it ends.
 import { chromium } from 'playwright';
 import { createHmac } from 'node:crypto';
-import { session, BASE } from './lib.mjs';
+import { session, BASE, removeAuthenticator } from './lib.mjs';
 
 const b32 = (s) => { const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits = ''; for (const c of s.replace(/=+$/, '')) bits += A.indexOf(c).toString(2).padStart(5, '0'); const out = []; for (let i = 0; i + 8 <= bits.length; i += 8) out.push(parseInt(bits.slice(i, i + 8), 2)); return Buffer.from(out); };
 const totp = (secret, step) => { const m = Buffer.alloc(8); m.writeBigUInt64BE(BigInt(step)); const h = createHmac('sha1', b32(secret)).update(m).digest(); const o = h[h.length - 1] & 15; return String((((h[o] & 127) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3]) % 1_000_000).padStart(6, '0'); };
@@ -16,6 +16,7 @@ const check = (name, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + name); 
 const owner = await session('owner@sunset.local');
 const { secret } = await owner.post('/v1/auth/mfa/enroll');
 const s0 = stepNow(); await owner.post('/v1/auth/mfa/confirm', { code: totp(secret, s0) });
+process.on('exit', () => removeAuthenticator('owner@sunset.local'));  // however the test ends, the next one finds the owner as the reset left them
 await sleep((s0 + 1) * 30_000 - Date.now() + 1500);                       // a code is accepted once: sign in with the next one
 const page = await (await browser.newContext({ viewport: { width: 1280, height: 1100 } })).newPage();
 page.on('pageerror', (e) => { console.log('PAGEERROR', e.message); fail.push('pageerror ' + e.message); });
@@ -71,11 +72,14 @@ check('it says there are no groups yet', await page.getByText('No groups yet.').
 await page.getByRole('button', { name: 'New group' }).click();
 const bdMin = await page.getByLabel('Cutoff date').getAttribute('min'); const plus = (d, k) => new Date(Date.parse(bdMin + 'T00:00:00Z') + k * 86400000).toISOString().slice(0, 10);
 await page.getByLabel('Group name').fill('Test wedding party'); await page.getByLabel('Contact person').fill('Asad Malik');
-await page.getByLabel('Cutoff date').fill(plus(bdMin, 5)); await page.getByLabel('Arrival').fill(plus(bdMin, 10)); await page.getByLabel('Departure').fill(plus(bdMin, 12));
-await page.getByLabel('Room type').selectOption({ index: 1 }); await page.getByLabel('Rooms', { exact: true }).fill('2');
+await page.getByLabel('Cutoff date').fill(plus(bdMin, 5)); await page.getByLabel('First night').fill(plus(bdMin, 10)); await page.getByLabel('Departure (the last guests leave)').fill(plus(bdMin, 12));
+await page.getByLabel('Add a room type').selectOption({ index: 1 });   // the group holds rooms night by night: 2 rooms on each of the 2 nights
+const nights = page.getByRole('dialog').last().locator('fieldset table input'); await nights.first().waitFor();
+for (let i = 0; i < await nights.count(); i++) await nights.nth(i).fill('2');
 await page.getByRole('button', { name: 'Create group' }).click();
 check('the group is created and listed', await page.getByRole('cell', { name: /Test wedding party/ }).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
-await page.getByRole('button', { name: 'Open' }).first().click();
+// a new group opens by itself once it is created
+check('the new group opens by itself', await page.getByRole('dialog').filter({ hasText: 'Test wedding party' }).last().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
 check('its block shows nothing taken yet', await page.getByText(/0 \/ 4/).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false));
 await page.getByRole('button', { name: 'Open the group bill' }).click();
 check('the group bill opens', await page.getByRole('button', { name: 'Take payment for the group' }).waitFor({ timeout: 15000 }).then(() => true).catch(() => false));

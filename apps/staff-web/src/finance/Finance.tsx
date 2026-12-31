@@ -7,6 +7,7 @@ import { useStepUp } from '../lib/stepup.js';
 import { FIELDS, parseTable, tableToRows } from '../lib/table.js';
 import { useRoute, useSetQuery } from '../shell/router.js';
 import { useAuth, useLive } from '../state.js';
+import { CashAccounts } from './CashAccounts.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 
 const fmt = (v: string) => { const [i, d] = v.split('.'); return `${i!.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${d ? `.${d}` : ''}`; };
@@ -270,6 +271,7 @@ export function FinBanks() {
           </div>
         </div>))}
       {edit && <BankSetup bank={edit} branches={branches} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); void load(); }} />}
+      {setup && <CashAccounts />}
     </section>
   );
 }

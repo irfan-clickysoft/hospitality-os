@@ -3,6 +3,7 @@ import { sql, type Transaction } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { DB } from '@hos/db';
+import { AuditService } from '../audit/audit.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { parse } from '../common/validate.js';
@@ -19,6 +20,8 @@ import { currentTenant } from '../tenancy/tenant-context.js';
 type Trx = Transaction<DB>;
 export const HOLD_MINUTES = 10;
 const MAX_RENEWALS = 3;
+/** The rooms one person may hold at a branch at once: as many as one booking can have. More would let one login take a hotel off sale. */
+export const MAX_HELD_ROOMS = 10;
 const fail = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
 const me = () => currentTenant().actorId!;
 const P = { scope: (req: { params: Record<string, string> }) => ({ propertyId: req.params.propertyId }) };
@@ -28,7 +31,8 @@ export const HoldRooms = z.object({ roomTypeId: uuid, arrival: businessDate, dep
 
 @Injectable()
 export class HoldsService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(InventoryService) private readonly inv: InventoryService, @Inject(CLOCK) private readonly clock: ClockLike) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(InventoryService) private readonly inv: InventoryService, @Inject(CLOCK) private readonly clock: ClockLike,
+    @Inject(AuditService) private readonly audit: AuditService) {}
 
   private units(h: { property_id: string; room_type_id: string; arrival: string; departure: string; rooms: number; id: string }) {
     return { propertyId: h.property_id, roomTypeId: h.room_type_id, arrival: h.arrival, departure: h.departure, rooms: h.rooms, ref: { type: 'session_hold' as const, id: h.id } };
@@ -43,10 +47,16 @@ export class HoldsService {
       if (i.arrival < p.business_date) throw fail(422, 'DATE_IN_PAST', `Arrival cannot be before the business date (${p.business_date})`);
       const rt = await trx.selectFrom('room_type').select('id').where('id', '=', i.roomTypeId).where('property_id', '=', propertyId).executeTakeFirst();
       if (!rt) throw fail(404, 'NOT_FOUND', 'Room type not found');
+      // one person's holds are taken one at a time, so two at once cannot both pass the limit
+      await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`session-hold:${propertyId}:${me()}`}, 0))`.execute(trx);
+      const held = Number((await sql<{ n: number }>`SELECT coalesce(sum(rooms), 0)::int AS n FROM inventory_session_hold WHERE tenant_id = ${currentTenant().tenantId} AND property_id = ${propertyId}
+        AND user_id = ${me()} AND released_at IS NULL AND expires_at > ${new Date(this.clock.now())}`.execute(trx)).rows[0]?.n ?? 0);
+      if (held + i.rooms > MAX_HELD_ROOMS) throw new HttpException({ code: 'HOLD_LIMIT', message: `You hold ${held} room${held === 1 ? '' : 's'} already. Book them or let them go first: one person may hold up to ${MAX_HELD_ROOMS} rooms at a time.`, held, limit: MAX_HELD_ROOMS }, 409);
       const row = { id: randomUUID(), property_id: propertyId, room_type_id: i.roomTypeId, arrival: i.arrival, departure: i.departure, rooms: i.rooms };
       await this.inv.hold(trx, this.units(row));                                     // AVAILABILITY_CHANGED when another desk took the last room
       const expiresAt = this.until();
       await trx.insertInto('inventory_session_hold').values({ ...row, tenant_id: currentTenant().tenantId, purpose: i.purpose, user_id: me(), expires_at: expiresAt }).execute();
+      await this.audit.record(trx, { action: 'inventory.session_hold', resourceType: 'inventory_session_hold', resourceId: row.id, propertyId, after: { roomTypeId: i.roomTypeId, arrival: i.arrival, departure: i.departure, rooms: i.rooms, purpose: i.purpose } });
       return { id: row.id, expiresAt: expiresAt.toISOString(), minutes: HOLD_MINUTES };
     });
   }

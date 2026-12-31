@@ -17,6 +17,7 @@ import type { Amount } from './types.js';
 import { AgentField } from './AgentPicker.js';
 import { autoSegment, segName, useSegments } from './Segments.js';
 import { WaitlistForm } from './Waitlist.js';
+import { homeCountry } from '../lib/home.js';
 
 interface Option {
   inCurrency?: { currency: string; rate: string; base: string; date: string; totalExTax: string; totalIncTax: string; depositDue: string };
@@ -52,7 +53,7 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
   const autoSeg = segments.data?.items.find((s) => s.code === autoSegment({ source, companyId: companyId || null, group: !!groupId }));
   const [options, setOptions] = useState<Option[]>([]); const [picks, setPicks] = useState<Record<string, number>>({});
   const [q, setQ] = useState(''); const [hits, setHits] = useState<GuestHit[]>([]); const [guest, setGuest] = useState<GuestHit | null>(null);
-  const [nf, setNf] = useState({ fullName: '', phone: '', nationality: 'PK' });
+  const [nf, setNf] = useState({ fullName: '', phone: '', nationality: homeCountry() });
   const [hold, setHold] = useState(false); const [holdKind, setHoldKind] = useState<'half' | 'days' | 'date'>('half'); const [holdHalf, setHoldHalf] = useState(4); const [holdDays, setHoldDays] = useState(3); const [holdDate, setHoldDate] = useState(''); const [notes, setNotes] = useState(copyOf?.notes ?? ''); const [ext, setExt] = useState('');
   const holdLast = addDays(arrival, -1) < businessDate ? businessDate : addDays(arrival, -1); const holdUntil = holdDate || holdLast;     // default: keep it until the day before arrival
   const [result, setResult] = useState<{ id: string; confirmationNo: string; guarantee: { atRisk: boolean; depositRequired: Amount; deadline: string | null }; totalExTax: Amount; compliance?: Hit[] } | null>(null);
@@ -232,8 +233,8 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
         <h3>{t('bk.newGuest')}</h3>
         <label>{t('ci.name')}<input value={nf.fullName} onChange={(e) => setNf({ ...nf, fullName: e.target.value })} /></label>
         <div className="grid2"><label>{t('bk.phone')}<input value={nf.phone} onChange={(e) => setNf({ ...nf, phone: e.target.value })} dir="ltr" inputMode="tel" /></label><label>{t('ci.nationality')}<input value={nf.nationality} maxLength={2} onChange={(e) => setNf({ ...nf, nationality: e.target.value.toUpperCase() })} dir="ltr" /></label></div>
-        {(nf.nationality.trim().toUpperCase() !== 'PK' && nf.nationality.trim() !== '') !== foreign && <p className="warnbox small">{t('bk.residencyMismatch')}</p>}
-        <div className="actions"><button className="primary" disabled={nf.fullName.trim().length < 2 || (nf.nationality.trim().toUpperCase() !== 'PK' && nf.nationality.trim() !== '') !== foreign} onClick={() => { setGuest(null); setStep('confirm'); clear(); }}>{t('bk.useNew')}</button><button onClick={() => { releaseHolds(); setStep('options'); }}>{t('common.back')}</button></div>
+        {(nf.nationality.trim().toUpperCase() !== homeCountry() && nf.nationality.trim() !== '') !== foreign && <p className="warnbox small">{t('bk.residencyMismatch')}</p>}
+        <div className="actions"><button className="primary" disabled={nf.fullName.trim().length < 2 || (nf.nationality.trim().toUpperCase() !== homeCountry() && nf.nationality.trim() !== '') !== foreign} onClick={() => { setGuest(null); setStep('confirm'); clear(); }}>{t('bk.useNew')}</button><button onClick={() => { releaseHolds(); setStep('options'); }}>{t('common.back')}</button></div>
       </>)}
 
       {step === 'confirm' && roomCount > 0 && (<>

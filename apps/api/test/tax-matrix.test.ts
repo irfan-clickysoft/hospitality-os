@@ -153,4 +153,29 @@ describe('the owner’s tax matrix', () => {
     await ok(call('POST', u(w, `reservations/${ns.id}/no-show`), O, { reason: 'Did not arrive' }));
     expect((await folioOf(w, ns)).postings.map((p: any) => [p.txnCode, p.amount.amount])).toEqual([['NOSHOW_FEE', '12000.00'], ['TAX', '1800.00']]);
   });
+
+  it('a fee given a discount and then waived, with their tax, leaves nothing in the revenue reports: no discount in the portfolio mix, no tax counted as revenue', async () => {
+    const w = await sunset(); await applyMatrix(w, 'SRB');
+    at('2026-11-05', '10:00'); await setBd(w, '2026-11-05');
+    const b = await book(w, { arrival: '2026-11-06', departure: '2026-11-07' });
+    await ok(call('POST', u(w, `reservations/${b.id}/cancel`), O, { reason: 'Late change of plan' }));
+    const f = await folioOf(w, b); const fee = f.postings.find((p: any) => p.txnCode === 'CANCEL_FEE');
+    await ok(call('POST', u(w, `folios/${f.folio.id}/postings/${fee.id}/discount`), OM, { pct: 50, code: 'NEGOTIATED', reason: 'Half, as agreed' }), 201);
+    await ok(call('POST', u(w, `reservations/${b.id}/waive-fee`), OM, { reason: 'Goodwill: flight cancelled' }));
+    const all = (await folioOf(w, b)).postings.map((p: any) => [p.type, p.txnCode, p.amount.amount]);
+    expect(all).toEqual(expect.arrayContaining([['CHARGE', 'CANCEL_FEE', '12000.00'], ['TAX', 'TAX', '1800.00'], ['DISCOUNT', 'DISCOUNT', '-6000.00'], ['TAX', 'TAX', '-900.00'],
+      ['REVERSAL', 'CANCEL_FEE', '-12000.00'], ['REVERSAL', 'TAX', '-1800.00'], ['REVERSAL', 'DISCOUNT', '6000.00'], ['REVERSAL', 'TAX', '900.00']]));
+    expect((await folioOf(w, b)).folio.balance.amount).toBe('0.00');
+    // the daily revenue summary: by charge type there is no tax row, and the fee nets to nothing; by day, net revenue and tax are both nothing
+    const byCode = await ok(call('GET', u(w, 'insights/revenue-summary?from=2026-11-05&to=2026-11-05'), O));
+    expect(byCode.rows.map((x: any) => x.what)).not.toContain('Tax');
+    expect(byCode.rows.reduce((t: bigint, x: any) => t + BigInt(x.net), 0n)).toBe(0n);
+    expect(byCode.kpis.find((k: any) => k.key === 'net').value).toBe('0.00');
+    const byDay = await ok(call('GET', u(w, 'insights/revenue-summary?from=2026-11-05&to=2026-11-05&group=day'), O));
+    expect(byDay.rows).toEqual([expect.objectContaining({ what: '2026-11-05', net: '0', tax: '0' })]);
+    // the portfolio revenue mix: the waived fee is gone whole, with the discount that was given on it
+    const name = (await adminDb.selectFrom('property').select('name').where('id', '=', w.pid).executeTakeFirstOrThrow()).name;
+    const mix = await ok(call('GET', '/v1/insights/portfolio/portfolio-mix?from=2026-11-01&to=2026-11-30', O));
+    expect(mix.rows.find((x: any) => x.prop === name)).toMatchObject({ fees: '0', disc: '0', gross: '0' });
+  });
 });

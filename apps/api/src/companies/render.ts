@@ -6,6 +6,7 @@ export interface StatementView {
   company: { name: string; ntn: string | null; strn: string | null; address: string | null; termsDays: number }; from: string; to: string; currency?: string;
   opening: Amt; billed: Amt; received: Amt; closing: Amt;
   lines: Array<{ date: string; kind: string; ref: string | null; text: string | null; debit: Amt; credit: Amt; balance: Amt; due: string | null }>;
+  clearing?: Array<{ method: string; reference: string; drawnOn: string | null; receivedOn: string; expectedOn: string | null; amount: Amt }>;
   aging: { buckets: Record<string, Amt>; onAccount: Amt; totalOpen: Amt };
 }
 const KIND: Record<string, string> = { BILLED: 'Billed', CANCELLED: 'Cancelled', RECEIPT: 'Received', WITHHELD: 'Tax withheld', WRITE_OFF: 'Written off', CREDIT_NOTE: 'Credit note' };
@@ -15,6 +16,7 @@ export function renderStatementHtml(v: StatementView, issuer: { name: string; nt
   const cur = v.closing.currency;
   const rows = v.lines.map((l) => `<tr><td>${esc(l.date)}</td><td>${esc(KIND[l.kind] ?? l.kind)}</td><td>${esc(l.ref ?? '')}${l.text ? ` · ${esc(l.text)}` : ''}</td><td>${esc(l.due ?? '')}</td><td class="r">${l.debit.amount === '0.00' ? '' : money(l.debit)}</td><td class="r">${l.credit.amount === '0.00' ? '' : money(l.credit)}</td><td class="r">${money(l.balance)}</td></tr>`).join('');
   const ag = BUCKET.map(([k, label]) => `<tr><td>${esc(label)}</td><td class="r">${v.aging.buckets[k] ? money(v.aging.buckets[k]!) : '0.00'}</td></tr>`).join('');
+  const clearing = (v.clearing ?? []).map((x) => `<tr><td>${esc(x.receivedOn)}</td><td>${x.method === 'PAY_ORDER' ? 'Pay order' : 'Cheque'} ${esc(x.reference)}${x.drawnOn ? ` · ${esc(x.drawnOn)}` : ''}</td><td>${x.expectedOn ? `expected by ${esc(x.expectedOn)}` : 'not yet paid in'}</td><td class="r">${money(x.amount)}</td></tr>`).join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Statement — ${esc(v.company.name)}</title>
 <style>
 @page { size: A4; margin: 16mm; } body { font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1d2a30; max-width: 820px; margin: 0 auto; padding: 16px; }
@@ -29,6 +31,6 @@ h1 { font-size: 22px; margin: 0; letter-spacing: .04em; } .head { display: flex;
 <table><thead><tr><th>Date</th><th></th><th>Reference</th><th>Due</th><th class="r">Billed (${esc(cur)})</th><th class="r">Received (${esc(cur)})</th><th class="r">Balance</th></tr></thead><tbody>
 <tr><td colspan="6" class="muted">Balance brought forward</td><td class="r">${money(v.opening)}</td></tr>${rows}</tbody></table>
 <table class="sum"><tr><td>Billed in the period</td><td class="r">${money(v.billed)}</td></tr><tr><td>Received in the period</td><td class="r">${money(v.received)}</td></tr><tr class="grand"><td>Balance due (${esc(cur)})</td><td class="r">${money(v.closing)}</td></tr></table>
-<h3>Ageing at ${esc(v.to)}</h3><table class="sum">${ag}${v.aging.onAccount.amount !== '0.00' ? `<tr><td>Credit on account</td><td class="r">${money(v.aging.onAccount)}</td></tr>` : ''}</table>
+${clearing ? `<h3>Received from you, not yet cleared by the bank</h3><p class="muted">These are not in the balance above. They count from the day the bank pays them.</p><table>${clearing}</table>` : ''}<h3>Ageing at ${esc(v.to)}</h3><table class="sum">${ag}${v.aging.onAccount.amount !== '0.00' ? `<tr><td>Credit on account</td><td class="r">${money(v.aging.onAccount)}</td></tr>` : ''}</table>
 </body></html>`;
 }

@@ -1,8 +1,9 @@
-import { Body, Controller, Get, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import type { Transaction } from 'kysely';
 import { z } from 'zod';
 import type { DB } from '@hos/db';
 import { AuditService } from '../audit/audit.service.js';
+import { AuthorizationService } from '../authz/authorization.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -10,6 +11,17 @@ import { currentTenant } from '../tenancy/tenant-context.js';
 
 type Trx = Transaction<DB>;
 const err = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
+
+/**
+ * Check-in or check-out waits until the booking's alerts for that moment are marked done by someone at the desk (or taken off): every way in or
+ * out goes through here, so a screen that does not show them, or a call straight to the API, cannot step past them.
+ */
+export async function assertNoOpenAlerts(trx: Trx, reservationId: string, moment: 'CHECK_IN' | 'CHECK_OUT') {
+  const open = await trx.selectFrom('reservation_alert').select(['id', 'message']).where('reservation_id', '=', reservationId).where('moment', '=', moment)
+    .where('done_at', 'is', null).where('removed_at', 'is', null).orderBy('created_at').orderBy('id').execute();
+  if (open.length) throw new HttpException({ code: 'ALERTS_OPEN', message: `${moment === 'CHECK_IN' ? 'Check-in' : 'Check-out'} waits until the booking’s alerts are marked done: ${open.map((a) => a.message).join(' · ')}`.slice(0, 600),
+    alerts: open.map((a) => ({ id: a.id, message: a.message })), reservationId }, 409);
+}
 const P = { scope: (req: any) => ({ propertyId: req.params.propertyId }) };
 const uuid = () => new ParseUUIDPipe();
 const me = () => currentTenant().actorId!;
@@ -30,7 +42,7 @@ const view = (a: Row) => ({ id: a.id, moment: a.moment, message: a.message, crea
  */
 @Injectable()
 export class AlertsService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(AuthorizationService) private readonly authz: AuthorizationService) {}
 
   private rows(trx: Trx, reservationId: string, openOnly: boolean) {
     let q = trx.selectFrom('reservation_alert as a').leftJoin('staff_user as c', 'c.id', 'a.created_by').leftJoin('staff_user as d', 'd.id', 'a.done_by')
@@ -73,11 +85,18 @@ export class AlertsService {
     });
   }
 
-  /** Seen and dealt with: whoever does it is recorded. */
+  /**
+   * Seen and dealt with: whoever does it is recorded. Marking it done lets the check-in or check-out go ahead, so it is for whoever may do that step
+   * (or change the booking), not for everyone who can only look at it (a read-only login, the accountant, the night auditor).
+   */
   done(propertyId: string, reservationId: string, alertId: string, userId: string) {
     return this.tdb.tx(async (trx) => {
       await this.booking(trx, propertyId, reservationId);
       const a = await this.alert(trx, propertyId, reservationId, alertId);
+      const rights = [a.moment === 'CHECK_IN' ? 'frontdesk.check_in' : 'frontdesk.check_out', 'reservation.modify'];
+      let allowed = false;
+      for (const permission of rights) if (!allowed) allowed = (await this.authz.check(userId, { permission, scope: { propertyId } })).effect === 'ALLOW';
+      if (!allowed) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: `Marking a ${a.moment === 'CHECK_IN' ? 'check-in' : 'check-out'} alert done needs the "${rights[0]}" or "reservation.modify" permission` });
       await trx.updateTable('reservation_alert').set({ done_by: userId, done_at: new Date() }).where('id', '=', a.id).execute();
       await this.audit.record(trx, { action: 'reservation.alert.done', resourceType: 'reservation', resourceId: reservationId, propertyId, after: { alertId: a.id, moment: a.moment } });
       return { items: (await this.rows(trx, reservationId, false)).map(view) };
@@ -104,7 +123,7 @@ export class AlertsController {
   list(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string) { return this.svc.list(pid, id); }
   @Post() @RequirePermission('reservation.modify', P)
   add(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Body() body: unknown) { return this.svc.add(pid, id, me(), parse(AddAlert, body)); }
-  /** Anyone who can see the booking can mark an alert done: it is the person at the desk when it pops up. Who did it is recorded. */
+  /** The person at the desk when it pops up marks it done: whoever may check the guest in (or out) at that moment, or change the booking. Who did it is recorded. */
   @Post(':alertId/done') @RequirePermission('reservation.view', P) @HttpCode(200)
   done(@Param('propertyId', uuid()) pid: string, @Param('id', uuid()) id: string, @Param('alertId', uuid()) alertId: string) { return this.svc.done(pid, id, alertId, me()); }
   @Post(':alertId/remove') @RequirePermission('reservation.modify', P) @HttpCode(200)

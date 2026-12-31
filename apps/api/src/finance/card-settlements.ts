@@ -224,9 +224,19 @@ export class CardSettlementsService {
     const one = (x: Rates[Way]) => (x ? { pct: Number(x.pct).toString(), fixed: fmt(x.fixed, cur) } : null);
     return { card: one(r.CARD), wallet: one(r.WALLET) };
   }
-  /** The lines of the account's Bank Book that no standing settlement covers yet: from the book's start (if it has an opening balance), in the person's branches. */
+  /**
+   * Where the account's settlements start: its Bank Book opening, if it has one; else, for an account that took card money before Card settlements
+   * existed, the day they came (that money was cleared by journal, by hand, and settling it here would move it to the bank twice); else nowhere.
+   */
+  private async startOf(trx: Trx, accountId: string): Promise<{ from: string; why: 'OPENING' | 'BEFORE_SETTLEMENTS' } | null> {
+    const o = await trx.selectFrom('book_opening').select(sql<string>`as_of::text`.as('d')).where('book', '=', 'BANK').where('payment_account_id', '=', accountId).executeTakeFirst();
+    if (o) return { from: o.d, why: 'OPENING' };
+    const a = await trx.selectFrom('payment_account').select(sql<string | null>`settle_from::text`.as('d')).where('id', '=', accountId).executeTakeFirst();
+    return a?.d ? { from: a.d, why: 'BEFORE_SETTLEMENTS' } : null;
+  }
+  /** The lines of the account's Bank Book that no standing settlement covers yet: from where its settlements start, in the person's branches. */
   private async openLines(trx: Trx, a: { id: string; currency: string }, sc: Scope | null): Promise<Open[]> {
-    const o = await trx.selectFrom('book_opening').select(sql<string>`as_of::text`.as('d')).where('book', '=', 'BANK').where('payment_account_id', '=', a.id).executeTakeFirst();
+    const start = await this.startOf(trx, a.id); const o = start && { d: start.from };
     const only = !sc || sc.all ? sql`` : sc.ids.length ? sql`AND m.branch_id IN (${sql.join(sc.ids.map((b) => sql`${b}::uuid`))})` : sql`AND false`;
     return (await sql<Open>`SELECT m.src, m.id::text AS id, m.d, m.at, m.branch_id::text AS branch_id, m.branch, m.party, m.what, m.doc, m.no, m.reference, m.method, m.inn::text AS inn, m.out::text AS out
       FROM (${this.books.bankMoves(a.id, a.currency)}) m
@@ -276,7 +286,7 @@ export class CardSettlementsService {
         const v = BigInt(l.inn) - BigInt(l.out); const fee = feeOf(rates, l.src, l.method, v);
         return { key: `${l.src}:${l.id}`, source: l.src, id: l.id, date: l.d, branch: l.branch_id ? { id: l.branch_id, name: l.branch } : null, party: l.party, what: l.what, doc: l.doc, receiptNo: l.no, reference: l.reference, method: l.method, way: wayOf(l.src, l.method), amount: fmt(v, cur), expectedFee: fee === undefined ? null : fmt(fee, cur), ageDays: days(l.d, today) };
       });
-      return { account: { id: a.id, kind: a.kind, name: a.name, currency: cur }, rates: this.showRates(rates, cur), today, lines };
+      return { account: { id: a.id, kind: a.kind, name: a.name, currency: cur }, rates: this.showRates(rates, cur), today, start: await this.startOf(trx, a.id), lines };
     });
   }
 
@@ -290,13 +300,16 @@ export class CardSettlementsService {
       if ((await trx.selectFrom('payment_account').select('kind').where('id', '=', bank.accountId!).executeTakeFirstOrThrow()).kind !== 'BANK') throw err(400, 'NOT_A_BANK', 'Choose the bank account the money arrived in');
       if (bank.currency !== a.currency) throw err(400, 'CURRENCY_MISMATCH', 'Both accounts must be in the same currency');
       await this.books.checkDate(trx, i.date, bank.startsOn);
+      // the payments themselves, as the desk's void locks them: a void at the same moment either finishes first (and the payment is no longer open here) or waits and finds it settled
+      const payIds = [...new Set(i.lines.filter((l) => l.source === 'PAYMENT').map((l) => l.id))].sort();
+      if (payIds.length) await trx.selectFrom('payment').select('id').where('id', 'in', payIds).orderBy('id').forUpdate().execute();
       const open = new Map((await this.openLines(trx, a, null)).map((l) => [`${l.src}:${l.id}`, l]));
       const picked: Open[] = [];
       for (const p of i.lines) {
         const l = open.get(`${p.source}:${p.id}`);
         if (!l) {
           if (await trx.selectFrom('card_settlement_item').select('settlement_id').where('source', '=', p.source).where('source_id', '=', p.id).where('live', '=', true).executeTakeFirst()) throw err(409, 'ALREADY_SETTLED', 'One of these payments is already in another settlement. Reload the list.');
-          throw err(409, 'LINE_NOT_OPEN', 'One of these payments is not on this account, is not received yet, or is before the account’s Bank Book starts. Reload the list.');
+          throw err(409, 'LINE_NOT_OPEN', 'One of these payments is not on this account, is not received yet, or is before the account’s settlements start (its Bank Book opening, or the day Card settlements came). Reload the list.');
         }
         picked.push(l);
       }

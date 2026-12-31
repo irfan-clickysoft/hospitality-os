@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { sql } from 'kysely';
-import { addUser, adminDb, as, assignRole, createTestApp, provision } from './harness.js';
-/** A day that is always ahead of the server's today (which allows for the latest time zone, now + 14 hours). */
-const AHEAD = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+import { addUser, adminDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
+// the books take today as up to 14 hours ahead of UTC (Pakistan's evening); the day after that is in the future, whenever this runs
+const pastToday = () => new Date(testClock.now() + 14 * 3600_000 + 86_400_000).toISOString().slice(0, 10);
 import { earned, outsideDays } from '../src/payroll/runs.js';
 
 // the hotels' business date in the tests is 20 October 2026
@@ -101,7 +101,7 @@ describe('payroll: the monthly pay run', () => {
 
   it('pays some by bank and some in cash: one entry per branch, the debt goes down, and nobody is paid twice', async () => {
     let d = await run(id); const of = (...n: string[]) => n.map((x) => line(d, x).id); const pay = (lineIds: string[], from: object, date = '2026-10-02', h = ACC) => call('POST', `${R}/${id}/pay`, h, { lineIds, date, from, reference: 'TRX-1' });
-    await code(pay(of('Ali'), { book: 'CASH' }, '2026-09-29'), 400, 'PAID_BEFORE_COST'); await code(pay(of('Ali'), { book: 'CASH' }, AHEAD), 400, 'DATE_IN_FUTURE');
+    await code(pay(of('Ali'), { book: 'CASH' }, '2026-09-29'), 400, 'PAID_BEFORE_COST'); await code(pay(of('Ali'), { book: 'CASH' }, pastToday()), 400, 'DATE_IN_FUTURE');
     const two = await Promise.all([1, 2].map(() => pay(of('Bilal', 'Dawood', 'Chand'), { book: 'BANK', accountId: bank }))); expect(two.map((x) => x.statusCode).sort()).toEqual([200, 409]);
     expect(two.find((x) => x.statusCode === 200)!.json()).toMatchObject({ people: 3, entries: ['BB-0001', 'BB-0002'] }); await code(pay(of('Bilal'), { book: 'CASH' }), 409, 'ALREADY_PAID');
     await ok(pay(of('Ali'), { book: 'CASH' })); d = await run(id); expect(d.totals.due).toBe('20000.00'); expect(d.payments.map((p: any) => p.amount).sort()).toEqual(['27800.00', '60100.00', '63000.00']);

@@ -18,7 +18,7 @@ export interface ReservationDetail {
   id: string; confirmationNo: string; status: string; source: string; channel: string; externalRef: string | null; companyId: string | null; residency: string; version: number;
   guest: { id: string; fullName: string; phone: string | null; email: string | null; nationality: string | null; vip: boolean };
   guarantee: { type: string; atRisk: boolean; deadline: string | null; depositRequired: Amount; depositPaid: Amount };
-  optionExpiresAt: string | null; penalty: { amount: Amount; reason: string | null; waived: boolean; /** what is still charged for it on the bill, with tax */ onBill?: Amount }; notes: { internal: string | null; guest: string | null; specialRequests: string | null }; expectedArrival?: string | null; totalExTax: Amount; lines: Line[];
+  optionExpiresAt: string | null; penalty: { amount: Amount; reason: string | null; waived: boolean; waivedAmount?: Amount; charged?: Amount; /** what is still charged for it on the bill, with tax */ onBill?: Amount }; notes: { internal: string | null; guest: string | null; specialRequests: string | null }; expectedArrival?: string | null; totalExTax: Amount; lines: Line[];
   /** the group this booking was made for, if any */
   group?: { id: string; code: string; name: string } | null;
   /** the market segment's code, and its name in both languages (null for an older booking that never had one) */
@@ -29,7 +29,7 @@ export interface ReservationDetail {
   alerts?: BookingAlert[];
   history: Array<{ at: string; action: string; from: string | null; to: string | null; reason: string | null; details?: { reservationId?: string; confirmationNo?: string; propertyId?: string; branch?: string; deposit?: string | null } | null }>;
 }
-export interface Posting { id: string; /** the room of the booking it is for; none for a charge on the booking as a whole */ lineId?: string | null; type: string; txnCode: string; description: string | null; amount: Amount; businessDate: string; reversed: boolean; paymentId: string | null; sourceType: string; parentId?: string | null; reversesId?: string | null; reason?: string | null }
+export interface Posting { id: string; /** the room of the booking it is for; none for a charge on the booking as a whole */ lineId?: string | null; type: string; txnCode: string; description: string | null; amount: Amount; businessDate: string; reversed: boolean; paymentId: string | null; sourceType: string; /** what a line moved from another bill window began as; the same as sourceType otherwise */ origin?: string; parentId?: string | null; reversesId?: string | null; reason?: string | null }
 export interface PaymentRow { id: string; kind: string; method: string; status: string; amount: Amount; /** paid in foreign cash (D6): what was handed over, the rate and the change given back */ foreign?: { currency: string; amount: Amount; rate: string; change: Amount } | null; /** finance rejected it and somebody still has to act: the same rule as the bell */ needsAction?: boolean; /** the guest paid it through a payment gateway: it can be refunded, not cancelled */ online?: boolean; reference: string | null; businessDate: string; refundOf: string | null; note?: string | null; voidReason?: string | null; voidedByName?: string | null; createdBy?: string; verifiedBy?: string | null; createdAt?: string; account?: { name: string; bankName: string | null; last4: string | null } | null }
 export interface FolioView {
   reservationId: string; folio: { id: string; folioNo: string; status: string; closedAt?: string | null; balance: Amount } | null;
@@ -69,7 +69,7 @@ export interface RefundRequest {
 }
 /** What cancelling a payment would do now: whether it can be, whether the bill opens again, and the closed drawer its cash was counted in. */
 export interface CancelFacts {
-  can: boolean; why: 'NOT_VOIDABLE' | 'PAID_ONLINE' | 'HAS_REFUNDS' | 'SETTLED' | 'USE_REFUND' | 'OWN_DRAWER' | null; settledIn?: string | null; reopensBill: boolean; balanceAfter: Amount;
+  can: boolean; why: 'NOT_VOIDABLE' | 'MOVED' | 'PAID_ONLINE' | 'HAS_REFUNDS' | 'REFUND_APPROVED' | 'SETTLED' | 'USE_REFUND' | 'OWN_DRAWER' | null; settledIn?: string | null; reopensBill: boolean; balanceAfter: Amount;
   drawer: { register: string; cashier: string; closedAt: string; reviewed: boolean; counted: Amount; difference: Amount; differenceAfter: Amount } | null;
 }
 export interface RackRoom {

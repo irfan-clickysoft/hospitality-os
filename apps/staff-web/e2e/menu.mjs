@@ -86,7 +86,9 @@ check('no sideways scroll', await page.evaluate(() => document.documentElement.s
 await page.evaluate(() => { window.location.hash = '/tasks?tab=kitchen'; });
 await page.getByRole('button', { name: 'New order' }).click();
 sheet = page.locator('.sheet').last();
-await sheet.getByLabel('Outlet').selectOption({ label: `Terrace ${stamp}` });
+// the outlet is only asked for when there is more than one (on a fresh demo this may be the only one, and is then already chosen)
+await sheet.getByText(`Chicken Karahi ${stamp}`).or(sheet.getByLabel('Outlet')).first().waitFor();
+if (await sheet.getByLabel('Outlet').count()) await sheet.getByLabel('Outlet').selectOption({ label: `Terrace ${stamp}` });
 await sheet.getByText(`Chicken Karahi ${stamp}`).waitFor();
 check('the order screen shows the same card with Add to order', (await sheet.getByText(`Chicken Karahi ${stamp}`).count()) > 0);
 await browser.close();

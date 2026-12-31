@@ -15,14 +15,17 @@
 # public routes it calls. Off, the site below has only a name no visitor can reach (HOTEL_OFF_ADDRESS: the browser test puts it on its own
 # port, as an ordinary user cannot listen on port 80). HOTEL_SITE and HOTEL_TLS may be empty: compose passes them empty when off.
 
-# Each visitor's own address. Behind another proxy (a shared server, a load balancer, a CDN), the visitor's address is the one that proxy puts in
-# X-Forwarded-For, believed only from TRUSTED_PROXIES: by default the private networks (the proxy on this machine reaches this container from
-# one), or that proxy's own addresses and ranges, separated by spaces. Strict: the address is read from the right, so one a visitor wrote in the
-# header cannot be taken for theirs. The API is given just that one address (header_up below), and believes it only from here (TRUST_PROXY in
-# apps/api/src/main.ts). The booking page's limits count visitors by it; check it with /v1/health/address (docs/hosting.md).
+# Each visitor's own address: sign-in limits, sessions, the audit trail and the booking page's limits count visitors by it.
+# By default nobody is trusted to say where a request came from: visitors reach this Caddy themselves, so the address it sees is theirs.
+# Behind another proxy (a shared server, a load balancer, a CDN), the visitor's address is the one that proxy puts in X-Forwarded-For, believed
+# only from TRUSTED_PROXIES: that proxy's addresses and ranges, separated by spaces, or private_ranges (deploy/docker-compose.shared.yml sets it,
+# for the proxy on the same machine). Set it only where nobody but that proxy can reach this Caddy from those addresses: whoever can, can name
+# any address. Strict: the address is read from the right, so one a visitor wrote in the header cannot be taken for theirs. The API is given just
+# that one address (header_up below), and believes it only from here (TRUST_PROXY, apps/api/src/config.ts). Check it with /v1/health/address
+# (docs/hosting.md).
 {
 	servers {
-		trusted_proxies static {$TRUSTED_PROXIES:private_ranges}
+		trusted_proxies static {$TRUSTED_PROXIES}
 		trusted_proxies_strict
 	}
 	# Before getting a certificate for a name a visitor asked for: only a hotel's own address in use (apps/api/src/booking-page/hotel-address.ts).
@@ -77,7 +80,11 @@
 			Strict-Transport-Security "max-age=31536000"
 			X-Content-Type-Options nosniff
 		}
-		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		@kept {
+			path /assets/*
+			file
+		}
+		header @kept Cache-Control "public, max-age=31536000, immutable"
 		file_server
 	}
 }
@@ -143,9 +150,25 @@
 			}
 			@shell path / /index.html /book.html /sw.js /manifest.webmanifest
 			header @shell Cache-Control "no-cache"
-			@assets path /assets/*
+			# A part of the app is kept for good, but only where it is there. A page left open over an update asks for parts of the old version:
+			# those are not found, never answered with the app's page, which the browser would then keep for a year as that part.
+			@assets {
+				path /assets/*
+				file
+			}
 			header @assets Cache-Control "public, max-age=31536000, immutable"
-			try_files {path} /index.html
+			@missing {
+				path /assets/*
+				not file
+			}
+			header @missing Cache-Control "no-store"
+			@screens {
+				not path /assets/*
+				file {
+					try_files {path} /index.html
+				}
+			}
+			rewrite @screens {file_match.relative}
 			file_server
 		}
 	}

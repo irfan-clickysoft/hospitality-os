@@ -78,7 +78,7 @@ export function PaymentSection({ page, token, had, onSent }: { page: Page; token
       {pr && <div className="bk-money-here"><MoneySummary page={page} /></div>}
       {arrivedSince(page, had) && <p className="bk-note ok" role="status"><GIcon name="tick" /><span>{t('gk.on.thanks')}</span></p>}
       {online && <PayOnline page={page} pay={online} token={token} reload={onSent} />}
-      {dep?.outstanding && !m?.checking && !online && <p className="bk-note warn"><GIcon name="hourglass" /><span>{dep.dueBy ? t('gp.depositDueBy', { amount: money(dep.outstanding), when: moment(dep.dueBy, locale) }) : t('gp.depositDue', { amount: money(dep.outstanding) })}</span></p>}
+      {dep?.outstanding && !m?.checking && !online && <p className="bk-note warn"><GIcon name="hourglass" /><span>{dep.dueBy ? t(dep.lapses ? 'gp.depositLapses' : 'gp.depositDueBy', { amount: money(dep.outstanding), when: moment(dep.dueBy, locale) }) : t('gp.depositDue', { amount: money(dep.outstanding) })}</span></p>}
       {dep?.received && !arrivedSince(page, had) && <p className="bk-note ok"><GIcon name="tick" /><span>{t('gp.depositPaid', { amount: money(dep.required) })}</span></p>}
       {thanks && <p className="bk-note ok" role="status"><GIcon name="tick" /><span>{t('doc.guestSent')}</span></p>}
       {transfer && !page.closed && !['CANCELLED', 'NO_SHOW', 'CHECKED_OUT'].includes(page.booking.status) && ((m && !isZero(m.left) && !isNegative(m.left)) || dep?.outstanding) && <TransferTo a={transfer} no={page.booking.confirmationNo} />}

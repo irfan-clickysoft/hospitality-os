@@ -41,7 +41,8 @@ export class SecurityDepositsService {
     const d = await this.authz.check(userId, { permission, scope: { propertyId }, ...(amount !== undefined ? { amountMinor: amount } : {}) });
     if (d.effect !== 'ALLOW') throw fail(403, amount !== undefined ? 'APPROVAL_REQUIRED' : 'PERMISSION_DENIED', amount !== undefined ? 'This amount is above your limit and needs a manager' : `This needs the "${permission}" permission`);
   }
-  private async session(trx: Trx, propertyId: string, userId: string) { return trx.selectFrom('cashier_session').select('id').where('property_id', '=', propertyId).where('user_id', '=', userId).where('status', '=', 'OPEN').executeTakeFirst(); }
+  // held while the deposit is recorded in it, as for a payment: a close waits, or this finds no open drawer (D-111)
+  private async session(trx: Trx, propertyId: string, userId: string) { return trx.selectFrom('cashier_session').select('id').where('property_id', '=', propertyId).where('user_id', '=', userId).where('status', '=', 'OPEN').forShare().executeTakeFirst(); }
   private needs(m: PaymentMethod, reference: string | null | undefined) {
     if ((m === 'BANK_TRANSFER' || m === 'CARD_SLIP' || m === 'WALLET') && !reference) throw fail(422, 'REFERENCE_REQUIRED', 'Enter the reference (transfer, slip or wallet id)');
   }

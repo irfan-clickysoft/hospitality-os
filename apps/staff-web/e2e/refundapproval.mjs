@@ -1,9 +1,10 @@
 // Browser test: a guest who paid for the whole stay leaves a day early. The front desk (who may not refund) asks finance for the night not stayed
 // from the check-out page and checks the guest out straight away; the accountant approves it under Finance → Refunds; the desk then pays the cash out
 // of its own drawer from the bill, and the bill closes. It moves Boulevard's business day forward one day to make the guest "early", and undoes it at the end.
+// Approving refunds asks for a fresh code: it sets up the accountant's authenticator app, and takes it away again when it ends.
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
-import { session, book, cnic, BASE, PASSWORD, addDays } from './lib.mjs';
+import { session, book, cnic, BASE, PASSWORD, addDays, authenticator, nextCode } from './lib.mjs';
 
 const browser = await chromium.launch({ ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}), args: ['--no-sandbox'] });
 const fail = [];
@@ -36,12 +37,13 @@ await mgr.post(`${P}/reservations/${b.id}/payments`, { kind: 'PAYMENT', method: 
 
 const tomorrow = addDays(bd, 1);
 psql(`UPDATE property SET business_date = '${tomorrow}' WHERE id = '${pid}'`);
-const open = async (email) => {
+const open = async (email, secret) => {
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 1000 } })).newPage();
   page.on('pageerror', (e) => { console.log('PAGEERROR', e.message); fail.push('pageerror ' + e.message); });
   await page.goto(BASE);
   await page.getByLabel(/Company code/).fill('sunset'); await page.getByLabel(/^Email/).fill(email); await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.locator('form button.primary').click();
+  if (secret) { const code = page.getByLabel('Enter your 6-digit code'); await code.waitFor(); await code.fill(await nextCode(secret)); await page.locator('form button.primary').click(); }
   await page.getByRole('navigation').first().waitFor();
   return page;
 };
@@ -76,8 +78,15 @@ try {
   check(`checked out; the bill stays open with the credit and ${rq?.no} waiting for approval`, f.folio.status === 'OPEN' && f.folio.balance.amount === `-${Number(credit).toFixed(2)}` && rq?.status === 'REQUESTED');
 
   // 2. the accountant approves it under Finance → Refunds
-  const fin = await open('accountant@sunset.local');
+  const secret = await authenticator(await session('accountant@sunset.local'));
+  const fin = await open('accountant@sunset.local', secret);
+  // the code she gave on signing in is from more than 15 minutes ago: the list asks for a fresh one in place, and opens once it is given
+  psql(`UPDATE user_session SET mfa_verified_at = now() - interval '20 minutes' WHERE user_id = (SELECT id FROM staff_user WHERE email = 'accountant@sunset.local') AND revoked_at IS NULL`);
   await go(fin, '/finance?tab=refunds');
+  await fin.getByRole('heading', { name: 'Confirm it is you' }).waitFor({ timeout: 10000 });
+  check('finance: an old code: the list asks for a fresh one where it would be, with a box to type it', (await fin.getByLabel('Enter your 6-digit code').count()) === 1 && (await fin.getByText('A fresh verification code is needed.').count()) === 0);
+  await fin.getByLabel('Enter your 6-digit code').fill(await nextCode(secret));
+  await fin.getByRole('button', { name: 'Verify' }).click();
   const card = fin.locator('.rq-card', { hasText: rq.no });
   await card.waitFor({ timeout: 10000 });
   check('finance: the request shows the guest, the branch, the reason and who asked', (await card.innerText()).includes(guest) && (await card.innerText()).includes('Boulevard') && (await card.innerText()).includes('family emergency') && /Hira/i.test(await card.innerText()));

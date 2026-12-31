@@ -30,7 +30,7 @@ export class DiscountApprovalsService {
   /** The requester asks a manager to approve a discount that is above their limit. Only offered when the discount really is above it. */
   async request(propertyId: string, userId: string, i: z.infer<typeof S.ApprovalRequest>) {
     await this.authz.check(userId, { permission: 'reservation.create', scope: { propertyId } });
-    const quote = await this.rates.quote(propertyId, userId, { ...i.quote, roomTypeId: i.roomTypeId } as never);
+    const quote = await this.rates.quoteAsked(propertyId, userId, { ...i.quote, roomTypeId: i.roomTypeId } as never);
     const opt = (quote.options as Array<Record<string, any>>).find((o) => o.roomType.id === i.roomTypeId && o.plan.id === i.planId);
     if (!opt) throw fail(404, 'NOT_FOUND', 'That room and rate are not available for these dates');
     if (opt.bookable) throw fail(409, 'APPROVAL_NOT_NEEDED', 'You may give this discount yourself.');

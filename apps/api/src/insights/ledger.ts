@@ -93,12 +93,13 @@ export const revenueSummary: Def = {
   async run(c) {
     const r = await sql<Record<string, any>>`SELECT p.business_date::text AS bd, p.txn_code AS code, p.posting_type AS t, sum(p.amount_minor)::text AS amt, count(*)::int AS n
       FROM folio_posting p JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id
-      WHERE p.tenant_id = ${c.tenantId} AND p.property_id = ${c.propertyId} AND f.folio_type <> 'HOUSE' AND p.posting_type IN ('CHARGE','DISCOUNT','ADJUSTMENT','REVERSAL','TAX') AND p.business_date BETWEEN ${c.from}::date AND ${c.to}::date GROUP BY 1, 2, 3`.execute(c.trx);
+      WHERE p.tenant_id = ${c.tenantId} AND p.property_id = ${c.propertyId} AND f.folio_type <> 'HOUSE' AND p.txn_code <> 'PAID_OUT' AND p.posting_type IN ('CHARGE','DISCOUNT','ADJUSTMENT','REVERSAL','TAX') AND p.business_date BETWEEN ${c.from}::date AND ${c.to}::date GROUP BY 1, 2, 3`.execute(c.trx);
     const map = new Map<string, { ch: bigint; di: bigint; co: bigint; tax: bigint; n: number }>(); const g = c.params.group ?? 'code';
     for (const x of r.rows) {
-      const k = g === 'day' ? x.bd : txnName(x.code === 'TAX' ? 'Tax' : x.code); if (x.t === 'TAX' && g !== 'day') continue;
+      const t = x.t === 'REVERSAL' && x.code === 'TAX' ? 'TAX' : x.t;       // a reversed tax line is tax taken back, never a revenue correction
+      const k = g === 'day' ? x.bd : txnName(x.code === 'TAX' ? 'Tax' : x.code); if (t === 'TAX' && g !== 'day') continue;
       const m = map.get(k) ?? { ch: 0n, di: 0n, co: 0n, tax: 0n, n: 0 }; const v = BigInt(x.amt);
-      if (x.t === 'CHARGE') { m.ch += v; m.n += x.n; } else if (x.t === 'DISCOUNT') m.di += v; else if (x.t === 'TAX') m.tax += v; else m.co += v; map.set(k, m);
+      if (t === 'CHARGE') { m.ch += v; m.n += x.n; } else if (t === 'DISCOUNT') m.di += v; else if (t === 'TAX') m.tax += v; else m.co += v; map.set(k, m);
     }
     const rows: Row[] = [...map.entries()].sort((a, b) => (g === 'day' ? a[0].localeCompare(b[0]) : a[1].ch < b[1].ch ? 1 : -1)).map(([k, m]) => ({ what: k, n: m.n, charges: m.ch.toString(), discounts: m.di.toString(), corrections: m.co.toString(), net: (m.ch + m.di + m.co).toString(), tax: m.tax.toString() }));
     const sum = (k: string) => rows.reduce((s, x) => s + BigInt(x[k] as string), 0n);

@@ -28,7 +28,8 @@ export HOTEL_ADDRESSES=on HOTEL_BASE_URL='http://{host}:3001'
 
 # the live system's web server config, pointed at this machine's API and built pages
 sed -e "s#root \* /srv#root * $PWD/apps/staff-web/dist#" -e 's#reverse_proxy api:3000#reverse_proxy localhost:3000#' deploy/Caddyfile > "$WORK/Caddyfile"
-SITE_ADDRESS=:3001 BOOK_HOST=127.0.0.1 BOOK_ORIGIN=http://127.0.0.1:3001 HOTEL_SITE=http://book.creek.test:3001 HOTEL_OFF_ADDRESS=http://hotel-addresses.invalid:3001 "$CADDY" run --config "$WORK/Caddyfile" --adapter caddyfile > "$SHOTS/caddy.log" 2>&1 & pids+=($!)
+# the requests below come from this machine and stand in for a proxy in front, as on the shared server (deploy/docker-compose.shared.yml)
+SITE_ADDRESS=:3001 TRUSTED_PROXIES=private_ranges BOOK_HOST=127.0.0.1 BOOK_ORIGIN=http://127.0.0.1:3001 HOTEL_SITE=http://book.creek.test:3001 HOTEL_OFF_ADDRESS=http://hotel-addresses.invalid:3001 "$CADDY" run --config "$WORK/Caddyfile" --adapter caddyfile > "$SHOTS/caddy.log" 2>&1 & pids+=($!)
 (cd apps/api && exec ../../node_modules/.bin/tsx src/main.ts) > "$SHOTS/api.log" 2>&1 & pids+=($!)
 for _ in $(seq 1 90); do curl -fs http://localhost:3001/healthz > /dev/null 2>&1 && break; sleep 1; done
 curl -fs http://localhost:3001/healthz > /dev/null || { echo "the API did not start behind the web server; see $SHOTS/api.log and caddy.log" >&2; exit 1; }

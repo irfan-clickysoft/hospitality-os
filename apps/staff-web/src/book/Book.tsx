@@ -159,14 +159,14 @@ function Loaded({ business, branch, preview = null }: { business: string; branch
         {holding && <HoldBar key={step.token} secondsLeft={step.hold.secondsLeft} onEnd={ended} />}
         {notice && step.k !== 'search' && <Note tone="warn" icon="info" live="alert">{notice}</Note>}
         {step.k === 'search' && <>
-          <div ref={searchRef}><SearchForm key={`${search.arrival}|${search.departure}|${search.adults}|${search.children}|${search.abroad}`} page={page} value={search} busy={busy} onSearch={(s) => void find(s)} /></div>
+          <div ref={searchRef}><SearchForm home={page.branch.country} key={`${search.arrival}|${search.departure}|${search.adults}|${search.children}|${search.abroad}`} page={page} value={search} busy={busy} onSearch={(s) => void find(s)} /></div>
           {notice && <Note tone="warn" icon="info" live="alert">{notice}</Note>}
           {found && <Results page={page} found={found} busy={busy} onChoose={(o, n) => void choose(o, n)} onChangeSearch={() => searchRef.current?.querySelector<HTMLElement>('input')?.focus()} />}
           <HotelInfo page={page} />
         </>}
         {step.k === 'details' && <>
           <StayCard hold={step.hold}><button type="button" className="bp-link" onClick={() => void backToSearch(null)}>{t('cancel')}</button></StayCard>
-          <DetailsForm hold={step.hold} draft={draft} abroad={search.abroad} busy={busy} serverField={badField} onSend={(g) => void sendDetails(g)} />
+          <DetailsForm hold={step.hold} home={page.branch.country} draft={draft} abroad={search.abroad} busy={busy} serverField={badField} onSend={(g) => void sendDetails(g)} />
         </>}
         {step.k === 'review' && <>
           <StayCard hold={step.hold} />

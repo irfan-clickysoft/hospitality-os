@@ -14,6 +14,7 @@ import { useAuth, useLive } from '../state.js';
 import { Icon } from '../ui/icons.js';
 import { Badge, ErrorLine } from '../ui/kit.js';
 import { Waiting } from '../ui/Waiting.js';
+import { homeCountry } from '../lib/home.js';
 
 type PageState = 'OFF' | 'TEST' | 'ON' | 'PAUSED';
 const STATES: PageState[] = ['OFF', 'TEST', 'ON', 'PAUSED'];
@@ -140,7 +141,7 @@ function Screen({ pid, data, reload }: { pid: string; data: Settings; reload: ()
         {data.prices.length === 0 ? <p className="small">{t('bp.noPrices')} <Link to="/admin?tab=rates">{t('nav.rates')}</Link></p> : data.prices.map((p) => (
           <label key={p.id} className="row">
             <input type="checkbox" checked={d.shown.includes(p.id)} onChange={(e) => edit({ shown: e.target.checked ? [...d.shown, p.id] : d.shown.filter((x) => x !== p.id) })} />
-            <span>{p.name} <span className="muted small">· {t(`gp.meal.${p.meals}` as Key)} · {t(`bp.res.${p.residency}` as Key)}</span></span>
+            <span>{p.name} <span className="muted small">· {t(`gp.meal.${p.meals}` as Key)} · {t(p.residency === 'RESIDENT' && homeCountry() !== 'PK' ? 'tax.res.RESIDENT' : `bp.res.${p.residency}` as Key)}</span></span>
           </label>))}
       </fieldset>
 
@@ -196,7 +197,7 @@ function Screen({ pid, data, reload }: { pid: string; data: Settings; reload: ()
 interface Own {
   available: boolean; target: string | null; canChange: boolean;
   address: { host: string; status: 'PENDING' | 'LIVE'; url: string; version: number; records: Array<{ type: 'CNAME' | 'TXT'; name: string; value: string | null }>;
-    checkedAt: string | null; problems: Array<'CNAME' | 'TXT'>; liveSince: string | null } | null;
+    checkedAt: string | null; problems: Array<'CNAME' | 'TXT'>; liveSince: string | null; missingSince: string | null; lapsesAt: string | null } | null;
 }
 
 /**
@@ -227,6 +228,7 @@ function OwnAddress({ onChanged }: { onChanged: () => void }) {
         <>
           <p dir="ltr">{a.status === 'LIVE' ? <a href={a.url} target="_blank" rel="noopener">{a.url}</a> : <strong>{a.host}</strong>}</p>
           {a.status === 'LIVE' && a.liveSince && <p className="small">{t('bp.ownLive', { at: when(a.liveSince) })}</p>}
+          {a.status === 'LIVE' && a.missingSince && a.lapsesAt && <p className="small" role="alert">{t('bp.ownLapsing', { since: when(a.missingSince), at: when(a.lapsesAt) })}</p>}
           {(a.status === 'PENDING' || a.problems.length > 0) && (
             <>
               <p className="small">{t(a.status === 'LIVE' ? 'bp.ownPutBack' : 'bp.ownRecords')}</p>

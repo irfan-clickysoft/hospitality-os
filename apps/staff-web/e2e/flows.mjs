@@ -262,9 +262,11 @@ await page.route('**/v1/auth/me', async (route) => { const r = await route.fetch
 let asked = false;
 await page.route('**/rooms/*/move', async (route) => { if (!asked) { asked = true; await route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'MFA_REQUIRED', detail: 'step-up' }) }); } else await route.continue(); });
 await page.route('**/v1/auth/mfa/verify', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+// as for someone who has an authenticator app (with none, the prompt offers to set one up instead of a code box: audittrail.mjs checks that)
+await page.route('**/v1/auth/me', async (route) => { const r = await route.fetch(); const me = await r.json(); await route.fulfill({ response: r, json: { ...me, user: { ...me.user, mfaEnabled: true } } }); });
 const stepper = await book(hira, pid, { name: `Step Up ${stamp}`, phone: `0300${stamp}7`, arrival: bd, type: 'EXE' });
 await checkInApi(hira, stepper, '202', `Step Up ${stamp}`);
-await page.goto(`${BASE}/#/reservations/${stepper.id}?panel=move`);
+await page.goto(`${BASE}/#/reservations/${stepper.id}?panel=move`); await page.reload();   // a new hash alone does not reload the app, and the person is read again only on a reload
 const zp = page.getByRole('dialog', { name: /Move Step Up/ });
 await zp.getByRole('heading', { name: 'Ready now' }).waitFor();
 await zp.getByRole('button', { name: /^102/ }).click();

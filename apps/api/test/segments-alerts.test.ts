@@ -146,6 +146,45 @@ describe('market segments', () => {
 });
 
 describe('booking alerts', () => {
+  it('marking an alert done is for whoever may do that step or change the booking, not for logins that can only look', async () => {
+    const w = await hotel(); at('2026-11-05', '10:00'); await setBd(w, '2026-11-05');
+    const b = await book(w, { arrival: '2026-11-05', departure: '2026-11-06' });
+    const add = async (moment: string, message: string) => (await ok(call('POST', u(w, `reservations/${b.id}/alerts`), O, { moment, message }), 201)).items.at(-1).id as string;
+    const inA = await add('CHECK_IN', 'Collect the company letter'); const outA = await add('CHECK_OUT', 'Take back the parking pass');
+    for (const role of ['read_only', 'night_auditor', 'accountant']) {
+      const who = await staff(w, role);
+      expect((await ok(call('GET', u(w, `reservations/${b.id}/alerts`), who))).items).toHaveLength(2);           // they can still see them
+      for (const id of [inA, outA]) await code(call('POST', u(w, `reservations/${b.id}/alerts/${id}/done`), who), 403, 'PERMISSION_DENIED');
+    }
+    expect((await ok(call('GET', u(w, `reservations/${b.id}/alerts`), O))).items.map((a: any) => a.state)).toEqual(['OPEN', 'OPEN']);
+    await ok(call('POST', u(w, `reservations/${b.id}/alerts/${inA}/done`), await staff(w, 'front_desk_agent')));    // the desk, at check-in
+    await ok(call('POST', u(w, `reservations/${b.id}/alerts/${outA}/done`), await staff(w, 'reservation_agent')));  // someone who may change the booking
+    const audit = await adminDb.selectFrom('audit_log').select('action').where('resource_id', '=', b.id).where('action', '=', 'reservation.alert.done').execute();
+    expect(audit).toHaveLength(2);
+  });
+
+  it('check-in and check-out wait for the open alerts of that moment, also when called straight, not through the screens; one taken off holds nothing', async () => {
+    const w = await hotel(); at('2026-11-05', '10:00'); await setBd(w, '2026-11-05');
+    const b = await book(w, { arrival: '2026-11-05', departure: '2026-11-06' });
+    const add = async (moment: string, message: string) => (await ok(call('POST', u(w, `reservations/${b.id}/alerts`), O, { moment, message }), 201)).items.at(-1).id as string;
+    const letter = await add('CHECK_IN', 'Collect the company letter before giving the key'); const typo = await add('CHECK_IN', 'Added to the wrong booking');
+    const pass = await add('CHECK_OUT', 'Take back the parking pass');
+    await ok(call('POST', u(w, `reservations/${b.id}/alerts/${typo}/remove`), O, { reason: 'wrong booking' }));
+    const desk = await staff(w, 'front_desk_agent');
+    const checkIn = () => call('POST', u(w, `reservations/${b.id}/rooms/${b.lines[0].id}/check-in`), desk, { roomId: w.room['101'], occupants: [{ fullName: 'Guest', isPrimary: true, idType: 'CNIC', idNumber: '3520212345671' }] });
+    const refused = await code(checkIn(), 409, 'ALERTS_OPEN');
+    expect(refused.alerts).toEqual([{ id: letter, message: 'Collect the company letter before giving the key' }]); expect(refused.detail).toContain('Collect the company letter');
+    expect((await detail(w, b.id)).lines[0].status).toBe('CONFIRMED');                                // nothing happened
+    await ok(call('POST', u(w, `reservations/${b.id}/alerts/${letter}/done`), desk));
+    await ok(checkIn());
+    at('2026-11-06', '11:00'); await setBd(w, '2026-11-06');
+    const checkOut = () => call('POST', u(w, `reservations/${b.id}/rooms/${b.lines[0].id}/check-out`), OM, { balanceReason: 'test: settled elsewhere' });
+    expect((await code(checkOut(), 409, 'ALERTS_OPEN')).alerts.map((a: any) => a.id)).toEqual([pass]);
+    expect((await detail(w, b.id)).lines[0].status).toBe('CHECKED_IN');
+    await ok(call('POST', u(w, `reservations/${b.id}/alerts/${pass}/done`), desk));
+    await ok(checkOut());
+  });
+
   it('pops up at check-in or check-out until someone marks it done, keeping who added and who did it', async () => {
     const w = await hotel(); at('2026-11-05', '10:00'); await setBd(w, '2026-11-05');
     const b = await book(w, { arrival: '2026-11-05', departure: '2026-11-06' });
@@ -174,8 +213,11 @@ describe('booking alerts', () => {
     expect(all.items.map((a: any) => a.state)).toEqual(['DONE', 'OPEN', 'REMOVED']);
     const log = await adminDb.selectFrom('audit_log').select(['action', 'after']).where('resource_id', '=', b.id).where('action', 'like', 'reservation.alert.%').orderBy('occurred_at').execute();
     expect(log.map((l) => l.action)).toEqual(['reservation.alert.add', 'reservation.alert.add', 'reservation.alert.done', 'reservation.alert.add', 'reservation.alert.remove']);
-    // checked out (on the departure day): closed for new alerts
+    // checked out (on the departure day), once the check-out alert is done: closed for new alerts
     at('2026-11-06', '11:00'); await setBd(w, '2026-11-06');
+    const out = all.items.find((a: any) => a.state === 'OPEN').id as string;
+    expect((await code(call('POST', u(w, `reservations/${b.id}/rooms/${b.lines[0].id}/check-out`), OM, { balanceReason: 'test: settled elsewhere' }), 409, 'ALERTS_OPEN')).alerts.map((a: any) => a.id)).toEqual([out]);
+    await ok(call('POST', u(w, `reservations/${b.id}/alerts/${out}/done`), desk));
     await ok(call('POST', u(w, `reservations/${b.id}/rooms/${b.lines[0].id}/check-out`), OM, { balanceReason: 'test: settled elsewhere' }));
     await code(add('CHECK_OUT', 'After the stay'), 409, 'ALERT_BOOKING_CLOSED');
   });

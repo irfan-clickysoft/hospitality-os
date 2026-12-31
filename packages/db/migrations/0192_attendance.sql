@@ -1,4 +1,4 @@
--- 0183 Staff attendance (Phase 3 G1 slice 1): each employee's day at their branch, marked by a supervisor, clocked on the screen or read from an attendance
+-- 0192 Staff attendance (Phase 3 G1 slice 1): each employee's day at their branch, marked by a supervisor, clocked on the screen or read from an attendance
 -- machine's file; and the owner's payroll settings that turn it into the pay run's unpaid days and overtime. An employee is not a login, so attendance is
 -- kept for employees (payroll_employee), not for staff users. Those who mark attendance see names and job titles, never pay.
 INSERT INTO permission (key, description) VALUES

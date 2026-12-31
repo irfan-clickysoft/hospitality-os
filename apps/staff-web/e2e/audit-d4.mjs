@@ -38,7 +38,7 @@ const room = free.find((x) => x.rank?.ready) ?? free[0];
 if (!room.rank?.ready) await own.put(`${base}/housekeeping/rooms/${room.id}/status`, { status: 'CLEAN' });
 await own.post(`${base}/reservations/${r.id}/rooms/${r.lines[0].id}/check-in`, { roomId: room.id, occupants: [{ fullName: `Audit Guest ${tag}`, isPrimary: true, ageGroup: 'ADULT', idType: 'CNIC', idNumber: `35202777${tag.slice(0, 4)}1`, nationality: 'PK' }] });
 const sess = await own.post(`${base}/cashier/sessions`, { openingFloat: '5000', registerName: `Audit ${tag}` });
-await own.post(`${base}/reservations/${r.id}/paid-outs`, { amount: '500', payee: 'Rickshaw driver', reason: 'Taxi from the station' });
+await own.post(`${base}/reservations/${r.id}/paid-outs`, { amount: '500', payee: 'Rickshaw driver', reason: 'Taxi from the station' }, ik());   // a paid-out is sent with its key, so a repeat pays once
 
 const browser = await chromium.launch({ args: ['--no-sandbox'] });
 try {

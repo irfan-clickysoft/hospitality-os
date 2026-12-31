@@ -15,7 +15,7 @@ import { FolioService, fmt, type Trx } from './folio.service.js';
 import { PaymentHooks } from './payment-hooks.js';
 import { openRefundTotal } from './refund-request-view.js';
 import type * as S from './schemas.js';
-import { loadVoidFacts } from './void-facts.js';
+import { loadVoidFacts, movedTo } from './void-facts.js';
 import { drawerFigures } from './drawer.js';
 import { fxToday } from '../rates/currencies.js';
 
@@ -43,8 +43,12 @@ export class PaymentsService {
     if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Payment not found' });
     return r;
   }
+  /**
+   * The cashier's open drawer, held while the money is recorded in it: a close (which locks the drawer, then counts it) waits for this
+   * payment, or this payment waits for the close and finds no open drawer. Never cash in a drawer already counted (D-111).
+   */
   private async openSession(trx: Trx, propertyId: string, userId: string) {
-    return trx.selectFrom('cashier_session').select(['id']).where('property_id', '=', propertyId).where('user_id', '=', userId).where('status', '=', 'OPEN').executeTakeFirst();
+    return trx.selectFrom('cashier_session').select(['id']).where('property_id', '=', propertyId).where('user_id', '=', userId).where('status', '=', 'OPEN').forShare().executeTakeFirst();
   }
   private async limit(userId: string, permission: string, propertyId: string, amount: bigint) {
     const d = await this.authz.check(userId, { permission, scope: { propertyId }, amountMinor: amount });
@@ -264,8 +268,10 @@ export class PaymentsService {
   async assertVoidable(trx: Trx, pay: Pick<PaymentRow, 'id'>, decider: string | null) {
     const f = (await loadVoidFacts(trx, [pay.id], decider)).get(pay.id)!;
     if (f.why === 'NOT_VOIDABLE') throw fail(409, 'NOT_VOIDABLE', 'Only a captured payment or deposit can be voided');
+    if (f.why === 'MOVED') await this.assertNotMoved(trx, pay.id);
     if (f.why === 'PAID_ONLINE') throw fail(409, 'PAID_ONLINE', 'The guest paid this online, so it can only be refunded');
     if (f.why === 'HAS_REFUNDS') throw fail(409, 'HAS_REFUNDS', 'This payment already has a refund against it');
+    if (f.why === 'REFUND_APPROVED') throw fail(409, 'REFUND_APPROVED', 'A refund from this payment is approved and may already have been sent. Finance records it as sent or turns it down first.');
     if (f.why === 'SETTLED') throw fail(409, 'SETTLED', `The bank has already paid this into the hotel's bank account (settlement ${f.settledIn}). Refund it instead, or ask finance to undo the settlement first.`);
     if (f.why === 'USE_REFUND') throw fail(409, 'USE_REFUND', 'The day this cash was taken on is closed. Refund it instead.');
     if (f.why === 'OWN_DRAWER') throw fail(403, 'OWN_DRAWER', 'This cash was counted in your own drawer, so someone else must cancel it');
@@ -330,7 +336,9 @@ export class PaymentsService {
     const folio = await this.folios.folioRow(trx, propertyId, orig.folio_id, true);
     if (folio.status !== 'OPEN') throw fail(409, 'FOLIO_NOT_OPEN', 'This folio is closed. Reopen it to refund.');
     const amount = BigInt(r.amount_minor);
+    await this.assertNotMoved(trx, orig.id);
     await this.assertRefundable(trx, orig.id, amount);
+    await this.assertWithinCredit(trx, folio, amount, 'NONE');
     const cash = r.method === 'CASH';
     const session = await this.openSession(trx, propertyId, userId);
     if (cash && !session) throw fail(409, 'NO_OPEN_SESSION', 'Open your cashier session to pay cash out');
@@ -368,6 +376,36 @@ export class PaymentsService {
     await this.folios.closeIn(trx, propertyId, folioId, userId);
     return true;
   }
+  /**
+   * A refund gives back the guest's credit on the bill (what was paid beyond what was charged), and never more. The credit is less refunds sent and
+   * still waiting to be checked, and less refunds already asked for and not yet paid or turned down: all of them when a new refund is made, only the
+   * approved ones when a request is approved, and none when an approved request is paid (it was counted when it was asked for).
+   * Without this the same credit could be given back twice: once on each payment of the bill, or once by a request and once directly.
+   * The caller holds the bill's row lock, so two refunds cannot both count the same credit.
+   */
+  async assertWithinCredit(trx: Trx, folio: { id: string; balance_minor: string | number | bigint; currency: string }, amount: bigint, asked: 'ALL' | 'APPROVED' | 'NONE', exceptRequestId?: string) {
+    const credit = -BigInt(folio.balance_minor);
+    const waiting = (await trx.selectFrom('payment').select('amount_minor').where('folio_id', '=', folio.id).where('kind', '=', 'REFUND').where('status', '=', 'PENDING_VERIFICATION').execute())
+      .reduce((a, x) => a + BigInt(x.amount_minor), 0n);
+    let held = 0n; const requests: string[] = [];
+    if (asked !== 'NONE') {
+      let q = trx.selectFrom('refund_request').select(['seq', 'amount_minor']).where('folio_id', '=', folio.id).where('kind', '=', 'REFUND').where('status', 'in', asked === 'ALL' ? ['REQUESTED', 'APPROVED'] : ['APPROVED']);
+      if (exceptRequestId) q = q.where('id', '<>', exceptRequestId);
+      for (const r of await q.orderBy('seq').execute()) { held += BigInt(r.amount_minor); requests.push(`RFR-${String(r.seq).padStart(4, '0')}`); }
+    }
+    const left = credit - waiting - held;
+    if (amount <= left) return;
+    const room = left > 0n ? left : 0n;
+    const also = requests.length ? ` (${requests.join(', ')} already ask${requests.length === 1 ? 's' : ''} for some of it)` : waiting > 0n ? ' (a refund sent is still waiting to be checked)' : '';
+    throw fail(409, 'REFUND_EXCEEDS_CREDIT', room > 0n
+      ? `Only ${fmt(room, folio.currency).amount} of the guest’s credit on this bill is left to refund${also}.`
+      : `Nothing on this bill is left to refund: the guest’s credit is already refunded or asked for${also}.`, { creditLeft: fmt(room, folio.currency), requests });
+  }
+  /** A payment whose money went to another branch with the booking is the guest's credit there now: it is neither cancelled nor refunded here, or the guest would have it twice. */
+  async assertNotMoved(trx: Trx, paymentId: string) {
+    const to = await movedTo(trx, paymentId);
+    if (to) throw fail(409, 'MOVED_TO_BRANCH', `This money went to ${to} with the booking and is the guest’s credit on the booking there, so it cannot be cancelled or refunded here.`, { branch: to });
+  }
   private async assertRefundable(trx: Trx, originalId: string, amount: bigint, excludingId?: string) {
     const orig = await trx.selectFrom('payment').selectAll().where('id', '=', originalId).executeTakeFirstOrThrow();
     let q = trx.selectFrom('payment').select('amount_minor').where('refund_of_payment_id', '=', originalId).where('status', 'in', ['CAPTURED', 'PENDING_VERIFICATION']);
@@ -392,7 +430,9 @@ export class PaymentsService {
     const amount = Money.parse(i.amount, folio.currency).minor;
     if (amount <= 0n) throw fail(422, 'AMOUNT_INVALID', 'The amount must be more than zero');
     await this.limit(userId, 'payment.refund', propertyId, amount);
+    await this.assertNotMoved(trx, paymentId);
     await this.assertRefundable(trx, paymentId, amount);
+    await this.assertWithinCredit(trx, folio, amount, 'ALL');
     const method = (i.method ?? orig.method) as PaymentMethod;
     const session = await this.openSession(trx, propertyId, userId);
     if (method === 'CASH' && !session) throw fail(409, 'NO_OPEN_SESSION', 'Open your cashier session to pay cash out');

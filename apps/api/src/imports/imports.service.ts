@@ -2,6 +2,7 @@ import { HttpException, Inject, Injectable } from '@nestjs/common';
 import { sql } from 'kysely';
 import type { z } from 'zod';
 import { Money } from '@hos/domain-types';
+import { homeCountry } from '../common/home-country.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CompaniesService, type NewCompanyInput, type Trx } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -83,7 +84,7 @@ export class ImportsService {
   }
   private async commitGuestsIn(trx: Trx, userId: string, i: z.infer<typeof S.GuestImport>) {
     const { out, existing } = await this.classifyGuests(trx, i.rows);      // never trust an earlier preview: classify again, inside this transaction
-    let created = 0, filled = 0;
+    let created = 0, filled = 0; const home = await homeCountry(trx);
     for (const r of out) {
       if (r.status === 'NEW' && r.clean) {
         await this.guests.createIn(trx, { fullName: r.clean.fullName, phone: r.clean.phone, email: r.clean.email, nationality: r.clean.nationality, vip: r.clean.vip, notes: r.clean.notes, allowDuplicate: true });
@@ -92,7 +93,7 @@ export class ImportsService {
         const ex = existing.find((g) => g.id === r.existing!.id)!;
         const set: Record<string, unknown> = {};
         if (!ex.email && r.clean.email) set.email = r.clean.email;
-        if (!ex.nationality && r.clean.nationality) { set.nationality = r.clean.nationality; set.residency = residencyOf(r.clean.nationality); }
+        if (!ex.nationality && r.clean.nationality) { set.nationality = r.clean.nationality; set.residency = residencyOf(r.clean.nationality, home); }
         if (!ex.notes && r.clean.notes) set.notes = r.clean.notes;
         if (Object.keys(set).length) { await trx.updateTable('guest').set({ ...set, version: sql`version + 1` } as never).where('id', '=', ex.id).execute(); r.action = 'FILLED'; filled++; } else r.action = 'SKIPPED';
       } else r.action = 'SKIPPED';

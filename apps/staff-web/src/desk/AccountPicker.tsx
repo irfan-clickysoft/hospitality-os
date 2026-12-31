@@ -4,7 +4,7 @@ import { groupIban } from '../lib/iban.js';
 import { useAuth, useLive } from '../state.js';
 
 export interface PayAccount { id: string; name: string; kind: string; flagged: boolean; ownerName: string | null; last4: string | null; bankName?: string | null; accountTitle?: string | null; branch?: string | null; branchCode?: string | null; iban?: string | null; accountNumber?: string | null; swiftCode?: string | null; hasQr?: boolean }
-const KINDS: Record<string, string[]> = { CASH: [], BANK_TRANSFER: ['BANK'], CHEQUE: ['BANK'], CARD_SLIP: ['CARD_CLEARING', 'GATEWAY'], WALLET: ['WALLET', 'GATEWAY'] };
+const KINDS: Record<string, string[]> = { CASH: [], BANK_TRANSFER: ['BANK'], CHEQUE: ['BANK'], PAY_ORDER: ['BANK'], CARD_SLIP: ['CARD_CLEARING', 'GATEWAY'], WALLET: ['WALLET', 'GATEWAY'] };
 
 /** Which account the money went into. Shown only when accounts of the right kind exist; chosen for you when there is just one, flagged when it is not the company’s. */
 export function AccountPicker({ method, value, onChange }: { method: string; value: string; onChange: (id: string) => void }) {

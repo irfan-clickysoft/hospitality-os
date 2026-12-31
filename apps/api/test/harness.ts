@@ -32,11 +32,11 @@ class HeaderPrincipalResolver implements PrincipalResolver {
 export class UnprotectedController { @Get() get() { return { leaked: true }; } }
 
 /** `realAuth: true` exercises the real session/cookie resolver; default uses a header-based stand-in for authorization-only tests. */
-export async function createTestApp(opts: { realAuth?: boolean } = {}): Promise<NestFastifyApplication> {
+export async function createTestApp(opts: { realAuth?: boolean; trustProxy?: boolean | number | string } = {}): Promise<NestFastifyApplication> {
   let builder = Test.createTestingModule({ imports: [AppModule, DiscoveryModule], controllers: [UnprotectedController] });
   if (!opts.realAuth) builder = builder.overrideProvider(PRINCIPAL_RESOLVER).useClass(HeaderPrincipalResolver);
   const mod = await builder.overrideProvider(CLOCK).useValue(testClock).compile();
-  const app = mod.createNestApplication<NestFastifyApplication>(new FastifyAdapter({ trustProxy: trustProxy() }));   // whose X-Forwarded-For to believe, as on the live system
+  const app = mod.createNestApplication<NestFastifyApplication>(new FastifyAdapter({ trustProxy: opts.trustProxy ?? trustProxy() }));   // whose X-Forwarded-For to believe: as on the live system, unless a test says
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
   return app;

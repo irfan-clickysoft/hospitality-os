@@ -35,9 +35,9 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 
 /** The guest's own booking page, opened from the link in the WhatsApp message. No sign-in; everything on it belongs to this one booking. */
 export function GuestBooking({ token }: { token: string }) {
-  const { t, locale, suggest } = useT(); const [words, setWords] = useState<OwnWords | null>(null); const shown = useRef(false); const [page, setPage] = useState<Page | null>(null); const [failed, setFailed] = useState<'gone' | 'offline' | null>(null);
+  const { t, locale, suggest } = useT(); const [words, setWords] = useState<OwnWords | null>(null); const shown = useRef(false); const [page, setPage] = useState<Page | null>(null); const [failed, setFailed] = useState<'gone' | 'expired' | 'offline' | null>(null);
   const load = useCallback(() => {
-    api<Page>('GET', `/v1/guest/booking/${token}`).then((p) => { suggest(p.property.locale); setPage(p); setFailed(null); }).catch((e) => setFailed((f) => f ?? (e instanceof ApiError && e.status === 404 ? 'gone' : 'offline')));
+    api<Page>('GET', `/v1/guest/booking/${token}`).then((p) => { suggest(p.property.locale); setPage(p); setFailed(null); }).catch((e) => setFailed((f) => f ?? (e instanceof ApiError && e.status === 404 ? 'gone' : e instanceof ApiError && e.status === 410 ? 'expired' : 'offline')));
   }, [token]);
   useEffect(load, [load]);
   // the hotel answers while the guest is elsewhere: look again when they come back, and every half minute while they wait for an answer
@@ -57,7 +57,7 @@ export function GuestBooking({ token }: { token: string }) {
   useEffect(() => { if (locale !== 'ur' || words) return; api<{ words: OwnWords }>('GET', `/v1/guest/booking/${token}/urdu`).then((x) => setWords(x.words)).catch(() => setWords({})); }, [locale, words, token]);
   if (!page && !failed) return <Skeleton />;
   if (!page) return (
-    <main className="bk bk-empty">{failed === 'gone' ? <p className="warnbox">{t('gp.notFound')}</p> : <><p className="warnbox">{t('gk.offline')}</p><button className="primary" onClick={() => { setFailed(null); load(); }}>{t('gk.tryAgain')}</button></>}</main>);
+    <main className="bk bk-empty">{failed === 'gone' ? <p className="warnbox">{t('gp.notFound')}</p> : failed === 'expired' ? <p className="warnbox">{t('gp.expired')}</p> : <><p className="warnbox">{t('gk.offline')}</p><button className="primary" onClick={() => { setFailed(null); load(); }}>{t('gk.tryAgain')}</button></>}</main>);
   // The first time in Urdu the page waits for the hotel's words. Once it shows, it stays: a guest who changes the language keeps what they opened or typed.
   if (locale === 'ur' && !words && !shown.current) return <Skeleton />;
   shown.current = true;

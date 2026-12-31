@@ -117,6 +117,7 @@ export class PmsPostingService {
     if (type === 'TAX') counter = 'TAX';
     else if (txn === 'BRANCH_TRANSFER_OUT' || txn === 'BRANCH_TRANSFER_IN') counter = txn === 'BRANCH_TRANSFER_OUT' ? 'DUE_TO' : 'DUE_FROM';   // a booking moved between branches with its deposit: one branch now owes the other
     else if (txn.startsWith('GROUP_TRANSFER')) counter = 'GUEST_LEDGER';            // a guest's bill moved onto the group bill (or back): it stays inside the guest ledger
+    else if (txn === 'PAID_OUT') counter = 'CASH';                                   // cash handed out of the drawer for the guest (a taxi): the guest owes it, and the drawer holds that much less; it is not revenue
     else if (type === 'PAYMENT' || type === 'DEPOSIT_RECEIVED' || type === 'REFUND') counter = txn === 'AR_TRANSFER' ? 'AR' : txn === 'OTA_TRANSFER' ? 'OTA' : txn === 'DEPOSIT_APPLIED' ? 'SECURITY_DEPOSIT' : txn === 'PAY_POINTS' ? 'LOYALTY' : await this.moneyKey(trx, paymentId);   // points a member used on the bill (D9) are the programme's cost, not money in
     else counter = await this.revenueKey(trx, txn, parentId);
     const want: Array<[string, bigint]> = [['GUEST_LEDGER', d1250], ['ADVANCE', -d2100], [counter, -a]];   // debit-positive
@@ -174,15 +175,17 @@ export class PmsPostingService {
   /** A company's payment of what it was billed (verified): money in, receivable cleared, any tax it withheld shown separately. */
   async onCompanyReceipt(trx: Trx, receiptId: string): Promise<void> {
     const from = await this.from(trx); if (!from) return;
-    const r = await trx.selectFrom('ar_receipt').select(['id', 'method', 'amount_minor', 'withheld_minor', 'reference', 'payment_account_id', 'received_on']).where('id', '=', receiptId).executeTakeFirst();
-    if (!r || String(r.received_on).slice(0, 10) < from) return;
+    const r = await trx.selectFrom('ar_receipt').select(['id', 'method', 'amount_minor', 'withheld_minor', 'reference', 'payment_account_id', 'received_on', 'cleared_on']).where('id', '=', receiptId).executeTakeFirst();
+    if (!r) return;
+    const date = String(r.cleared_on ?? r.received_on).slice(0, 10);                  // a cheque is money from the day it cleared
+    if (date < from) return;
     await this.guarded(trx, 'PMS_AR_RECEIPT', r.id, null, async () => {
       const amt = BigInt(r.amount_minor), wht = BigInt(r.withheld_minor);
       const key = r.payment_account_id && (await trx.selectFrom('gl_posting_map').select('key').where('key', '=', `PAYACC:${r.payment_account_id}`).executeTakeFirst()) ? `PAYACC:${r.payment_account_id}` : r.method === 'WALLET' ? 'WALLET' : 'BANK_TRANSFER';
       const lines = [{ accountId: await this.account(trx, key), propertyId: null, debit: amt, credit: 0n, description: `Company payment ${r.reference}`, reference: r.reference }] as Array<{ accountId: string; propertyId: string | null; debit: bigint; credit: bigint; description: string | null; reference: string | null }>;
       if (wht > 0n) lines.push({ accountId: await this.account(trx, 'WHT'), propertyId: null, debit: wht, credit: 0n, description: 'Tax withheld by the company', reference: r.reference });
       lines.push({ accountId: await this.account(trx, 'AR'), propertyId: null, debit: 0n, credit: amt + wht, description: `Company payment ${r.reference}`, reference: r.reference });
-      await this.fin.postSystem(trx, { type: 'PMS', date: String(r.received_on).slice(0, 10), narration: `Company receipt ${r.reference}`, module: 'PMS_AR_RECEIPT', eventId: r.id, lines });
+      await this.fin.postSystem(trx, { type: 'PMS', date, narration: `Company receipt ${r.reference}`, module: 'PMS_AR_RECEIPT', eventId: r.id, lines });
     });
   }
 

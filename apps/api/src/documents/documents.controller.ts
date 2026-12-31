@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, Inject, Param, ParseUUIDPipe, Post, Query, Req, Res, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Inject, Param, ParseUUIDPipe, Post, Query, Req, Res, StreamableFile } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { Public, RequirePermission } from '../authz/decorators.js';
+import { MAX_DOCUMENT, readUpload } from '../common/upload.js';
 import { parse } from '../common/validate.js';
 import { GuestPortalService } from '../guest-portal/guest-portal.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
@@ -15,12 +16,7 @@ const me = () => currentTenant().actorId!;
 const page = (reply: FastifyReply, html: string, status = 200, nonce = '') => reply.status(status).type('text/html; charset=utf-8').header('Cache-Control', 'private, no-store').header('X-Robots-Tag', 'noindex').header('Referrer-Policy', 'no-referrer').header('X-Content-Type-Options', 'nosniff')
   .header('Content-Security-Policy', `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`).send(html);
 const nonce = () => randomBytes(16).toString('base64');
-const upload = async (req: FastifyRequest) => {
-  if (!req.isMultipart()) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Send the file as an upload' });
-  const part = await req.file(); if (!part) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'No file was sent' });
-  const fields: Record<string, string> = {}; for (const [k, v] of Object.entries(part.fields ?? {})) { const x = v as { value?: unknown }; if (x && typeof x.value === 'string') fields[k] = x.value; }
-  return { data: await part.toBuffer(), fields };
-};
+const upload = (req: FastifyRequest) => readUpload(req, MAX_DOCUMENT);
 
 @Controller('v1/properties/:propertyId')
 export class DocumentsController {
@@ -81,9 +77,8 @@ export class GuestDocumentsController {
   @Public() @Post('booking/:token/slips') @HttpCode(201)
   async slip(@Param('token') token: string, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     reply.header('Cache-Control', 'no-store');
-    const { data, fields } = await upload(req);
-    const f = parse(S.SlipFields, fields);
-    return this.portal.withToken(token, (id) => this.svc.submitGuest(id, data, f));
+    // the link is checked before the slip is read: nobody without one gets an upload held in memory
+    return this.portal.withToken(token, async (id) => { const { data, fields } = await upload(req); return this.svc.submitGuest(id, data, parse(S.SlipFields, fields)); });
   }
   @Public() @Get('booking/:token/slips/:slipId/file')
   async slipFile(@Param('token') token: string, @Param('slipId', uuid()) slipId: string, @Res({ passthrough: true }) reply: FastifyReply) {

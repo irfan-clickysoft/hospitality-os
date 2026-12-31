@@ -123,6 +123,19 @@ export class BranchesService {
       WHERE p.tenant_id = ${t} AND f.reservation_id = ${id} AND p.posting_type IN ('CHARGE','TAX','DISCOUNT','ADJUSTMENT','REVERSAL') AND p.txn_code NOT LIKE 'BRANCH_TRANSFER%'`.execute(trx);
     if (BigInt(charged.rows[0]!.n) !== 0n) throw fail(409, 'HAS_CHARGES', 'This booking has charges on its bill. Settle or reverse them before moving it');
     if (bills.some((b) => b.folio_type === 'WINDOW' && BigInt(b.balance_minor) !== 0n)) throw fail(409, 'HAS_CHARGES', 'A bill window of this booking has a balance');
+    // the booking here ends without a fee. Where cancelling it now would carry one (inside its cancellation window, or a rate that cannot be refunded), the move
+    // waives that fee, so it needs what waiving it on a cancellation needs: the right to waive fees here, with a fresh code
+    const pFrom = await this.res.prop(trx, fromPid);
+    let fee = 0n; for (const l of live) fee += (await this.res.lineFee(trx, pFrom, l, 'CANCEL', now)).fee;
+    if (fee > 0n) {
+      if ((await this.authz.check(userId, { permission: 'reservation.waive_fee', scope: { propertyId: fromPid } })).effect !== 'ALLOW') {
+        throw fail(403, 'MOVE_WAIVES_FEE', `Cancelling this booking here now carries a fee of ${fmt(fee, res.currency).amount}. Moving it waives that fee, so it needs someone who may waive fees.`, { fee: fmt(fee, res.currency), permission: 'reservation.waive_fee' });
+      }
+      await this.res.requireFreshMfa();
+    }
+    // a bank transfer still being checked is not yet money held, so it cannot go with the booking; checked later here, it would land on the cancelled booking
+    const checking = bills.length ? await trx.selectFrom('payment').select(['id', 'amount_minor']).where('folio_id', 'in', bills.map((b) => b.id)).where('status', '=', 'PENDING_VERIFICATION').execute() : [];
+    if (checking.length) throw fail(409, 'PAYMENT_BEING_CHECKED', `A payment of ${fmt(checking.reduce((a, x) => a + BigInt(x.amount_minor), 0n), res.currency).amount} on this booking is still being checked. Verify or reject it before moving the booking.`, { payments: checking.map((x) => x.id) });
     const guestBill = bills.find((b) => b.folio_type === 'GUEST');
     const held = guestBill && BigInt(guestBill.balance_minor) < 0n ? -BigInt(guestBill.balance_minor) : 0n;
     if (held > 0n && from.currency !== to.currency) throw fail(409, 'CURRENCY_MISMATCH', `The deposit is in ${from.currency} and ${to.name} works in ${to.currency}. Refund it here and take it again there`);
@@ -138,7 +151,8 @@ export class BranchesService {
     const alerts = await trx.selectFrom('reservation_alert').select(['moment', 'message', 'created_by']).where('vip', '=', false).where('reservation_id', '=', id).where('done_at', 'is', null).where('removed_at', 'is', null).execute();
     if (alerts.length) await trx.insertInto('reservation_alert').values(alerts.map((a) => ({ tenant_id: t, property_id: to.id, reservation_id: newId, moment: a.moment, message: a.message, created_by: a.created_by }))).execute();
 
-    await this.agents.carry(trx, id, { propertyId: to.id, reservationId: newId }, from.currency === to.currency);
+    // an agent paid a fixed amount in this branch's money cannot go to a branch in another: left behind, and the move says so (D-112)
+    const agentLeft = await this.agents.carry(trx, id, { propertyId: to.id, reservationId: newId }, from.currency === to.currency);
 
     // 2. the deposit moves: off this bill, onto the new one; the books see one branch owing the other
     if (held > 0n) {
@@ -154,12 +168,14 @@ export class BranchesService {
     await this.payments.syncGuarantee(trx, from.id, id);
     await this.payments.syncGuarantee(trx, to.id, newId);
     const deposit = held > 0n ? fmt(held, from.currency) : null;
-    await this.res.history(trx, from.id, id, { action: 'MOVED_TO_BRANCH', reason: i.reason, details: { propertyId: to.id, branch: to.name, reservationId: newId, confirmationNo: newConf, deposit: deposit?.amount ?? null } });
-    await this.res.history(trx, to.id, newId, { action: 'MOVED_FROM_BRANCH', reason: i.reason, details: { propertyId: from.id, branch: from.name, reservationId: id, confirmationNo: res.confirmation_no, deposit: deposit?.amount ?? null } });
+    const agentNote = agentLeft ? { agentLeft: { agentId: agentLeft.agentId, name: agentLeft.name, amount: agentLeft.amount.amount, currency: agentLeft.amount.currency } } : {};
+    await this.res.history(trx, from.id, id, { action: 'MOVED_TO_BRANCH', reason: i.reason, details: { propertyId: to.id, branch: to.name, reservationId: newId, confirmationNo: newConf, deposit: deposit?.amount ?? null, ...agentNote } });
+    await this.res.history(trx, to.id, newId, { action: 'MOVED_FROM_BRANCH', reason: i.reason, details: { propertyId: from.id, branch: from.name, reservationId: id, confirmationNo: res.confirmation_no, deposit: deposit?.amount ?? null, ...agentNote } });
     for (const [pid, rid, other] of [[from.id, id, newConf], [to.id, newId, res.confirmation_no]] as const) {
-      await this.audit.record(trx, { action: 'reservation.moved_branch', resourceType: 'reservation', resourceId: rid, propertyId: pid, after: { from: from.code, to: to.code, other, deposit: deposit?.amount ?? '0', reason: i.reason } });
+      await this.audit.record(trx, { action: 'reservation.moved_branch', resourceType: 'reservation', resourceId: rid, propertyId: pid, after: { from: from.code, to: to.code, other, deposit: deposit?.amount ?? '0', reason: i.reason, ...agentNote } });
     }
-    return { from: { propertyId: from.id, branch: from.name, reservationId: id, confirmationNo: res.confirmation_no }, to: { propertyId: to.id, branch: to.name, reservationId: newId, confirmationNo: newConf }, deposit };
+    return { from: { propertyId: from.id, branch: from.name, reservationId: id, confirmationNo: res.confirmation_no }, to: { propertyId: to.id, branch: to.name, reservationId: newId, confirmationNo: newConf }, deposit,
+      agentLeft: agentLeft ? { name: agentLeft.name, amount: agentLeft.amount } : null };
   }
 }
 

@@ -34,7 +34,12 @@ describe('connecting an app by login (MCP authorization)', () => {
     const p = pkce();
     const q = (o: Record<string, string> = {}) => `/v1/oauth/authorize?${form({ response_type: 'code', client_id: clientId, redirect_uri: 'https://vapi.example/oauth/callback', state: 'xyz', code_challenge: p.challenge, code_challenge_method: 'S256', scope: 'guest_info.read callback.write', resource: 'https://stay360.example/v1/mcp', ...o })}`;
     const wrongBack = await app.inject({ method: 'GET', url: q({ redirect_uri: 'https://evil.example/cb' }) }); expect(wrongBack.statusCode).toBe(400); expect(wrongBack.headers.location).toBeUndefined();     // never redirected to an unregistered address
-    const noPkce = await app.inject({ method: 'GET', url: q({ code_challenge_method: 'plain' }) }); expect(noPkce.headers.location).toContain('error=invalid_request');
+    // a request that fails is not sent to the app's address by itself (anyone may register any https address): the page offers the way back
+    const noPkce = await app.inject({ method: 'GET', url: q({ code_challenge_method: 'plain' }) }); expect(noPkce.statusCode).toBe(400); expect(noPkce.headers.location).toBeUndefined();
+    expect(noPkce.body).toContain('href="https://vapi.example/oauth/callback?error=invalid_request&amp;error_description='); expect(noPkce.body).toContain('state=xyz');
+    const evil = (await app.inject({ method: 'POST', url: '/v1/oauth/register', payload: { client_name: 'Bounce', redirect_uris: ['https://evil.example/x'] } })).json().client_id;
+    const bounce = await app.inject({ method: 'GET', url: `/v1/oauth/authorize?${form({ response_type: 'token', client_id: evil, redirect_uri: 'https://evil.example/x', state: '"><script>' })}` });
+    expect(bounce.statusCode).toBe(400); expect(bounce.headers.location).toBeUndefined(); expect(bounce.body).not.toContain('<script>');
     const go = await app.inject({ method: 'GET', url: q() }); expect(go.statusCode).toBe(302);
     const reqId = new URL(go.headers.location!.replace('/#/', '/')).searchParams.get('request')!; expect(go.headers.location).toContain('https://stay360.example/#/connect?request=');
     // the consent screen; the front desk cannot approve, a manager can
@@ -52,7 +57,6 @@ describe('connecting an app by login (MCP authorization)', () => {
     const tok = await post('/v1/oauth/token', { ...base, code_verifier: p.verifier }); expect(tok.statusCode, tok.body).toBe(200);
     expect(tok.headers['cache-control']).toBe('no-store');
     const t1 = tok.json(); expect(t1).toMatchObject({ token_type: 'Bearer', expires_in: 3600, scope: 'guest_info.read' });
-    expect((await post('/v1/oauth/token', { ...base, code_verifier: p.verifier })).json().error).toBe('invalid_grant');                  // a code works once
     // the access token opens the MCP server, with only what was approved
     const tools = (await mcp(t1.access_token)).json().result.tools.map((x: any) => x.name); expect(tools).toContain('check_availability'); expect(tools).not.toContain('request_callback');
     // refresh rotates; presenting the old refresh token again cuts the whole family off
@@ -77,9 +81,19 @@ describe('connecting an app by login (MCP authorization)', () => {
     const ok2 = (await app.inject({ method: 'POST', url: `/v1/oauth/requests/${await start()}/approve`, headers: OM, payload: { propertyIds: [T.propertyIds[0]], scopes: ['guest_info.read'] } })).json();
     const t = (await post('/v1/oauth/token', { grant_type: 'authorization_code', code: new URL(ok2.redirect).searchParams.get('code')!, client_id: clientId, redirect_uri: 'http://localhost:6274/cb', code_verifier: p.verifier })).json();
     expect((await mcp(t.access_token)).statusCode).toBe(200);
-    const conn = (await app.inject({ method: 'GET', url: '/v1/integrations', headers: O })).json().items.find((c: any) => c.kind === 'OAUTH' && c.name === 'Tool' && !c.revokedAt);
-    await app.inject({ method: 'POST', url: `/v1/integrations/${conn.id}/disconnect`, headers: O });
+    // a code works once: presented again, whoever holds it should not, so the tokens it gave are cut off too, and that is recorded
+    const replay = await post('/v1/oauth/token', { grant_type: 'authorization_code', code: new URL(ok2.redirect).searchParams.get('code')!, client_id: clientId, redirect_uri: 'http://localhost:6274/cb', code_verifier: p.verifier });
+    expect(replay.json().error).toBe('invalid_grant');
     expect((await mcp(t.access_token)).statusCode).toBe(401);
     expect((await post('/v1/oauth/token', { grant_type: 'refresh_token', refresh_token: t.refresh_token, client_id: clientId })).json().error).toBe('invalid_grant');
+    expect((await adminDb.selectFrom('audit_log').select('reason_code').where('tenant_id', '=', T.tenantId).where('action', '=', 'integration.code_reuse').execute()).map((x) => x.reason_code)).toEqual(['TOKEN_REUSE']);
+    // a fresh login, for the disconnect below
+    const ok3 = (await app.inject({ method: 'POST', url: `/v1/oauth/requests/${await start()}/approve`, headers: OM, payload: { propertyIds: [T.propertyIds[0]], scopes: ['guest_info.read'] } })).json();
+    const t3 = (await post('/v1/oauth/token', { grant_type: 'authorization_code', code: new URL(ok3.redirect).searchParams.get('code')!, client_id: clientId, redirect_uri: 'http://localhost:6274/cb', code_verifier: p.verifier })).json();
+    expect((await mcp(t3.access_token)).statusCode).toBe(200);
+    const conn = (await app.inject({ method: 'GET', url: '/v1/integrations', headers: O })).json().items.find((c: any) => c.kind === 'OAUTH' && c.name === 'Tool' && !c.revokedAt);
+    await app.inject({ method: 'POST', url: `/v1/integrations/${conn.id}/disconnect`, headers: O });
+    expect((await mcp(t3.access_token)).statusCode).toBe(401);
+    expect((await post('/v1/oauth/token', { grant_type: 'refresh_token', refresh_token: t3.refresh_token, client_id: clientId })).json().error).toBe('invalid_grant');
   });
 });

@@ -11,12 +11,16 @@ import type { BillCorrection, FolioView, Posting } from './types.js';
 
 const MONEY_IN = ['PAYMENT', 'DEPOSIT_RECEIVED', 'REFUND', 'REVERSAL', 'TAX'];
 
+/** Fees decided in their own place, by someone allowed to waive them: a cancellation or no-show fee on the booking, an early or late fee at check-in or check-out, damage on its case. */
+const OWN_WAY = ['PENALTY', 'TIMING_FEE', 'DAMAGE'];
+const originOf = (p: Posting) => p.origin ?? p.sourceType;
+
 /**
- * The lines of a bill that can be put right here. Payments are cancelled or refunded, a cancellation or no-show charge is waived
- * by a manager on the booking (only someone who corrects bills may also take it off here), tax goes with its charge, and an amount moved to or from the group's bill is moved back there.
+ * The lines of a bill that can be put right here. Payments are cancelled or refunded, fees decided in their own place are not asked about here
+ * (only someone who corrects bills may take one off here), tax goes with its charge, and an amount moved to or from the group's bill is moved back there.
  */
 export const correctable = (f: FolioView | null | undefined, direct: boolean): Posting[] => (f?.folio?.status !== 'OPEN' ? []
-  : f.postings.filter((p) => !p.reversed && !MONEY_IN.includes(p.type) && (!p.parentId || p.type === 'DISCOUNT') && (direct || p.sourceType !== 'PENALTY') && p.sourceType !== 'GROUP_TRANSFER' && p.sourceType !== 'BRANCH_MOVE'));
+  : f.postings.filter((p) => !p.reversed && !MONEY_IN.includes(p.type) && (!p.parentId || p.type === 'DISCOUNT') && (direct || !OWN_WAY.includes(originOf(p))) && p.sourceType !== 'GROUP_TRANSFER' && p.sourceType !== 'BRANCH_MOVE'));
 export const isOpenCorrection = (c: BillCorrection) => c.status === 'REQUESTED';
 
 /**
@@ -30,12 +34,13 @@ export function CorrectLineSheet({ f, posting, lines, onDone, onClose }: { f: Fo
   const choices = posting ? [] : (lines ?? correctable(f, direct)).filter((p) => direct || !waiting.has(p.id));
   const [id, setId] = useState(posting?.id ?? (choices.length === 1 ? choices[0]!.id : ''));
   const p = posting ?? choices.find((x) => x.id === id);
-  const typed = p?.type === 'CHARGE' && p.sourceType === 'MANUAL';                                        // only a charge that staff typed in can have another amount; the rest can only come off
+  const typed = p?.type === 'CHARGE' && originOf(p) === 'MANUAL';                                        // only a charge that staff typed in (wherever it was moved since) can have another amount; the rest can only come off
   const [how, setHow] = useState<'amount' | 'off'>('amount'); const [amount, setAmount] = useState(''); const [reason, setReason] = useState('');
   const { busy, problem, run } = useAction();
   const right = typed && how === 'amount' ? readAmount(amount) : null;
   const same = !!right && !!p && Math.round(Number(right) * 100) === Math.round(Number(p.amount.amount) * 100);
-  const ready = !!p && reason.trim().length >= 3 && (!typed || how === 'off' || (!!right && !same));
+  const more = !!right && !!p && Math.round(Number(right) * 100) > Math.round(Number(p.amount.amount) * 100);     // a correction only lowers a charge: more is a new charge for the difference
+  const ready = !!p && reason.trim().length >= 3 && (!typed || how === 'off' || (!!right && !same && !more));
   const discounted = !!p && f.postings.some((x) => x.parentId === p.id && x.type === 'DISCOUNT' && !x.reversed);
   const go = async () => {
     const body = { reason: reason.trim(), ...(right ? { rightAmount: right } : {}) };
@@ -57,7 +62,7 @@ export function CorrectLineSheet({ f, posting, lines, onDone, onClose }: { f: Fo
       </fieldset>}
       {typed && how === 'amount' && <>
         <label>{t('bc.rightAmount')}<input inputMode="decimal" dir="ltr" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus={!!posting} /></label>
-        {same ? <p className="error small" role="alert">{t('err.SAME_AMOUNT')}</p> : amount.trim() && !right ? <p className="error small" role="alert">{t('chg.badAmount')}</p> : null}
+        {same ? <p className="error small" role="alert">{t('err.SAME_AMOUNT')}</p> : more ? <p className="error small" role="alert">{t('err.RAISE_NOT_ALLOWED')}</p> : amount.trim() && !right ? <p className="error small" role="alert">{t('chg.badAmount')}</p> : null}
       </>}
       {p && !typed && <p className="small">{t(p.type === 'DISCOUNT' ? 'bc.offDiscount' : 'bc.offOnly')}</p>}
       {discounted && <p className="small">{t('bc.discountToo')}</p>}

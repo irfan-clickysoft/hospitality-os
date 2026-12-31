@@ -27,6 +27,15 @@ describe('the day a guest arrives on', () => {
     expect(auditLate({ businessDate: '2026-10-31', timezone: TZ, now: ms('2026-11-08', '10:00') })).toBe(false);
     expect(auditLate({ businessDate: '2026-11-07', timezone: TZ, now: ms('2026-11-08', '01:00') })).toBe(true);
   });
+  it('changes over at 6 AM by the hotel’s clock, also on the days the clocks go forward or back (D-97)', () => {
+    const NY = 'America/New_York';
+    const ny = (businessDate: string, date: string, time: string) => arrivalDay({ businessDate, timezone: NY, now: zonedToUtcMs(date, time, NY) });
+    expect(ny('2026-03-07', '2026-03-08', '05:59')).toBe('2026-03-07');            // the clocks went forward at 2 AM
+    expect(ny('2026-03-07', '2026-03-08', '06:00')).toBe('2026-03-08');
+    expect(ny('2026-10-31', '2026-11-01', '05:30')).toBe('2026-10-31');            // the clocks went back at 2 AM
+    expect(ny('2026-10-31', '2026-11-01', '06:00')).toBe('2026-11-01');
+    expect(ny('2026-07-01', '2026-07-02', '05:59')).toBe('2026-07-01'); expect(ny('2026-07-01', '2026-07-02', '06:00')).toBe('2026-07-02');
+  });
   it('what can still change of a stay starts on the open date, or on the arrival when that is later', () => {
     expect(openFrom('2026-11-07', { arrival: '2026-11-05' })).toBe('2026-11-07');
     expect(openFrom('2026-11-07', { arrival: '2026-11-08' })).toBe('2026-11-08');
@@ -117,8 +126,14 @@ describe('a booking for today, before last night’s audit is run', () => {
     const b = await branch(); const a = await booking(b, '2026-11-10', '2026-11-12'), late = await booking(b, '2026-11-09', '2026-11-12'), over = await booking(b, '2026-11-08', '2026-11-10');
     at('2026-11-10', '11:00');
     await ok(checkIn(b, a, '101')); expect((await line(a)).checked_in_business_date).toBe('2026-11-10');
-    expect((await ok(checkIn(b, late, '102'))).checkIn).toMatchObject({ lateArrival: true });
-    await code(checkIn(b, over, '103'), 422, 'STAY_ENDED');
+    // a stay that starts on a day still open is dated that day, as it is one audit late: that day's audit charges its night, so it is not a late arrival
+    expect((await ok(checkIn(b, late, '102'))).checkIn).toMatchObject({ lateArrival: false }); expect((await line(late)).checked_in_business_date).toBe('2026-11-09');
+    await ok(checkIn(b, over, '103')); expect((await line(over)).checked_in_business_date).toBe('2026-11-08');
+    await audit(b); await audit(b); await audit(b);                                                     // the 7th, 8th and 9th
+    expect(String((await adminDb.selectFrom('property').select('business_date').where('id', '=', b.pid).executeTakeFirstOrThrow()).business_date).slice(0, 10)).toBe('2026-11-10');
+    expect(await nightsOn(b, late)).toEqual([['Room 2026-11-09', '2026-11-09']]);
+    expect(await nightsOn(b, over)).toEqual([['Room 2026-11-08', '2026-11-08'], ['Room 2026-11-09', '2026-11-09']]);
+    await code(act(b, late, 'undo-check-in', { reason: 'Wrong booking' }), 422, 'TOO_LATE');
   });
 
   it('a guest booked for last night who comes in the morning is on their booking as before', async () => {
@@ -265,5 +280,139 @@ describe('the lists of the day while the audit is late', () => {
     // the room the guest leaves is wanted today: its cleaning comes first
     await pay(b, leaves, '12000'); await ok(checkOut(b, leaves));
     expect(await adminDb.selectFrom('housekeeping_task').select('priority').where('room_id', '=', b.room['102']!).where('task_type', '=', 'CHECKOUT_CLEAN').executeTakeFirstOrThrow()).toMatchObject({ priority: 2 });
+  });
+});
+
+const stock = (b: B) => adminDb.selectFrom('inventory_day').select(['business_date', 'reserved']).where('property_id', '=', b.pid).where('room_type_id', '=', b.rt)
+  .where('business_date', 'in', ['2026-11-07', '2026-11-08']).orderBy('business_date').execute().then((xs) => xs.map((x) => [String(x.business_date).slice(0, 10), x.reserved]));
+const settle = async (b: B, g: G) => { const due = (await folio(b, g)).projection.balanceLeavingToday.amount; if (Number(due) > 0) await pay(b, g, due); };
+
+describe('guests who leave in the morning, before last night’s audit is run', () => {
+  it('keep last night sold: a walk-in set to last night is not put in a room someone slept in, nor sold more rooms than there are', async () => {
+    const b = await branch(); const gs: G[] = [];
+    for (const k of ['101', '102', '103']) { const g = await booking(b, '2026-11-07', '2026-11-08'); at('2026-11-07', '15:00'); await ok(checkIn(b, g, k)); gs.push(g); }
+    at('2026-11-08', '07:00'); for (const g of gs) { await settle(b, g); await ok(checkOut(b, g)); }
+    expect(await stock(b)).toEqual([['2026-11-07', 3], ['2026-11-08', 0]]);                           // the night they slept stays sold
+    for (const k of ['101', '102', '103']) await ok(call('PUT', u(b, `housekeeping/rooms/${b.room[k]}/status`), O, { status: 'CLEAN' }));
+    at('2026-11-08', '08:00');
+    await code(walkIn(b, { arrival: '2026-11-07', nights: 1, roomId: b.room['101'] }), 409, 'ROOM_SLEPT_IN');
+    const w = await ok(walkIn(b, { arrival: '2026-11-07', nights: 1 }), 201);
+    expect(w.checkIn.room.number).toBe('104');                                                         // the one room nobody slept in
+    await code(walkIn(b, { arrival: '2026-11-07', nights: 1 }), 409, 'NO_ROOM_READY');                // and the night is sold out
+    expect((await ok(walkIn(b), 201)).checkIn.room.number).not.toBe('104');                            // tonight the rooms are free again
+    at('2026-11-08', '13:00'); await audit(b);                                                          // the stock check finds nothing wrong
+    expect((await report(b, '2026-11-07')).occupancy.roomsSold).toBe(4);
+  });
+
+  it('a guest who leaves the same evening, before the night is over, gives it back: the room is sold again that night', async () => {
+    const b = await branch(); const g = await booking(b, '2026-11-07', '2026-11-08');
+    at('2026-11-07', '14:00'); await ok(checkIn(b, g, '101'));
+    at('2026-11-07', '18:00'); await settle(b, g); await ok(checkOut(b, g, { reason: 'Needed the room for a few hours' }));
+    expect(await stock(b)).toEqual([['2026-11-07', 0], ['2026-11-08', 0]]);
+    expect(await adminDb.selectFrom('reservation_room').select(['kept_from', 'kept_to']).where('id', '=', g.line).executeTakeFirstOrThrow()).toEqual({ kept_from: null, kept_to: null });
+    await ok(call('PUT', u(b, `housekeeping/rooms/${b.room['101']}/status`), O, { status: 'CLEAN' }));
+    at('2026-11-07', '21:00');
+    expect((await ok(walkIn(b, { roomId: b.room['101'] }), 201)).checkIn.room.number).toBe('101');
+    at('2026-11-07', '23:30'); await audit(b);
+  });
+
+  it('an early departure keeps only the night slept; undoing a check-out takes the stay back once', async () => {
+    const b = await branch(); const early = await booking(b, '2026-11-07', '2026-11-09'), g = await booking(b, '2026-11-07', '2026-11-08');
+    at('2026-11-07', '15:00'); await ok(checkIn(b, early, '101')); await ok(checkIn(b, g, '102'));
+    at('2026-11-08', '07:00'); await settle(b, early); await ok(checkOut(b, early, { reason: 'Plans changed' }));
+    expect(await stock(b)).toEqual([['2026-11-07', 2], ['2026-11-08', 0]]);                           // the 8th, not slept, is back on sale
+    await settle(b, g); await ok(checkOut(b, g));
+    expect(await stock(b)).toEqual([['2026-11-07', 2], ['2026-11-08', 0]]);
+    await ok(call('POST', u(b, `reservations/${g.id}/rooms/${g.line}/undo-check-out`), OM, { reason: 'Checked out the wrong room' }));
+    expect(await stock(b)).toEqual([['2026-11-07', 2], ['2026-11-08', 0]]);                           // not counted twice
+    expect((await adminDb.selectFrom('reservation_room').select('kept_from').where('id', '=', g.line).executeTakeFirstOrThrow()).kept_from).toBeNull();
+    await ok(checkOut(b, g));
+    expect(await stock(b)).toEqual([['2026-11-07', 2], ['2026-11-08', 0]]);
+    at('2026-11-08', '13:00'); await audit(b);                                                          // the stock check finds nothing wrong
+  });
+});
+
+describe('the short-stay rule while the audit is late', () => {
+  it('a guest entered in the morning as come last night pays the night; one who came at 3 AM and left at 7 is a short stay', async () => {
+    const rule = async (b: B) => { const v = (await ok(call('GET', `/v1/properties/${b.pid}`, O))).version; await ok(call('PATCH', `/v1/properties/${b.pid}`, O, { version: v, shortStayRule: RULE })); };
+    const b = await branch(); await rule(b);
+    at('2026-11-08', '08:00');
+    const r = await ok(walkIn(b, { arrival: '2026-11-07' }), 201); const g = { id: r.id, line: r.lines[0].id };
+    at('2026-11-08', '11:00');
+    expect((await ok(call('GET', u(b, `reservations/${g.id}/rooms/${g.line}/check-out-preview`), b.desk))).eligible).toBe(false);
+    const b2 = await branch(); await rule(b2);
+    at('2026-11-08', '03:00');
+    const r2 = await ok(walkIn(b2), 201); const g2 = { id: r2.id, line: r2.lines[0].id };
+    at('2026-11-08', '07:00');
+    expect((await ok(call('GET', u(b2, `reservations/${g2.id}/rooms/${g2.line}/check-out-preview`), b2.desk))).eligible).toBe(true);
+  });
+});
+
+describe('booking-ahead limits while the audit is late', () => {
+  it('count from today: a same-day rate is sold for today, a book-a-day-ahead rate is not', async () => {
+    const b = await branch();
+    const plan = async (c: string, extra: object, amount: string, sortOrder: number) => {
+      const id = (await ok(call('POST', `/v1/properties/${b.pid}/rate-plans`, O, { code: c, name: c, residency: 'RESIDENT', sortOrder, cancellationRule: { freeUntilHoursBefore: 0, feeType: 'NIGHTS', feeValue: 0 }, noShowRule: { feeType: 'NIGHTS', feeValue: 1 }, ...extra }), 201)).id as string;
+      await ok(call('PUT', `/v1/properties/${b.pid}/rate-plans/${id}/base-rates`, O, { items: [{ roomTypeId: b.rt, amount, extraAdult: '0', extraChild: '0' }] })); return id;
+    };
+    const sameDay = await plan('SAMEDAY', { maxAdvanceDays: 0, channels: ['WALKIN'] }, '9000', -2);
+    const ahead = await plan('ADV1', { minAdvanceDays: 1, channels: ['WALKIN'] }, '8000', -3);
+    at('2026-11-08', '10:00');
+    const q = await ok(call('POST', u(b, 'quotes'), O, { arrival: '2026-11-08', departure: '2026-11-09', adults: 1, roomTypeId: b.rt, channel: 'WALKIN' }));
+    expect(q.options.map((o: any) => o.plan.code)).toEqual(expect.arrayContaining(['SAMEDAY']));
+    expect(q.options.map((o: any) => o.plan.code)).not.toContain('ADV1');
+    await ok(walkIn(b, { ratePlanId: sameDay }), 201);
+    const r = await code(walkIn(b, { ratePlanId: ahead }), 409, 'NOT_SELLABLE');
+    expect(r.reasons.map((x: any) => x.code)).toContain('BOOK_TOO_LATE');
+  });
+});
+
+describe('two audits late', () => {
+  it('a stay from last night is dated last night, one night or two; once that night is closed its check-in stays', async () => {
+    const b = await branch(); await setBd(b, '2026-11-06');
+    const one = await booking(b, '2026-11-07', '2026-11-08'), two = await booking(b, '2026-11-07', '2026-11-09');
+    at('2026-11-08', '08:00');
+    await ok(checkIn(b, one, '101')); await ok(checkIn(b, two, '102'));
+    expect(await line(one)).toMatchObject({ status: 'CHECKED_IN', checked_in_business_date: '2026-11-07' });
+    expect(await line(two)).toMatchObject({ status: 'CHECKED_IN', checked_in_business_date: '2026-11-07' });
+    await audit(b); await audit(b);                                                                     // the 6th, then the 7th
+    await code(act(b, two, 'undo-check-in', { reason: 'Wrong booking' }), 422, 'TOO_LATE');
+    expect(await nightsOn(b, two)).toHaveLength(1);
+  });
+});
+
+describe('the dates of the day while the audit is late (D-94 to D-96)', () => {
+  it('a morning check-out is that morning’s departure, before the audit and after it; the audit’s report lists in house only who was (D-94, D-95)', async () => {
+    const b = await branch(); const g = await booking(b, '2026-11-07', '2026-11-08'), stays = await booking(b, '2026-11-07', '2026-11-09'), c = await booking(b, '2026-11-08', '2026-11-09');
+    at('2026-11-07', '15:00'); await ok(checkIn(b, g, '101')); await ok(checkIn(b, stays, '103'));
+    at('2026-11-08', '09:00'); await settle(b, g); await ok(checkOut(b, g));
+    expect(await line(g)).toMatchObject({ status: 'CHECKED_OUT', checked_out_business_date: '2026-11-08' });
+    at('2026-11-08', '10:00'); await ok(checkIn(b, c, '102'));
+    expect((await line(c)).checked_in_business_date).toBe('2026-11-08');
+    at('2026-11-08', '13:00'); await audit(b);
+    const t = await today(b);
+    expect(t.departures.map((x: any) => x.lineId)).toContain(g.line); expect(t.arrivals.map((x: any) => x.lineId)).toContain(c.line);
+    const review = await ok(call('GET', u(b, 'day-review?date=2026-11-08'), O));
+    expect(review.counts).toMatchObject({ arrived: 1, left: 1 });
+    // the report of the 7th: the guest who left on the 8th slept there on the 7th; the guest who came on the 8th was not in house
+    const rep = await report(b, '2026-11-07');
+    expect(rep.movement).toMatchObject({ departures: 0, inHouse: 1 }); expect(rep.occupancy.roomsSold).toBe(2);
+    expect(rep.lists.inHouse.map((x: any) => x.room)).toEqual(['103']);
+    // the check-out can be undone today, as the check-in of the guest who came this morning can
+    await ok(call('POST', u(b, `reservations/${g.id}/rooms/${g.line}/undo-check-out`), OM, { reason: 'Checked out the wrong room' }));
+    expect((await line(g)).status).toBe('CHECKED_IN');
+  });
+
+  it('a walk-in can have come last night at the earliest, however many audits are late; a stay entered after the fact is marked so (D-96)', async () => {
+    const b = await branch(); await setBd(b, '2026-11-05'); at('2026-11-08', '10:00');
+    await code(walkIn(b, { arrival: '2026-11-05', nights: 4 }), 422, 'WALK_IN_DATE');
+    await code(walkIn(b, { arrival: '2026-11-06', nights: 3 }), 422, 'WALK_IN_DATE');
+    const r = await ok(walkIn(b, { arrival: '2026-11-07', nights: 2 }), 201);
+    expect((await line({ id: r.id, line: r.lines[0].id })).checked_in_business_date).toBe('2026-11-07');
+    // one audit late, the stay is dated on the open date itself: still a guest entered the morning after
+    const c = await branch(); at('2026-11-08', '08:00');
+    const w = await ok(walkIn(c, { arrival: '2026-11-07', nights: 2 }), 201);
+    const h = await adminDb.selectFrom('reservation_history').select('details').where('reservation_id', '=', w.id).where('action', '=', 'CHECK_IN_DETAILS').executeTakeFirstOrThrow();
+    expect(h.details).toMatchObject({ arrivedOn: '2026-11-07', businessDate: '2026-11-07', today: '2026-11-08' });
   });
 });

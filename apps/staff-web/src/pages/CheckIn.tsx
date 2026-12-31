@@ -24,14 +24,14 @@ import { ErrorLine, hkNotReady } from '../ui/kit.js';
 import { Link, navigate, useSetQuery } from '../shell/router.js';
 import type { Stay } from './useStay.js';
 import { DueAlerts, dueAlerts } from '../desk/Alerts.js';
+import { homeCountry, idTypes, usualId } from '../lib/home.js';
 
-const ID_TYPES = ['CNIC', 'NICOP', 'PASSPORT', 'DRIVING_LICENSE', 'OTHER'] as const;
 type Errors = OccErrors;
 const LABEL: Record<keyof Errors, Key> = { fullName: 'ci.name', idType: 'ci.idType', idNumber: 'ci.idNumber', nationality: 'ci.nationality', idExpiry: 'ci.expiry' };
 
 const draftKey = (lineId: string) => `hos.draft.checkin.v1.${lineId}`;
 /** The draft lives on this device. ID numbers are never written to it: they are sensitive, and a shared desk PC is not a safe place for them. */
-const loadDraft = (lineId: string): Occupant[] | null => { try { const d = JSON.parse(localStorage.getItem(draftKey(lineId)) ?? 'null') as { occupants: Omit<Occupant, 'idNumber'>[] } | null; return d ? d.occupants.map((o) => ({ ...blankOccupant(), ...o, idNumber: '', onFile: false, pre: undefined })) : null; } catch { return null; } };
+const loadDraft = (lineId: string): Occupant[] | null => { try { const d = JSON.parse(localStorage.getItem(draftKey(lineId)) ?? 'null') as { occupants: Omit<Occupant, 'idNumber'>[] } | null; return d ? d.occupants.map((o) => ({ ...blankOccupant(), ...o, idType: (idTypes() as readonly string[]).includes(o.idType) ? o.idType : usualId(), idNumber: '', onFile: false, pre: undefined })) : null; } catch { return null; } };
 
 /** Full-page check-in inside the workspace: room, guests, confirm. The context rail stays on screen; problems are shown where they are and before anything is submitted. */
 export function CheckIn({ stay }: { stay: Stay }) {
@@ -131,7 +131,7 @@ export function CheckIn({ stay }: { stay: Stay }) {
         {pre.data?.sent && !occ.some((o) => o.pre !== undefined) && <PreCheckinOffer data={pre.data} reservationId={res.id} onUse={() => {
           const d = pre.data!; if (!d.sent) return;
           edited.current = true;
-          setOcc(d.guests.map((g) => ({ ...blankOccupant(g.fullName, foreign), ageGroup: g.ageGroup, nationality: g.nationality ?? (foreign ? '' : 'PK'), idType: g.idType ?? (foreign ? 'PASSPORT' : 'CNIC'),
+          setOcc(d.guests.map((g) => ({ ...blankOccupant(g.fullName, foreign), ageGroup: g.ageGroup, nationality: g.nationality ?? (foreign ? '' : homeCountry()), idType: g.idType ?? usualId(foreign),
             idNumber: g.hasId ? g.idMasked ?? '' : '', idExpiry: g.idExpiry ?? '', relationship: g.relationship ?? '', pre: g.hasId ? g.index : undefined })));
           if (d.purposeOfVisit && !purpose) setPurpose(d.purposeOfVisit);
         }} />}
@@ -145,11 +145,11 @@ export function CheckIn({ stay }: { stay: Stay }) {
               {i === 0 && onFile?.found && !o.onFile && o.pre === undefined && <IdOnFileOffer info={onFile} onUse={() => set(0, { fullName: onFile.fullName ?? o.fullName, idType: onFile.idType ?? o.idType, idNumber: onFile.masked ?? '', nationality: onFile.nationality ?? o.nationality, idExpiry: onFile.expiry ?? '', onFile: true })} />}
               {o.pre !== undefined ? <PreIdUsed type={o.idType} masked={o.idNumber} onClear={() => set(i, { pre: undefined, idNumber: '', idExpiry: '' })} />
                 : o.onFile ? <IdOnFileUsed type={o.idType} masked={o.idNumber} onClear={() => set(i, { onFile: false, idNumber: '', idExpiry: '' })} /> : <div className="grid2">
-                <Field label={t('ci.idType')} required error={show('idType')}>{(p) => <select {...p} value={o.idType} onChange={(x) => set(i, { idType: x.target.value })} onBlur={() => blur('idType')}>{ID_TYPES.map((k) => <option key={k} value={k}>{t(`ci.id.${k}` as Key)}</option>)}</select>}</Field>
+                <Field label={t('ci.idType')} required error={show('idType')}>{(p) => <select {...p} value={o.idType} onChange={(x) => set(i, { idType: x.target.value })} onBlur={() => blur('idType')}>{idTypes().map((k) => <option key={k} value={k}>{t(`ci.id.${k}` as Key)}</option>)}</select>}</Field>
                 <Field label={t('ci.idNumber')} required={i === 0} hint={i === 0 ? (o.idType === 'CNIC' ? t('ci.cnicHint') : undefined) : o.ageGroup === 'CHILD' ? t('ci.h.childNoId') : t('ci.h.sharedId')} error={show('idNumber')}>{(p) => <input {...p} value={o.idNumber} dir="ltr" inputMode={o.idType === 'CNIC' || o.idType === 'NICOP' ? 'numeric' : 'text'} placeholder={o.idType === 'CNIC' ? '35202-1234567-1' : ''} autoComplete="off" onChange={(x) => set(i, { idNumber: x.target.value })} onBlur={() => { set(i, { idNumber: formatId(o.idType, o.idNumber) }); blur('idNumber'); }} />}</Field>
               </div>}
               <div className="grid2">
-                <Field label={t('ci.nationality')} required={i === 0} hint={t('ci.nationalityHint')} error={show('nationality')}>{(p) => <input {...p} value={o.nationality} maxLength={2} dir="ltr" placeholder="PK" onChange={(x) => set(i, { nationality: x.target.value.toUpperCase() })} onBlur={() => blur('nationality')} />}</Field>
+                <Field label={t('ci.nationality')} required={i === 0} hint={t('ci.nationalityHint')} error={show('nationality')}>{(p) => <input {...p} value={o.nationality} maxLength={2} dir="ltr" placeholder={homeCountry()} onChange={(x) => set(i, { nationality: x.target.value.toUpperCase() })} onBlur={() => blur('nationality')} />}</Field>
                 {o.idType === 'PASSPORT' && <Field label={t('ci.expiry')} error={show('idExpiry')}>{(p) => <input {...p} type="date" value={o.idExpiry} dir="ltr" onChange={(x) => set(i, { idExpiry: x.target.value })} onBlur={() => blur('idExpiry')} />}</Field>}
               </div>
               <OccupantDocs index={i} all={occ} matrix={matrix} corporate={!!res.companyId} onChange={(patch) => set(i, patch)} />
@@ -202,7 +202,7 @@ function PhoneCapture({ guestId, onSaved }: { guestId: string; onSaved: () => vo
   return (
     <div className="guestcard">
       <Field label={t('ci.phone')} hint={t('ci.phoneHint')} error={err ? t(`err.${err}` as Key) === `err.${err}` ? t('err.generic') : t(`err.${err}` as Key) : undefined}>
-        {(p) => <input {...p} type="tel" dir="ltr" value={v} disabled={!can('guest.manage')} placeholder="0300 1234567" onChange={(e) => setV(e.target.value)} onBlur={() => void save()} />}
+        {(p) => <input {...p} type="tel" dir="ltr" value={v} disabled={!can('guest.manage')} placeholder={homeCountry() === 'PK' ? '0300 1234567' : ''} onChange={(e) => setV(e.target.value)} onBlur={() => void save()} />}
       </Field>
       {can('guest.manage') ? <SaveState s={s} onRetry={() => void save()} /> : <p className="muted small"><Icon name="lock" size={14} /> {t('perm.readOnly')}</p>}
     </div>

@@ -17,6 +17,7 @@ import { RoomPicker } from './RoomPicker.js';
 import { blankOccupant, OccupantsForm, occupantBody, type Occupant } from './CheckInSheet.js';
 import type { Matrix } from '../lib/occupants.js';
 import type { Amount, RackData } from './types.js';
+import { homeCountry, usualId } from '../lib/home.js';
 
 interface PlanOption { roomType: { id: string }; plan: { id: string; name: string; mealPlan: string }; totalExTax: Amount; subtotal: Amount; bookable: boolean; quoteToken: string | null; discount: { pct: number; amount: string } | null }
 interface Known { id: string; fullName: string; phone: string | null; nationality: string | null; residency: 'RESIDENT' | 'NON_RESIDENT'; vip: boolean; doNotRent: boolean; stays: number; lastStay: string | null; matchedById: boolean }
@@ -28,7 +29,9 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation }
   const base = `/v1/properties/${property!.id}`;
   // while last night's audit is late the guest is booked from today; the desk may still say they came in last night, when the entry is made in the morning
   const [came, setCame] = useState<string | null>(null);
-  const arrival = came && came >= businessDate && came <= arrivalDate ? came : arrivalDate;
+  // last night at the earliest: a guest who came on an earlier day is a booking, not a walk-in, even while several audits are still to be run
+  const earliest = addDays(arrivalDate, -1) > businessDate ? addDays(arrivalDate, -1) : businessDate;
+  const arrival = came && came >= earliest && came <= arrivalDate ? came : arrivalDate;
   const rack = useLive<RackData>(`${base}/rack?days=1&from=${arrival}`, 30_000);
   const matrix = useLive<Matrix>(`${base}/registration/requirements`, 600_000).data;
   const key = useMemo(newKey, []);
@@ -47,7 +50,7 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation }
   useEffect(() => { if (!typeId && types[0]) setTypeId((types.find((x) => free(x.id) > 0) ?? types[0]).id); }, [types]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setRoom(null); setOverride(false); }, [typeId, nights, arrival]);
   useEffect(() => { setOcc((o) => o.map((x, i) => (i === 0 ? { ...x, fullName: name } : x))); }, [name]);
-  useEffect(() => { setOcc((o) => o.map((x, i) => (i === 0 ? { ...x, idType: foreign ? 'PASSPORT' : 'CNIC', nationality: foreign ? '' : 'PK' } : x))); }, [foreign]);
+  useEffect(() => { setOcc((o) => o.map((x, i) => (i === 0 ? { ...x, idType: usualId(foreign), nationality: foreign ? '' : homeCountry() } : x))); }, [foreign]);
 
   // returning guests: any part of the name, a phone number, a CNIC or a passport
   useEffect(() => {
@@ -84,7 +87,7 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation }
       setAttempted(true);
       if (name.trim().length < 2 || hasErrors(errors)) { window.setTimeout(() => (document.querySelector('.sheet [aria-invalid="true"]') as HTMLElement | null)?.focus(), 30); return; }
     }
-    const body = { ...(known ? { guestId: known.id } : { guest: { fullName: name.trim(), ...(phone.trim() ? { phone: phone.trim() } : {}), nationality: foreign ? (occ[0]?.nationality || 'XX') : 'PK' } }),
+    const body = { ...(known ? { guestId: known.id } : { guest: { fullName: name.trim(), ...(phone.trim() ? { phone: phone.trim() } : {}), nationality: foreign ? (occ[0]?.nationality || 'XX') : homeCountry() } }),
       roomTypeId: typeId, nights, ...(arrival < arrivalDate ? { arrival } : {}), adults, children, extraBeds, ...(planId ? { ratePlanId: planId } : {}), ...(room ? { roomId: room.id, allowNotReady: notReady && override } : {}), occupants: occ.map((o, i) => occupantBody(o, i === 0)), ...(agentId ? { agentId } : {}), ...(purpose.trim() ? { purposeOfVisit: purpose.trim() } : {}), ...(approval ? { complianceApproval: { reason: approval } } : {}) };
     // a negotiated price: price it again now (the signed quote lasts only a few minutes) and book at exactly that
     const call = async () => {
@@ -113,8 +116,8 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation }
           </div>
         )}
         <label>{t('wi.type')}<select value={typeId} onChange={(e) => setTypeId(e.target.value)}>{types.map((x) => <option key={x.id} value={x.id} disabled={free(x.id) <= 0}>{x.name} ({t('bk.left', { n: free(x.id) })})</option>)}</select></label>
-        <div className="grid2"><label>{t('bk.arrival')}{businessDate < arrivalDate ? <input type="date" value={arrival} min={businessDate} max={arrivalDate} onChange={(e) => { setCame(e.target.value || null); setApproval(null); }} dir="ltr" /> : <input type="date" value={arrival} readOnly disabled dir="ltr" />}</label><label>{t('bk.departure')}<input type="date" value={addDays(arrival, nights)} min={addDays(arrival, 1)} max={addDays(arrival, 30)} onChange={(e) => { if (e.target.value) setNights(Math.min(30, Math.max(1, nightsBetween(arrival, e.target.value)))); }} dir="ltr" /></label></div>
-        {businessDate < arrivalDate && <p className={arrival < arrivalDate ? 'warnbox small' : 'hint'} role="status">{t(arrival < arrivalDate ? 'wi.cameEarlier' : 'wi.lateRun', { date: shortDate(arrival < arrivalDate ? arrival : businessDate, locale), today: shortDate(arrivalDate, locale) })}</p>}
+        <div className="grid2"><label>{t('bk.arrival')}{businessDate < arrivalDate ? <input type="date" value={arrival} min={earliest} max={arrivalDate} onChange={(e) => { setCame(e.target.value || null); setApproval(null); }} dir="ltr" /> : <input type="date" value={arrival} readOnly disabled dir="ltr" />}</label><label>{t('bk.departure')}<input type="date" value={addDays(arrival, nights)} min={addDays(arrival, 1)} max={addDays(arrival, 30)} onChange={(e) => { if (e.target.value) setNights(Math.min(30, Math.max(1, nightsBetween(arrival, e.target.value)))); }} dir="ltr" /></label></div>
+        {businessDate < arrivalDate && <p className={arrival < arrivalDate ? 'warnbox small' : 'hint'} role="status">{t(arrival < arrivalDate ? 'wi.cameEarlier' : 'wi.lateRun', { date: shortDate(arrival < arrivalDate ? arrival : businessDate, locale), today: shortDate(arrivalDate, locale), night: shortDate(earliest, locale) })}</p>}
         <div className="grid2">{stepper(t('bk.nights'), nights, setNights, 1, 30)}{stepper(t('d.adults'), adults, setAdults, 1, 6)}{stepper(t('d.children'), children, setChildren, 0, 6)}{stepper(t('wi.mattress'), extraBeds, setExtraBeds, 0, 3)}</div>
         <p className="muted small">{t('wi.mattressHint')}</p>
         <div className="stack" role="group" aria-label={t('wi.room')}>

@@ -15,7 +15,7 @@ const uuid = () => new ParseUUIDPipe();
 const me = () => currentTenant().actorId!;
 /** What staff type is checked like any input, and refused outright if it holds what looks like a card number: none is ever stored (docs/revenue-protect/09-security-and-pci.md). */
 const read = <T>(schema: ZodType<T>, body: unknown): T => {
-  if (holdsCardNumber(body)) throw new UnprocessableEntityException({ code: 'CARD_NUMBER_IN_TEXT', message: 'This looks like a card number. Stay360 never stores card numbers: leave it out.' });
+  if (holdsCardNumber(body)) throw new UnprocessableEntityException({ code: 'CARD_NUMBER_IN_TEXT', message: 'This looks like a card number. Stay360 never stores card numbers: leave it out. (A list of numbers is read as one: put commas between them.)' });
   return parse(schema, body);
 };
 
@@ -26,9 +26,9 @@ export class RevenueProtectController {
 
   // the work: what needs attention, and one booking in full
   @Get('attention') @RequirePermission('revenue_protect.view', P)
-  attention(@Param('propertyId', uuid()) p: string) { return this.svc.attention(p); }
+  attention(@Param('propertyId', uuid()) p: string) { return this.svc.attention(p, me()); }
   @Get('bookings/:reservationId') @RequirePermission('revenue_protect.view', P)
-  booking(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string) { return this.svc.booking(p, r); }
+  booking(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string) { return this.svc.booking(p, r, me()); }
   @Post('bookings/:reservationId/contacts') @RequirePermission('revenue_protect.follow_up', P)
   contact(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string, @Body() b: unknown) { return this.svc.contact(p, r, me(), read(S.Contact, b)); }
   @Post('tasks/:taskId/done') @RequirePermission('revenue_protect.follow_up', P) @HttpCode(200)
@@ -37,7 +37,7 @@ export class RevenueProtectController {
   @Post('bookings/:reservationId/exceptions') @RequirePermission('revenue_protect.exception', P)
   exception(@Param('propertyId', uuid()) p: string, @Param('reservationId', uuid()) r: string, @Body() b: unknown) { return this.svc.exception(p, r, me(), read(S.Exception, b)); }
   @Get('no-shows') @RequirePermission('revenue_protect.view', P)
-  noShows(@Param('propertyId', uuid()) p: string) { return this.svc.noShows(p); }
+  noShows(@Param('propertyId', uuid()) p: string) { return this.svc.noShows(p, me()); }
   @Get('no-show-rates') @RequirePermission('revenue_protect.view', P)
   noShowRates(@Param('propertyId', uuid()) p: string) { return this.svc.noShowRates(p); }
 
@@ -70,7 +70,7 @@ export class RevenueProtectController {
   @Post('policies') @RequirePermission('revenue_protect.manage', P)
   draft(@Param('propertyId', uuid()) p: string, @Body() b: unknown) { return this.policies.draft(p, me(), read(S.Policy, b)); }
   @Post('policies/simulate') @RequirePermission('revenue_protect.view', P) @HttpCode(200)
-  simulate(@Param('propertyId', uuid()) p: string, @Body() b: unknown) { return this.policies.simulate(p, parse(S.Simulate, b)); }
+  simulate(@Param('propertyId', uuid()) p: string, @Body() b: unknown) { return this.policies.simulate(p, me(), parse(S.Simulate, b)); }
   @Put('policies/:id') @RequirePermission('revenue_protect.manage', P)
   edit(@Param('propertyId', uuid()) p: string, @Param('id', uuid()) id: string, @Body() b: unknown) { return this.policies.edit(p, id, me(), read(S.PolicyEdit, b)); }
   @Delete('policies/:id') @RequirePermission('revenue_protect.manage', P)

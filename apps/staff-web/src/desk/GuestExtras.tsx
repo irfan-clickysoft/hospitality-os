@@ -20,7 +20,7 @@ interface Profile {
   guestId: string; mergedInto: string | null; vipLevel: Level | null; company: { id: string; name: string } | null; designation: string | null; food: Food;
   preferences: Array<{ optionId: string; category: string; code: string; name: string; nameUr: string | null; roomMatch: string | null; note: string | null; source?: 'STAFF' | 'GUEST' }>;
   consent: Array<{ channel: string; purpose: string; granted: boolean; source: string; at: string; by: string | null }>;
-  summary: { stays: number; nights: number; firstStay: string | null; lastStay: string | null; spend: { total: Amount; byType: Array<{ type: string; amount: Amount }> } };
+  summary: { stays: number; nights: number; firstStay: string | null; lastStay: string | null; spend: { total: Amount; byType: Array<{ type: string; amount: Amount }> }; onlyBranches?: boolean };
   duplicates: Array<{ id: string; fullName: string; phone: string | null; email: string | null; reasons: string[] }>;
   pendingMerges: Merge[];
 }
@@ -89,6 +89,7 @@ export function GuestExtras({ id, saves = 0, editable, onChanged, onOpen }: { id
           <p>{t('gx.spent')} <strong dir="ltr">{money(d.summary.spend.total)}</strong></p>
           {d.summary.spend.byType.length > 0 && <ul className="plain small">{d.summary.spend.byType.map((s) => <li key={s.type} className="row between"><span>{t(`gx.t.${s.type}` as Key)}</span><span dir="ltr">{money(s.amount)}</span></li>)}</ul>}
         </>)}
+        {d.summary.onlyBranches && <p className="muted small">{t('gx.onlyBranches')}</p>}
       </section>
 
       <section className="card inner stack" aria-labelledby={`gx-f-${id}`}>
@@ -191,15 +192,17 @@ function DuplicateRow({ keepId, other, editable, onDone, onOpen }: { keepId: str
 /** A merge waiting for a second person: anyone else with the right approves or turns it down; the person who asked can only withdraw it. */
 export function MergeRow({ m, canDecide, onDone }: { m: Merge; canDecide: boolean; onDone: () => void }) {
   const { t } = useT();
+  const { can } = useAuth();
+  const approver = can('guest.merge');                  // approving is a right of its own; anyone who looks after profiles may turn a request down
   const { busy, problem, run } = useAction();
   const decide = async (how: 'approve' | 'reject') => { if (await run(() => api('POST', `/v1/guest-merges/${m.id}/${how}`, {}))) onDone(); };
   return (
     <div className="stack">
       <div className="row between wrap">
         <span><StatusBadge tone="warn" icon="clock">{t('gx.waiting')}</StatusBadge> {t('gx.mergeInto', { gone: m.mergeName, keep: m.keepName })}<br /><span className="muted small">{m.reason} · {t('gx.askedBy', { who: m.by ?? '' })}</span></span>
-        {canDecide && <span className="actions">{m.mine ? <button disabled={busy} onClick={() => void decide('reject')}>{t('gx.withdraw')}</button> : (<><button disabled={busy} onClick={() => void decide('reject')}>{t('gx.turnDown')}</button><button className="primary" disabled={busy} onClick={() => void decide('approve')}>{t('gx.approve')}</button></>)}</span>}
+        {canDecide && <span className="actions">{m.mine ? <button disabled={busy} onClick={() => void decide('reject')}>{t('gx.withdraw')}</button> : (<><button disabled={busy} onClick={() => void decide('reject')}>{t('gx.turnDown')}</button>{approver && <button className="primary" disabled={busy} onClick={() => void decide('approve')}>{t('gx.approve')}</button>}</>)}</span>}
       </div>
-      {canDecide && !m.mine && <p className="muted small">{t('gx.approveHint')}</p>}
+      {canDecide && !m.mine && <p className="muted small">{t(approver ? 'gx.approveHint' : 'gx.approveOthers')}</p>}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
     </div>
   );

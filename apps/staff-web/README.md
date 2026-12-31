@@ -36,7 +36,10 @@ Open it on your phone via your Mac's LAN address (`http://<mac-ip>:3001`) — "A
 ```bash
 pnpm --filter @hos/staff-web test        # translation parity, offline queue
 pnpm --filter @hos/staff-web build
-# browser tests against the running stack (need: npx playwright install chromium; the API allows 15 sign-ins per account per 10 minutes, so do not loop them)
+# browser tests (need: pnpm --filter @hos/staff-web exec playwright install chromium). The runner starts the staff app and the API itself, on the local demo, restarting the API before each test (it allows 15 sign-ins per account per 10 minutes):
+bash scripts/e2e-browser.sh smoke flows a11y                         # what CI runs, on a fresh demo
+bash scripts/e2e-browser.sh --reset books finance refundapproval     # tests that need the demo as the reset leaves it: rebuilds hos_dev before each one
+# or one at a time against a stack you started yourself:
 node apps/staff-web/e2e/smoke.mjs ./shots      # housekeeping: attendant, offline, Urdu, supervisor board
 node apps/staff-web/e2e/desk.mjs ./shots       # front office: book, check in, pay, check out, walk-in, rack, cashier, audit (run after scripts/reset-dev.sh)
 node apps/staff-web/e2e/flows.mjs ./shots      # the three workflows (late check-in, moving a guest, check-out with a balance) with their exceptions, plus roles, phone, Urdu, keyboard (run after scripts/reset-dev.sh)
@@ -45,6 +48,8 @@ node apps/staff-web/e2e/office.mjs ./shots     # owner: every tab opens, confere
 node apps/staff-web/e2e/install.mjs ./shots    # as an app: installable (manifest, icons), install steps on iPhone / Android / Urdu, full screen, new-version reload (against `pnpm build && pnpm preview`)
 node apps/staff-web/e2e/propertysetup.mjs ./shots  # every branch's setup page opens, contact details save, a broken screen keeps the app usable, an out-of-date page offers Reload (against `pnpm build && pnpm preview`)
 node apps/staff-web/e2e/books.mjs ./shots          # Bank Book and Cash Book: opening balance, an expense with its bill, a void, cash moved to the bank, Reports, Urdu, phone; the guest names the hotel account they paid into (against `pnpm build && pnpm preview`)
+node apps/staff-web/e2e/cashaccount.mjs ./shots    # cash kept with a person: a branch's earlier handovers move out of head office's Cash Book, the next handover offers the account, an expense is paid from it; phone, Urdu, accessibility (against `pnpm build && pnpm preview`)
+node apps/staff-web/e2e/companycheque.mjs ./shots    # a company pays by cheque: pictures, the bank it is from, the day its money is expected, confirmed or returned by someone else; Bank Book note, Transfers to approve; phone, Urdu, accessibility (against `pnpm build && pnpm preview`)
 node apps/staff-web/e2e/petty.mjs ./shots          # Petty Cash: set up a branch, first issue by bank, expenses with bills, the summary at 80%, the CEO approves from the Inbox, next issue; the report in Reports, Urdu, phone (PETTY_BRANCH=Creek for another branch; can be run again and again)
 node apps/staff-web/e2e/depositrule.mjs ./shots    # deposits asked for by itself: a manager's rule with booking sites off until their terms are read, one guest emailed, another waiting in the inbox for WhatsApp, the reminder, phone, Urdu, dark, accessibility (the same server as the next one, started with MAIL_FROM and MAIL_DEV_OUTBOX set)
 node apps/staff-web/e2e/onlinedeposit.mjs ./shots  # a deposit paid online: PayFast's keys, asking the guest, the message, paying from a phone (a failed try, then a good one), money that does not fit, withdrawing, Urdu, dark, accessibility (needs the stand-in server in apps/api/test/serve-fake-gateway.ts, `pnpm preview`, and DATABASE_URL_ADMIN)

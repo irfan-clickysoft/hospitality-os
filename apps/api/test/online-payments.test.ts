@@ -279,6 +279,26 @@ describe('money that arrives but does not fit', () => {
     await adminDb.updateTable('reservation').set({ status: 'CANCELLED' }).where('id', '=', c.id).execute();
     expect((await tell(message(q.ref))).statusCode).toBe(200); expect((await waiting(c.id)).review.reason).toBe('BOOKING_CLOSED');
   });
+  it('once a person has looked, the request is finished: later money for it waits for a person, even after they have said what they did', async () => {
+    const b = await booking(); const r = await ok(ask(b.id), 201); await ok(pay(b.token));
+    await tell(message(r.ref, { txn: 'PF-ODD', amount: '100' }));                                       // does not fit: waits
+    await tell(message(r.ref, { txn: 'PF-REAL' }));                                                     // nor does what follows while it waits
+    expect((await bill(b.id)).payments).toHaveLength(0);
+    await ok(call('POST', `/v1/properties/${pid}/reservations/${b.id}/payments`, { ...O, 'idempotency-key': `hand-${++n}-${Date.now()}` }, { kind: 'DEPOSIT', method: 'WALLET', amount: '10000', reference: 'PF-REAL', paymentAccountId: acct, note: 'Found on PayFast, entered by hand' }), 201);
+    await ok(call('POST', `/v1/properties/${pid}/online-payments/${r.id}/reviewed`, O, { note: 'PF-REAL entered by hand' }));
+    expect((await list(b.id)).items[0]).toMatchObject({ status: 'CANCELLED', review: { done: true } });  // the guest is not offered it again
+    expect((await ok(call('GET', `/v1/guest/booking/${b.token}`))).onlinePayment).toBeNull();
+    expect((await tell(message(r.ref, { txn: 'PF-LATER' }))).statusCode).toBe(200);                     // a new number, the asked amount
+    expect((await bill(b.id)).payments.map((x: any) => x.reference)).toEqual(['PF-REAL']);              // nothing more on the bill
+    expect((await guarantee(b.id)).depositPaid.amount).toBe('10000.00');
+    expect((await waiting(b.id)).review).toMatchObject({ reason: 'PAID_TWICE', done: false });
+    expect((await waiting(b.id)).review.items.map((x: any) => x.providerRef)).toContain('PF-LATER');
+    // a request already paid keeps its status when its review is closed, and later money still waits
+    const c = await booking(); const q = await ok(ask(c.id), 201); await tell(message(q.ref)); await tell(message(q.ref, { txn: 'PF-AGAIN' }));
+    await ok(call('POST', `/v1/properties/${pid}/online-payments/${q.id}/reviewed`, O, { note: 'Sent PF-AGAIN back' }));
+    expect((await list(c.id)).items[0].status).toBe('PAID');
+    await tell(message(q.ref, { txn: 'PF-THIRD' })); expect((await bill(c.id)).payments).toHaveLength(1); expect((await waiting(c.id)).review.done).toBe(false);
+  });
   it('a payment begun before the request was cancelled still goes on the bill: the guest has paid', async () => {
     const b = await booking(); const r = await ok(ask(b.id), 201); await ok(pay(b.token));
     await ok(call('POST', `/v1/properties/${pid}/online-payments/${r.id}/cancel`, O));

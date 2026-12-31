@@ -135,7 +135,7 @@ describe('loyalty programme', () => {
     await ok(call('POST', `/v1/loyalty/members/${mg.id}/points`, OM(), { points: 250, note: 'Opening points' }), 201);
     await ok(call('PATCH', `/v1/loyalty/members/${mg.id}`, O(), { tierId: silver.id, reason: 'Corporate guest', version: mg.version }));
     const req = await ok(call('POST', '/v1/guest-merges', deskA, { keepId: keep, mergeId: gone, reason: 'Same person, two profiles' }), 201);
-    await ok(call('POST', `/v1/guest-merges/${req.id}/approve`, deskB, {}));
+    await ok(call('POST', `/v1/guest-merges/${req.id}/approve`, O(), {}));      // the two profiles have records at both branches: the approver may merge guests at each
     const card = await ok(call('GET', `/v1/guests/${keep}/loyalty`, deskA));
     expect(card.member).toMatchObject({ memberNo: mk.memberNo, points: 350, tier: { code: 'SILVER' }, status: 'ACTIVE' });
     const old = await ok(call('GET', `/v1/loyalty/members/${mg.id}`, deskA));
@@ -145,7 +145,7 @@ describe('loyalty programme', () => {
     const k2 = await guest({ fullName: 'Ali Merge' }); const g2 = await guest({ fullName: 'Ali Merge' });
     const only = await ok(join(a, deskA, g2), 201);                                                   // only the profile merged away is a member
     const r2 = await ok(call('POST', '/v1/guest-merges', deskA, { keepId: k2, mergeId: g2, reason: 'Same person, two profiles' }), 201);
-    await ok(call('POST', `/v1/guest-merges/${r2.id}/approve`, deskB, {}));
+    await ok(call('POST', `/v1/guest-merges/${r2.id}/approve`, O(), {}));
     expect((await ok(call('GET', `/v1/guests/${k2}/loyalty`, deskA))).member).toMatchObject({ id: only.id, memberNo: only.memberNo, status: 'ACTIVE' });
   });
 

@@ -20,7 +20,7 @@ const Row = z.object({ ref: cell, guest: cell, gross: cell, commission: cell, ne
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const In = z.object({ source: z.enum(['OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'TRAVEL_AGENT']), reference: z.string().trim().min(2).max(80), date: date.optional(), rows: z.array(Row).min(1).max(500),
   method: z.enum(['CASH', 'BANK_TRANSFER', 'CARD_SLIP', 'WALLET']).optional(), paymentAccountId: z.string().uuid().nullish(), adjust: z.boolean().default(false) }).strict();
-type Status = 'MATCHED' | 'DIFFERS' | 'NOT_FOUND' | 'AMBIGUOUS' | 'NOT_ACCRUED' | 'ALREADY_SETTLED' | 'WRONG_KIND' | 'DUPLICATE_IN_FILE' | 'INVALID';
+type Status = 'MATCHED' | 'DIFFERS' | 'NOT_FOUND' | 'AMBIGUOUS' | 'NOT_ACCRUED' | 'ALREADY_SETTLED' | 'WRONG_KIND' | 'OTHER_AGENT' | 'DUPLICATE_IN_FILE' | 'INVALID';
 interface Line { row: number; ref: string; guest: string; status: Status; errors: string[]; gross: bigint | null; commission: bigint | null; net: bigint | null; reservationId?: string; confirmationNo?: string; accrued?: bigint; difference?: bigint; accrualIds?: string[]; how?: 'PAID' | 'DEDUCTED' }
 
 /** Match an OTA's statement (what it paid us net of commission, or its commission invoice) to our bookings and to the commission already worked out; the rows that agree are settled, the rest are shown with their difference. */
@@ -44,8 +44,10 @@ export class OtaStatementsService {
     const refs = [...new Set(parsed.filter((p) => p.r.ref).map((p) => p.r.ref.toLowerCase()))];
     const res = refs.length ? await trx.selectFrom('reservation').select(['id', 'external_ref', 'confirmation_no']).where('property_id', '=', propertyId).where('source', '=', i.source)
       .where((eb) => eb.or([eb(sql<string>`lower(external_ref)`, 'in', refs), eb(sql<string>`lower(confirmation_no)`, 'in', refs)])).execute() : [];
-    const accs = res.length ? await trx.selectFrom('commission_accrual').select(['id', 'reservation_id', 'amount_minor', 'status', 'settlement']).where('reservation_id', 'in', res.map((x) => x.id)).where('status', '<>', 'CANCELLED').execute() : [];
+    const accs = res.length ? await trx.selectFrom('commission_accrual').select(['id', 'reservation_id', 'amount_minor', 'status', 'settlement', 'agent_id']).where('reservation_id', 'in', res.map((x) => x.id)).where("status", "<>", "CANCELLED").execute() : [];
     const seen = new Set<string>(); const lines: Line[] = []; let how: 'PAID' | 'DEDUCTED' | null = null;
+    // a statement is one agent's (or one OTA's): its first stay names the agent, as it names the kind; another agent's stays are left (D-103)
+    let agentOf: string | null | undefined;
     for (const p of parsed) {
       const base: Line = { row: p.k + 1, ref: p.r.ref, guest: p.r.guest, status: 'INVALID', errors: p.errors, gross: p.gross, commission: p.commission, net: p.net };
       if (p.errors.length) { lines.push(base); continue; }
@@ -58,6 +60,8 @@ export class OtaStatementsService {
       if (!open.length) { lines.push({ ...withRes, status: 'ALREADY_SETTLED', errors: ['ALREADY_SETTLED'] }); continue; }
       const h = open[0]!.settlement === 'WE_PAY' ? 'PAID' as const : 'DEDUCTED' as const; if (!how) how = h;
       if (h !== how || open.some((a) => a.settlement !== open[0]!.settlement)) { lines.push({ ...withRes, status: 'WRONG_KIND', errors: ['WRONG_KIND'] }); continue; }
+      const ag = open[0]!.agent_id ?? null; if (agentOf === undefined) agentOf = ag;
+      if (ag !== agentOf || open.some((a) => (a.agent_id ?? null) !== ag)) { lines.push({ ...withRes, status: 'OTHER_AGENT', errors: ['OTHER_AGENT'] }); continue; }
       const accrued = open.reduce((s, a) => s + BigInt(a.amount_minor), 0n); const diff = p.commission! - accrued;
       lines.push({ ...withRes, accrued, difference: diff, accrualIds: open.map((a) => a.id), how: h, status: diff === 0n ? 'MATCHED' : 'DIFFERS', errors: [] });
     }
@@ -69,7 +73,7 @@ export class OtaStatementsService {
   }
   private summary(lines: Line[], cur: string, how: string | null, adjust: boolean) {
     const count = (s: Status) => lines.filter((l) => l.status === s).length; const settle = lines.filter((l) => this.willSettle(l, how, adjust));
-    return { total: lines.length, matched: count('MATCHED'), differs: count('DIFFERS'), notFound: count('NOT_FOUND') + count('AMBIGUOUS'), notAccrued: count('NOT_ACCRUED'), alreadySettled: count('ALREADY_SETTLED'), invalid: count('INVALID') + count('DUPLICATE_IN_FILE') + count('WRONG_KIND'),
+    return { total: lines.length, matched: count('MATCHED'), differs: count('DIFFERS'), notFound: count('NOT_FOUND') + count('AMBIGUOUS'), notAccrued: count('NOT_ACCRUED'), alreadySettled: count('ALREADY_SETTLED'), invalid: count('INVALID') + count('DUPLICATE_IN_FILE') + count('WRONG_KIND') + count('OTHER_AGENT'),
       how, willSettle: settle.length, statementTotal: Money.ofMinor(settle.reduce((s, l) => s + (l.commission ?? 0n), 0n), cur).toDecimalString(), accruedTotal: Money.ofMinor(settle.reduce((s, l) => s + (l.accrued ?? 0n), 0n), cur).toDecimalString() };
   }
   /** Exact rows settle. A row that differs settles too when we pay against an invoice (the difference is expense or saving), or when asked to follow the OTA's figure for a single stay. */

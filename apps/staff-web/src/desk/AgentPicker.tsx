@@ -16,7 +16,7 @@ export function AgentField({ value, onChange }: { value: string; onChange: (id: 
   return <label>{t('ag.pick')} ({t('common.optional')})<select value={value} onChange={(e) => onChange(e.target.value)}><option value="">{t('ag.noAgent')}</option><Options items={items} /></select></label>;
 }
 
-/** The booking's agent on its page: changed here by whoever may change the booking, until commission has been worked out. */
+/** The booking's agent on its page: changed here by whoever may change the booking, until commission has been worked out or a room's day of check-out has closed. */
 export function AgentLine({ r, onChanged }: { r: ReservationDetail; onChanged: () => void }) {
   const { t } = useT(); const { can, property } = useAuth(); const items = useAgents().data?.items ?? []; const [msg, setMsg] = useState<string | null>(null);
   const agent = r.agent ?? null;

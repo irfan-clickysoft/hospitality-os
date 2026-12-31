@@ -11,7 +11,7 @@ import { PHONE, SidePanel, Skeleton, useMedia } from '../ui/ds.js';
 import { Icon } from '../ui/icons.js';
 import { CommandPalette } from './CommandPalette.js';
 import { InstallSheet } from './Install.js';
-import { Guard, isStaleChunk } from '../ui/Guard.js';
+import { Guard, isStaleChunk, mayReload } from '../ui/Guard.js';
 import { promptInstall, useInstall } from '../lib/install.js';
 import { useNewVersion } from '../lib/update.js';
 import { CommandsProvider, InboxProvider, type InboxData } from './context.js';
@@ -207,6 +207,7 @@ function Frame() {
 function ScreenFailed({ error, retry }: { error: Error; retry: () => void }) {
   const { t } = useT(); const route = useRoute(); const [report, setReport] = useState(false);
   const stale = isStaleChunk(error);
+  useEffect(() => { if (stale && navigator.onLine && mayReload()) window.location.reload(); }, [stale]);
   return (
     <div className="card stack" role="alert">
       <h1>{stale ? t('crash.updatedTitle') : t('crash.title')}</h1>

@@ -10,10 +10,11 @@ import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { FolioService, fmt, type Trx } from './folio.service.js';
 import { waitingVoids } from './refund-request-view.js';
-import { drawerFigures, type DrawerFigures } from './drawer.js';
+import { drawerFigures, paidOutChain, paidOutStands, type DrawerFigures } from './drawer.js';
 import type * as S from './schemas.js';
 
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
+
 
 @Injectable()
 export class CashierService {
@@ -78,14 +79,19 @@ export class CashierService {
     }
     return out;
   }
-  /** Cash cancelled after the drawer was closed: why its expected amount is no longer the one it was closed with. */
+  /** Cash cancelled after the drawer was closed, and paid-outs taken back after it: why its expected amount is no longer the one it was closed with. */
   private async corrections(trx: Trx, s: { id: string; closed_at: Date | string | null }, cur: string) {
     if (!s.closed_at) return [];
+    const back = await sql<{ amount: string; payee: string; reason: string | null; at: Date; by: string | null }>`SELECT o.amount_minor::text AS amount, o.payee, x.note AS reason, x.created_at AS at, u.full_name AS by
+      FROM paid_out o JOIN LATERAL (SELECT y.note, y.posted_at AS created_at, y.created_by FROM folio_posting y WHERE y.tenant_id = o.tenant_id AND y.reverses_posting_id IN (SELECT id FROM ${paidOutChain}) ORDER BY y.seq DESC LIMIT 1) x ON true
+        LEFT JOIN staff_user u ON u.tenant_id = o.tenant_id AND u.id = x.created_by
+      WHERE o.tenant_id = ${currentTenant().tenantId} AND o.cashier_session_id = ${s.id} AND NOT ${paidOutStands} AND x.created_at > ${s.closed_at} ORDER BY x.created_at`.execute(trx);
     const r = await sql<{ receipt_no: string | null; amount: string; reason: string | null; at: Date; by: string | null; guest: string | null }>`SELECT p.receipt_no, p.amount_minor::text AS amount, p.void_reason AS reason, p.voided_at AS at, u.full_name AS by, coalesce(g.full_name, fg.full_name) AS guest
       FROM payment p JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id LEFT JOIN reservation r ON r.tenant_id = f.tenant_id AND r.id = f.reservation_id LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id LEFT JOIN guest fg ON fg.tenant_id = f.tenant_id AND fg.id = f.guest_id
         LEFT JOIN staff_user u ON u.tenant_id = p.tenant_id AND u.id = p.voided_by
       WHERE p.tenant_id = ${currentTenant().tenantId} AND p.cashier_session_id = ${s.id} AND p.method = 'CASH' AND p.status = 'VOIDED' AND p.voided_at > ${s.closed_at} ORDER BY p.voided_at`.execute(trx);
-    return r.rows.map((x) => ({ receiptNo: x.receipt_no, guest: x.guest, amount: fmt(x.amount, cur), reason: x.reason, at: x.at, by: x.by }));
+    return [...r.rows.map((x) => ({ kind: 'VOID' as const, receiptNo: x.receipt_no, guest: x.guest, amount: fmt(x.amount, cur), reason: x.reason, at: x.at, by: x.by })),
+      ...back.rows.map((x) => ({ kind: 'PAID_OUT' as const, receiptNo: null, guest: x.payee, amount: fmt(x.amount, cur), reason: x.reason, at: x.at, by: x.by }))];
   }
   private view(s: Awaited<ReturnType<CashierService['load']>>, cur: string, reveal: boolean, f: DrawerFigures | undefined, left: string | null, who: Map<string, string>, counted: Array<{ currency: string; expected_minor: string; counted_minor: string; variance_minor: string }> = []) {
     const base = { id: s.id, registerName: s.register_name, userId: s.user_id, cashier: who.get(s.user_id) ?? null,
@@ -164,6 +170,10 @@ export class CashierService {
       if (!own && !(await this.canCloseForAnother(userId, propertyId))) throw fail(403, 'NOT_YOUR_SESSION', 'Only the cashier who owns this session, a manager, or whoever runs the night audit can close it');
       if (s.status !== 'OPEN') throw fail(409, 'SESSION_NOT_OPEN', 'This session is already closed');
       if (!own && (i.note ?? '').trim().length < 3) throw fail(422, 'CLOSE_NOTE_REQUIRED', 'This is someone else’s drawer. Write why you are closing it.', { field: 'note' });
+      // whoever counts another's drawer may not cancel its cash once it is closed (void-facts.ts, OWN_DRAWER); nor first, while it is open, and then
+      // count what is left: the count would match and the reviewer would see nothing (D-102)
+      if (!own && await trx.selectFrom('payment').select('id').where('cashier_session_id', '=', id).where('method', '=', 'CASH').where('status', '=', 'VOIDED').where('voided_by', '=', userId).limit(1).executeTakeFirst())
+        throw fail(403, 'CANCELLED_IN_DRAWER', 'You cancelled cash in this drawer, so someone else must count it: its cashier, another manager or whoever runs the night audit');
       const counted = Money.parse(i.counted, p.currency).minor;
       const f = await this.figures(trx, id, s.opening_float_minor);
       const variance = counted - f.expected;

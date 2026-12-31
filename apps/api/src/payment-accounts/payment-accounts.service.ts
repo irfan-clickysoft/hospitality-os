@@ -10,9 +10,9 @@ import { currentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
 
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
-type Method = 'CASH' | 'BANK_TRANSFER' | 'CARD_SLIP' | 'WALLET' | 'CHEQUE';
+type Method = 'CASH' | 'BANK_TRANSFER' | 'CARD_SLIP' | 'WALLET' | 'CHEQUE' | 'PAY_ORDER';
 /** The kind of account each way of paying lands in. Cash has none: it is the cashier's drawer. */
-const KINDS: Record<Method, string[]> = { CASH: [], BANK_TRANSFER: ['BANK'], CHEQUE: ['BANK'], CARD_SLIP: ['CARD_CLEARING', 'GATEWAY'], WALLET: ['WALLET', 'GATEWAY'] };
+const KINDS: Record<Method, string[]> = { CASH: [], BANK_TRANSFER: ['BANK'], CHEQUE: ['BANK'], PAY_ORDER: ['BANK'], CARD_SLIP: ['CARD_CLEARING', 'GATEWAY'], WALLET: ['WALLET', 'GATEWAY'] };
 
 /**
  * Whether an account (a row of `payment_account`, unaliased) can take money at a property. Once Finance → Banks has named the branches that use the account,
@@ -146,7 +146,7 @@ export class PaymentAccountsService {
         SELECT account_id, source, method, count(*)::int AS n, coalesce(sum(inn),0)::text AS money_in, coalesce(sum(out),0)::text AS money_out FROM (
           SELECT p.payment_account_id AS account_id, 'GUEST' AS source, p.method, CASE WHEN p.kind <> 'REFUND' THEN p.amount_minor ELSE 0 END AS inn, CASE WHEN p.kind = 'REFUND' THEN p.amount_minor ELSE 0 END AS out
             FROM payment p WHERE p.tenant_id = ${t} AND p.status = 'CAPTURED' AND p.business_date BETWEEN ${start}::date AND ${end}::date AND p.method <> 'CASH'
-          UNION ALL SELECT r.payment_account_id, 'COMPANY', r.method, r.amount_minor, 0 FROM ar_receipt r WHERE r.tenant_id = ${t} AND r.status = 'CAPTURED' AND r.received_on BETWEEN ${start}::date AND ${end}::date
+          UNION ALL SELECT r.payment_account_id, 'COMPANY', r.method, r.amount_minor, 0 FROM ar_receipt r WHERE r.tenant_id = ${t} AND r.status = 'CAPTURED' AND coalesce(r.cleared_on, r.received_on) BETWEEN ${start}::date AND ${end}::date
           UNION ALL SELECT e.payment_account_id, 'OTA', 'BANK_TRANSFER', e.amount_minor, 0 FROM ota_receivable_event e WHERE e.tenant_id = ${t} AND e.action = 'RECEIVE' AND e.business_date BETWEEN ${start}::date AND ${end}::date
         ) x GROUP BY account_id, source, method`.execute(trx);
       const accounts = await trx.selectFrom('payment_account').selectAll().orderBy('kind').orderBy('name').execute();

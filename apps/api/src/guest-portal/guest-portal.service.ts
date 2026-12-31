@@ -23,10 +23,13 @@ import { OnlinePaymentsService } from '../online-payments/online-payments.servic
 import { OutboxService } from '../outbox/outbox.service.js';
 import { usableAt } from '../payment-accounts/payment-accounts.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
+import { CLOCK, type ClockLike } from '../common/clock.js';
 import type * as S from './schemas.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;           // a made-up link need not start with a real id
 const TOKEN = /^[0-9a-f]{32}-[0-9a-f]{32}$/;
+/** How long a guest's link keeps working after the stay ends, and after it was made. */
+export const LINK_DAYS = 30;
 const toUuid = (h: string) => `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 const MAX_REQUESTS = 20, MAX_PER_HOUR = 6;
 const OPEN = ['CONFIRMED', 'OPTION', 'CHECKED_IN'];
@@ -43,14 +46,40 @@ export async function payIntoFor(trx: Trx, propertyId: string, currency: string)
     .sort((a, b) => Number(b.id === chosen) - Number(a.id === chosen));
 }
 
-/** The booking's guest-page token, made the first time it is asked for, inside the caller's transaction. Null if the booking is not at this property. */
-export async function guestTokenIn(trx: Trx, propertyId: string, reservationId: string): Promise<string | null> {
-  const r = await trx.selectFrom('reservation').select(['id', 'guest_token']).where('id', '=', reservationId).where('property_id', '=', propertyId).executeTakeFirst();
-  if (!r) return null;
-  if (r.guest_token) return r.guest_token;
+/** A link works while the stay is on and for LINK_DAYS after it ends (for a cancelled booking, after the business day its rooms were
+ *  cancelled; for a no-show, after the night they did not come), while the guest's bill is still open with something owed either way,
+ *  and for LINK_DAYS after it was made. */
+async function linkIn(trx: Trx, where: ReturnType<typeof sql<boolean>>, now: Date, lock = false) {
+  return (await sql<{ id: string; token: string | null; live: boolean }>`
+    SELECT r.id::text AS id, r.guest_token AS token, (
+        coalesce(r.guest_token_issued_at > ${now}::timestamptz - make_interval(days => ${LINK_DAYS}), false)
+        OR p.business_date <= coalesce(CASE WHEN r.status IN ('CANCELLED', 'NO_SHOW') THEN (SELECT max(coalesce(l.cancelled_business_date, CASE WHEN l.status = 'NO_SHOW' THEN l.arrival END))
+               FROM reservation_room l WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id) END,
+             (SELECT max(l.departure) FROM reservation_room l WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id), p.business_date) + ${LINK_DAYS}::int
+        OR EXISTS (SELECT 1 FROM folio f WHERE f.tenant_id = r.tenant_id AND f.reservation_id = r.id AND f.folio_type IN ('GUEST','WINDOW') AND f.status = 'OPEN' AND f.balance_minor <> 0)
+      ) AS live
+    FROM reservation r JOIN property p ON p.tenant_id = r.tenant_id AND p.id = r.property_id
+    WHERE ${where}${lock ? sql` FOR UPDATE OF r` : sql``}`.execute(trx)).rows[0];
+}
+
+const bookingAt = (propertyId: string, reservationId: string) => sql<boolean>`r.id = ${reservationId}::uuid AND r.property_id = ${propertyId}::uuid`;
+
+async function newTokenIn(trx: Trx, reservationId: string, now: Date) {
   const token = `${currentTenant().tenantId.replace(/-/g, '')}-${randomBytes(16).toString('hex')}`;
-  await trx.updateTable('reservation').set({ guest_token: token }).where('id', '=', reservationId).execute();
+  await trx.updateTable('reservation').set({ guest_token: token, guest_token_issued_at: now } as never).where('id', '=', reservationId).execute();
   return token;
+}
+
+/** The booking's guest-page token, inside the caller's transaction, for staff and the booking page's emails and answers: made the first time it is
+ *  asked for, and made afresh once the old one has stopped working, so a message sent long after the stay still carries a link that opens.
+ *  Null if the booking is not at this property. */
+export async function guestTokenIn(trx: Trx, propertyId: string, reservationId: string, now: Date): Promise<string | null> {
+  const seen = await linkIn(trx, bookingAt(propertyId, reservationId), now);
+  if (!seen) return null;
+  if (seen.token && seen.live) return seen.token;
+  const r = (await linkIn(trx, bookingAt(propertyId, reservationId), now, true))!;   // a new one: the booking held, so two at once make one
+  if (r.token && r.live) return r.token;
+  return newTokenIn(trx, reservationId, now);
 }
 
 @Injectable()
@@ -58,13 +87,27 @@ export class GuestPortalService {
   constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(OutboxService) private readonly outbox: OutboxService,
     @Inject(MediaService) private readonly media: MediaService, @Inject(GuestPricing) private readonly pricing: GuestPricing, @Inject(GuestChangesService) private readonly changes: GuestChangesService, @Inject(PreCheckinService) private readonly pre: PreCheckinService,
     @Inject(GuestRoomService) private readonly roomService: GuestRoomService, @Inject(GuestProblemService) private readonly problems: GuestProblemService, @Inject(OnlinePaymentsService) private readonly online: OnlinePaymentsService,
-    @Inject(GuestAboutService) private readonly about: GuestAboutService, @Inject(GuestSelfService) private readonly self: GuestSelfService, @Inject(OffersService) private readonly offers: OffersService, @Inject(LoyaltyService) private readonly loyalty: LoyaltyService) {}
+    @Inject(GuestAboutService) private readonly about: GuestAboutService, @Inject(GuestSelfService) private readonly self: GuestSelfService, @Inject(OffersService) private readonly offers: OffersService, @Inject(LoyaltyService) private readonly loyalty: LoyaltyService,
+    @Inject(CLOCK) private readonly clock: ClockLike) {}
 
-  /** The private link's secret for staff to put in the message. Made on first use for bookings that pre-date the page. */
+  /** The private link's secret for staff to put in the message. Made on first use for bookings that pre-date the page, and made afresh
+   *  once the old one has stopped working, so a message sent long after the stay still carries a link that opens. */
   async tokenFor(propertyId: string, reservationId: string) {
     return this.tdb.tx(async (trx) => {
-      const token = await guestTokenIn(trx, propertyId, reservationId);
+      const token = await guestTokenIn(trx, propertyId, reservationId, new Date(this.clock.now()));
       if (!token) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' });
+      return { token };
+    });
+  }
+
+  /** Staff cut the link off (sent to the wrong person, or forwarded) and make a new one: the old link stops working at once. */
+  async renewToken(propertyId: string, reservationId: string) {
+    return this.tdb.tx(async (trx) => {
+      const now = new Date(this.clock.now());
+      const r = await linkIn(trx, bookingAt(propertyId, reservationId), now, true);
+      if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Booking not found' });
+      const token = await newTokenIn(trx, reservationId, now);
+      await this.audit.record(trx, { action: 'reservation.guest_link_renew', resourceType: 'reservation', resourceId: reservationId, propertyId, before: { had: !!r.token, working: !!r.token && r.live } });
       return { token };
     });
   }
@@ -75,8 +118,9 @@ export class GuestPortalService {
     const tenantId = toUuid(token.slice(0, 32));
     if (!UUID.test(tenantId)) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid' });
     return runWithTenant({ tenantId }, async () => {
-      const found = await this.tdb.tx((trx) => trx.selectFrom('reservation').select('id').where('guest_token', '=', token).executeTakeFirst());
+      const found = await this.tdb.tx((trx) => linkIn(trx, sql<boolean>`r.guest_token = ${token}`, new Date(this.clock.now())));
       if (!found) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This link is not valid' });
+      if (!found.live) throw new HttpException({ code: 'LINK_EXPIRED', message: 'This link has expired. Ask the hotel to send you a new one.' }, 410);
       return fn(found.id);
     });
   }
@@ -225,6 +269,8 @@ export class GuestPortalService {
       if (isChange(cur.kind)) {          // a change to the booking is answered once: the booking may already be different because of the answer
         if (cur.status === 'DONE' || cur.status === 'DECLINED') throw new ConflictException({ code: 'ALREADY_ANSWERED', message: 'This has already been answered.' });
         if (i.status === 'DECLINED' && !i.staffNote) throw new HttpException({ code: 'NOTE_NEEDED', message: 'Tell the guest why, in a few words: they read it on their booking page.', field: 'staffNote' }, 422);
+        // done means the booking was changed: only making the change says so, or the guest's page would show a cancellation (or new dates) that never happened
+        if (i.status === 'DONE') throw new ConflictException({ code: 'USE_APPLY', message: 'Make the change the guest asked for: that changes the booking and marks this done.' });
       }
       await trx.updateTable('guest_request').set({ status: i.status, staff_note: i.staffNote ?? cur.staff_note, handled_by: currentTenant().actorId!, handled_at: new Date() as never }).where('id', '=', id).execute();
       await this.audit.record(trx, { action: 'guest_request.handle', resourceType: 'reservation', resourceId: cur.reservation_id, propertyId, before: { status: cur.status }, after: { requestId: id, status: i.status } });

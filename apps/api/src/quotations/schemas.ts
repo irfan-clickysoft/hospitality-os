@@ -15,7 +15,7 @@ const line = z.object({
   adults: z.number().int().min(1).max(20).default(2), children: z.number().int().min(0).max(20).default(0), extraBeds: z.number().int().min(0).max(5).default(0),
   discount: DiscountIn.default({ kind: 'NONE' }), note: z.string().trim().max(300).nullish(), roomNumbers: z.string().trim().max(200).nullish(),
 }).refine((l) => l.departure > l.arrival, { message: 'departure must be after arrival', path: ['departure'] });
-const phone = z.string().trim().max(40).regex(/^[+\d][\d\s\-()+]{5,39}$/, 'a phone number');
+const phone = z.string().trim().max(40).regex(/^[+(\d][\d\s\-()+]{5,39}$/, 'a phone number');
 export const QuotationBody = z.object({
   customerName: z.string().trim().min(2).max(120), address: z.string().trim().max(300).nullish(), customerRef: z.string().trim().max(60).nullish(), balanceDueDays: z.number().int().min(0).max(365).nullish(), companyId: uuid.nullish(), guestId: uuid.nullish(),
   /** The travel agent asking for the quotation (D5): its agent rates open, and the booking made from it names the agent. */

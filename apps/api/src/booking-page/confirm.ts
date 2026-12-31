@@ -3,6 +3,7 @@ import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
 import type { DB } from '@hos/db';
 import { Money } from '@hos/domain-types';
+import { homeCountry, localGuest } from '../common/home-country.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { guestTokenIn } from '../guest-portal/guest-portal.service.js';
@@ -27,7 +28,7 @@ const REPLAY_MS = 60 * 60_000;
 /** What the guest typed, as B-6 asks: full name, mobile, email and nationality. No ID number. */
 export const GuestBody = z.object({
   fullName: z.string().trim().min(2).max(160),
-  phone: z.string().trim().min(7).max(25).regex(/^[+\d][\d\s\-()+]{5,24}$/, 'phone number'),
+  phone: z.string().trim().min(7).max(25).regex(/^[+(\d][\d\s\-()+]{5,24}$/, 'phone number'),
   email: z.string().trim().email().max(254),
   nationality: z.string().regex(/^[A-Za-z]{2}$/, 'two-letter country code like PK').transform((v) => v.toUpperCase()),
   requests: z.string().trim().max(1000).nullish(),
@@ -86,7 +87,7 @@ export class BookingConfirmService {
     const held = { ...h, guest_name: g.name, guest_phone: g.phone, guest_email: g.email, guest_nationality: g.nationality, requests: g.requests, arrival_time: g.arrivalTime, offers: g.offers };
     // not here whether the guest is marked "do not rent": the answer would tell anyone who typed a number or email whether that person is on the
     // list. Confirming checks it (docs/booking-page-security.md, T5).
-    const priced = await this.price(trx, at, h, residencyOf(g.nationality));
+    const priced = await this.price(trx, at, h, residencyOf(g.nationality, await homeCountry(trx)));
     const trial = await this.trial(trx, at, h, priced, g);
     if (typeof trial === 'string') return this.callBack(trx, at, held, g, trial);
     return { ...(await this.holds.view(trx, held)), summary: await this.summary(trx, at, priced, trial) };
@@ -115,7 +116,7 @@ export class BookingConfirmService {
     await this.holds.mayBook(trx, h);
     const blocked = await this.doNotRent(trx, g);
     if (blocked) return this.callBack(trx, at, h, g, blocked);
-    const priced = await this.price(trx, at, h, residencyOf(g.nationality));
+    const priced = await this.price(trx, at, h, residencyOf(g.nationality, await homeCountry(trx)));
     const total = priced.reduce((a, x) => a + x.price.subtotalMinor + x.price.taxMinor, 0n);
     if (Money.parse(i.total, p.currency).minor !== total) {
       const trial = await this.trial(trx, at, h, priced, g);
@@ -172,9 +173,10 @@ export class BookingConfirmService {
     for (const l of lines) {
       const r = await this.rates.pagePrice(trx, at.propertyId, l.rate_plan_id, { roomTypeId: l.room_type_id, arrival: l.arrival, departure: l.departure, adults: l.adults, children: l.children, residency });
       if (!r.sellable) {
-        if (r.reasons.includes('RESIDENCY_MISMATCH')) throw fail(409, 'RESIDENCY_CHANGED', residency === 'NON_RESIDENT'
-          ? 'The prices you chose are for Pakistani guests. Guests of other nationalities have their own prices: go back and search again as a guest from abroad.'
-          : 'The prices you chose are for guests from abroad. Go back and search again as a Pakistani guest.', { residency });
+        const local = r.reasons.includes('RESIDENCY_MISMATCH') ? localGuest(await homeCountry(trx)) : '';
+        if (local) throw fail(409, 'RESIDENCY_CHANGED', residency === 'NON_RESIDENT'
+          ? `The prices you chose are for ${local} guests. Guests of other nationalities have their own prices: go back and search again as a guest from abroad.`
+          : `The prices you chose are for guests from abroad. Go back and search again as a ${local} guest.`, { residency });
         throw fail(409, 'NOT_SELLABLE', 'This price is no longer available for your dates. Go back and search again.');
       }
       out.push({ line: { ...l, subtotal_minor: String(l.subtotal_minor) }, residency, price: r });
@@ -255,7 +257,7 @@ export class BookingConfirmService {
     const due = BigInt(r.deposit_required_minor) - BigInt(r.deposit_paid_minor);
     const waiting = r.status === 'OPTION' && r.confirm_on_payment;
     const account = due > 0n ? await transferAccountOf(trx, at.propertyId) : null;
-    const token = await guestTokenIn(trx, at.propertyId, reservationId);
+    const token = await guestTokenIn(trx, at.propertyId, reservationId, new Date(this.clock.now()));
     return {
       status: r.status === 'OPTION' ? 'AWAITING_TRANSFER' : r.status, confirmationNo: r.confirmation_no, currency: r.currency,
       rooms: lines.map((l) => ({ roomType: l.name, arrival: l.arrival, departure: l.departure, adults: l.adults, children: l.children, beforeTax: dec(l.total_minor) })),

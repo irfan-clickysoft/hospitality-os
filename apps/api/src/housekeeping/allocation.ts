@@ -205,10 +205,20 @@ export class HkAllocationService {
       const p = await this.prop(trx, propertyId);
       const room = await trx.selectFrom('room').select(['id', 'number', 'status']).where('id', '=', roomId).where('property_id', '=', propertyId).executeTakeFirst();
       if (!room || room.status !== 'ACTIVE') throw new NotFoundException({ code: 'NOT_FOUND', message: 'Room not found' });
-      const desk = (await this.inHouse(trx, propertyId, [roomId])).has(roomId) ? 'OCCUPIED' as const : 'VACANT' as const;
-      const discrepancy = i.found === desk ? null : i.found === 'OCCUPIED' ? 'SLEEP' as const : 'SKIP' as const;
       const now = this.clock.now(); const t = i.at ? Date.parse(i.at) : NaN;
       const at = new Date(Number.isFinite(t) && t <= now + 60_000 && t >= now - 48 * 3_600_000 ? Math.min(t, now) : now);      // an offline device says when it really looked
+      let desk = (await this.inHouse(trx, propertyId, [roomId])).has(roomId) ? 'OCCUPIED' as const : 'VACANT' as const;
+      // a look that arrives late is compared with the desk as it was when the attendant looked: if a guest checked in or out of this room since, the
+      // desk then was as it stood before the first of those
+      const since = (await sql<{ kind: 'IN' | 'OUT' }>`SELECT x.kind FROM (
+          SELECT 'IN' AS kind, l.checked_in_at AS t FROM room_assignment a JOIN reservation_room l ON l.tenant_id = a.tenant_id AND l.id = a.assignment_ref
+            WHERE a.tenant_id = ${currentTenant().tenantId} AND a.room_id = ${roomId} AND a.status <> 'ASSIGNED' AND l.checked_in_at > ${at} AND l.checked_in_at <= ${new Date(now)}
+          UNION ALL
+          SELECT 'OUT', l.checked_out_at FROM room_assignment a JOIN reservation_room l ON l.tenant_id = a.tenant_id AND l.id = a.assignment_ref
+            WHERE a.tenant_id = ${currentTenant().tenantId} AND a.room_id = ${roomId} AND a.status = 'ENDED' AND a.end_reason IN ('CHECK_OUT','STAY_ON') AND l.checked_out_at > ${at} AND l.checked_out_at <= ${new Date(now)}
+        ) x ORDER BY x.t, x.kind DESC LIMIT 1`.execute(trx)).rows[0];
+      if (since) desk = since.kind === 'IN' ? 'VACANT' : 'OCCUPIED';
+      const discrepancy = i.found === desk ? null : i.found === 'OCCUPIED' ? 'SLEEP' as const : 'SKIP' as const;
       const row = await trx.insertInto('room_occupancy_check').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, room_id: roomId, business_date: p.business_date, found: i.found, desk_status: desk, discrepancy, note: i.note ?? null, checked_by: userId, checked_at: at })
         .returning('id').executeTakeFirstOrThrow();
       if (discrepancy) {

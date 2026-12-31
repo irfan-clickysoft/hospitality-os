@@ -101,6 +101,30 @@ describe('corporate accounts', () => {
     const none = await stayOwing(w, null, '700'); expect((await list(FD, none)).company).toBeNull(); await code(bill(w, none, {}, FD), 422, 'COMPANY_REQUIRED');
   });
 
+  it('are chosen only by people who may see them: the front desk cannot name one on a quote, walk-in, group, room hire, quotation or discount request', async () => {
+    const w = await sunset(); const c = await company();
+    const stay = { arrival: '2026-11-05', departure: '2026-11-06', adults: 1, channel: 'PHONE' };
+    await setBd(w, '2026-11-05'); at('2026-11-05', '10:00');
+    const denied = async (r: ReturnType<typeof call>) => expect(await code(r, 403, 'PERMISSION_DENIED')).toMatchObject({ permission: 'company.view' });
+    await denied(call('POST', u(w, 'quotes'), FD, { ...stay, companyId: c.id }));
+    await denied(call('POST', u(w, 'front-desk/walk-ins'), FDM, { guest: { fullName: 'Walk In', phone: '03005550998', nationality: 'PK' }, roomTypeId: w.rt, nights: 1, adults: 1, occupants: [{ fullName: 'Walk In', isPrimary: true, ageGroup: 'ADULT', idType: 'CNIC', idNumber: '3520212345671', nationality: 'PK' }], companyId: c.id }, key()));
+    await denied(call('POST', u(w, 'groups'), FD, { name: 'Acme offsite', contactName: 'Ms Khan', cutoffDate: '2026-11-05', companyId: c.id, blocks: [{ roomTypeId: w.rt, arrival: '2026-11-12', departure: '2026-11-13', rooms: 1 }] }));
+    await denied(call('POST', u(w, 'spaces/bookings'), FD, { spaceId: c.id, eventName: 'Board meeting', hostName: 'Mr Khan', date: '2026-11-05', startTime: '14:00', endTime: '18:00', pricing: 'HALF_DAY', billTo: 'SEPARATE', companyId: c.id }));
+    const quotation = { customerName: 'Acme Ltd', residency: 'RESIDENT', validUntil: '2026-11-20', lines: [{ roomTypeId: w.rt, rooms: 1, arrival: '2026-11-12', departure: '2026-11-13', adults: 1 }] };
+    await denied(call('POST', u(w, 'quotations'), FD, { ...quotation, companyId: c.id }));
+    await denied(call('POST', u(w, 'quotations/price'), FD, { ...quotation, companyId: c.id }));
+    await denied(call('POST', u(w, 'discount-approvals'), FD, { quote: { ...stay, companyId: c.id, roomTypeId: w.rt, discountPct: 30 }, roomTypeId: w.rt, planId: w.rt, rooms: 1, reason: { code: 'LOYALTY', note: 'Stays often' } }));
+    // without a company, or for someone who may see companies, the same requests go through
+    expect((await ok(call('POST', u(w, 'quotes'), FD, stay))).options.length).toBeGreaterThan(0);
+    expect((await ok(call('POST', u(w, 'quotes'), O, { ...stay, companyId: c.id }))).options.length).toBeGreaterThan(0);
+    // a quotation that already has its company keeps it when the desk edits it
+    const q = await ok(call('POST', u(w, 'quotations'), OM, { ...quotation, companyId: c.id }), 201);
+    expect(await ok(call('PUT', u(w, `quotations/${q.id}`), FD, { ...quotation, companyId: c.id, title: 'Offsite', version: q.version }))).toMatchObject({ companyId: c.id, title: 'Offsite' });
+    const other = await company(); const now = await ok(call('GET', u(w, `quotations/${q.id}`), O));
+    await denied(call('PUT', u(w, `quotations/${q.id}`), FD, { ...quotation, companyId: other.id, version: now.version }));
+    expect((await ok(call('GET', u(w, `quotations/${q.id}`), O))).companyId).toBe(c.id);
+  });
+
   it('are created by people who manage them; the credit limit and terms need a second factor; names are unique; the front desk neither sees nor changes them', async () => {
     await code(call('POST', '/v1/companies', O, { name: 'Needs MFA Ltd', creditLimit: '50000' }), 403, 'MFA_REQUIRED');
     const noCredit = await ok(call('POST', '/v1/companies', O, { name: `Cash Co ${++n}` }), 201);

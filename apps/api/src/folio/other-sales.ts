@@ -5,7 +5,7 @@ const FEES = sql`('CANCEL_FEE','NOSHOW_FEE')`;
 
 /**
  * What was put on bills for one business day besides the room nights, before tax: `other` is food, laundry and the like, `fees` the cancellation and no-show charges.
- * A charge taken back (a waived fee, a line added by mistake) comes off again, on the day it is taken back.
+ * A charge taken back (a waived fee, a line added by mistake) comes off again, on the day it is taken back. Cash paid out for a guest is not a sale.
  *
  * `inRoom` is the part of `other` that a rate includes in the room's price (D1: breakfast or a transfer carved out of the night by the audit), with any of
  * those lines taken back or moved to another bill. A figure that counts the room nights at their booked prices already holds it, so it takes `inRoom` off
@@ -15,7 +15,7 @@ const FEES = sql`('CANCEL_FEE','NOSHOW_FEE')`;
 export const otherSales = (tenantId: string, propertyId: string, businessDate: string) => sql<{ other: string; fees: string; in_room: string }>`
   WITH RECURSIVE day AS (
     SELECT p.id, p.txn_code, p.amount_minor FROM folio_posting p
-    WHERE p.tenant_id = ${tenantId} AND p.property_id = ${propertyId} AND p.business_date = ${businessDate}::date AND p.txn_code NOT IN ('ROOM','ROOM_EXTRAS')
+    WHERE p.tenant_id = ${tenantId} AND p.property_id = ${propertyId} AND p.business_date = ${businessDate}::date AND p.txn_code NOT IN ('ROOM','ROOM_EXTRAS','PAID_OUT')
       AND (p.posting_type = 'CHARGE' OR (p.posting_type = 'REVERSAL' AND EXISTS (SELECT 1 FROM folio_posting x WHERE x.tenant_id = p.tenant_id AND x.id = p.reverses_posting_id AND x.posting_type = 'CHARGE')))
   ), origin AS (
     SELECT d.id AS start, p.posting_type, p.source_type, p.source_ref, p.reverses_posting_id, 0 AS hops FROM day d JOIN folio_posting p ON p.tenant_id = ${tenantId} AND p.id = d.id

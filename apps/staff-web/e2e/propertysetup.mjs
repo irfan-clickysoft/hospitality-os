@@ -90,11 +90,12 @@ if (shots) await page.screenshot({ path: `${shots}/property-open.png`, fullPage:
 {
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' }); // the offline cache would answer before the route
   const p2 = await login(ctx2);
-  await p2.route('**/assets/PropertyAdmin-*.js', (r) => r.fulfill({ status: 404, body: 'gone' }));
+  const screenCode = /\/(assets\/PropertyAdmin-[^/]+\.js|src\/pages\/PropertyAdmin\.tsx)(\?.*)?$/;   // the built file, or the development server's module
+  await p2.route(screenCode, (r) => r.fulfill({ status: 404, body: 'gone' }));
   await go(p2, '/admin?tab=properties');
   await p2.getByRole('alert').filter({ hasText: 'Stay360 was updated' }).waitFor({ timeout: 10000 }).catch(() => undefined);
   ok(await p2.getByText('Stay360 was updated').isVisible() && await p2.getByRole('button', { name: 'Reload' }).isVisible(), 'an out-of-date page offers Reload');
-  await p2.unroute('**/assets/PropertyAdmin-*.js');
+  await p2.unroute(screenCode);
   await p2.getByRole('button', { name: 'Reload' }).click();
   await p2.getByRole('heading', { name: 'Properties' }).waitFor({ timeout: 10000 }).catch(() => undefined);
   await p2.locator('a.qrow').nth(props.length - 1).waitFor({ timeout: 10000 }).catch(() => undefined); // the heading is there before the list

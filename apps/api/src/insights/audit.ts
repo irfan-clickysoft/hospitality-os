@@ -46,36 +46,37 @@ export const reservationAudit: Def = {
   },
 };
 
-const MONEY = ['folio.', 'payment.', 'invoice.', 'cashier.', 'ar.', 'cash.'];
+const MONEY = ['folio.', 'payment.', 'invoice.', 'cashier.', 'ar.', 'cash.', 'reservation.waive_fee'];          // a waived fee is taken off the bill: it is a money event
 export const moneyAudit: Def = {
   id: 'folio-payment-audit', name: 'Folio and payment audit', category: 'audit', kind: 'audit', permissions: ['audit.view'], roles: ['manager', 'accounts'], sensitive: true,
   purpose: 'Every action on bills, payments, invoices, cashier shifts and receivables: who did it, when, and the reason given.',
   basis: [{ id: 'when', label: 'Date of the event' }], range: 'today',
   params: [{ key: 'view', label: 'Show', default: 'all', options: [{ value: 'all', label: 'All money events' }, { value: 'reversals', label: 'Reversals, voids, refunds and reopened bills' }, { value: 'cashier', label: 'Cashier shifts and handovers' }] }],
-  definitions: [{ term: 'Money event', text: 'Bill charges, discounts, reversals, closing and reopening, payments, voids and refunds, invoices and credit notes, cashier shifts, and company receivables.' }, { term: 'Reversal group', text: 'Reversed charges, voided payments, refunds, credit notes and reopened bills, the events most worth a second look.' }],
+  definitions: [{ term: 'Money event', text: 'Bill charges, discounts, reversals, waived cancellation and no-show fees, closing and reopening, payments, voids and refunds, invoices and credit notes, cashier shifts, and company receivables.' }, { term: 'Reversal group', text: 'Reversed charges, voided payments, refunds, credit notes and reopened bills, the events most worth a second look.' }],
   async run(c) {
     const like = MONEY.map((p) => sql`a.action LIKE ${p + '%'}`); const any = like.reduce((p, q) => sql`${p} OR ${q}`);
     const r = await sql<Record<string, any>>`SELECT a.action, a.resource_type AS res, a.reason_code AS reason, a.note, ${local(sql.raw('a.occurred_at'), c)} AS at, u.full_name AS who, a.after FROM audit_log a LEFT JOIN staff_user u ON u.id = a.actor_id WHERE ${scope(c)} AND (${any}) AND ${dates(c)} ORDER BY a.occurred_at DESC LIMIT 10000`.execute(c.trx);
-    let rows = r.rows; const v = c.params.view ?? 'all'; const rev = (a: string) => /reverse|void|refund|reopen|credit|writeoff|write_off|discount/.test(a);
+    let rows = r.rows; const v = c.params.view ?? 'all'; const rev = (a: string) => /reverse|void|refund|reopen|credit|writeoff|write_off|discount|waive/.test(a);
     if (v === 'reversals') rows = rows.filter((x) => rev(x.action)); else if (v === 'cashier') rows = rows.filter((x) => x.action.startsWith('cashier.') || x.action.startsWith('cash.'));
     return { kpis: [{ key: 'n', label: 'Money events', value: rows.length, type: 'int', definition: 'Events in the view.' }, { key: 'r', label: 'Reversals, voids, refunds', value: rows.filter((x) => rev(x.action)).length, type: 'int', definition: 'Reversed or cancelled money, refunds, credit notes, reopened bills and discounts.' }, { key: 'u', label: 'People', value: new Set(rows.map((x) => x.who ?? 'System')).size, type: 'int', definition: 'People who did something.' }],
       columns: [{ key: 'at', label: 'When', type: 'datetime' }, { key: 'who', label: 'By' }, { key: 'action', label: 'Action' }, { key: 'res', label: 'On', hidden: true }, { key: 'why', label: 'Reason' }, { key: 'note', label: 'Note', hidden: true }, { key: 'flag', label: '', type: 'badge' }],
-      rows: rows.map((x): Row => ({ at: x.at, who: x.who ?? 'System', action: nice(x.action), res: x.res, why: x.reason ?? '', note: x.note ?? '', flag: rev(x.action) ? 'Review' : '' })) };
+      rows: rows.map((x): Row => ({ at: x.at, who: x.who ?? 'System', action: nice(x.action), res: x.res, why: (x.action === 'reservation.waive_fee' ? x.note : null) ?? x.reason ?? '', note: x.note ?? '', flag: rev(x.action) ? 'Review' : '' })) };
   },
 };
 
-const OVERRIDES = ['payment.refund', 'payment.void', 'folio.discount', 'folio.reverse', 'folio.reopen', 'frontdesk.checkout_with_balance', 'inventory.set_overbook', 'invoice.credit', 'ota.writeoff', 'damage.charged', 'discount.request'];
+const OVERRIDES = ['payment.refund', 'payment.void', 'folio.discount', 'folio.reverse', 'folio.reopen', 'frontdesk.checkout_with_balance', 'inventory.set_overbook', 'invoice.credit', 'ota.writeoff', 'damage.charged', 'discount.request',
+  'reservation.waive_fee', 'frontdesk.timing_fee.waive'];                                                    // a manager waiving a fee, with a fresh second factor
 export const approvals: Def = {
   id: 'approvals-overrides', name: 'Discount, refund and override approvals', category: 'audit', kind: 'audit', permissions: ['audit.view', 'report.view'], roles: ['manager', 'accounts'], sensitive: true,
   purpose: 'Discounts above a desk limit and who approved them, plus refunds, voids, reversals, overbooking, write-offs and other overrides, with who did them and why.',
   basis: [{ id: 'when', label: 'Date' }], range: 'month',
-  definitions: [{ term: 'Discount approval', text: 'A request from the desk for a discount above their limit, and the manager’s decision.' }, { term: 'Override', text: 'Refunds, voids, bill discounts and reversals, reopened bills, check-out with a balance, overbooking, credit notes, write-offs and damage charges.' }],
+  definitions: [{ term: 'Discount approval', text: 'A request from the desk for a discount above their limit, and the manager’s decision.' }, { term: 'Override', text: 'Refunds, voids, bill discounts and reversals, waived fees, reopened bills, check-out with a balance, overbooking, credit notes, write-offs and damage charges.' }],
   async run(c) {
     const a = await sql<Record<string, any>>`SELECT d.status, d.code, d.note, d.pct::text AS pct, d.amount_minor::text AS amt, d.decision_note, (d.created_at AT TIME ZONE ${c.prop.timezone})::date::text AS d, ru.full_name AS req, du.full_name AS dec FROM discount_approval d LEFT JOIN staff_user ru ON ru.id = d.requested_by LEFT JOIN staff_user du ON du.id = d.decided_by WHERE d.tenant_id = ${c.tenantId} AND d.property_id = ${c.propertyId} AND (d.created_at AT TIME ZONE ${c.prop.timezone})::date BETWEEN ${c.from}::date AND ${c.to}::date`.execute(c.trx);
     const b = await sql<Record<string, any>>`SELECT a.action, a.reason_code AS reason, a.note, (a.occurred_at AT TIME ZONE ${c.prop.timezone})::date::text AS d, u.full_name AS who FROM audit_log a LEFT JOIN staff_user u ON u.id = a.actor_id WHERE ${scope(c)} AND a.action = ANY(${OVERRIDES}) AND ${dates(c)} ORDER BY a.occurred_at DESC LIMIT 5000`.execute(c.trx);
     const S: Record<string, string> = { PENDING: 'Waiting', APPROVED: 'Approved', REJECTED: 'Rejected', CANCELLED: 'Withdrawn' };
     const rows: Row[] = [...a.rows.map((x): Row => ({ d: x.d, kind: 'Discount approval', what: `${x.pct !== '0' && x.pct ? `${x.pct}%` : ''} ${dec(x.amt)}`.trim(), outcome: S[x.status] ?? x.status, by: x.req ?? '', approver: x.dec ?? '', why: x.decision_note ?? x.note ?? x.code })),
-      ...b.rows.map((x): Row => ({ d: x.d, kind: 'Override', what: nice(x.action), outcome: 'Done', by: x.who ?? 'System', approver: '', why: x.reason ?? x.note ?? '' }))].sort((p, q) => String(q.d).localeCompare(String(p.d)));
+      ...b.rows.map((x): Row => ({ d: x.d, kind: 'Override', what: nice(x.action), outcome: 'Done', by: x.who ?? 'System', approver: '', why: (x.action === 'reservation.waive_fee' ? x.note : null) ?? x.reason ?? x.note ?? '' }))].sort((p, q) => String(q.d).localeCompare(String(p.d)));
     return { kpis: [{ key: 'n', label: 'Items', value: rows.length, type: 'int', definition: 'Approvals and overrides in the period.' }, { key: 'ap', label: 'Discount requests', value: a.rows.length, type: 'int', definition: 'Requests for discounts above a limit.' }, { key: 'rej', label: 'Rejected', value: a.rows.filter((x) => x.status === 'REJECTED').length, type: 'int', definition: 'Requests a manager rejected.' }, { key: 'ov', label: 'Overrides', value: b.rows.length, type: 'int', definition: 'Refunds, voids, reversals and other overrides.' }],
       columns: [{ key: 'd', label: 'Date', type: 'date' }, { key: 'kind', label: 'Type', type: 'badge' }, { key: 'what', label: 'What' }, { key: 'outcome', label: 'Outcome', type: 'badge' }, { key: 'by', label: 'Asked or done by' }, { key: 'approver', label: 'Decided by' }, { key: 'why', label: 'Reason or note' }], rows,
       notes: ['Overrides show who did them and the reason given. Refunds to a beneficiary carry a second person’s approval in the payment itself.'] };

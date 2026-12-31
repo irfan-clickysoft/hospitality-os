@@ -161,6 +161,28 @@ describe('the run', () => {
     expect(sent.find((m) => m.to === gm.email)!.text).toContain(`Room 102, ${b.conf}, due to leave 5 November`);
   });
 
+  it('runs in the name of the manager who switched it on only while they may: not once they have left, or lost the role; the others are told (D-104)', async () => {
+    const w = await hotel(); at('2026-11-05', '12:00'); await setBd(w, '2026-11-05');
+    const gm = await staff(w, 'general_manager'), other = await staff(w, 'general_manager');
+    await ok(call('PUT', u(w, 'night-audit/automatic'), gm.hm, { active: true }));
+    // the manager leaves: the account is switched off and the role taken away
+    await adminDb.updateTable('staff_user').set({ status: 'DISABLED' as never }).where('id', '=', gm.id).execute();
+    await adminDb.deleteFrom('role_assignment').where('user_id', '=', gm.id).execute();
+    at('2026-11-06', '05:00'); expect(await round()).toMatchObject({ closed: 0, waiting: 1 });
+    expect(await bdOf(w)).toBe('2026-11-05'); expect(await runs(w)).toEqual([]);
+    expect(await attempt(w)).toMatchObject({ status: 'WAITING', reasons: [{ kind: 'SETTER_GONE', count: 1 }] });
+    const m = sent.find((x) => x.to === other.email)!; expect(m.subject).toBe(`${w.name}: 5 November could not close by itself`);
+    expect(m.text).toContain('can no longer manage the night audit here'); expect(sent.filter((x) => x.to === gm.email)).toEqual([]);
+    // another manager switches it on again: it runs the next round, in their name
+    await ok(call('PUT', u(w, 'night-audit/automatic'), other.hm, { active: true }));
+    at('2026-11-06', '05:10'); expect(await round()).toMatchObject({ closed: 1 });
+    expect(await runs(w)).toEqual([expect.objectContaining({ status: 'COMPLETED', mode: 'AUTO', started_by: other.id, business_date: '2026-11-05' })]);
+    // still active, but no longer a manager here: the next night waits too
+    await adminDb.deleteFrom('role_assignment').where('user_id', '=', other.id).execute();
+    at('2026-11-07', '05:00'); expect(await round()).toMatchObject({ closed: 0, waiting: 1 });
+    expect(await bdOf(w)).toBe('2026-11-06');
+  });
+
   it('leaves alone a day a manager reopened', async () => {
     const w = await switchedOn(); at('2026-11-06', '01:00'); const r = await ok(call('POST', u(w, 'night-audit/runs'), O, {}));
     await ok(call('POST', u(w, 'night-audit/reopen'), OM, { runId: r.id, reason: 'A charge for the wrong day' }));
@@ -232,6 +254,40 @@ describe('guests who have not come', () => {
     const r = await back(b.lines[1]!); expect(r.penalty.amount.amount).toBe('12000.00');
     expect(r.lines.map((l: any) => l.status).sort()).toEqual(['CANCELLED', 'CONFIRMED', 'CONFIRMED']);
     const f = await ok(call('GET', u(w, `reservations/${b.id}/folio`), O)); expect(f.folio.balance.amount).toBe('12000.00');
+  });
+
+  it('a cancellation fee that was waived stays waived, in full, once the no-shows come back', async () => {
+    const w = await switchedOn(); const b = await book(w, { rooms: 3 });
+    await ok(call('POST', u(w, `reservations/${b.id}/cancel`), OM, { reason: 'One room fewer', code: 'PLANS_CHANGED', initiator: 'GUEST', lineIds: [b.lines[2]], waiveFee: true }));
+    at('2026-11-06', '05:00'); await round();
+    expect((await resv(w, b)).penalty).toMatchObject({ amount: { amount: '36000.00' }, waived: false, waivedAmount: { amount: '12000.00' } });
+    for (const l of [b.lines[0]!, b.lines[1]!]) await ok(call('POST', u(w, `reservations/${b.id}/reinstate`), O, { reason: 'They came after all', lineIds: [l] }));
+    expect((await resv(w, b)).penalty).toMatchObject({ amount: { amount: '12000.00' }, waived: true, waivedAmount: { amount: '12000.00' } });
+    const f = await ok(call('GET', u(w, `reservations/${b.id}/folio`), O)); expect(f.folio.balance.amount).toBe('0.00');
+  });
+
+  it('no-show fees already waived come off with the no-shows, and what is left is the cancellation fee, waived; none counts twice (D-105)', async () => {
+    const w = await switchedOn(); const b = await book(w, { rooms: 3 });
+    await ok(call('POST', u(w, `reservations/${b.id}/cancel`), O, { reason: 'One room fewer', code: 'PLANS_CHANGED', initiator: 'GUEST', lineIds: [b.lines[2]] }));
+    at('2026-11-06', '05:00'); await round();
+    expect((await resv(w, b)).penalty).toMatchObject({ amount: { amount: '36000.00' }, reason: 'NO_SHOW' });
+    await ok(call('POST', u(w, `reservations/${b.id}/waive-fee`), OM, { reason: 'A regular guest, flights cancelled' }));
+    expect((await resv(w, b)).penalty).toMatchObject({ amount: { amount: '36000.00' }, waived: true, waivedAmount: { amount: '36000.00' } });
+    const back = (l: string) => ok(call('POST', u(w, `reservations/${b.id}/reinstate`), O, { reason: 'They came after all', lineIds: [l] }));
+    await back(b.lines[0]!); expect((await resv(w, b)).penalty.amount.amount).toBe('36000.00');            // one room is still a no-show
+    await back(b.lines[1]!);
+    expect((await resv(w, b)).penalty).toMatchObject({ amount: { amount: '12000.00' }, reason: 'LATE_CANCELLATION', waived: true, waivedAmount: { amount: '12000.00' } });
+    expect((await ok(call('GET', u(w, `reservations/${b.id}/folio`), O))).folio.balance.amount).toBe('0.00');
+    const off = await adminDb.selectFrom('reservation_history').select(['reservation_room_id', 'details']).where('reservation_id', '=', b.id).where('action', '=', 'NO_SHOW_FEE_OFF').execute();
+    expect(off.map((h) => h.reservation_room_id).sort()).toEqual([b.lines[0], b.lines[1]].sort());
+    expect(off.map((h) => h.details)).toEqual([{ fee: '1200000', waived: true }, { fee: '1200000', waived: true }]);
+
+    // one of them does not turn up after all: its fee is charged again, the earlier one is not counted again, and it goes when they come
+    await ok(call('POST', u(w, `reservations/${b.id}/no-show`), O, { reason: 'Left without staying', lineIds: [b.lines[0]] }));
+    expect((await resv(w, b)).penalty).toMatchObject({ amount: { amount: '24000.00' }, reason: 'NO_SHOW', waived: false, waivedAmount: { amount: '12000.00' } });
+    await back(b.lines[0]!);
+    expect((await resv(w, b)).penalty).toMatchObject({ amount: { amount: '12000.00' }, reason: 'LATE_CANCELLATION', waived: true, waivedAmount: { amount: '12000.00' } });
+    expect((await ok(call('GET', u(w, `reservations/${b.id}/folio`), O))).folio.balance.amount).toBe('0.00');
   });
 });
 

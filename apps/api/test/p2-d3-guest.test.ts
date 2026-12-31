@@ -56,6 +56,8 @@ describe('special occasions', () => {
     expect(alerts).toEqual([{ moment: 'CHECK_IN', message: 'Anniversary on 13 November, during this stay' }, { moment: 'CHECK_IN', message: 'Birthday on 11 November, during this stay: Her birthday' }]);
     // a date added later, while the guest is in the house, still reaches the desk, without an alert at a check-in already done
     await setBd(w, '2026-11-10');
+    for (const a of await adminDb.selectFrom('reservation_alert').select('id').where('reservation_id', '=', b.id).where('moment', '=', 'CHECK_IN').execute())
+      await ok(call('POST', u(w, `reservations/${b.id}/alerts/${a.id}/done`), O()));          // the desk reads them and marks them done; check-in waits until then
     await checkIn(w, b, w.room['101']!);
     await ok(call('POST', base, O(), { kind: 'OTHER', month: 11, day: 12, note: 'Promotion party' }), 201);
     expect((await round(true, w.pid)).reminders).toBe(1);
