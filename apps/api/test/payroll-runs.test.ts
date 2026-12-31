@@ -82,7 +82,8 @@ describe('payroll: the monthly pay run', () => {
     expect(await run(id)).toMatchObject({ status: 'DRAFT', note: 'Check Ali' }); expect([await waits(O, 'PAYROLL_TO_APPROVE'), await waits(ACC, 'PAYROLL_RETURNED')]).toEqual([0, 1]);
     // the owner changes one line, so the owner can no longer approve it
     await ok(change(id, 'Chand', { bonus: '100' }, O)); await ok(call('POST', `${R}/${id}/submit`, ACC)); await code(call('POST', `${R}/${id}/decide`, OM, { approve: true }), 403, 'PAYROLL_SELF_APPROVAL'); expect(await waits(O, 'PAYROLL_TO_APPROVE')).toBe(0);
-    await adminDb.updateTable('payroll_line').set({ updated_by: null }).where('run_id', '=', id).execute();
+    // as if the preparer had typed those lines, so the owner can approve (a line with typed figures always says who typed them)
+    await adminDb.updateTable('payroll_line').set((eb) => ({ updated_by: eb.selectFrom('payroll_run').select('created_by').where('id', '=', id) })).where('run_id', '=', id).where('updated_by', 'is not', null).execute();
   });
 
   it('puts each branch’s cost and what is owed in the ledger once, and nothing is changed afterwards', async () => {

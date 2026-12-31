@@ -2,7 +2,9 @@
 
 **Status, 26 December 2026:** an analysis, not a plan anyone has approved. It reads the code at commit `8416ded` (#242): 124 database migrations, 794 API routes, the staff app and the guest pages. The test suite was not run for it. The OPERA Cloud side is the feature overview the founder prepared, in 30 areas, and Oracle's Property Management data sheet, which added 25 features checked against the code on 26 December 2026 ([review](02-property-management-datasheet-review.md)).
 
-Stay360 covers **85%** of OPERA Cloud's functional scope today (areas 2–30, 538 features; 72% when this analysis was made on 26 December 2026). If every item planned for each phase is delivered, that becomes 89% after Phase 1, 91% after Phase 2 and 100% after Phase 3.
+**Updated 29 December 2026:** the register now counts Phase 1 Track A, Phase 2's Track D and events (F1), all merged ([PR 268](https://github.com/irfan-clickysoft/hospitality-os/pull/268) the last), and the work main shipped on its own since this analysis: each branch's booking page where guests book direct (PRs 258, 259 and 260), payroll (PR 265) and each business's own currency (PR 267). **31 December 2026:** staff attendance and leave (Phase 3 G1) are built, which takes the founder's Priority 3 list from 52% to 54%.
+
+Stay360 covers **86%** of OPERA Cloud's functional scope today (areas 2–30, 538 features; 72% when this analysis was made on 26 December 2026). If every item planned for each phase is delivered, that becomes 89% after Phase 1, 91% after Phase 2 and 100% after Phase 3.
 
 The same register drives a dashboard (private to its owner until shared): https://claude.ai/artifact/CZ5oChtqnLM9CQk9KWsQbU
 
@@ -14,6 +16,7 @@ The same register drives a dashboard (private to its owner until shared): https:
 | [01-phase-1-plan.md](01-phase-1-plan.md) | Phase 1 in work packages: order, gates, what done means, and progress |
 | [02-property-management-datasheet-review.md](02-property-management-datasheet-review.md) | Oracle's OPERA Cloud Property Management data sheet matched to the register; the 25 features it added |
 | [03-phase-2-plan.md](03-phase-2-plan.md) | Phase 2 in work packages: what can start now, what waits for a gate or a request, what done means, and progress |
+| [04-phase-3-plan.md](04-phase-3-plan.md) | Phase 3 for the founder's Priority 3 list (area 31): what can be built now, what waits for a provider, and progress |
 | 00-index.md | This summary. Every figure below is worked out from `register.csv` |
 
 ## How a feature is judged
@@ -36,13 +39,13 @@ An area's score is the average of its features' scores, each feature counting th
 
 | Features (areas 2–30) | Completed | Requires improvement | Partially completed | Missing | Requires integration |
 |---:|---:|---:|---:|---:|---:|
-| 538 | 443 | 4 | 25 | 42 | 24 |
+| 538 | 445 | 4 | 25 | 40 | 24 |
 
 ## Score by area
 
 | Area | Founder priority | Features | Completed | Improve | Partial | Integration | Missing | Today | After P1 | After P2 | After P3 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1. Product ecosystem | P1 | 11 | 4 | 1 | 5 | 0 | 1 | 66% | 80% | 95% | 100% |
+| 1. Product ecosystem | P1 | 11 | 4 | 1 | 6 | 0 | 0 | 70% | 80% | 95% | 100% |
 | 2. Management dashboard | P1 | 18 | 17 | 0 | 0 | 0 | 1 | 94% | 94% | 94% | 100% |
 | 3. Property configuration | P1 | 20 | 15 | 1 | 3 | 0 | 1 | 86% | 86% | 92% | 100% |
 | 4. Reservation management | P1 | 31 | 28 | 1 | 1 | 0 | 1 | 94% | 95% | 95% | 100% |
@@ -51,7 +54,7 @@ An area's score is the average of its features' scores, each feature counting th
 | 7. Guest profile and CRM | P1 | 22 | 20 | 0 | 1 | 0 | 1 | 93% | 93% | 93% | 100% |
 | 8. Rate and pricing management | P1 | 27 | 25 | 0 | 1 | 1 | 0 | 94% | 94% | 100% | 100% |
 | 9. Packages and additional services | P2 | 17 | 13 | 0 | 1 | 0 | 3 | 79% | 79% | 82% | 100% |
-| 10. Channel manager and distribution | P1 | 17 | 0 | 0 | 1 | 2 | 14 | 3% | 82% | 94% | 100% |
+| 10. Channel manager and distribution | P1 | 17 | 1 | 0 | 1 | 2 | 13 | 9% | 82% | 94% | 100% |
 | 11. Corporate and travel agency management | P2 | 15 | 13 | 1 | 0 | 0 | 1 | 92% | 93% | 93% | 100% |
 | 12. Housekeeping management | P1 | 28 | 28 | 0 | 0 | 0 | 0 | 100% | 100% | 100% | 100% |
 | 13. Maintenance management | P1 | 12 | 12 | 0 | 0 | 0 | 0 | 100% | 100% | 100% | 100% |
@@ -71,21 +74,21 @@ An area's score is the average of its features' scores, each feature counting th
 | 27. Multi-property and chain management | P1 | 16 | 13 | 0 | 1 | 0 | 2 | 84% | 84% | 84% | 100% |
 | 28. User management and security | P1 | 16 | 15 | 0 | 1 | 0 | 0 | 97% | 97% | 100% | 100% |
 | 29. Mobile operations | P1 | 9 | 9 | 0 | 0 | 0 | 0 | 100% | 100% | 100% | 100% |
-| 30. APIs and third-party integrations | P2 | 21 | 0 | 0 | 5 | 14 | 2 | 12% | 33% | 43% | 100% |
-| 31. Stay360 differentiators (your Priority 3) | P3 | 25 | 8 | 0 | 9 | 2 | 6 | 50% | 52% | 70% | 100% |
+| 30. APIs and third-party integrations | P2 | 21 | 1 | 0 | 5 | 14 | 1 | 17% | 33% | 43% | 100% |
+| 31. Stay360 differentiators (your Priority 3) | P3 | 25 | 10 | 0 | 7 | 2 | 6 | 54% | 56% | 72% | 100% |
 
 ## Score by OPERA section (areas 2–30)
 
 | Section | Features | Today | After P1 | After P2 | After P3 |
 |---|---:|---:|---:|---:|---:|
 | A. Core PMS | 137 | 92% | 93% | 94% | 100% |
-| B. Revenue and commercial | 76 | 70% | 88% | 93% | 100% |
+| B. Revenue and commercial | 76 | 71% | 88% | 93% | 100% |
 | C. Housekeeping and operations | 54 | 100% | 100% | 100% | 100% |
 | D. Finance and accounting | 83 | 95% | 96% | 98% | 100% |
 | E. Sales, events and banquets | 59 | 81% | 81% | 81% | 100% |
 | F. Guest experience and loyalty | 37 | 85% | 89% | 89% | 100% |
 | G. Reporting and BI | 30 | 88% | 88% | 92% | 100% |
-| H. Enterprise and technology | 62 | 65% | 73% | 77% | 100% |
+| H. Enterprise and technology | 62 | 67% | 73% | 77% | 100% |
 
 ## Roadmap
 
@@ -93,15 +96,15 @@ The windows are a proposal. They depend on the size of the team and on the found
 
 | Phase | Window | Theme | Items (areas 2–31) | Core | Optional | Enterprise | S | M | L | XL | Measure at the end |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| Phase 1 | Jan–Jun 2027 | Complete the core PMS and open distribution | 27 | 27 | 0 | 0 | 3 | 14 | 6 | 4 | Founder Priority 1 areas from 89% to 94% |
-| Phase 2 | Jul–Dec 2027 | Enterprise capabilities | 25 | 10 | 6 | 9 | 1 | 14 | 10 | 0 | Founder Priority 2 areas from 78% to 83% |
-| Phase 3 | 2028 | Differentiators and long tail | 62 | 0 | 39 | 23 | 26 | 30 | 5 | 1 | Founder Priority 3 list from 50% to 100% |
+| Phase 1 | Jan–Jun 2027 | Complete the core PMS and open distribution | 25 | 25 | 0 | 0 | 3 | 14 | 6 | 2 | Founder Priority 1 areas from 90% to 94% |
+| Phase 2 | Jul–Dec 2027 | Enterprise capabilities | 22 | 10 | 5 | 7 | 1 | 12 | 9 | 0 | Founder Priority 2 areas from 78% to 83% |
+| Phase 3 | 2028 | Differentiators and long tail | 61 | 0 | 38 | 23 | 26 | 30 | 4 | 1 | Founder Priority 3 list from 54% to 100% |
 
-**Phase 1** — booking engine and channel manager (following the channel-manager blueprint); central reservations across Creek, Boulevard and Ramna on one screen; billing windows and automatic routing; guest profile merge, structured preferences, VIP levels and consent; waitlist, copy booking, market segment, alerts, group check-in and check-out, undo check-out; traces, guest messages and wake-up calls; housekeeping auto-allocation and discrepancies; online deposits live once the owner signs off PayFast testing.
+**Phase 1** — channel manager (following the channel-manager blueprint; its booking engine, the booking page, is built); central reservations across Creek, Boulevard and Ramna on one screen; billing windows and automatic routing; guest profile merge, structured preferences, VIP levels and consent; waitlist, copy booking, market segment, alerts, group check-in and check-out, undo check-out; traces, guest messages and wake-up calls; housekeeping auto-allocation and discrepancies; online deposits live once the owner signs off PayFast testing.
 
 **Phase 2** — packages with component posting and revenue allocation; travel-agent profiles and per-agency commission; receivable reminders and write-offs; events (wedding and conference record, BEO, catering, event packages); sales CRM; loyalty programme; multi-currency and card acquiring; brand and configuration sharing for chains; partner API and webhooks; WhatsApp Business API; CNIC and passport scanning. Plan: [03-phase-2-plan](03-phase-2-plan.md); started 27 December 2026 with packages, while the rest of Phase 1 waits for its gates.
 
-**Phase 3** — personalised offers; AI revenue manager and AI management insights; linen, laundry, purchase orders and utilities; People360 attendance and payroll; review management; rate shopping; door locks, PBX, kiosks, IPTV, minibar, external POS and ERP when a customer needs them.
+**Phase 3** — personalised offers; AI revenue manager and AI management insights; linen, laundry, purchase orders and utilities; staff targets and incentives; review management; rate shopping; door locks, PBX, kiosks, IPTV, minibar, external POS and ERP when a customer needs them.
 
 Two choices differ from the founder's first priority tables: loyalty is in Phase 2 because the founder rated it High, and booking across the three branches from one screen is in Phase 1 because it is the Sunset example in the OPERA overview.
 
@@ -109,9 +112,9 @@ Two choices differ from the founder's first priority tables: loyalty is in Phase
 
 | Tier | Open | Phase 1 | Phase 2 | Phase 3 |
 |---|---:|---:|---:|---:|
-| Core | 37 | 27 | 10 | 0 |
-| Optional | 45 | 0 | 6 | 39 |
-| Enterprise | 32 | 0 | 9 | 23 |
+| Core | 35 | 25 | 10 | 0 |
+| Optional | 43 | 0 | 5 | 38 |
+| Enterprise | 30 | 0 | 7 | 23 |
 
 ## Keeping the register current
 

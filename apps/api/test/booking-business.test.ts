@@ -181,9 +181,18 @@ describe('the page’s own HTML, as a shared link shows it', () => {
     finally { process.env.BOOK_PAGE_HTML = was; }
   });
 
-  it('once no branch is open, the page of all branches is no page', async () => {
+  it('once no branch is open, the page of all branches takes no bookings: it names the hotel, and how to call each branch that has a number', async () => {
     await setPage(creek, { state: 'PAUSED' }); await setPage(ramna, { state: 'OFF' });
-    expect((await json('/v1/public-business/bb-sunset', 404)).code).toBe('NOT_FOUND');
-    expect((await get('/book/bb-sunset')).statusCode).toBe(404);
+    await adminDb.updateTable('property').set({ phone: '+92 300 1234567', landline: '021 3456 7890' }).where('id', '=', creek.pid).execute();
+    await adminDb.updateTable('property').set({ guest_info: JSON.stringify({ whatsapp: '+92 333 7654321', wifi: [{ label: 'Rooms', network: 'Hidden', password: 'wifi-SECRET' }] }) as never }).where('id', '=', hidden.pid).execute();
+    const r = await json('/v1/public-business/bb-sunset', 404);
+    expect(r).toMatchObject({ code: 'NOT_ONLINE', hotel: { business, elsewhere: false, branches: [
+      { name: 'Sunset Creek', city: 'Karachi', phone: '+92 300 1234567', landline: '021 3456 7890', whatsapp: null },
+      { name: 'Sunset Hidden', city: 'Lahore', phone: null, landline: null, whatsapp: '+92 333 7654321' },
+    ] } });
+    expect(JSON.stringify(r)).not.toMatch(/Ramna|SECRET|PAUSED|TEST/);       // a branch with no number is not named; nothing for staff or booked guests
+    expect((await json('/v1/public-business/bb-sunset/offers?arrival=2026-11-10&departure=2026-11-12&adults=2', 404)).code).toBe('NOT_FOUND');
+    expect((await json('/v1/public-business/nobody-here', 404)).code).toBe('NOT_FOUND');
+    const page = await get('/book/bb-sunset'); expect(page.statusCode).toBe(404); expect(page.headers['x-robots-tag']).toBe('noindex');
   });
 });

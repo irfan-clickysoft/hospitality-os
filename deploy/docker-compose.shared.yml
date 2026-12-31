@@ -58,6 +58,7 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://${SITE_ADDRESS}}
       BOOK_ADDRESS: ${BOOK_ADDRESS:-}                # the booking page's own name, e.g. book.sunsetbb.com (see deploy/.env.example)
+      BOOK_HOME: ${BOOK_HOME:-}                      # the business that name opens at /, e.g. sunset (see deploy/.env.example)
       RUN_MIGRATIONS: "1"
       HOS_TEST_COPY: ${HOS_TEST_COPY:-0}
       ONLINE_PAYMENT_LIVE: ${ONLINE_PAYMENT_LIVE:-0}

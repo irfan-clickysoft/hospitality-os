@@ -71,7 +71,7 @@ export function LangButton() {
 /** Before the page is there: loading, no such page, no signal (with a way to try again), or too many tries. */
 export function Empty({ kind, onRetry }: { kind: string | null; onRetry?: () => void }) {
   const { t } = useWords();
-  const text = kind === null ? t('loading') : kind === 'NOT_FOUND' ? t('notFound') : kind === 'OFFLINE' ? t('offline') : kind === 'RATE_LIMITED' ? t('busy') : t('generic');
+  const text = kind === null ? t('loading') : kind === 'NOT_FOUND' || kind === 'NOT_ONLINE' ? t('notFound') : kind === 'OFFLINE' ? t('offline') : kind === 'RATE_LIMITED' ? t('busy') : t('generic');
   return (
     <main className="bp-empty">
       <h1 className="bp-sr">{t('title')}</h1>

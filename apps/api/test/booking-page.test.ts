@@ -68,26 +68,42 @@ describe('settings', () => {
 });
 
 describe('the public page', () => {
-  it('an address whose page is not ON answers exactly as one that does not exist', async () => {
+  it('an address whose page is not ON takes nothing; the page itself says only whose it is and how to call, whatever the state', async () => {
     const unknown = await pub('/v1/public/no-such-business/creek');
     expect(unknown.statusCode).toBe(404);
     const plain = (body: string) => { const { correlationId: _id, ...rest } = JSON.parse(body); return rest; };          // each answer has its own correlation id; nothing else may differ
     const same = (r: { statusCode: number; body: string }) => { expect(r.statusCode).toBe(404); expect(plain(r.body)).toEqual(plain(unknown.body)); expect(Object.keys(JSON.parse(r.body)).sort()).toEqual(Object.keys(JSON.parse(unknown.body)).sort()); };
-    same(await pub(page));                                                    // OFF
+    // the page of a business that is there (docs/booking-page-security.md, T12): its name, and the name and numbers of its branches that have one
+    const business = (await adminDb.selectFrom('tenant').select('name').where('id', '=', T.tenantId).executeTakeFirstOrThrow()).name;
+    const p = await adminDb.selectFrom('property').select(['name', 'city', 'phone', 'landline']).where('id', '=', H.pid).executeTakeFirstOrThrow();
+    const hotel = { business, branches: [{ ...p, whatsapp: '+92 300 1112223' }], elsewhere: false };
+    const away = (r: { statusCode: number; body: string }, h = hotel) => {
+      expect(r.statusCode).toBe(404);
+      expect(plain(r.body)).toMatchObject({ code: 'NOT_ONLINE', hotel: h }); expect(plain(r.body).detail).toContain(business);
+      expect(r.body).not.toMatch(/OFF|TEST|PAUSED|wifi|SECRET/);             // never which state the page is in, nor what is for staff or booked guests
+    };
+    away(await pub(page));                                                    // OFF
     same(await pub(`${page}/offers?arrival=2026-11-05&departure=2026-11-07`));
-    same(await pub('/v1/public/bp-sunset/nope'));
+    away(await pub('/v1/public/bp-sunset/nope'));                             // no such branch: the business's branches
     for (const state of ['TEST', 'ON', 'PAUSED'] as const) {
       await setPage(H, { state });
       if (state === 'ON') expect((await pub(page)).statusCode).toBe(200);
-      else { same(await pub(page)); same(await pub(`${page}/offers?arrival=2026-11-05&departure=2026-11-07`)); }
+      else { away(await pub(page)); same(await pub(`${page}/offers?arrival=2026-11-05&departure=2026-11-07`)); }
     }
     await setPage(H, { state: 'ON' });
-    // another business's branch, under this business's address, and the other way round
+    away(await pub('/v1/public/bp-sunset/nope'), { ...hotel, elsewhere: true });   // another branch takes bookings: the page of all branches has it
+    // another business's branch, under this business's address, and the other way round: neither says anything of the other business
     const theirs = (await adminDb.selectFrom('property').select('code').where('id', '=', other.pid).executeTakeFirstOrThrow()).code.toLowerCase();
     await setPage(other, { state: 'ON' });
-    same(await pub(`/v1/public/bp-sunset/${theirs}`));
+    away(await pub(`/v1/public/bp-sunset/${theirs}`), { ...hotel, elsewhere: true });
     expect((await pub(`/v1/public/bp-other/${theirs}`)).statusCode).toBe(200);
-    same(await pub(page.replace('bp-sunset', 'bp-other')));
+    const mine = await pub(page.replace('bp-sunset', 'bp-other'));
+    expect(mine.json()).toMatchObject({ code: 'NOT_ONLINE', hotel: { elsewhere: true } }); expect(mine.body).not.toContain(business); expect(mine.body).not.toContain(p.name);
+    // a business that is closed answers as one that never existed
+    const was = (await adminDb.selectFrom('tenant').select('status').where('id', '=', X.tenantId).executeTakeFirstOrThrow()).status;
+    await adminDb.updateTable('tenant').set({ status: 'SUSPENDED' }).where('id', '=', X.tenantId).execute();
+    try { same(await pub(`/v1/public/bp-other/${theirs}`)); same(await pub('/v1/public-business/bp-other')); }
+    finally { await adminDb.updateTable('tenant').set({ status: was }).where('id', '=', X.tenantId).execute(); }
   });
 
   it('shows the branch, its rooms and how booking works, and nothing that is for staff or booked guests only', async () => {

@@ -72,11 +72,14 @@ afterAll(async () => {
 
 describe('pages and searches', () => {
   it("a business's address never opens another business's branch, and answers exactly as for one that does not exist", async () => {
+    // the page: as for a branch of its own that is not there (its own name and numbers, nothing of the other business); a search: not found
+    const plain = (r: { json: () => Record<string, unknown> }) => { const { correlationId: _id, ...rest } = r.json(); return rest; };
     const none = await call('GET', at('bi-alpha', 'zz-nothing'));
-    for (const url of [at('bi-alpha', code.b1), `${at('bi-alpha', code.b1)}/offers?arrival=2026-11-10&departure=2026-11-12&adults=2`]) {
-      const r = await call('GET', url);
-      expect([r.statusCode, r.json().code, r.json().detail]).toEqual([none.statusCode, none.json().code, none.json().detail]);
-    }
+    const theirs = await call('GET', at('bi-alpha', code.b1));
+    expect(theirs.statusCode).toBe(404); expect(plain(theirs)).toEqual(plain(none)); expect(theirs.json().code).toBe('NOT_ONLINE');
+    const noSearch = await call('GET', `${at('bi-nobody', 'zz-nothing')}/offers?arrival=2026-11-10&departure=2026-11-12&adults=2`);
+    const search = await call('GET', `${at('bi-alpha', code.b1)}/offers?arrival=2026-11-10&departure=2026-11-12&adults=2`);
+    expect([search.statusCode, plain(search)]).toEqual([noSearch.statusCode, plain(noSearch)]);
     expect((await call('GET', at('bi-beta', code.a1))).statusCode).toBe(404);
     // the page of all branches names only its own
     const all = await ok(call('GET', '/v1/public-business/bi-alpha'));

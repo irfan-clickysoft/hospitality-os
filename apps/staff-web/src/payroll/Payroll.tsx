@@ -121,6 +121,30 @@ export function PayrollAccounts() {
           <tbody>{d.items.map((a) => <tr key={a.code}><th scope="row" dir="ltr">{a.code}</th><td><bdi>{a.name}</bdi></td><td><Badge tone={a.status === 'READY' ? 'clean' : a.status === 'MISSING' ? 'warn' : 'urgent'}>{t(`pr.as.${a.status}`)}</Badge></td></tr>)}</tbody></table></div>
         {missing && (can('finance.setup') ? <div className="actions"><button className="primary" disabled={busy} onClick={async () => { if (await run(() => withStepUp(() => api('POST', '/v1/payroll/accounts')))) void load(); }}>{t('pr.addAccounts')}</button></div> : <p className="muted">{t('pr.askSetup')}</p>)}
       </>}
+      <PayrollRules />
     </section>
+  );
+}
+
+/** The owner's rules for turning attendance into pay: the normal working day and the overtime rate. Empty: overtime is counted, not paid. */
+function PayrollRules() {
+  const { t } = useT(); const { can } = useAuth(); const { busy, problem, run } = useAction(); const withStepUp = useStepUp(); const edit = can('payroll.approve');
+  const [f, setF] = useState<{ hours: string; percent: string } | null>(null); const [saved, setSaved] = useState(false);
+  useEffect(() => { void run(() => api<{ workDayMinutes: number | null; overtimePercent: number | null }>('GET', '/v1/payroll/settings')).then((r) => { if (r) setF({ hours: r.workDayMinutes ? String(r.workDayMinutes / 60) : '', percent: r.overtimePercent ? String(r.overtimePercent) : '' }); }); /* eslint-disable-line react-hooks/exhaustive-deps */ }, []);
+  if (!f) return null;
+  const h = f.hours.trim() === '' ? null : Number(f.hours); const p = f.percent.trim() === '' ? null : Number(f.percent);
+  const ok = (h === null || (h >= 1 && h <= 16 && Number.isInteger(h * 4))) && (p === null || (Number.isInteger(p) && p >= 50 && p <= 400));
+  const save = async () => { setSaved(false); if (await run(() => withStepUp(() => api('PUT', '/v1/payroll/settings', { workDayMinutes: h === null ? null : Math.round(h * 60), overtimePercent: p })))) setSaved(true); };
+  return (
+    <>
+      <h3>{t('pr.rules')}</h3><p className="muted">{t('pr.rulesHelp')}</p>
+      <div className="grid2">
+        <label>{t('pr.workDay')}<input inputMode="decimal" value={f.hours} placeholder="8" disabled={!edit} onChange={(e) => { setSaved(false); setF({ ...f, hours: clean(e.target.value) }); }} dir="ltr" /></label>
+        <label>{t('pr.otRate')}<input inputMode="numeric" value={f.percent} placeholder="200" disabled={!edit} onChange={(e) => { setSaved(false); setF({ ...f, percent: e.target.value.replace(/\D/g, '') }); }} dir="ltr" /><span className="muted small">{t('pr.otExample')}</span></label>
+      </div>
+      {h !== null && p === null && <p className="muted small">{t('pr.otNotPaid')}</p>}
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+      {edit ? <div className="actions"><button className="primary" disabled={busy || !ok} onClick={() => void save()}>{saved ? `✓ ${t('bg.saved')}` : t('pr.rulesSave')}</button></div> : <p className="muted small">{t('pr.rulesOnlyApprover')}</p>}
+    </>
   );
 }
