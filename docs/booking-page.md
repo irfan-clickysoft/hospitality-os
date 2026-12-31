@@ -584,7 +584,7 @@ booking page at this address", and `book.sunsetbb.com` was not found. The owner 
   page of all branches with no branch open), `booking-isolation` (another business's branch under this business's address), `booking-site`
   (`/` with and without `BOOK_HOME`). The browser test (`e2e/bookingpage.mjs`) opens Ramna's page while it is off (the hotel's name, the
   button to the branches that take bookings, the accessibility check) and asks for `/` on the page's own name. Words: three new texts in
-  English and Urdu; the Urdu review sheet has them (410 texts).
+  English and Urdu; the Urdu review sheet has them (412 texts).
 - To know: on the live system `BOOK_HOME` goes in SSM (`/platform/production/stay360/BOOK_HOME`) and in the stay360 compose files in
   `clickysoft-platform`, whose smoke check `book / 404` must then expect 302 (docs/hosting.md, "The booking page's own address").
 
