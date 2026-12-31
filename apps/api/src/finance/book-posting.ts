@@ -2,7 +2,7 @@ import { HttpException, Inject, Injectable } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
 import type { DB } from '@hos/db';
 import { currentTenant } from '../tenancy/tenant-context.js';
-import { place, placeJoin } from './cash-place.js';
+import { holdHandover, place, placeJoin } from './cash-place.js';
 import { FinanceService } from './finance.js';
 
 type Trx = Transaction<DB>;
@@ -42,6 +42,10 @@ export class BookPostingService {
       await sql`INSERT INTO finance_exception (tenant_id, property_id, source_module, source_event_id, reason) VALUES (${currentTenant().tenantId}, ${propertyId}, ${module}, ${eventId}, ${reason})
         ON CONFLICT (tenant_id, source_module, source_event_id) DO UPDATE SET reason = EXCLUDED.reason, attempts = finance_exception.attempts + 1, status = 'OPEN', resolved_at = NULL`.execute(trx);
     }
+  }
+  private async wait(trx: Trx, module: string, eventId: string, propertyId: string | null, reason: string) {
+    await sql`INSERT INTO finance_exception (tenant_id, property_id, source_module, source_event_id, reason) VALUES (${currentTenant().tenantId}, ${propertyId}, ${module}, ${eventId}, ${reason.slice(0, 400)})
+      ON CONFLICT (tenant_id, source_module, source_event_id) DO UPDATE SET reason = EXCLUDED.reason, status = 'OPEN', resolved_at = NULL`.execute(trx);
   }
   private resolve(trx: Trx, module: string, eventId: string) {
     return trx.updateTable('finance_exception').set({ status: 'RESOLVED', resolved_at: new Date() } as never).where('source_module', '=', module).where('source_event_id', '=', eventId).where('status', '=', 'OPEN').execute();
@@ -162,8 +166,12 @@ export class BookPostingService {
       GROUP BY l.account_id, l.property_id`.execute(trx)).rows.filter((r) => BigInt(r.n) !== 0n);
     const hs = await this.load(trx, module === 'BOOK_TRANSFER' ? { transferId: ev } : { id: ev });
     const label = hs.map(no).join(' → ');
+    // a move that left every account where it was (an old move from head office's cash to a branch's, both kept as the branch's cash) is undone line by line
+    const lines = net.length ? net.map((r) => { const v = BigInt(r.n); return { accountId: r.account_id, propertyId: r.property_id, debit: v < 0n ? -v : 0n, credit: v > 0n ? v : 0n }; })
+      : (await trx.selectFrom('voucher_line').select(['account_id', 'property_id', 'debit_minor', 'credit_minor']).where('voucher_id', '=', orig.id).orderBy('line_no').execute())
+        .map((l) => ({ accountId: l.account_id, propertyId: l.property_id, debit: BigInt(l.credit_minor), credit: BigInt(l.debit_minor) }));
     await this.fin.postSystem(trx, { type: orig.voucher_type as 'CTV', date: orig.d, narration: `Void of ${label}: ${reason}`, module: 'BOOK_VOID', eventId: ev,
-      lines: net.map((r) => { const v = BigInt(r.n); return { accountId: r.account_id, propertyId: r.property_id, debit: v < 0n ? -v : 0n, credit: v > 0n ? v : 0n, description: `Void: ${reason}`.slice(0, 300), reference: label }; }) });
+      lines: lines.map((l) => ({ ...l, description: `Void: ${reason}`.slice(0, 300), reference: label })) });
   }
 
   /** The expense head of an entry is corrected: if it is already in the ledger, a journal moves the amount from the old account to the new one. */
@@ -192,6 +200,7 @@ export class BookPostingService {
     await this.guarded(trx, 'BOOK_HANDOVER', h.id, h.property_id, () => this.postHandover(trx, h));
   }
   private async handover(trx: Trx, id: string) {
+    await holdHandover(trx, id);                                    // a move of its cash at the same moment waits until it is in the ledger, and then moves it there
     return (await sql<Handover>`SELECT h.id::text AS id, h.property_id::text AS property_id, h.business_date::text AS d, h.amount_minor::text AS amount, h.received_by_name AS who, h.note, p.name AS branch, c.id::text AS to, c.name AS to_name
       FROM cash_handover h ${placeJoin} JOIN property p ON p.tenant_id = h.tenant_id AND p.id = h.property_id LEFT JOIN cash_account c ON c.tenant_id = h.tenant_id AND c.id = ${place} WHERE h.id = ${id}::uuid`.execute(trx)).rows[0];
   }
@@ -206,8 +215,10 @@ export class BookPostingService {
   private async arrives(trx: Trx, h: Handover) { return h.to ? { accountId: await this.cashAccount(trx, h.to), propertyId: h.property_id } : { accountId: await this.cash(trx, 'CASH'), propertyId: null }; }
   /** It turned out that the cash went somewhere else than first recorded. In the ledger already: a contra voucher moves it to the right place. Not there yet: it is posted to the right place when its turn comes. */
   async onHandoverMoved(trx: Trx, id: string) {
-    const h = await this.handover(trx, id); if (!h || !(await this.on(trx, h.d))) return;
+    const h = await this.handover(trx, id); if (!h) return;
     if (!(await trx.selectFrom('voucher').select('id').where('source_module', '=', 'BOOK_HANDOVER').where('source_event_id', '=', id).executeTakeFirst())) return;
+    // in the ledger already, but posting is switched off now: it waits in the exceptions list, and is moved when posting is on and it is tried again
+    if (!(await this.from(trx))) { await this.wait(trx, 'BOOK_HANDOVER_MOVE', id, h.property_id, `Ledger posting is off: the cash handed over by ${h.branch} on ${h.d} is moved in the ledger once it is on again`); return; }
     await this.guarded(trx, 'BOOK_HANDOVER_MOVE', id, h.property_id, () => this.postHandoverMove(trx, h));
   }
   /** Moves what the ledger still has in the old place: nothing if it already agrees, so trying again never moves it twice. */
@@ -277,7 +288,10 @@ export class BookPostingService {
     if (module === 'BOOK_ENTRY') { const [e] = await this.load(trx, { id: ev }); if (e && !e.voided_at && (await this.on(trx, e.entry_date))) await this.postEntry(trx, e); return; }
     if (module === 'BOOK_TRANSFER') { const hs = await this.load(trx, { transferId: ev }); if (hs.length && !hs[0]!.voided_at && (await this.on(trx, hs[0]!.entry_date))) await this.postTransfer(trx, hs); return; }
     if (module === 'BOOK_HANDOVER') { const h = await this.handover(trx, ev); if (h && (await this.on(trx, h.d))) await this.postHandover(trx, h); return; }
-    if (module === 'BOOK_HANDOVER_MOVE') { const h = await this.handover(trx, ev); if (h) await this.postHandoverMove(trx, h); return; }
+    if (module === 'BOOK_HANDOVER_MOVE') {
+      if (!(await this.from(trx))) throw err(409, 'POSTING_OFF', 'Ledger posting is off: switch it on, then try again');
+      const h = await this.handover(trx, ev); if (h) await this.postHandoverMove(trx, h); return;
+    }
     if (module === 'BOOK_VOID') {
       const hs = await this.load(trx, { transferId: ev }); const m = hs.length ? 'BOOK_TRANSFER' : 'BOOK_ENTRY'; const e = hs[0] ?? (await this.load(trx, { id: ev }))[0];
       if (!e) return;

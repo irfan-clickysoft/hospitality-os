@@ -9,7 +9,7 @@ import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { BookPostingService } from './book-posting.js';
 import { BooksService } from './books.js';
-import { place, placeJoin } from './cash-place.js';
+import { holdHandover, place, placeJoin } from './cash-place.js';
 
 const err = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
 const uuid = z.string().uuid();
@@ -26,6 +26,8 @@ const EarlierQ = z.object({ branchId: uuid, since: date, accountId: uuid.optiona
 
 type Trx = Parameters<Parameters<TenantDb['tx']>[0]>[0];
 type BranchIn = z.infer<typeof CreateIn>['branches'][number];
+/** What the screen is told of each branch set: the day it had before is for the audit log. */
+const shown = (l: Array<{ was: string | null }>) => l.map(({ was: _was, ...b }) => b);
 
 /**
  * Cash accounts: cash that a branch hands over to somebody other than head office, who keeps it and makes payments from it (Islamabad's cash,
@@ -71,10 +73,11 @@ export class CashAccountsService {
   private async setBranches(trx: Trx, userId: string, a: { id: string; currency: string }, want: BranchIn[]) {
     const has = await trx.selectFrom('cash_account_branch').select(['property_id', sql<string>`since::text`.as('since')]).where('cash_account_id', '=', a.id).execute();
     const gone = has.filter((h) => !want.some((w) => w.id === h.property_id));
+    const names = new Map(gone.length ? (await trx.selectFrom('property').select(['id', 'name']).where('id', 'in', gone.map((g) => g.property_id)).execute()).map((p) => [p.id, p.name]) : []);
     if (gone.length) await trx.deleteFrom('cash_account_branch').where('cash_account_id', '=', a.id).where('property_id', 'in', gone.map((g) => g.property_id)).execute();      // its next handover goes to head office; what was handed over here stays here
-    const done: Array<{ branch: string; since: string; cameOver: number; wentBack: number }> = [];
+    const done: Array<{ branch: string; since: string; was: string | null; cameOver: number; wentBack: number }> = [];
     for (const w of [...want].sort((x, y) => (x.id < y.id ? -1 : 1))) {
-      const p = (await sql<{ name: string; currency: string; bd: string }>`SELECT name, currency, business_date::text AS bd FROM property WHERE id = ${w.id}::uuid AND status <> 'ARCHIVED' FOR UPDATE`.execute(trx)).rows[0];      // waits for a handover being recorded
+      const p = (await sql<{ name: string; currency: string; bd: string }>`SELECT name, currency, business_date::text AS bd FROM property WHERE id = ${w.id}::uuid AND status <> 'ARCHIVED' FOR NO KEY UPDATE`.execute(trx)).rows[0];      // waits for a handover being recorded
       if (!p) throw err(400, 'BRANCH_UNKNOWN', 'That branch does not exist');
       if (p.currency.trim() !== a.currency.trim()) throw err(400, 'CASH_ACCOUNT_CURRENCY', `${p.name} takes cash in ${p.currency}, and this account is kept in ${a.currency}`);
       const other = await trx.selectFrom('cash_account_branch as b').innerJoin('cash_account as c', (j) => j.onRef('c.id', '=', 'b.cash_account_id').onRef('c.tenant_id', '=', 'b.tenant_id')).select(['c.id', 'c.name']).where('b.property_id', '=', w.id).executeTakeFirst();
@@ -85,12 +88,13 @@ export class CashAccountsService {
         .onConflict((c) => c.columns(['tenant_id', 'property_id']).doUpdateSet({ since: w.since, set_by: userId, set_at: sql`now()` } as never)).execute();
       const mv = await this.moves(trx, w.id, p.currency, a.id, w.since);
       for (const m of mv) {
+        await holdHandover(trx, m.id);                                // a posting of it at the same moment waits, then posts to the new place
         await trx.insertInto('cash_handover_move').values({ tenant_id: currentTenant().tenantId, handover_id: m.id, n: m.n + 1, cash_account_id: m.comes ? a.id : null, moved_by: userId }).execute();
         await this.posting.onHandoverMoved(trx, m.id);
       }
-      done.push({ branch: p.name, since: w.since, cameOver: mv.filter((m) => m.comes).length, wentBack: mv.filter((m) => m.back).length });
+      done.push({ branch: p.name, since: w.since, was: was?.since ?? null, cameOver: mv.filter((m) => m.comes).length, wentBack: mv.filter((m) => m.back).length });
     }
-    return { branches: done, takenOff: gone.length };
+    return { branches: done, takenOff: gone.length, removed: gone.map((g) => ({ branch: names.get(g.property_id) ?? g.property_id, since: g.since })) };
   }
 
   async create(userId: string, i: z.infer<typeof CreateIn>) {
@@ -100,19 +104,21 @@ export class CashAccountsService {
       await this.free(trx, i.name);
       const a = await trx.insertInto('cash_account').values({ tenant_id: currentTenant().tenantId, name: i.name, keeper_name: i.keeperName, keeper_title: i.keeperTitle, currency, created_by: userId }).returning(['id', 'currency']).executeTakeFirstOrThrow();
       await this.posting.cashLedger(trx, a.id, userId);               // its own ledger account, once there is a chart of accounts
-      const done = await this.setBranches(trx, userId, a, i.branches);
+      const { removed: _none, ...done } = await this.setBranches(trx, userId, a, i.branches);
       await this.audit.record(trx, { action: 'cash_account.create', resourceType: 'cash_account', resourceId: a.id, after: { name: i.name, keeper: i.keeperName, ...done } });
-      return { id: a.id, ...done };
+      return { id: a.id, branches: shown(done.branches), takenOff: done.takenOff };
     });
   }
   async update(userId: string, id: string, i: z.infer<typeof UpdateIn>) {
     return this.tdb.tx(async (trx) => {
+      // a handover holds its branch and then reads the account: the branches it hands over from, before and after, are taken first, and the account after them
+      await this.branchesFirst(trx, [...i.branches.map((b) => b.id), ...(await trx.selectFrom('cash_account_branch').select('property_id').where('cash_account_id', '=', id).execute()).map((b) => b.property_id)]);
       const was = await this.locked(trx, id, i.version); await this.free(trx, i.name, id);
       await trx.updateTable('cash_account').set({ name: i.name, keeper_name: i.keeperName, keeper_title: i.keeperTitle, version: sql`version + 1` } as never).where('id', '=', id).execute();
       if (was.gl_account_id && was.name !== i.name) await trx.updateTable('gl_account').set({ name: this.posting.cashLedgerName(i.name) } as never).where('id', '=', was.gl_account_id).where('name', '=', this.posting.cashLedgerName(was.name)).execute();      // unless finance gave it a name of its own
-      const done = await this.setBranches(trx, userId, was, i.branches);
-      await this.audit.record(trx, { action: 'cash_account.update', resourceType: 'cash_account', resourceId: id, before: { name: was.name, keeper: was.keeper_name }, after: { name: i.name, keeper: i.keeperName, ...done } });
-      return { id, ...done };
+      const { removed, ...done } = await this.setBranches(trx, userId, was, i.branches);
+      await this.audit.record(trx, { action: 'cash_account.update', resourceType: 'cash_account', resourceId: id, before: { name: was.name, keeper: was.keeper_name }, after: { name: i.name, keeper: i.keeperName, ...done, ...(removed.length ? { removed } : {}) } });
+      return { id, branches: shown(done.branches), takenOff: done.takenOff };
     });
   }
   /** Closed once it is empty; its book stays to be read. The branches' next handovers go to head office. */
@@ -125,6 +131,9 @@ export class CashAccountsService {
       await this.audit.record(trx, { action: 'cash_account.close', resourceType: 'cash_account', resourceId: id, before: { name: was.name } });
       return { closed: true };
     });
+  }
+  private async branchesFirst(trx: Trx, ids: string[]) {
+    const all = [...new Set(ids)]; if (all.length) await sql`SELECT 1 FROM property WHERE id = ANY(${all}::uuid[]) ORDER BY id FOR NO KEY UPDATE`.execute(trx);
   }
   private async locked(trx: Trx, id: string, version: number) {
     const a = await trx.selectFrom('cash_account').selectAll().where('id', '=', id).forUpdate().executeTakeFirst(); if (!a) throw err(404, 'NOT_FOUND', 'No such cash account');

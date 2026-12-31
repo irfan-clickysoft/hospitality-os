@@ -38,14 +38,15 @@ export function CashSafe() {
       <h3>{t('safe.handovers')}</h3>
       {s.handovers.length === 0 ? <p className="muted small">{t('common.none')}</p> : (
         <ul className="plain small">{s.handovers.map((h) => <li key={h.id} className="stack"><div className="row between"><span>{h.date} · {h.receivedBy}{h.receivedByTitle ? ` (${h.receivedByTitle})` : ''}</span><strong>{money(h.amount)}</strong></div>{(s.goesTo || h.to) && <span className="muted">{t('safe.wentTo')}: <bdi>{h.to ?? t('bk.headOffice')}</bdi></span>}{h.note && <span className="muted">{h.note}</span>}<a className="link" href={`${base}/handovers/${h.id}/print`} target="_blank" rel="noreferrer">{t('safe.print')}</a></li>)}</ul>)}
-      {dlg && <Handover base={base} place={s.goesTo} balance={s.balance} onDone={() => { setDlg(false); safe.reload(); }} onClose={() => setDlg(false)} />}
+      {dlg && <Handover base={base} place={s.goesTo} balance={s.balance} office={lastOffice(s.handovers)} onDone={() => { setDlg(false); safe.reload(); }} onClose={() => setDlg(false)} />}
     </div>
   );
 }
 
-/** Who receives it is filled in: head office's cash goes to its CFO, the other cash to the person who keeps it. */
-const OFFICE = { who: 'M Hamza', title: 'CFO' };
-function Handover({ base, place, balance, onDone, onClose }: { base: string; place: Place | null; balance: Amount; onDone: () => void; onClose: () => void }) {
+/** Who received head office's cash the last time this branch handed it over there, if it ever did (the latest handover is first). */
+const lastOffice = (hs: Safe['handovers']) => { const h = hs.find((x) => x.to === null); return { who: h?.receivedBy ?? '', title: h?.receivedByTitle ?? '' }; };
+/** Who receives it is filled in: the person who keeps the cash account's cash, or whoever received head office's cash last time. */
+function Handover({ base, place, balance, office: OFFICE, onDone, onClose }: { base: string; place: Place | null; balance: Amount; office: { who: string; title: string }; onDone: () => void; onClose: () => void }) {
   const { t } = useT();
   const withStepUp = useStepUp();
   const keeper = place ? { who: place.keeper, title: place.title ?? '' } : OFFICE;
