@@ -3,6 +3,7 @@ import { sql, type Transaction } from 'kysely';
 import type { z } from 'zod';
 import type { DB } from '@hos/db';
 import { addDays, nightsOf } from '@hos/domain-types';
+import { CLOCK, type ClockLike } from '../common/clock.js';
 import { homeCountry } from '../common/home-country.js';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
@@ -14,7 +15,7 @@ import { currentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
 
 type Trx = Transaction<DB>;
-const todayIn = (tz: string) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const todayIn = (tz: string, now: number) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now));
 const stale = () => new HttpException({ code: 'VERSION_CONFLICT', message: 'This record was changed by someone else. Reload and try again.' }, 412);
 
 @Injectable()
@@ -25,6 +26,7 @@ export class PropertySetupService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(OutboxService) private readonly outbox: OutboxService,
     @Inject(AuthorizationService) private readonly authz: AuthorizationService,
+    @Inject(CLOCK) private readonly clock: ClockLike,
   ) {}
 
   // ───────────────────────── properties ─────────────────────────
@@ -61,7 +63,7 @@ export class PropertySetupService {
 
   async createProperty(i: z.infer<typeof S.CreateProperty>) {
     return this.tdb.tx(async (trx) => {
-      const businessDate = i.openingBusinessDate ?? todayIn(i.timezone);
+      const businessDate = i.openingBusinessDate ?? todayIn(i.timezone, this.clock.now());   // the app's clock, as everything else that reads the time
       const p = await trx.insertInto('property').values({
         tenant_id: currentTenant().tenantId, legal_entity_id: i.legalEntityId, brand_id: i.brandId ?? null, code: i.code, name: i.name,
         timezone: i.timezone, currency: i.currency, country: i.country ?? await homeCountry(trx), business_date: businessDate, status: 'SETUP',
