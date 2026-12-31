@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { sql } from 'kysely';
 import { addUser, adminDb, as, assignRole, createTestApp, provision } from './harness.js';
-import { overtimeOf, overtimePay, punchDays, readPunches, workedMinutes } from '../src/payroll/attendance.js';
+import { overtimeOf, overtimePay, payWeight, punchDays, readPunches, workedMinutes } from '../src/payroll/attendance.js';
 
 // The hotels' business date in the tests is 20 October 2026, so pay runs go up to October; attendance goes by the branch's own clock, so September is past.
 let app: NestFastifyApplication; let T: Awaited<ReturnType<typeof provision>>; let A: string; let B: string;
@@ -35,8 +35,25 @@ describe('attendance: reading the machine and working out the day', () => {
   });
   it('turns punches into working days: a night shift is one day, the last punch is the time out, one punch is a day without a time out', () => {
     expect(punchDays(['2026-09-01 22:00', '2026-09-02 06:30', '2026-09-02 22:05', '2026-09-03 06:00', '2026-09-05 09:00', '2026-09-05 13:00', '2026-09-05 18:15', '2026-09-07 09:00'])).toEqual([
-      { date: '2026-09-01', timeIn: '22:00', timeOut: '06:30' }, { date: '2026-09-02', timeIn: '22:05', timeOut: '06:00' },
-      { date: '2026-09-05', timeIn: '09:00', timeOut: '18:15' }, { date: '2026-09-07', timeIn: '09:00', timeOut: null }]);
+      { date: '2026-09-01', timeIn: '22:00', timeOut: '06:30', breakMinutes: 0 }, { date: '2026-09-02', timeIn: '22:05', timeOut: '06:00', breakMinutes: 0 },
+      { date: '2026-09-05', timeIn: '09:00', timeOut: '18:15', breakMinutes: 0 }, { date: '2026-09-07', timeIn: '09:00', timeOut: null, breakMinutes: 0 }]);
+  });
+  it('pairs punches in and out: an evening shift and the next morning’s are two days, a split shift has a break, a second press is the same punch', () => {
+    // 15:00-23:00, then 07:00-15:00 the next morning: not one day from 15:00 to 07:00
+    expect(punchDays(['2026-09-01 15:00', '2026-09-01 23:00', '2026-09-02 07:00', '2026-09-02 15:00'])).toEqual([
+      { date: '2026-09-01', timeIn: '15:00', timeOut: '23:00', breakMinutes: 0 }, { date: '2026-09-02', timeIn: '07:00', timeOut: '15:00', breakMinutes: 0 }]);
+    // 09:00-13:00 and 17:00-21:00: one day of eight hours with four hours off between
+    expect(punchDays(['2026-09-03 09:00', '2026-09-03 13:00', '2026-09-03 17:00', '2026-09-03 21:00'])).toEqual([{ date: '2026-09-03', timeIn: '09:00', timeOut: '21:00', breakMinutes: 240 }]);
+    // a break of more than four hours on the same date is still the same day; a press again two minutes later is ignored
+    expect(punchDays(['2026-09-04 06:00', '2026-09-04 06:02', '2026-09-04 10:00', '2026-09-04 17:00', '2026-09-04 21:00'])).toEqual([{ date: '2026-09-04', timeIn: '06:00', timeOut: '21:00', breakMinutes: 420 }]);
+    // a double shift with a short break, and a night shift followed by the evening one
+    expect(punchDays(['2026-09-05 07:00', '2026-09-05 15:00', '2026-09-05 15:30', '2026-09-05 23:00'])).toEqual([{ date: '2026-09-05', timeIn: '07:00', timeOut: '23:00', breakMinutes: 30 }]);
+    expect(punchDays(['2026-09-06 23:00', '2026-09-07 07:00', '2026-09-07 15:00', '2026-09-07 23:00'])).toEqual([
+      { date: '2026-09-06', timeIn: '23:00', timeOut: '07:00', breakMinutes: 0 }, { date: '2026-09-07', timeIn: '15:00', timeOut: '23:00', breakMinutes: 0 }]);
+    expect([overtimeOf('09:00', '21:00', 480, 240), overtimeOf('07:00', '23:00', 480, 30), overtimeOf('09:00', '21:00', 480)]).toEqual([0, 450, 240]);
+  });
+  it('weighs a month’s days to 30, as pay counts the month', () => {
+    expect(['2026-02-27', '2026-02-28', '2026-04-29', '2026-04-30', '2026-10-30', '2026-10-31', '2028-02-29'].map(payWeight)).toEqual([1, 3, 1, 1, 1, 0, 2]);
   });
   it('counts overtime beyond the working day in quarters of an hour, and pays it at the owner’s rate', () => {
     expect([workedMinutes('09:00', '17:00'), workedMinutes('22:00', '06:30')]).toEqual([480, 510]);
