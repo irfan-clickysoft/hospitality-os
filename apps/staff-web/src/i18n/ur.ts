@@ -23,6 +23,8 @@ import { d9Ur } from './d9.js';
 import { d10Ur } from './d10.js';
 import { f1Ur } from './f1.js';
 import { f1cUr } from './f1c.js';
+import { g1Ur } from './g1.js';
+import { g1bUr } from './g1b.js';
 import { f1bUr } from './f1b.js';
 import { agUr } from './ag.js';
 
@@ -631,6 +633,8 @@ export const ur: Record<Key, string> = {
   ...d10Ur,
   ...f1Ur,
   ...f1cUr,
+  ...g1Ur,
+  ...g1bUr,
   ...f1bUr,
   ...agUr,
 };

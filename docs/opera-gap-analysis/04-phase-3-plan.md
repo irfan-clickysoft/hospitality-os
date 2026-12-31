@@ -1,0 +1,133 @@
+# Phase 3 plan: the founder's Priority 3 list
+
+**Status, 29 December 2026:** a plan to work from, built from the gap register ([00-index](00-index.md), [register.csv](register.csv)). The founder asked to start the Priority 3 list on 29 December 2026, ahead of the 2028 window in the index, because everything left in Phases 1 and 2 waits for a decision outside the code ([Phase 1 gates](01-phase-1-plan.md#gates), [Phase 2 gates](03-phase-2-plan.md#gates)). The order below is a proposal; the founder can change it.
+
+This plan covers area 31 of the register only: the 25 Stay360 differentiators that are the founder's Priority 3 list. The rest of Phase 3 (52 items in areas 2–30: door locks, PBX, kiosks, IPTV, minibar, external POS and ERP, and the long tail) waits until a customer needs it, as the index says.
+
+## Where the Priority 3 list stands
+
+10 of the 25 are done, 7 are partly done and 8 are missing or wait on an outside system: **54%**. Of the 15 open items:
+
+- **7 need no outside decision.** They are the rest of Track G below: linen, laundry, utilities, purchase orders, staff incentives, management insights and the revenue manager. Staff attendance and leave (G1) are done.
+- **2 need a provider.** Review management needs access to Google's Business Profile API and to Booking.com's reviews; competitor rate monitoring needs a rate-shopping provider. They are Track H.
+- **6 are already planned in Phases 1 and 2 and wait on those gates**: WhatsApp reservations (31.01, Meta's verification), advance payment collection and the wallets (31.02, 31.03, PayFast signed off), the assistant booking with a payment link (31.05, PayFast), CNIC and passport scanning (31.07, the owner's choice of reader) and police reports (31.08, the formats from the owner). They are not repeated here.
+
+## How it is measured
+
+The score is the register's. Area 31 is outside the OPERA scope (areas 2–30), so Track G moves only the Priority 3 measure; the other three stay at 86%, 90% and 78%.
+
+| When | Founder's Priority 3 list (area 31) |
+|---|---:|
+| When this plan was written, 29 December 2026 | 52% |
+| Now, 31 December 2026, with G1 (staff attendance and leave) done | 54% |
+| After G2, linen and laundry | 62% |
+| After G3, utilities | 66% |
+| After G4, purchase orders | 68% |
+| After G5, staff incentives | 70% |
+| After G6, management insights | 72% |
+| After G7, the revenue manager: all of Track G | 76% |
+| After Track H as well (reviews and rate shopping, once there are providers) | 82% |
+| After the six items waiting on Phase 1 and Phase 2 gates | 100% |
+
+## Gates
+
+| Gate | Holds | Who | Status, 29 December 2026 |
+|---|---|---|---|
+| Access to Google's Business Profile API (Google approves each company), and Booking.com's guest reviews through the channel provider or Booking.com's own connectivity | H1: 31.22 | Founder | Not started; Booking.com's side comes with the channel engine (Phase 1 Track B) |
+| A contract with a rate-shopping provider | H2: 31.23 | Founder | Not started |
+
+**Information from the owner.** Not gates: Track G goes on without it, and each setting starts empty, so nothing is paid or charged until the owner fills it in.
+
+- **G1:** how long a normal working day is, and at what rate overtime is paid; the kinds of leave and how many days of each a year.
+- **G5:** what earns an incentive, and how much.
+
+## Work packages
+
+| WP | Work package | Track | Order | Items | Sizes |
+|---|---|---|---|---:|---|
+| G1 | [Staff attendance and leave](#g1) | G | 1 | 1 | 1 L |
+| G2 | [Linen and laundry](#g2) | G | 2 | 2 | 2 M |
+| G3 | [Electricity and utilities](#g3) | G | 3 | 1 | 1 S |
+| G4 | [Purchase orders and goods received](#g4) | G | 4 | 1 | 1 M |
+| G5 | [Staff targets and incentives](#g5) | G | 5 | 1 | 1 M |
+| G6 | [Management insights](#g6) | G | 6 | 1 | 1 M |
+| G7 | [Revenue manager](#g7) | G | 7 | 1 | 1 XL |
+| H1 | [Guest reviews](#h1) | H | – | 1 | 1 M |
+| H2 | [Competitor rates](#h2) | H | – | 1 | 1 M |
+
+G1 comes first because it finishes the payroll main built in PR 265. G2 and G3 are day-to-day operations. G4 builds on the stock and supplier bills that are built. G5 needs G1's attendance. G6 and G7 read everything else.
+
+### G1
+
+**Staff attendance and leave.** 31.16, staff attendance and payroll (partly done, Optional, L).
+
+Payroll is built: employees, the monthly pay run approved by a second person, bonuses, advances and payslips. But the days someone was absent and the overtime they worked are typed into each pay run by hand, and nobody's leave is counted.
+
+**Done when:**
+
+- Each employee's day is recorded at their branch: at work, half day, absent, weekly off, public holiday, paid or unpaid leave, with the time in and out. A supervisor marks the day or clocks people in and out on the screen; a branch with an attendance machine loads the machine's file instead, each employee carrying their number on the machine. A night shift that ends after midnight counts on the day it started.
+- The month's sheet for a branch shows every person's days, their totals, and the days nobody has marked yet.
+- The monthly pay run takes each person's unpaid days (absent, unpaid leave, half of each half day) and their overtime from the sheet. Overtime is the time beyond the owner's normal working day, paid at the owner's rate; until the owner sets both, it is counted in hours and not paid. What the payroll preparer types on a pay run still wins. Once a person's pay run is submitted, their attendance for that month cannot change; a change while it is being prepared asks for the pay run to be updated.
+- The owner sets the kinds of leave and the days of each a year. A request for leave is approved by someone other than the person asking; approved days appear on the sheet; each person's balance shows what they had, took and have left; leave beyond the balance counts as unpaid.
+
+Slices: (1) attendance, the machine's file and the pay run; (2) leave.
+
+### G2
+
+**Linen and laundry.** 31.12, linen inventory management (missing, Optional, M); 31.13, laundry management (missing, Optional, M).
+
+**Done when:**
+
+- Each branch keeps its linen by item (sheets, towels, pillow covers) with a par level per room; linen is counted in the store, issued to floors, sent to the laundry and returned, and anything lost or worn out is written off with a reason. A report shows stock against par and the losses by month.
+- Guest laundry has a ticket per bag: items, service (wash, press, dry clean), price from the branch's laundry list, when it is due back; the charge goes on the guest's bill when it is delivered.
+- Hotel linen sent to an outside laundry is listed per batch with what came back and what is missing, and the laundry's bill is checked against the batch.
+
+### G3
+
+**Electricity and utilities.** 31.19, electricity and utility monitoring (missing, Optional, S).
+
+**Done when:** each branch lists its meters (electricity, gas, water, the generator's diesel), readings are entered daily or monthly, and a report shows use and cost per occupied room by month, with a warning when a reading jumps.
+
+### G4
+
+**Purchase orders and goods received.** 31.11, procurement management (partly done, Optional, M).
+
+**Done when:** a purchase order is raised from a supplier for stock items or services, approved by a second person above an amount the owner sets, and sent; goods received are recorded against it and go into stock; the supplier's bill is matched to the order and what was received, and a difference must be accepted before the bill can be paid.
+
+### G5
+
+**Staff targets and incentives.** 31.17, employee KPI and incentives (partly done, Optional, M).
+
+**Done when:** the owner sets incentive rules on measures Stay360 already keeps (upsells sold, rooms cleaned on time, guest scores, sales production, attendance), a monthly statement shows what each person earned, and approved incentives reach the pay run's sales bonus line.
+
+### G6
+
+**Management insights.** 31.25, AI-powered management insights (partly done, Optional, M).
+
+**Done when:** each morning the owner gets a short written account of what changed (occupancy, rate, revenue, cash, complaints against the same day last week and the budget) and alerts for what stands out: a night's revenue well below its usual, a branch's cancellations rising, cash differences, a meter jumping. Every sentence links to the figures it comes from. It is written from rules on the hotel's own data; sending hotel data to an outside AI service would be a decision for the founder, and this package does not do it.
+
+### G7
+
+**Revenue manager.** 31.06, AI revenue manager (missing, Optional, XL).
+
+**Done when:** for each branch, room type and night of the next 90 days, Stay360 suggests a price from the forecast, the pace of bookings against last year, lost business and the budget, with the reason for each suggestion; a manager with rate approval accepts, changes or turns down each one, and nothing changes a rate without that approval. A report shows how accepted suggestions did.
+
+### H1
+
+**Guest reviews.** 31.22, guest review management (partly done, Optional, M). After the gate. Reviews from Google and Booking.com in one list per branch, replies written in Stay360 and sent back, and the review requested from the guest after check-out.
+
+### H2
+
+**Competitor rates.** 31.23, competitor rate monitoring (missing, Optional, M). After the gate. The provider's daily rates for the competitors each branch names, beside the branch's own rates in the rate calendar and in G7's suggestions.
+
+## Definition of done for every work package
+
+The same as Phase 2's ([definition of done](03-phase-2-plan.md#definition-of-done-for-every-work-package)): data with row-level security, a permission on every route, the audit log, screens in English and Urdu, nothing new for a small hotel to fill in, switched off or empty until the owner sets it up, API tests and a browser check, and the register brought up to date.
+
+## Progress
+
+| WP | Status | Pull request | Notes |
+|---|---|---|---|
+| G1 | Done 31 December 2026 | – | Slice 1, attendance: each person's day at their branch, marked by hand, clocked on the screen or loaded from the attendance machine's file. The monthly pay run takes unpaid days and overtime from it; the owner sets the working day and the overtime rate under Payroll, Accounts for payroll. Slice 2, leave (Administration, Leave): the owner's kinds of leave with the days of each a year; a request is entered at the branch and approved or refused by someone else, who finds it in their inbox; approved days go on the attendance sheet and cannot be changed by hand; each person's balance shows what they had, took and have left, in proportion in the year they joined; leave beyond the balance is unpaid and comes off the pay run; approved leave can be cancelled or ended early until that month's pay run is submitted. Not built: carrying unused days into the next year, and half days of leave. 31.16 is Completed. |
+| G2–G7 | Not started | – | |
+| H1, H2 | Waiting for gate | – | |

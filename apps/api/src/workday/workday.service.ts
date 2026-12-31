@@ -361,6 +361,15 @@ export class WorkdayService {
         else if (r.reporter_id === userId && r.status === 'NEEDS_INFO') items.push({ id: `FEEDBACK_NEEDS_INFO:${r.id}`, kind: 'FEEDBACK_NEEDS_INFO', level: 'ACTION', at: r.created_at.toISOString(), title: `${no} ${r.title}` });
         else if (r.reporter_id === userId && r.status === 'FIXED') items.push({ id: `FEEDBACK_FIXED:${r.id}`, kind: 'FEEDBACK_FIXED', level: 'INFO', at: r.created_at.toISOString(), title: `${no} ${r.title}` });
       }
+      // leave: requests waiting at the branches this person approves leave for, entered by someone else. A name, the kind and the dates only.
+      {
+        const ap = await this.authz.allowedBranches(userId, 'leave.approve');
+        const waiting = ap.all || ap.ids.length ? (await sql<{ id: string; seq: number; name: string; kind: string; f: string; t: string; property_id: string; branch: string; at: Date }>`
+          SELECT r.id, r.seq, e.full_name AS name, k.name AS kind, r.from_date::text AS f, r.to_date::text AS t, r.property_id, p.name AS branch, r.requested_at AS at
+          FROM leave_request r JOIN payroll_employee e ON e.tenant_id = r.tenant_id AND e.id = r.employee_id JOIN leave_type k ON k.tenant_id = r.tenant_id AND k.id = r.leave_type_id JOIN property p ON p.tenant_id = r.tenant_id AND p.id = r.property_id
+          WHERE r.tenant_id = ${t} AND r.status = 'REQUESTED' AND r.requested_by <> ${userId} ORDER BY r.requested_at LIMIT 50`.execute(trx)).rows : [];
+        for (const r of waiting) if (ap.all || ap.ids.includes(r.property_id)) items.push({ id: `LEAVE_TO_APPROVE:${r.id}`, kind: 'LEAVE_TO_APPROVE', level: 'ACTION', at: r.at.toISOString(), title: `L-${String(r.seq).padStart(4, '0')} · ${r.name} · ${r.kind} · ${r.f}${r.t === r.f ? '' : ` to ${r.t}`} · ${r.branch}` });
+      }
       // payroll: pay runs waiting for someone who had no hand in them, and the ones sent back to whoever prepared them. No amounts here.
       {
         const [ap, pre] = await Promise.all([this.authz.allowedBranches(userId, 'payroll.approve'), this.authz.allowedBranches(userId, 'payroll.prepare')]);
