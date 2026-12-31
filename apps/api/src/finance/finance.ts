@@ -32,7 +32,7 @@ const Line = z.object({ account: z.string().regex(/^[0-9]{4,8}$/, 'Use the accou
 const VoucherIn = z.object({ type: z.literal('JV'), date, postingDate: date.optional(), narration: z.string().trim().min(3).max(500), lines: z.array(Line).min(2).max(100) }).strict();
 const Reverse = z.object({ date, reason: z.string().trim().min(3).max(300) }).strict();
 const Reject = z.object({ reason: z.string().trim().min(3).max(300) }).strict();
-const Settings = z.object({ selfApproveLimit: amount.optional(), fiscalYearStartMonth: z.number().int().min(1).max(12).optional(), capitalisationThreshold: amount.optional() }).strict().refine((v) => v.selfApproveLimit !== undefined || v.fiscalYearStartMonth !== undefined || v.capitalisationThreshold !== undefined, 'Nothing to save');
+const Settings = z.object({ selfApproveLimit: amount.optional(), purchaseLimit: amount.optional(), fiscalYearStartMonth: z.number().int().min(1).max(12).optional(), capitalisationThreshold: amount.optional() }).strict().refine((v) => v.selfApproveLimit !== undefined || v.purchaseLimit !== undefined || v.fiscalYearStartMonth !== undefined || v.capitalisationThreshold !== undefined, 'Nothing to save');
 const Period = z.object({ reason: z.string().trim().min(3).max(300).optional() }).strict();
 const ListQ = z.object({ status: z.enum(['DRAFT', 'SUBMITTED', 'POSTED', 'REJECTED', 'CANCELLED']).optional(), from: date.optional(), to: date.optional() });
 const TbQ = z.object({ from: date, to: date, branchId: z.string().uuid().optional() });
@@ -155,18 +155,19 @@ export class FinanceService {
       return { loaded: STARTER_COA.length };
     });
   }
-  async getSettings() { return this.tdb.tx(async (trx) => { const s = await this.settings(trx); return { baseCurrency: s.base_currency, fiscalYearStartMonth: s.fiscal_year_start_month, capitalisationThreshold: dec(s.capitalisation_threshold_minor, s.base_currency), selfApproveLimit: dec(s.self_approve_limit_minor, s.base_currency) }; }); }
+  async getSettings() { return this.tdb.tx(async (trx) => { const s = await this.settings(trx); return { baseCurrency: s.base_currency, fiscalYearStartMonth: s.fiscal_year_start_month, capitalisationThreshold: dec(s.capitalisation_threshold_minor, s.base_currency), selfApproveLimit: dec(s.self_approve_limit_minor, s.base_currency), purchaseLimit: dec(s.purchase_limit_minor, s.base_currency) }; }); }
   async saveSettings(userId: string, i: z.infer<typeof Settings>) {
     return this.tdb.tx(async (trx) => {
       const s = await this.settings(trx); const set: Record<string, unknown> = { updated_by: userId, updated_at: new Date() };
       if (i.selfApproveLimit !== undefined) set.self_approve_limit_minor = minor(i.selfApproveLimit, s.base_currency).toString();
+      if (i.purchaseLimit !== undefined) set.purchase_limit_minor = minor(i.purchaseLimit, s.base_currency).toString();
       if (i.capitalisationThreshold !== undefined) set.capitalisation_threshold_minor = minor(i.capitalisationThreshold, s.base_currency).toString();
       if (i.fiscalYearStartMonth !== undefined) {
         if (i.fiscalYearStartMonth !== s.fiscal_year_start_month && (await trx.selectFrom('fiscal_year_close').select('fy_end').where('status', '=', 'CLOSED').executeTakeFirst())) throw err(409, 'YEAR_CLOSED', 'A financial year has already been closed, so the year start cannot change.');
         set.fiscal_year_start_month = i.fiscalYearStartMonth;
       }
       await trx.updateTable('gl_settings').set(set as never).execute();
-      await this.audit.record(trx, { action: 'finance.settings', resourceType: 'gl_settings', resourceId: currentTenant().tenantId, before: { selfApproveLimit: dec(s.self_approve_limit_minor, s.base_currency), fiscalYearStartMonth: s.fiscal_year_start_month }, after: { selfApproveLimit: i.selfApproveLimit, fiscalYearStartMonth: i.fiscalYearStartMonth } });
+      await this.audit.record(trx, { action: 'finance.settings', resourceType: 'gl_settings', resourceId: currentTenant().tenantId, before: { selfApproveLimit: dec(s.self_approve_limit_minor, s.base_currency), purchaseLimit: dec(s.purchase_limit_minor, s.base_currency), fiscalYearStartMonth: s.fiscal_year_start_month }, after: { selfApproveLimit: i.selfApproveLimit, purchaseLimit: i.purchaseLimit, fiscalYearStartMonth: i.fiscalYearStartMonth } });
       return { saved: true };
     });
   }

@@ -97,3 +97,5 @@
   .prn-area details > summary { list-style: none; font-weight: 600; }
   .prn-area details > summary::-webkit-details-marker { display: none; }
 }
+
+@media print { .sheet::before { display: none; } }  /* the sheet’s handle is for the screen */

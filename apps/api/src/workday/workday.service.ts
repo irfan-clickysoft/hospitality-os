@@ -17,6 +17,7 @@ import { requestNeeded } from '../guest-portal/request-needed.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { notReady } from '../housekeeping/status.js';
 import { incomeAuditWaiting } from '../night-audit/income-audit.js';
+import { orderBills, orderNo as purchaseNo } from '../finance/purchase-match.js';
 import { JUMP_DAYS, daysBetween, dueState, steps as utilitySteps } from '../maintenance/utilities.js';
 
 export type Level = 'BLOCKER' | 'ACTION' | 'INFO';
@@ -418,6 +419,24 @@ export class WorkdayService {
             items.push({ id: `UTILITY_JUMP:${last.id}`, kind: 'UTILITY_JUMP', level: 'INFO', at: (mine.at(-1)?.at ?? m.at).toISOString(), title: `${m.name} · +${last.over}% · ${last.on} · ${m.branch}` });
         }
         for (const [pid, x] of late) items.push({ id: `UTILITY_READING_DUE:${pid}`, kind: 'UTILITY_READING_DUE', level: 'ACTION', at: x.at.toISOString(), title: `${x.names.slice(0, 4).join(', ')}${x.names.length > 4 ? ` +${x.names.length - 4}` : ''} · ${x.branch}` });
+      }
+      // purchase orders (G4): orders waiting for someone who did not write them, orders that are late, and bills that do not agree with their order
+      {
+        const [ap, rc, fa] = await Promise.all([this.authz.allowedBranches(userId, 'purchase.approve'), this.authz.allowedBranches(userId, 'purchase.receive'), this.authz.allowedBranches(userId, 'finance.approve')]);
+        const any = (sc: typeof ap) => sc.all || sc.ids.length > 0; const covers = (sc: typeof ap, b: string) => sc.all || sc.ids.includes(b);
+        const orders = any(ap) || any(rc) ? (await sql<{ id: string; seq: number; status: string; supplier: string; property_id: string; branch: string; expected: string | null; mine: boolean; at: Date }>`
+          SELECT o.id, o.seq, o.status, s.name AS supplier, o.property_id, p.name AS branch, o.expected_on::text AS expected, o.raised_by = ${userId} AS mine, o.raised_at AS at
+          FROM purchase_order o JOIN supplier s ON s.tenant_id = o.tenant_id AND s.id = o.supplier_id JOIN property p ON p.tenant_id = o.tenant_id AND p.id = o.property_id
+          WHERE o.tenant_id = ${t} AND (o.status = 'PENDING' OR (o.status = 'SENT' AND o.expected_on < (now() AT TIME ZONE p.timezone)::date)) ORDER BY o.seq LIMIT 100`.execute(trx)).rows : [];
+        for (const o of orders) {
+          const what = `${purchaseNo(o.seq)} · ${o.supplier}`;
+          if (o.status === 'PENDING') { if (!o.mine && covers(ap, o.property_id)) items.push({ id: `PURCHASE_TO_APPROVE:${o.id}`, kind: 'PURCHASE_TO_APPROVE', level: 'ACTION', at: o.at.toISOString(), title: `${what} · ${o.branch}` }); }
+          else if (covers(rc, o.property_id)) items.push({ id: `PURCHASE_LATE:${o.id}`, kind: 'PURCHASE_LATE', level: 'ACTION', at: o.at.toISOString(), title: `${what} · ${o.expected} · ${o.branch}` });
+        }
+        if (any(fa)) for (const b of (await orderBills(trx, { open: true })).values()) if (b.state === 'DIFFERENT' && covers(fa, b.propertyId)) {
+          const x = (await sql<{ no: string; supplier: string; branch: string; at: Date; mine: boolean }>`SELECT s.bill_no AS no, u.name AS supplier, p.name AS branch, s.created_at AS at, s.created_by = ${userId} AS mine FROM supplier_bill s JOIN supplier u ON u.tenant_id = s.tenant_id AND u.id = s.supplier_id JOIN property p ON p.tenant_id = s.tenant_id AND p.id = s.property_id WHERE s.id = ${b.billId}`.execute(trx)).rows[0];
+          if (x && !x.mine) items.push({ id: `PURCHASE_BILL_DIFFERS:${b.orderId}:${b.billId}`, kind: 'PURCHASE_BILL_DIFFERS', level: 'ACTION', at: x.at.toISOString(), title: `${x.no} · ${b.orderNo} · ${x.supplier} · ${x.branch}` });
+        }
       }
       // payroll: pay runs waiting for someone who had no hand in them, and the ones sent back to whoever prepared them. No amounts here.
       {

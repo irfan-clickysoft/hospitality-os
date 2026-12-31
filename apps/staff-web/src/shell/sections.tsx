@@ -18,13 +18,14 @@ const exceptKitchen = (show: (can: Can) => boolean) => (can: Can) => !kitchenOnl
 /** Where the shared places (Today, Tasks, Administration, and the links that lead there) take someone who works only in the kitchen. */
 export function kitchenPlace(seg: string | undefined, tab: string | null): string | null {
   if (!seg || seg === 'today' || seg === 'tasks') return '/orders';
+  if (seg === 'finance') return '/purchases';
   if (seg === 'admin') return tab === 'menus' ? '/menu' : tab === 'recipes' ? '/recipes' : '/orders';
   return null;
 }
 
 /**
  * The places staff can go. Each section shows only what the signed-in person may use; the screens built earlier live on as tabs inside the section they belong to,
- * so nothing was removed — it was put where a hotel person would look for it. People who work only in the kitchen get three places of their own instead (the last three).
+ * so nothing was removed — it was put where a hotel person would look for it. People who work only in the kitchen get places of their own instead (the last four).
  */
 export const SECTIONS: Section[] = [
   { id: 'today', path: '/today', label: 'nav.today', icon: 'today', show: exceptKitchen(() => true), primary: true },
@@ -104,7 +105,7 @@ export const SECTIONS: Section[] = [
     { id: 'capabilities', label: 'rvp.tab.capabilities', show: any('revenue_protect.view'), Page: L(() => import('../protect/Manage.js'), 'Capabilities') },
     { id: 'settings', label: 'rvp.tab.settings', show: any('revenue_protect.view'), Page: L(() => import('../protect/Manage.js'), 'Settings') },
   ] },
-  { id: 'finance', path: '/finance', label: 'fin.nav', icon: 'card', show: any('finance.view', 'books.view', 'refund.approve'), tabs: [
+  { id: 'finance', path: '/finance', label: 'fin.nav', icon: 'card', show: exceptKitchen(any('finance.view', 'books.view', 'refund.approve', 'purchase.view')), tabs: [
     { id: 'dashboard', label: 'fin.dashboard', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinDashboard') },
     { id: 'bankbook', label: 'bk.bankBook', show: any('books.view'), Page: L(() => import('../finance/Books.js'), 'BankBook') },
     { id: 'cashbook', label: 'bk.cashBook', show: any('books.view'), Page: L(() => import('../finance/Books.js'), 'CashBook') },
@@ -121,6 +122,7 @@ export const SECTIONS: Section[] = [
     { id: 'recon', label: 'fin.recon2', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinRecon') },
     { id: 'unallocated', label: 'fin.unalloc', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinUnallocated') },
     { id: 'suppliers', label: 'fin.suppliers', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinSuppliers') },
+    { id: 'purchases', label: 'pur.nav', show: any('purchase.view'), Page: L(() => import('../finance/Purchases.js'), 'Purchases') },
     { id: 'payables', label: 'fin.payables', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinPayables') },
     { id: 'commissions', label: 'cm.nav', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinCommissions') },
     { id: 'agents', label: 'ag.nav', show: any('finance.view'), Page: L(() => import('../finance/Agents.js'), 'FinAgents') },
@@ -172,6 +174,7 @@ export const SECTIONS: Section[] = [
   { id: 'orders', path: '/orders', label: 'nav.orders', icon: 'orders', show: kitchenOnly, primary: true, tabs: [{ id: 'orders', label: 'nav.orders', show: kitchenOnly, Page: L(() => import('../desk/Kitchen.js'), 'KitchenHome') }, { id: 'traces', label: 'tr.nav', show: kitchenOnly, Page: L(() => import('../desk/DeskServices.js'), 'TracesTab') }] },
   { id: 'menu', path: '/menu', label: 'nav.menu', icon: 'dish', show: (can) => kitchenOnly(can) && can('fnb.manage'), primary: true, tabs: [{ id: 'menus', label: 'nav.menu', show: any('fnb.manage'), Page: L(() => import('../desk/Menus.js'), 'Menus') }] },
   { id: 'recipes', path: '/recipes', label: 'rc.nav', icon: 'book', show: (can) => kitchenOnly(can) && can('fnb.manage'), primary: true, tabs: [{ id: 'recipes', label: 'rc.nav', show: any('fnb.manage'), Page: L(() => import('../desk/Recipes.js'), 'Recipes') }] },
+  { id: 'purchases', path: '/purchases', label: 'pur.nav', icon: 'card', show: (can) => kitchenOnly(can) && can('purchase.view'), primary: true, tabs: [{ id: 'purchases', label: 'pur.nav', show: any('purchase.view'), Page: L(() => import('../finance/Purchases.js'), 'Purchases') }] },
 ];
 
 /** The first section that has something this person may open (where a person with a narrow job lands). */
