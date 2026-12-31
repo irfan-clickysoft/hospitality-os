@@ -1,6 +1,6 @@
 # 19 · Sunset BnB pilot: Creek, Ramna and Boulevard
 
-**Approved on 26 December 2026 for Creek, Ramna and Boulevard (decision D-3 in [18](18-limitations-and-dependencies.md)). Not started.** It can start only once this work is merged and deployed (decision D-4, still open) and the week-0 steps in § 6 are done. Nothing is sent to a branch's guests until a manager switches follow-up on there.
+**Approved on 26 December 2026 for Creek, Ramna and Boulevard (decision D-3 in [18](18-limitations-and-dependencies.md)). Not started** (31 December 2026). Revenue Protect has been merged and on the live system since 26 December 2026 (decision D-4), so the pilot can start once the week-0 steps in § 6 are done. Nothing is sent to a branch's guests until a manager switches follow-up on there.
 
 ## 1. Aim
 
@@ -8,7 +8,7 @@ Find out, with measured numbers, whether Revenue Protect secures more advances a
 
 ## 2. Scenarios tried before the pilot
 
-Run with `apps/staff-web/e2e/rp-scenarios.mjs` against the local demo data (the Sunset seed: Standard Room, *Best Available Rate (local)*, PKR 12,000 a night, business date 25 December 2026). It was first run on 25 December 2026 at Creek and Ramna. It was run again on 26 December 2026 at all three branches on the final code, which includes decision D-1; the table is from that run. The simulator was used, so **nothing was booked and nothing was sent**. *Advance today* is with no policy (the rate plan's deposit rule, as now). *Who is asked* is whether the guest may be asked to pay online. The right-hand column tries a sample policy as a draft: stays of 5 nights or more pay half, within 24 hours of booking.
+Run with `apps/staff-web/e2e/rp-scenarios.mjs` against the local demo data (the Sunset seed: Standard Room, *Best Available Rate (local)*, PKR 12,000 a night, business date 25 December 2026). It was first run on 25 December 2026 at Creek and Ramna. It was run again on 26 December 2026 at all three branches on the code that was merged, which includes decision D-1; the table is from that run. It was not run again after risk when booked was added on 29 December 2026. The simulator was used, so **nothing was booked and nothing was sent**. *Advance today* is with no policy (the rate plan's deposit rule, as now). *Who is asked* is whether the guest may be asked to pay online. The right-hand column tries a sample policy as a draft: stays of 5 nights or more pay half, within 24 hours of booking.
 
 | Branch | Booking | Stay (PKR) | Advance today (PKR) | Who is asked | With the sample policy (PKR) |
 |---|---|---:|---|---|---|
@@ -64,18 +64,18 @@ The query was run against the demo data to check it works: first on 25 December 
 ## 5. Configuration for the pilot
 
 1. **OTA profiles**, at all three branches, from each contract and the extranet's Finance page: Booking.com, Agoda, Airbnb and any other the branch sells through. Write where the contract says it.
-2. **Policies**: none at first (week 1–2: measure with the rate plans only and follow-up). Then, if the branch wants, one or two, tried in the simulator first and published by a second manager.
+2. **Policies**: none at first (week 1–2: measure with the rate plans only and follow-up). Then, if the branch wants, one or two, tried in the simulator first and published by a second manager. Since 29 December 2026 a policy can be aimed at risk when booked (Medium, High, Critical), for example the whole stay in advance for High and Critical; risk only chooses the terms and never refuses a booking.
 3. **Follow-up**: on at Creek, Ramna and Boulevard from week 1, automatic email on, gap 60 minutes, the standard steps. Peak periods for known events.
 4. **No-show**: cut-off and grace per branch.
-5. **Risk**: the defaults.
+5. **Risk**: the defaults: Medium from 25 points, High from 50, Critical from 80; a source or lead time counts as no-show-prone at 15% or more, once 20 bookings in the last 365 days show it. Bookings that were High or Critical when booked and arrive after tomorrow follow the *High risk when booked* steps (today's and tomorrow's arrivals keep their own, quicker steps).
 6. **Plan**: no plan row (every part on).
-7. **Payments**: live PayFast keys per branch, after [docs/payfast.md § The first live payment](../payfast.md#the-first-live-payment).
+7. **Payments**: PayFast stays on staging until the owner says its testing is complete (decided 26 December 2026). Until then no live PayFast keys are entered, and guests cannot pay online on the live system: follow-up still plans the calls and tasks, and advances are paid the ways each branch takes them now. Once the owner says so, live keys per branch, after [docs/payfast.md § The first live payment](../payfast.md#the-first-live-payment).
 
 ## 6. Timeline
 
 | Week | |
 |---|---|
-| 0 | Approved (26 December 2026). Merged and deployed (D-4). Baseline taken at each branch. Staff trained on the test copy ([15](15-staff-sops.md) § F). OTA profiles saved |
+| 0 | Done: approved (26 December 2026); merged and deployed (D-4, 26 December 2026). To do: baseline taken at each branch; staff trained on the test copy ([15](15-staff-sops.md) § F); OTA profiles saved; no-show cut-off and grace set |
 | 1–2 | Follow-up on; rate plans only. Daily check of the queue by each manager |
 | 3–6 | Policies if wanted. Weekly measures |
 | 7 | Compare each branch with its baseline and with the same weeks a year earlier. Decide per branch: keep, change, stop |
