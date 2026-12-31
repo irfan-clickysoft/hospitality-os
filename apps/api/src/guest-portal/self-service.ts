@@ -9,6 +9,7 @@ import { parse } from '../common/validate.js';
 import { fmt } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { openFood } from '../fnb/open-food.js';
+import { openLaundry } from '../housekeeping/guest-laundry.js';
 import { FrontDeskService } from '../front-desk/front-desk.service.js';
 import { CheckOut, Occupants } from '../front-desk/schemas.js';
 import { readGuestInfo } from '../property-setup/guest-info.js';
@@ -103,6 +104,7 @@ export class GuestSelfService {
     if (money.balance < 0n) return no('DESK');                                                // money to give back: the desk does that
     const food = await openFood(trx, r.id, null);
     if (food.toApprove.length || food.open.length) return no('DESK');
+    for (const l of inHouse) if ((await openLaundry(trx, l.id)).length) return no('DESK');     // a bag that is not back is not on the bill: the desk hands it over or cancels it
     return { ready: true, why: null };
   }
 

@@ -4,5 +4,7 @@ export const pettyTarget = (i: { kind: string; id: string }): string =>
 /** Where leave waiting to be approved leads: the branch's Leave screen. */
 export const LEAVE_TARGET = '/admin?tab=leave';
 export const LINEN_TARGET = '/housekeeping?tab=linen';
+/** Guest laundry: a bag that is late, or whose guest leaves today, is handed back or cancelled on the laundry tab. */
+export const LAUNDRY_TARGET = '/housekeeping?tab=laundry';
 /** Where a pay run in the inbox or the bell leads: the run itself. */
 export const payrollTarget = (i: { id: string }): string => `/payroll?tab=runs&run=${i.id.split(':')[1]}`;

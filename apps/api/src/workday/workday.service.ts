@@ -379,6 +379,21 @@ export class WorkdayService {
           WHERE x.tenant_id = ${t} AND x.status = 'OPEN' AND x.due_on < (now() AT TIME ZONE p.timezone)::date ORDER BY x.due_on LIMIT 50`.execute(trx)).rows : [];
         for (const r of late) if (lm.all || lm.ids.includes(r.property_id)) items.push({ id: `LINEN_BATCH_LATE:${r.id}`, kind: 'LINEN_BATCH_LATE', level: 'ACTION', at: r.at.toISOString(), title: `LB-${String(r.seq).padStart(4, '0')} · ${r.laundry} · ${r.out} out · due ${r.due} · ${r.branch}` });
       }
+      // guest laundry (G2 slice 2): a bag that is late, or whose guest leaves today, for whoever hands the bags back. Until it is handed back it is on no bill.
+      {
+        const gm = await this.authz.allowedBranches(userId, 'laundry.manage');
+        const bags = gm.all || gm.ids.length ? (await sql<{ id: string; seq: number; room: string; due: string; leaves: string; late: boolean; property_id: string; branch: string; at: Date }>`
+          SELECT x.id, x.seq, x.due_on::text AS due, l.departure::text AS leaves, x.due_on < (now() AT TIME ZONE p.timezone)::date AS late, x.property_id, p.name AS branch, x.created_at AS at,
+            coalesce((SELECT rm.number FROM room_assignment a JOIN room rm ON rm.tenant_id = a.tenant_id AND rm.id = a.room_id
+              WHERE a.tenant_id = x.tenant_id AND a.assignment_ref = x.reservation_room_id AND a.status = 'IN_HOUSE' ORDER BY a.created_at DESC LIMIT 1), x.room_number) AS room
+          FROM laundry_ticket x JOIN property p ON p.tenant_id = x.tenant_id AND p.id = x.property_id JOIN reservation_room l ON l.tenant_id = x.tenant_id AND l.id = x.reservation_room_id
+          WHERE x.tenant_id = ${t} AND x.status = 'OPEN' AND (x.due_on < (now() AT TIME ZONE p.timezone)::date OR l.departure <= (now() AT TIME ZONE p.timezone)::date) ORDER BY x.due_on, x.seq LIMIT 50`.execute(trx)).rows : [];
+        for (const r of bags) if (gm.all || gm.ids.includes(r.property_id)) {
+          const no = `GL-${String(r.seq).padStart(4, '0')}`;
+          items.push(r.late ? { id: `LAUNDRY_TICKET_LATE:${r.id}`, kind: 'LAUNDRY_TICKET_LATE', level: 'ACTION', at: r.at.toISOString(), title: `${no} · room ${r.room} · due ${r.due} · ${r.branch}` }
+            : { id: `LAUNDRY_GUEST_LEAVING:${r.id}`, kind: 'LAUNDRY_GUEST_LEAVING', level: 'ACTION', at: r.at.toISOString(), title: `${no} · room ${r.room} · leaves ${r.leaves} · ${r.branch}` });
+        }
+      }
       // payroll: pay runs waiting for someone who had no hand in them, and the ones sent back to whoever prepared them. No amounts here.
       {
         const [ap, pre] = await Promise.all([this.authz.allowedBranches(userId, 'payroll.approve'), this.authz.allowedBranches(userId, 'payroll.prepare')]);

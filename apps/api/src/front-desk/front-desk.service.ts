@@ -13,6 +13,7 @@ import { TenantDb } from '../db/tenant-db.js';
 import { residencyOf } from '../guests/schemas.js';
 import { FolioService, fmt } from '../folio/folio.service.js';
 import { foodChangesRoom, foodFollows, foodList, openFood } from '../fnb/open-food.js';
+import { laundryFollows, laundryList, openLaundry } from '../housekeeping/guest-laundry.js';
 import { arrivalDay, chargedUntil, datedByCalendar, leavingChoices, leavingDates, openFrom } from '../folio/leaving-date.js';
 import { openRefundTotal } from '../folio/refund-request-view.js';
 import { HousekeepingService } from '../housekeeping/housekeeping.service.js';
@@ -273,6 +274,8 @@ export class FrontDeskService {
       if (!line.checked_in_business_date || line.checked_in_business_date < p.business_date) throw fail(422, 'TOO_LATE', 'A check-in can only be undone on the day it happened');
       const food = await openFood(trx, id, lineId, true); const all = [...food.toApprove, ...food.open];       // otherwise the kitchen cooks for a room with nobody in it
       if (all.length) throw fail(409, 'FOOD_ON_THE_WAY', `The kitchen still has an order for this room: ${foodList(all)}. Cancel it under Kitchen, or mark it as delivered, and then undo the check-in.`, { food: all });
+      const bags = await openLaundry(trx, lineId, true);                                                      // a bag taken for a stay that then never was would have no bill to go on
+      if (bags.length) throw fail(409, 'LAUNDRY_OPEN', `A laundry ticket is still open for this room: ${laundryList(bags)}. Hand it back or cancel it under Housekeeping, Guest laundry, and then undo the check-in.`, { laundry: bags });
       await this.res.transition(trx, propertyId, id, 'UNDO_CHECK_IN', { reason, lineIds: [lineId], userId });
       // a night the audit held for this late arrival stays charged: the room is still kept for them. Only a night charged after the check-in comes off (after a reopened day)
       const lastHeld = (await trx.selectFrom('late_arrival_hold').select(sql<string | null>`max(business_date)::text`.as('d')).where('reservation_room_id', '=', lineId).where('outcome', '=', 'ARRIVED').executeTakeFirst())?.d ?? null;
@@ -312,8 +315,9 @@ export class FrontDeskService {
       const s = await this.shortStay(trx, propertyId, line as never, p.business_date, (await leavingDates(trx, propertyId, [lineId], this.clock.now())).get(lineId)!);
       const food = await openFood(trx, id, lines.some((l) => l.id !== lineId && l.status === 'CHECKED_IN') ? lineId : null);
       const dayUse = line.day_use_from ? { from: String(line.day_use_from).slice(0, 5), to: String(line.day_use_to).slice(0, 5) } : null;   // priced for its hours already: no short-stay choice
-      if (!s.eligible || dayUse) return { eligible: false, rule: s.rule, foodToApprove: food.toApprove, foodOpen: food.open, dayUse };
-      return { eligible: true, rule: s.rule, foodToApprove: food.toApprove, foodOpen: food.open, hoursStayed: Math.round(s.hours * 10) / 10, night: fmt(s.total, s.currency), default: s.rule ? 'RULE' : 'FULL_NIGHT',
+      const laundryOpen = await openLaundry(trx, lineId);
+      if (!s.eligible || dayUse) return { eligible: false, rule: s.rule, foodToApprove: food.toApprove, foodOpen: food.open, laundryOpen, dayUse };
+      return { eligible: true, rule: s.rule, foodToApprove: food.toApprove, foodOpen: food.open, laundryOpen, hoursStayed: Math.round(s.hours * 10) / 10, night: fmt(s.total, s.currency), default: s.rule ? 'RULE' : 'FULL_NIGHT',
         options: [...(s.rule ? [{ mode: 'RULE', percent: s.percent, charge: fmt(share(s.total, s.percent), s.currency) }] : []), { mode: 'FULL_NIGHT', percent: 100, charge: fmt(s.total, s.currency) }] };
     });
   }
@@ -338,6 +342,11 @@ export class FrontDeskService {
       const food = await openFood(trx, id, lines.some((l) => l.id !== lineId && l.status === 'CHECKED_IN') ? lineId : null, true);
       if (food.toApprove.length) throw fail(409, 'FOOD_TO_APPROVE', `${foodList(food.toApprove)} from the kitchen still waits for approval. The head chef or a manager approves or refuses it first, or it is cancelled under Kitchen.`, { food: food.toApprove });
       if (food.open.length && !continuing) throw fail(409, 'FOOD_OPEN', `${foodList(food.open)} from the kitchen is not on the bill yet. Say at check-out whether the guest had it, or cancel it under Kitchen.`, { food: food.open });
+      // a bag of laundry goes on the bill when it is handed back; a guest who stays on in the room on their own booking takes it with them
+      if (!continuing) {
+        const bags = await openLaundry(trx, lineId, true);
+        if (bags.length) throw fail(409, 'LAUNDRY_OPEN', `Laundry ${laundryList(bags)} for room ${bags[0]!.room} is not on the bill yet. Hand it back, which charges it, or cancel it under Housekeeping, Guest laundry.`, { laundry: bags });
+      }
       // a correction the desk asked for is decided before the guest pays and goes: afterwards the bill is closed and the guest has paid the wrong amount.
       // The bills are locked first, so that a correction asked for in the same moment is either seen here or finds the bill closed.
       if (!continuing) {
@@ -913,9 +922,10 @@ export class FrontDeskService {
       await this.checkOutIn(trx, propertyId, id, lineId, userId, {}, true);
       const flags = await this.checkInIn(trx, propertyId, next.reservation_id, next.id, userId, { roomId: room.room_id, occupants: people, purposeOfVisit: line.purpose_of_visit, allowNotReady: false, complianceApproval: i.complianceApproval, continuing: line.departure });
       const orders = await foodFollows(trx, lineId, { reservationId: next.reservation_id, lineId: next.id, folioId: (await this.folios.ensureGuestFolio(trx, propertyId, next.reservation_id)).id });
+      const bags = await laundryFollows(trx, lineId, { reservationId: next.reservation_id, lineId: next.id });
       await this.res.history(trx, propertyId, id, { lineId, action: 'MOVED_TO_OWN_BOOKING', reason: `Checked out of the group and continues in room ${room.number} on ${next.confirmation_no}`, details: { reservationId: next.reservation_id, confirmationNo: next.confirmation_no } });
-      await this.res.history(trx, propertyId, next.reservation_id, { lineId: next.id, action: 'CONTINUES_GROUP_STAY', reason: `Continues the group stay of ${res.confirmation_no} in room ${room.number}`, details: { reservationId: id, confirmationNo: res.confirmation_no, ...(orders.length ? { orders } : {}) } });
-      await this.audit.record(trx, { action: 'frontdesk.changeover', resourceType: 'reservation', resourceId: next.reservation_id, propertyId, after: { from: res.confirmation_no, to: next.confirmation_no, room: room.number, people: people.length, ...(orders.length ? { orders } : {}) } });
+      await this.res.history(trx, propertyId, next.reservation_id, { lineId: next.id, action: 'CONTINUES_GROUP_STAY', reason: `Continues the group stay of ${res.confirmation_no} in room ${room.number}`, details: { reservationId: id, confirmationNo: res.confirmation_no, ...(orders.length ? { orders } : {}), ...(bags.length ? { laundry: bags } : {}) } });
+      await this.audit.record(trx, { action: 'frontdesk.changeover', resourceType: 'reservation', resourceId: next.reservation_id, propertyId, after: { from: res.confirmation_no, to: next.confirmation_no, room: room.number, people: people.length, ...(orders.length ? { orders } : {}), ...(bags.length ? { laundry: bags } : {}) } });
       return { groupBooking: await this.res.detail(trx, propertyId, id), reservation: await this.res.detail(trx, propertyId, next.reservation_id), checkIn: flags };
     });
   }
