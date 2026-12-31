@@ -307,7 +307,8 @@ export class BooksService {
   async side(trx: Trx, s: { book: Book; accountId?: string; branchId?: string; headOffice?: true; cashAccountId?: string }) {
     if (s.cashAccountId && (s.book === 'BANK' || s.headOffice)) throw err(400, 'VALIDATION_FAILED', 'A cash account is a cash book of its own');
     if (s.cashAccountId) {
-      const a = await trx.selectFrom('cash_account').select(['id', 'name', 'currency', 'status']).where('id', '=', s.cashAccountId).executeTakeFirst();
+      // held until this entry is in: closing the account waits for it, and then finds the money
+      const a = await trx.selectFrom('cash_account').select(['id', 'name', 'currency', 'status']).where('id', '=', s.cashAccountId).forKeyShare().executeTakeFirst();
       if (!a) throw err(404, 'NOT_FOUND', 'No such cash account'); if (a.status !== 'ACTIVE') throw err(409, 'ACCOUNT_CLOSED', 'That cash account is closed');
       if (s.branchId && !(await trx.selectFrom('property').select('id').where('id', '=', s.branchId).executeTakeFirst())) throw err(400, 'BRANCH_UNKNOWN', 'That branch does not exist');
       const o = await trx.selectFrom('book_opening').select('as_of').where('cash_account_id', '=', a.id).executeTakeFirst();
@@ -383,7 +384,15 @@ export class BooksService {
     await this.posting.onEntry(trx, r.id); return { id: r.id, number: number(s.book, seq) };
   }
   /** Voids an entry made with `enter`, in the book and the ledger. */
+  /** A closed cash account stays empty: nothing voided or undone may bring money back into it, or take money out. Each open one is held until the change is in, so it cannot be closed meanwhile. */
+  async openCashAccounts(trx: Trx, ids: Array<string | null | undefined>) {
+    for (const id of [...new Set(ids.filter((x): x is string => !!x))].sort()) {
+      const a = await trx.selectFrom('cash_account').select(['name', 'status']).where('id', '=', id).forKeyShare().executeTakeFirst();
+      if (a && a.status !== 'ACTIVE') throw err(409, 'ACCOUNT_CLOSED', `${a.name} is closed: no money can come into it or go out of it. Enter a correction in another book instead.`);
+    }
+  }
   async voidEntry(trx: Trx, userId: string, e: { id: string; property_id: string }, reason: string) {
+    await this.openCashAccounts(trx, [(await trx.selectFrom('book_entry').select('cash_account_id').where('id', '=', e.id).executeTakeFirst())?.cash_account_id]);
     await trx.updateTable('book_entry').set({ voided_by: userId, voided_at: sql`now()`, void_reason: reason } as never).where('id', '=', e.id).where('voided_at', 'is', null).execute();
     await this.posting.onVoid(trx, { ...e, transfer_id: null }, reason);
   }
@@ -428,6 +437,7 @@ export class BooksService {
       const e = all.find((x) => x.id === id)!;
       if (e.book === 'PETTY') throw err(409, 'WRONG_BOOK', 'Petty cash entries are voided from the petty cash screen');
       if (e.voided_at) throw err(409, 'ALREADY_VOIDED', 'This entry is already voided');
+      await this.openCashAccounts(trx, all.map((x) => x.cash_account_id));
       if (all.some((x) => x.book === 'PETTY')) throw err(409, 'PETTY_ISSUE', 'This money went into petty cash. Undo the issue from Petty Cash, so the branch’s petty cash is corrected too');
       if (await this.fromPayroll(trx, id)) throw err(409, 'PAYROLL_PAYMENT', 'This entry comes from Payroll. Undo it there, on its pay run or under Advances, so the staff record is corrected too');
       for (const x of all) if (x.cash_account_id) await this.assertCashAccount(trx, 'books.record', x.cash_account_id);

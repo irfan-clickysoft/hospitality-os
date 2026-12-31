@@ -18,7 +18,8 @@ type Owner = 'VOUCHER' | 'REQUEST' | 'BOOK_ENTRY' | 'PETTY_ENTRY' | 'AR_RECEIPT'
 /** A petty cash entry is a book entry kept by the branch: its bills are stored the same way and added by whoever keeps the petty cash. */
 const DB_TYPE = (t: Owner) => (t === 'PETTY_ENTRY' ? 'BOOK_ENTRY' : t);
 /** Who may see an owner's papers, and who may add or take them away. */
-const PERM: Record<Owner, { view: string; edit: string }> = { VOUCHER: { view: 'finance.view', edit: 'finance.prepare' }, REQUEST: { view: 'finance.view', edit: 'finance.prepare' }, BOOK_ENTRY: { view: 'books.view', edit: 'books.record' }, PETTY_ENTRY: { view: 'books.view', edit: 'pettycash.keep' }, AR_RECEIPT: { view: 'company.view', edit: 'ar.receipt' } };
+const PERM: Record<Owner, { view: string; edit: string }> = { VOUCHER: { view: 'finance.view', edit: 'finance.prepare' }, REQUEST: { view: 'finance.view', edit: 'finance.prepare' }, BOOK_ENTRY: { view: 'books.view', edit: 'books.record' }, PETTY_ENTRY: { view: 'books.view', edit: 'pettycash.keep' }, AR_RECEIPT: { view: 'ar.receipt', edit: 'ar.receipt' } };
+const notYours = (type: Owner) => (type === 'AR_RECEIPT' ? err(403, 'PERMISSION_DENIED', 'Only those who record or confirm company payments see their papers.') : err(403, 'BRANCH_NOT_ALLOWED', 'You do not have this permission for that branch.'));
 const RESOURCE: Record<Owner, string> = { VOUCHER: 'voucher', REQUEST: 'expense_request', BOOK_ENTRY: 'book_entry', PETTY_ENTRY: 'book_entry', AR_RECEIPT: 'ar_receipt' };
 
 /** Copies of invoices and receipts kept with a voucher (a bill, a payment, any entry) or an expense request. Stored on the server's private disk folder and opened only through a route that checks the branch. */
@@ -49,13 +50,17 @@ export class AttachmentsService {
     const r = await trx.selectFrom('expense_request').select(['property_id', 'status']).where('id', '=', id).executeTakeFirst(); if (!r) throw err(404, 'NOT_FOUND', 'No such request');
     return { branches: [r.property_id], locked: r.status === 'BILLED' || r.status === 'REJECTED' || r.status === 'CANCELLED' };
   }
-  private async mayView(type: Owner, info: { branches: Array<string | null> }) { const sc = await this.scope.of(PERM[type].view); return sc.all || info.branches.every((b) => this.scope.allows(sc, b)); }
+  private async mayView(type: Owner, info: { branches: Array<string | null> }) {
+    // a company's payment is in no branch, so no branch check stops anyone: its cheques and slips show account numbers and signatures, for those who record or confirm payments only
+    if (type === 'AR_RECEIPT') { for (const p of ['ar.receipt', 'ar.verify']) { const sc = await this.scope.of(p); if (sc.all || sc.ids.length) return true; } return false; }
+    const sc = await this.scope.of(PERM[type].view); return sc.all || info.branches.every((b) => this.scope.allows(sc, b));
+  }
   private dto(a: { id: string; original_name: string; content_type: string; size_bytes: string | number | bigint; uploaded_by: string; uploaded_at: Date | string }) {
     return { id: a.id, name: a.original_name, contentType: a.content_type, sizeBytes: Number(a.size_bytes), uploadedBy: a.uploaded_by, uploadedAt: a.uploaded_at };
   }
   async list(type: Owner, id: string) {
     return this.tdb.tx(async (trx) => {
-      const info = await this.ownerInfo(trx, type, id); if (!(await this.mayView(type, info))) throw err(403, 'BRANCH_NOT_ALLOWED', 'You do not have this permission for that branch.');
+      const info = await this.ownerInfo(trx, type, id); if (!(await this.mayView(type, info))) throw notYours(type);
       const rows = await trx.selectFrom('finance_attachment').selectAll().where('owner_type', '=', DB_TYPE(type)).where('owner_id', '=', id).where('removed_at', 'is', null).orderBy('uploaded_at').execute();
       return { items: rows.map((r) => this.dto(r)), locked: info.locked };
     });
@@ -75,7 +80,7 @@ export class AttachmentsService {
   }
   async open(type: Owner, id: string, attId: string) {
     const a = await this.tdb.tx(async (trx) => {
-      const info = await this.ownerInfo(trx, type, id); if (!(await this.mayView(type, info))) throw err(403, 'BRANCH_NOT_ALLOWED', 'You do not have this permission for that branch.');
+      const info = await this.ownerInfo(trx, type, id); if (!(await this.mayView(type, info))) throw notYours(type);
       const row = await trx.selectFrom('finance_attachment').select(['file_name', 'original_name']).where('id', '=', attId).where('owner_type', '=', DB_TYPE(type)).where('owner_id', '=', id).where('removed_at', 'is', null).executeTakeFirst();
       if (!row) throw err(404, 'NOT_FOUND', 'No such file'); return row;
     });

@@ -53,7 +53,7 @@ function Handover({ base, place, balance, onDone, onClose }: { base: string; pla
   const { busy, problem, run } = useAction();
   const choose = (v: boolean) => { const was = there ? keeper : OFFICE, now = v ? keeper : OFFICE; setThere(v); if (who === was.who && title === was.title) { setWho(now.who); setTitle(now.title); } };
   const partial = amount.trim() !== balance.amount;
-  const go = async () => { if (await run(() => withStepUp(() => api('POST', `${base}/handovers`, { amount: amount.trim(), safeBefore: balance.amount, receivedByName: who.trim(), receivedByTitle: title.trim() || null, note: note.trim() || null, cashAccountId: there && place ? place.id : null })))) onDone(); };
+  const go = async () => { if (await run(() => withStepUp(() => api('POST', `${base}/handovers`, { amount: amount.trim(), safeBefore: balance.amount, receivedByName: who.trim(), receivedByTitle: title.trim() || null, note: note.trim() || null, cashAccountId: there && place ? place.id : null, goesTo: place?.id ?? null })))) onDone(); };
   return (
     <Sheet title={t(place ? 'safe.handoverOther' : 'safe.handover')} onClose={onClose}>
       <p>{t('safe.inSafe')}: <strong>{money(balance)}</strong></p>

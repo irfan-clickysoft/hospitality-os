@@ -148,7 +148,7 @@ export class ArService {
   private receiptView(r: Selectable<DB['ar_receipt']>, allocated = 0n) {
     const total = BigInt(r.amount_minor) + BigInt(r.withheld_minor);
     return { id: r.id, companyId: r.company_id, method: r.method, amount: fmt(r.amount_minor, r.currency), withheld: fmt(r.withheld_minor, r.currency), withholdingRef: r.withholding_ref, total: fmt(total, r.currency), reference: r.reference, counterparty: r.counterparty,
-      receivedOn: r.received_on, status: r.status, note: r.note, createdBy: r.created_by, verifiedBy: r.verified_by, decisionNote: r.decision_note, applied: fmt(allocated, r.currency), onAccount: fmt(r.status === 'CAPTURED' ? total - allocated : 0n, r.currency),
+      receivedOn: r.received_on, status: r.status, note: r.note, createdBy: r.created_by, depositedBy: r.deposited_by, verifiedBy: r.verified_by, decisionNote: r.decision_note, applied: fmt(allocated, r.currency), onAccount: fmt(r.status === 'CAPTURED' ? total - allocated : 0n, r.currency),
       accountId: r.payment_account_id, cheque: chequeView(r, this.today()) };
   }
   /** Where a cheque was paid in and by when its money should be there. The day written on a cheque comes first: a bank does not take it earlier. */
@@ -215,8 +215,14 @@ export class ArService {
       if (r.created_by === userId) throw fail(403, 'SELF_VERIFICATION', 'A different person must verify this entry');
       if (!i.approve && !i.note) throw fail(422, 'NOTE_REQUIRED', 'Say why the receipt is rejected');
       const returned = !i.approve && !!i.returned;
+      // whoever paid it in chose the account: someone else says what the bank did with it
+      if (paper && r.deposited_by === userId) throw fail(403, 'PAID_IN_BY_YOU', 'You marked this as paid in, so someone else must say what the bank did with it');
       if (paper && (i.approve || returned) && !r.deposited_on) throw fail(409, 'CHEQUE_NOT_DEPOSITED', 'Say first when and into which account it was paid in');
       if (returned && !paper) throw fail(409, 'NOT_A_CHEQUE', 'Only a cheque or a pay order can come back unpaid');
+      if (paper && (i.approve || returned)) {
+        if (!i.accountId) throw fail(422, 'ACCOUNT_REQUIRED', 'Say which account you checked it against');
+        if (i.accountId !== r.payment_account_id) throw fail(409, 'CHEQUE_CHANGED', 'It was changed since you looked: it is now in another account. Check it again.', { accountId: r.payment_account_id });
+      }
       if (paper && i.approve) {
         if (!i.clearedOn) throw fail(422, 'CLEARED_ON_REQUIRED', 'Enter the day the money arrived, from the bank statement');
         if (i.clearedOn < r.deposited_on!) throw fail(422, 'CLEARED_BEFORE_DEPOSIT', `It was paid in on ${r.deposited_on}, so the money cannot have arrived before that`);

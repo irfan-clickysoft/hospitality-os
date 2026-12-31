@@ -80,10 +80,10 @@ describe('a cheque from a company', () => {
 
     // the money arrived on the 9th: someone else says so, with the day on the bank statement
     await code(verify(r.id, { approve: true, clearedOn: '2026-11-09' }, O), 403, 'SELF_VERIFICATION');
-    await code(verify(r.id, { approve: true }), 422, 'CLEARED_ON_REQUIRED');
-    await code(verify(r.id, { approve: true, clearedOn: '2026-11-05' }), 422, 'CLEARED_BEFORE_DEPOSIT');
-    await code(verify(r.id, { approve: true, clearedOn: '2026-11-20' }), 400, 'DATE_IN_FUTURE');
-    expect(await ok(verify(r.id, { approve: true, clearedOn: '2026-11-09' }))).toMatchObject({ status: 'CAPTURED', cheque: { stage: 'CLEARED', clearedOn: '2026-11-09' }, onAccount: { amount: '50000.00' } });
+    await code(verify(r.id, { approve: true, accountId: alHabib }), 422, 'CLEARED_ON_REQUIRED');
+    await code(verify(r.id, { approve: true, clearedOn: '2026-11-05', accountId: alHabib }), 422, 'CLEARED_BEFORE_DEPOSIT');
+    await code(verify(r.id, { approve: true, clearedOn: '2026-11-20', accountId: alHabib }), 400, 'DATE_IN_FUTURE');
+    expect(await ok(verify(r.id, { approve: true, clearedOn: '2026-11-09', accountId: alHabib }))).toMatchObject({ status: 'CAPTURED', cheque: { stage: 'CLEARED', clearedOn: '2026-11-09' }, onAccount: { amount: '50000.00' } });
     expect(await owed(c)).toBe('-50000.00');
     b = await bank(); expect(b.clearing).toBeNull(); expect(b.lines.map((l: any) => [l.date, l.in.amount])).toEqual([['2026-11-09', '50000.00']]);
     const after = await ok(call('GET', `/v1/companies/${c}/statement?from=2026-11-01&to=2026-11-30`, A));
@@ -118,12 +118,39 @@ describe('a cheque from a company', () => {
     const c = await company(); const r = await ok(record(c, { reference: '00456781' }), 201);
     await code(verify(r.id, { approve: false, returned: true, note: 'Funds insufficient' }), 409, 'CHEQUE_NOT_DEPOSITED');
     await ok(deposit(r.id)); await code(verify(r.id, { approve: false, returned: true }), 422, 'NOTE_REQUIRED');
-    expect(await ok(verify(r.id, { approve: false, returned: true, note: 'Funds insufficient' }))).toMatchObject({ status: 'REJECTED', decisionNote: 'Funds insufficient', cheque: { stage: 'RETURNED', depositedOn: '2026-11-05' } });
+    expect(await ok(verify(r.id, { approve: false, returned: true, note: 'Funds insufficient', accountId: alHabib }))).toMatchObject({ status: 'REJECTED', decisionNote: 'Funds insufficient', cheque: { stage: 'RETURNED', depositedOn: '2026-11-05' } });
     expect(await owed(c)).toBe('0.00'); expect((await bank()).lines.some((l: any) => l.reference === '00456781')).toBe(false);
     const again = await ok(record(c, { reference: '00456781' }), 201); expect(again.cheque.stage).toBe('IN_HAND');
     await code(record(c, { reference: '00456781' }), 409, 'DUPLICATE_REFERENCE');
     // never paid in: it can only be rejected as entered by mistake
     expect((await ok(verify(again.id, { approve: false, note: 'Entered twice' }))).cheque.stage).toBe('REJECTED');
+  });
+
+  it('is decided by someone who neither recorded it nor paid it in, against the account they looked at', async () => {
+    const acc2 = await addUser(T.tenantId, 'acc2@chq.test'); await assignRole(T.tenantId, acc2, 'accountant', 'TENANT', null); const A2 = as(T.tenantId, acc2);
+    // the person who chose the account cannot also say the money arrived in it
+    const c = await company(); const r = await ok(record(c), 201);
+    expect(await ok(deposit(r.id, { paymentAccountId: meezan }, A))).toMatchObject({ depositedBy: expect.any(String), accountId: meezan });
+    expect((await list(c))[0].depositedBy).not.toBe(T.ownerUserId);
+    const pending = (await ok(call('GET', '/v1/bank-transfers/pending', A))).banks.flatMap((b: any) => b.items).find((i: any) => i.id === r.id);
+    expect(pending).toMatchObject({ mine: false, paidInByMe: true });
+    await code(verify(r.id, { approve: true, clearedOn: '2026-11-05', accountId: meezan }), 403, 'PAID_IN_BY_YOU');
+    await code(verify(r.id, { approve: false, returned: true, note: 'Funds insufficient', accountId: meezan }), 403, 'PAID_IN_BY_YOU');
+    expect((await ok(verify(r.id, { approve: true, clearedOn: '2026-11-05', accountId: meezan }, A2))).status).toBe('CAPTURED');
+    // with two people: the one who recorded it pays it in again, and the other decides
+    const q = await ok(record(c), 201); await ok(deposit(q.id, { paymentAccountId: meezan }, A)); await ok(deposit(q.id, { paymentAccountId: meezan }));
+    expect((await ok(verify(q.id, { approve: true, clearedOn: '2026-11-05', accountId: meezan }))).status).toBe('CAPTURED');
+
+    // moved to another account after the checker looked: approving what they saw is refused
+    const m = await ok(record(c, { depositedOn: '2026-11-05', paymentAccountId: alHabib }), 201);
+    await ok(deposit(m.id, { paymentAccountId: meezan }));
+    await code(verify(m.id, { approve: true, clearedOn: '2026-11-05' }), 422, 'ACCOUNT_REQUIRED');
+    expect(await code(verify(m.id, { approve: true, clearedOn: '2026-11-05', accountId: alHabib }), 409, 'CHEQUE_CHANGED')).toMatchObject({ accountId: meezan });
+    await code(verify(m.id, { approve: false, returned: true, note: 'Funds insufficient', accountId: alHabib }), 409, 'CHEQUE_CHANGED');
+    expect((await list(c)).find((x) => x.id === m.id).status).toBe('PENDING_VERIFICATION');
+    expect((await ok(verify(m.id, { approve: true, clearedOn: '2026-11-05', accountId: meezan }))).accountId).toBe(meezan);
+    // a mistake is no statement about a bank: it needs no account
+    const z = await ok(record(c), 201); expect((await ok(verify(z.id, { approve: false, note: 'Entered twice' }))).status).toBe('REJECTED');
   });
 
   it('keeps its pictures: added by whoever records payments, seen by finance, and fixed once the payment is decided', async () => {
@@ -132,9 +159,13 @@ describe('a cheque from a company', () => {
     expect((await ok(call('GET', url, A))).items).toHaveLength(2); expect((await list(c))[0].files).toBe(2);
     const got = await call('GET', `${url}/${f.id}`, A); expect(got.statusCode).toBe(200); expect(got.headers['content-type']).toContain('application/pdf');
     await code(call('GET', url, D), 403, 'PERMISSION_DENIED'); await code(upload(url, D, 'x.pdf', pdf()), 403, 'PERMISSION_DENIED');
+    // seeing the company is not enough: a sales executive sees the payment and how many papers it has, never the papers
+    const se = await addUser(T.tenantId, `sales${r.id.slice(0, 4)}@chq.test`); await assignRole(T.tenantId, se, 'sales_executive', 'TENANT', null); const S = as(T.tenantId, se);
+    expect((await ok(call('GET', `/v1/ar/receipts?companyId=${c}`, S))).items[0].files).toBe(2);
+    await code(call('GET', url, S), 403, 'PERMISSION_DENIED'); await code(call('GET', `${url}/${f.id}`, S), 403, 'PERMISSION_DENIED');
     const other = await provision(app, 'chqother'); await code(call('GET', url, as(other.tenantId, other.ownerUserId)), 404, 'NOT_FOUND');
     await ok(call('DELETE', `${url}/${f.id}`, O)); expect((await list(c))[0].files).toBe(1);
-    await ok(deposit(r.id)); await ok(verify(r.id, { approve: true, clearedOn: '2026-11-05' }));
+    await ok(deposit(r.id)); await ok(verify(r.id, { approve: true, clearedOn: '2026-11-05', accountId: alHabib }));
     const kept = (await ok(call('GET', url, A))).items; expect(kept).toHaveLength(1); expect((await call('DELETE', `${url}/${kept[0].id}`, O)).statusCode).toBe(409);
   });
 

@@ -361,6 +361,7 @@ export class PettyService {
     return this.tdb.tx(async (trx) => {
       const x = await trx.selectFrom('petty_issue').selectAll().where('id', '=', id).forUpdate().executeTakeFirst(); if (!x || x.status !== 'ISSUED') throw err(404, 'NOT_FOUND', 'No such issue');
       await this.scope.assert('books.record', [x.property_id]);
+      await this.books.openCashAccounts(trx, [x.cash_account_id]);                     // the money would go back into a cash account: never a closed one
       const e = await trx.selectFrom('book_entry').select(['transfer_id']).where('id', '=', x.entry_id!).executeTakeFirstOrThrow();
       const p = await this.position(trx, await this.fund(trx, x.property_id));
       if (p.balance < BigInt(x.amount_minor)) throw err(409, 'ISSUE_SPENT', 'Part of this issue has already been spent, so it cannot be undone');
