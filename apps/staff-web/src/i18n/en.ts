@@ -20,6 +20,7 @@ import { d10En } from './d10.js';
 import { f1En } from './f1.js';
 import { f1cEn } from './f1c.js';
 import { g1En } from './g1.js';
+import { g1bEn } from './g1b.js';
 import { f1bEn } from './f1b.js';
 import { agEn } from './ag.js';
 import { a8En } from './a8.js';
@@ -631,6 +632,7 @@ export const en = {
   ...f1En,
   ...f1cEn,
   ...g1En,
+  ...g1bEn,
   ...f1bEn,
   ...agEn,
 } as const;

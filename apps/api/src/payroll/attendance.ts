@@ -9,9 +9,9 @@ import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 
 type Trx = Transaction<DB>;
-const err = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
-const P = { scope: (req: any) => ({ propertyId: req.params.propertyId }) };
-const ANY = { anyScope: true } as const;
+export const err = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
+export const P = { scope: (req: any) => ({ propertyId: req.params.propertyId }) };
+export const ANY = { anyScope: true } as const;
 
 export const STATUSES = ['PRESENT', 'HALF_DAY', 'ABSENT', 'OFF', 'HOLIDAY', 'PAID_LEAVE', 'UNPAID_LEAVE'] as const;
 /** The days someone came to work, which have times and overtime. */
@@ -23,7 +23,7 @@ const AHEAD_DAYS = 60;
 const SHIFT_WINDOW = 20 * 60;
 
 const realDate = (v: string) => { const d = new Date(`${v}T00:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v; };
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-01').refine(realDate, 'That date does not exist');
+export const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-01').refine(realDate, 'That date does not exist');
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-12');
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 09:00');
 const DayIn = z.object({ status: z.enum(STATUSES), timeIn: time.nullish(), timeOut: time.nullish(), overtimeMinutes: z.number().int().min(0).max(960).nullish(), note: z.string().trim().max(200).nullish() }).strict();
@@ -73,18 +73,27 @@ export async function monthTotals(trx: Trx, ym: string, employeeIds?: string[]):
  * A person's attendance for a month cannot change once their monthly pay run for it is submitted or approved. Their pay run's row is locked for the
  * change, so a submission waits for it and then finds the pay run out of date. Returns the reason it is closed, or null.
  */
-async function closedBy(trx: Trx, employeeId: string, day: string): Promise<string | null> {
+export async function closedBy(trx: Trx, employeeId: string, day: string, lock = true): Promise<string | null> {
   const r = (await sql<{ status: string; seq: number }>`SELECT r.status, r.seq FROM payroll_line l JOIN payroll_run r ON r.tenant_id = l.tenant_id AND r.id = l.run_id
-    WHERE l.employee_id = ${employeeId} AND l.month = date_trunc('month', ${day}::date)::date AND l.live AND l.kind = 'MONTHLY' FOR SHARE OF r`.execute(trx)).rows[0];
+    WHERE l.employee_id = ${employeeId} AND l.month = date_trunc('month', ${day}::date)::date AND l.live AND l.kind = 'MONTHLY' ${lock ? sql`FOR SHARE OF r` : sql``}`.execute(trx)).rows[0];
   return r && (r.status === 'SUBMITTED' || r.status === 'APPROVED') ? `PR-${String(r.seq).padStart(4, '0')}` : null;
 }
-const locked = (run: string) => err(409, 'ATTENDANCE_LOCKED', `This person's pay for that month is in pay run ${run}, which is submitted or approved, so their attendance for the month cannot change. If it is wrong, the pay run is sent back or reversed first.`);
+export const locked = (run: string) => err(409, 'ATTENDANCE_LOCKED', `This person's pay for that month is in pay run ${run}, which is submitted or approved, so their attendance for the month cannot change. If it is wrong, the pay run is sent back or reversed first.`);
 
-interface Person { id: string; seq: number; full_name: string; job_title: string; joined_on: string; left_on: string | null; device_code: string | null }
-interface Row { employee_id: string; work_date: string; status: AttendanceStatus; time_in: string | null; time_out: string | null; overtime_minutes: number; overtime_set: boolean; source: 'DESK' | 'CLOCK' | 'DEVICE'; note: string | null }
+export interface Person { id: string; seq: number; full_name: string; job_title: string; joined_on: string; left_on: string | null; device_code: string | null }
+interface Row { employee_id: string; work_date: string; status: AttendanceStatus; time_in: string | null; time_out: string | null; overtime_minutes: number; overtime_set: boolean; source: 'DESK' | 'CLOCK' | 'DEVICE' | 'LEAVE'; note: string | null }
 const hm = (t: string | null) => (t ? t.slice(0, 5) : null);
-const addDays = (d: string, n: number) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
-const employed = (p: Pick<Person, 'joined_on' | 'left_on'>, d: string) => p.joined_on <= d && (!p.left_on || p.left_on >= d);
+export const addDays = (d: string, n: number) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+export const employed = (p: Pick<Person, 'joined_on' | 'left_on'>, d: string) => p.joined_on <= d && (!p.left_on || p.left_on >= d);
+
+export const leaveNo = (seq: number) => `L-${String(seq).padStart(4, '0')}`;
+/** A day that approved leave wrote is changed by cancelling the leave or ending it early, so the leave and the sheet never disagree. */
+async function fromLeave(trx: Trx, employeeId: string, day: string) {
+  const r = (await sql<{ seq: number }>`SELECT r.seq FROM attendance_day a JOIN leave_request r ON r.tenant_id = a.tenant_id AND r.id = a.leave_request_id WHERE a.employee_id = ${employeeId} AND a.work_date = ${day}::date`.execute(trx)).rows[0];
+  return err(409, 'DAY_FROM_LEAVE', `This day is part of approved leave ${r ? leaveNo(r.seq) : ''}. To change it, cancel the leave or end it early.`);
+}
+/** Once the owner has set a paid kind of leave, paid leave reaches the sheet only through an approved request, so every paid day is counted against a balance. */
+export async function paidLeaveByRequest(trx: Trx): Promise<boolean> { return !!(await trx.selectFrom('leave_type').select('id').where('paid', '=', true).where('active', '=', true).limit(1).executeTakeFirst()); }
 
 /** One punch read from an attendance machine's file: the person's number on the machine and the time, as the machine wrote it (the branch's own time). */
 export interface Punch { code: string; at: string }     // at: 'YYYY-MM-DD HH:MM'
@@ -141,7 +150,7 @@ export class AttendanceService {
     return (await sql<Row>`SELECT employee_id, work_date::text, status, time_in::text, time_out::text, overtime_minutes, overtime_set, source, note FROM attendance_day WHERE employee_id = ${employeeId} AND work_date = ${day}::date`.execute(trx)).rows[0];
   }
   private async put(trx: Trx, pid: string, userId: string, e: Person, day: string, v: Omit<Row, 'employee_id' | 'work_date'>, before: Row | undefined, action: string) {
-    const values = { property_id: pid, status: v.status, time_in: v.time_in, time_out: v.time_out, overtime_minutes: v.overtime_minutes, overtime_set: v.overtime_set, source: v.source, note: v.note, marked_by: userId, marked_at: new Date() };
+    const values = { property_id: pid, status: v.status, time_in: v.time_in, time_out: v.time_out, overtime_minutes: v.overtime_minutes, overtime_set: v.overtime_set, source: v.source as Exclude<Row['source'], 'LEAVE'>, note: v.note, marked_by: userId, marked_at: new Date() };
     await trx.insertInto('attendance_day').values({ tenant_id: currentTenant().tenantId, employee_id: e.id, work_date: day, ...values })
       .onConflict((oc) => oc.columns(['tenant_id', 'employee_id', 'work_date']).doUpdateSet(values)).execute();
     const shown = (x: Pick<Row, 'status' | 'time_in' | 'time_out' | 'overtime_minutes'>) => ({ status: x.status, in: hm(x.time_in), out: hm(x.time_out), overtime: x.overtime_minutes });
@@ -159,16 +168,20 @@ export class AttendanceService {
       const runs = ids.length ? (await sql<{ e: string; status: string; seq: number }>`SELECT l.employee_id AS e, r.status, r.seq FROM payroll_line l JOIN payroll_run r ON r.tenant_id = l.tenant_id AND r.id = l.run_id
         WHERE l.month = ${first}::date AND l.live AND l.kind = 'MONTHLY' AND l.employee_id IN (${sql.join(ids)})`.execute(trx)).rows : [];
       const run = new Map(runs.map((r) => [r.e, r])); const settings = await payrollSettings(trx);
+      const leaves = ids.length ? (await sql<{ e: string; d: string; seq: number; kind: string }>`SELECT a.employee_id AS e, a.work_date::text AS d, r.seq, t.name AS kind FROM attendance_day a
+        JOIN leave_request r ON r.tenant_id = a.tenant_id AND r.id = a.leave_request_id JOIN leave_type t ON t.tenant_id = r.tenant_id AND t.id = r.leave_type_id
+        WHERE a.employee_id IN (${sql.join(ids)}) AND a.work_date BETWEEN ${first}::date AND ${last}::date`.execute(trx)).rows : [];
+      const leave = new Map(leaves.map((l) => [`${l.e}:${l.d}`, { number: leaveNo(l.seq), kind: l.kind }]));
       const days: string[] = []; for (let d = first; d <= last; d = addDays(d, 1)) days.push(d);
       return {
-        month: ym, today, days, settings,
+        month: ym, today, days, settings, leaveByRequest: await paidLeaveByRequest(trx),
         people: people.map((p) => {
           const mine = rows.filter((r) => r.employee_id === p.id && employed(p, r.work_date)); const n = (s: string) => mine.filter((r) => r.status === s).length;
           const unmarked = days.filter((d) => d <= today && employed(p, d) && !mine.some((r) => r.work_date === d)).length; const r = run.get(p.id);
           return {
             employeeId: p.id, number: `EMP-${String(p.seq).padStart(4, '0')}`, name: p.full_name, jobTitle: p.job_title, joinedOn: p.joined_on, leftOn: p.left_on, deviceCode: p.device_code,
             payRun: r ? { number: `PR-${String(r.seq).padStart(4, '0')}`, status: r.status } : null, locked: !!r && (r.status === 'SUBMITTED' || r.status === 'APPROVED'),
-            days: Object.fromEntries(mine.map((x) => [x.work_date, { status: x.status, timeIn: hm(x.time_in), timeOut: hm(x.time_out), overtimeMinutes: x.overtime_minutes, source: x.source, note: x.note }])),
+            days: Object.fromEntries(mine.map((x) => [x.work_date, { status: x.status, timeIn: hm(x.time_in), timeOut: hm(x.time_out), overtimeMinutes: x.overtime_minutes, source: x.source, note: x.note, leave: leave.get(`${p.id}:${x.work_date}`) ?? null }])),
             totals: { present: n('PRESENT'), half: n('HALF_DAY'), absent: n('ABSENT'), off: n('OFF'), holiday: n('HOLIDAY'), paidLeave: n('PAID_LEAVE'), unpaidLeave: n('UNPAID_LEAVE'), unmarked,
               overtimeMinutes: mine.reduce((t, x) => t + x.overtime_minutes, 0), unpaidDays: n('ABSENT') + n('UNPAID_LEAVE') + n('HALF_DAY') / 2 },
           };
@@ -190,6 +203,8 @@ export class AttendanceService {
       if (i.timeIn && i.timeOut && i.timeIn === i.timeOut) throw err(400, 'SAME_TIMES', 'The time out must differ from the time in');
       const run = await closedBy(trx, e.id, day); if (run) throw locked(run);
       const before = await this.row(trx, e.id, day); const s = await payrollSettings(trx);
+      if (before?.source === 'LEAVE') throw await fromLeave(trx, e.id, day);
+      if (i.status === 'PAID_LEAVE' && before?.status !== 'PAID_LEAVE' && (await paidLeaveByRequest(trx))) throw err(400, 'LEAVE_BY_REQUEST', 'Paid leave is asked for and approved on the Leave screen, so it counts against the person’s balance');
       const ot = worked ? (i.overtimeMinutes ?? overtimeOf(i.timeIn ?? null, i.timeOut ?? null, s.workDayMinutes)) : 0;
       await this.put(trx, pid, userId, e, day, { status: i.status, time_in: worked ? (i.timeIn ?? null) : null, time_out: worked ? (i.timeOut ?? null) : null, overtime_minutes: ot, overtime_set: worked && i.overtimeMinutes != null, source: 'DESK', note: i.note ?? null }, before, 'attendance.mark');
       return { status: i.status, overtimeMinutes: ot };
@@ -200,6 +215,7 @@ export class AttendanceService {
     return this.tdb.tx(async (trx) => {
       const e = await this.person(trx, pid, employeeId); const run = await closedBy(trx, e.id, day); if (run) throw locked(run);
       const before = await this.row(trx, e.id, day); if (!before) throw err(404, 'NOT_FOUND', 'That day is not marked');
+      if (before.source === 'LEAVE') throw await fromLeave(trx, e.id, day);
       await trx.deleteFrom('attendance_day').where('employee_id', '=', e.id).where('work_date', '=', day).execute();
       await this.audit.record(trx, { action: 'attendance.clear', resourceType: 'attendance_day', resourceId: `${e.id}:${day}`, propertyId: pid, before: { status: before.status, in: hm(before.time_in), out: hm(before.time_out) } });
       return { cleared: true };
@@ -213,6 +229,7 @@ export class AttendanceService {
       if (i.action === 'IN') {
         if (!employed(e, now.date)) throw err(400, 'NOT_EMPLOYED_THEN', 'This person does not work here today');
         const before = await this.row(trx, e.id, now.date);
+        if (before?.source === 'LEAVE') throw await fromLeave(trx, e.id, now.date);
         if (before?.time_in) throw err(409, 'ALREADY_CLOCKED_IN', before.time_out ? 'This person has already clocked in and out today. Correct the day on the sheet instead.' : 'This person is already clocked in');
         const run = await closedBy(trx, e.id, now.date); if (run) throw locked(run);
         await this.put(trx, pid, userId, e, now.date, { status: 'PRESENT', time_in: now.time, time_out: null, overtime_minutes: 0, overtime_set: false, source: 'CLOCK', note: before?.note ?? null }, before, 'attendance.clock_in');

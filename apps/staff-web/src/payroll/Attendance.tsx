@@ -10,10 +10,10 @@ type Status = 'PRESENT' | 'HALF_DAY' | 'ABSENT' | 'OFF' | 'HOLIDAY' | 'PAID_LEAV
 const STATUSES: Status[] = ['PRESENT', 'HALF_DAY', 'ABSENT', 'OFF', 'HOLIDAY', 'PAID_LEAVE', 'UNPAID_LEAVE'];
 const WORKED: Status[] = ['PRESENT', 'HALF_DAY'];
 const TONE: Record<Status, 'clean' | 'warn' | 'urgent' | 'neutral' | 'inspected'> = { PRESENT: 'clean', HALF_DAY: 'warn', ABSENT: 'urgent', OFF: 'neutral', HOLIDAY: 'neutral', PAID_LEAVE: 'inspected', UNPAID_LEAVE: 'warn' };
-interface Day { status: Status; timeIn: string | null; timeOut: string | null; overtimeMinutes: number; source: 'DESK' | 'CLOCK' | 'DEVICE'; note: string | null }
+interface Day { status: Status; timeIn: string | null; timeOut: string | null; overtimeMinutes: number; source: 'DESK' | 'CLOCK' | 'DEVICE' | 'LEAVE'; note: string | null; leave: { number: string; kind: string } | null }
 interface Totals { present: number; half: number; absent: number; off: number; holiday: number; paidLeave: number; unpaidLeave: number; unmarked: number; overtimeMinutes: number; unpaidDays: number }
 interface Person { employeeId: string; number: string; name: string; jobTitle: string; joinedOn: string; leftOn: string | null; deviceCode: string | null; payRun: { number: string; status: string } | null; locked: boolean; days: Record<string, Day>; totals: Totals }
-interface Month { month: string; today: string; days: string[]; settings: { workDayMinutes: number | null; overtimePercent: number | null }; people: Person[] }
+interface Month { month: string; today: string; days: string[]; settings: { workDayMinutes: number | null; overtimePercent: number | null }; leaveByRequest: boolean; people: Person[] }
 interface Loaded { punches: number; skippedLines: number; people: number; days: number; keptByHand: number; locked: number; outsideEmployment: number; unknownNumbers: string[]; unknownCount: number }
 
 const shift = (m: string, n: number) => { const d = new Date(`${m}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
@@ -48,7 +48,7 @@ export function Attendance() {
             <tr key={p.employeeId}><th scope="row"><bdi>{p.name}</bdi><br /><span className="muted"><bdi>{p.jobTitle}</bdi></span></th>
               <td>{x ? <Badge tone={TONE[x.status]}>{t(`at.s.${x.status}` as Key)}</Badge> : <span className="muted">{t('at.notMarked')}</span>}</td>
               <td dir="ltr">{x?.timeIn ? `${x.timeIn}–${x.timeOut ?? ''}` : ''}</td>
-              {mark && <td><div className="row wrap">{!x?.timeIn && <button disabled={busy || p.locked} onClick={() => void clock(p, 'IN')}>{t('at.clockIn')}</button>}{inNow && <button disabled={busy || p.locked} onClick={() => void clock(p, 'OUT')}>{t('at.clockOut')}</button>}<button className="link" disabled={p.locked} onClick={() => setEdit({ p, day: today })}>{t('at.edit')}</button></div></td>}
+              {mark && <td>{x?.leave ? <span className="muted small">{t('at.leaveLocked', { n: x.leave.number })}</span> : <div className="row wrap">{!x?.timeIn && <button disabled={busy || p.locked} onClick={() => void clock(p, 'IN')}>{t('at.clockIn')}</button>}{inNow && <button disabled={busy || p.locked} onClick={() => void clock(p, 'OUT')}>{t('at.clockOut')}</button>}<button className="link" disabled={p.locked} onClick={() => setEdit({ p, day: today })}>{t('at.edit')}</button></div>}</td>}
             </tr>); })}</tbody></table></div>
         {mark && here.some((p) => !p.days[today]) && <div className="row wrap"><span>{t('at.everyoneElse')}</span>{(['PRESENT', 'OFF', 'HOLIDAY'] as const).map((st) => <button key={st} disabled={busy} onClick={() => void all(st, today)}>{t(`at.s.${st}` as Key)}</button>)}</div>}
       </>}
@@ -60,21 +60,21 @@ export function Attendance() {
           <th scope="col" className="num">{t('at.t.present')}</th><th scope="col" className="num">{t('at.t.absent')}</th><th scope="col" className="num">{t('at.t.leave')}</th><th scope="col" className="num">{t('at.t.unmarked')}</th><th scope="col" className="num">{t('at.t.overtime')}</th><th scope="col" className="num">{t('at.t.unpaid')}</th></tr></thead>
           <tbody>{d.people.map((p) => (
             <tr key={p.employeeId}><th scope="row"><bdi>{p.name}</bdi>{p.payRun && <><br /><span className="muted small">{t(p.locked ? 'at.locked' : 'at.inRun', { n: p.payRun.number })}</span></>}</th>
-              {d.days.map((x) => { const v = p.days[x]; const inJob = employed(p, x); const label = `${p.name}, ${dayName(x, { day: 'numeric', month: 'long' })}: ${v ? t(`at.s.${v.status}` as Key) : t('at.notMarked')}`; return (
-                <td key={x} className={x === d.today ? 'today' : ''}>{!inJob ? '' : mark && !p.locked && (x <= d.today || !v || !WORKED.includes(v.status)) ? <button className={`link att-cell ${v ? `att-${v.status}` : ''}`} aria-label={label} title={v?.timeIn ? `${v.timeIn}–${v.timeOut ?? ''}` : undefined} onClick={() => setEdit({ p, day: x })}>{v ? t(`at.l.${v.status}` as Key) : '·'}</button> : <span className={`att-cell ${v ? `att-${v.status}` : ''}`} aria-label={label} title={v?.timeIn ? `${v.timeIn}–${v.timeOut ?? ''}` : undefined}>{v ? t(`at.l.${v.status}` as Key) : x <= d.today ? '·' : ''}</span>}</td>); })}
+              {d.days.map((x) => { const v = p.days[x]; const inJob = employed(p, x); const tip = v?.leave ? t('at.fromLeave', { kind: v.leave.kind, n: v.leave.number }) : v?.timeIn ? `${v.timeIn}–${v.timeOut ?? ''}` : undefined; const label = `${p.name}, ${dayName(x, { day: 'numeric', month: 'long' })}: ${v ? t(`at.s.${v.status}` as Key) : t('at.notMarked')}${v?.leave ? ` (${tip})` : ''}`; return (
+                <td key={x} className={x === d.today ? 'today' : ''}>{!inJob ? '' : mark && !p.locked && !v?.leave && (x <= d.today || !v || !WORKED.includes(v.status)) ? <button className={`link att-cell ${v ? `att-${v.status}` : ''}`} aria-label={label} title={tip} onClick={() => setEdit({ p, day: x })}>{v ? t(`at.l.${v.status}` as Key) : '·'}</button> : <span className={`att-cell ${v ? `att-${v.status}` : ''}${v?.leave ? ' att-leave' : ''}`} aria-label={label} title={tip}>{v ? t(`at.l.${v.status}` as Key) : x <= d.today ? '·' : ''}</span>}</td>); })}
               <td className="num">{p.totals.present + p.totals.half / 2}</td><td className="num">{p.totals.absent}</td><td className="num">{p.totals.paidLeave + p.totals.unpaidLeave}</td>
               <td className="num">{p.totals.unmarked ? <Badge tone="warn">{p.totals.unmarked}</Badge> : 0}</td><td className="num" dir="ltr">{hours(p.totals.overtimeMinutes)}</td><td className="num"><strong>{p.totals.unpaidDays}</strong></td>
             </tr>))}</tbody></table></div>
-        <p className="muted small">{t('at.sheetHelp')}</p>
+        <p className="muted small">{t('at.sheetHelp')}{d.leaveByRequest ? ` ${t('at.leaveOnScreen')}` : ''}</p>
       </>}
 
       {mark && d.people.length > 0 && <Machine pid={pid} people={d.people} busy={busy} run={run} onLoaded={(r) => { setDone(null); setLoaded(r); void load(); }} onSaved={() => { setDone(null); void load(); }} loaded={loaded} />}
-      {edit && <DayEditor pid={pid} p={edit.p} day={edit.day} today={d.today} onClose={() => setEdit(null)} onDone={() => { setEdit(null); setDone(null); void load(); }} />}
+      {edit && <DayEditor pid={pid} p={edit.p} day={edit.day} today={d.today} byRequest={d.leaveByRequest} onClose={() => setEdit(null)} onDone={() => { setEdit(null); setDone(null); void load(); }} />}
     </section>
   );
 }
 
-function DayEditor({ pid, p, day, today, onClose, onDone }: { pid: string; p: Person; day: string; today: string; onClose: () => void; onDone: () => void }) {
+function DayEditor({ pid, p, day, today, byRequest, onClose, onDone }: { pid: string; p: Person; day: string; today: string; byRequest: boolean; onClose: () => void; onDone: () => void }) {
   const { t, locale } = useT(); const { busy, problem, run } = useAction(); const v = p.days[day];
   const [f, setF] = useState({ status: v?.status ?? (day > today ? 'OFF' : 'PRESENT') as Status, timeIn: v?.timeIn ?? '', timeOut: v?.timeOut ?? '', overtime: v && v.overtimeMinutes ? String(v.overtimeMinutes) : '', note: v?.note ?? '' });
   const worked = WORKED.includes(f.status); const ahead = day > today;
@@ -85,7 +85,7 @@ function DayEditor({ pid, p, day, today, onClose, onDone }: { pid: string; p: Pe
   return (
     <Sheet sticky title={t('at.editOf', { name: p.name, d: when })} onClose={onClose}>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-        <fieldset><legend>{t('at.status')}</legend><div className="row wrap">{STATUSES.filter((st) => !ahead || !['PRESENT', 'HALF_DAY', 'ABSENT'].includes(st)).map((st) => <label key={st} className="row"><input type="radio" name="status" checked={f.status === st} onChange={() => setF({ ...f, status: st })} />{t(`at.s.${st}` as Key)}</label>)}</div></fieldset>
+        <fieldset><legend>{t('at.status')}</legend><div className="row wrap">{STATUSES.filter((st) => (!ahead || !['PRESENT', 'HALF_DAY', 'ABSENT'].includes(st)) && (st !== 'PAID_LEAVE' || !byRequest || v?.status === 'PAID_LEAVE')).map((st) => <label key={st} className="row"><input type="radio" name="status" checked={f.status === st} onChange={() => setF({ ...f, status: st })} />{t(`at.s.${st}` as Key)}</label>)}</div></fieldset>
         {worked && <div className="grid2">
           <label>{t('at.timeIn')}<input type="time" value={f.timeIn} onChange={(e) => setF({ ...f, timeIn: e.target.value })} dir="ltr" /></label>
           <label>{t('at.timeOut')}<input type="time" value={f.timeOut} onChange={(e) => setF({ ...f, timeOut: e.target.value })} dir="ltr" disabled={!f.timeIn} /></label>
@@ -93,6 +93,7 @@ function DayEditor({ pid, p, day, today, onClose, onDone }: { pid: string; p: Pe
         </div>}
         {worked && <p className="muted small">{t('at.overtimeHelp')}</p>}
         {v && <p className="muted small">{t(`at.src.${v.source}` as Key)}</p>}
+        {byRequest && <p className="muted small">{t('at.leaveOnScreen')}</p>}
         <label>{t('at.note')}<input value={f.note} maxLength={200} onChange={(e) => setF({ ...f, note: e.target.value })} /></label>
         <ErrorLine code={problem?.code} detail={problem?.detail} />
         <div className="actions">{v && <button type="button" disabled={busy} onClick={() => void clear()}>{t('at.clear')}</button>}<button type="button" onClick={onClose}>{t('common.cancel')}</button><button className="primary" type="submit" disabled={busy}>{t('common.save')}</button></div>

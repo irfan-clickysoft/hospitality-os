@@ -161,6 +161,7 @@ export const SECTIONS: Section[] = [
     { id: 'readiness', label: 'nav.readiness', show: any('management.view'), Page: L(() => import('../desk/Readiness.js'), 'Readiness') },
     { id: 'roster', label: 'ro.nav', show: any('rate.manage', 'management.view'), Page: L(() => import('../desk/Roster.js'), 'Roster') },
     { id: 'attendance', label: 'at.nav', show: any('attendance.view', 'attendance.mark'), Page: L(() => import('../payroll/Attendance.js'), 'Attendance') },
+    { id: 'leave', label: 'lv.nav', show: any('attendance.view', 'leave.request', 'leave.approve'), Page: L(() => import('../payroll/Leave.js'), 'Leave') },
     { id: 'staff', label: 'nav.staff', show: any('user.manage'), Page: L(() => import('../desk/Staff.js'), 'Staff') },
     { id: 'import', label: 'nav.import', show: any('data.import'), Page: L(() => import('../desk/Import.js'), 'Import') },
   ] },

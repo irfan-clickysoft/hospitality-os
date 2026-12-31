@@ -6,9 +6,9 @@ This plan covers area 31 of the register only: the 25 Stay360 differentiators th
 
 ## Where the Priority 3 list stands
 
-9 of the 25 are done, 8 are partly done and 8 are missing or wait on an outside system: **52%**. Of the 16 open items:
+10 of the 25 are done, 7 are partly done and 8 are missing or wait on an outside system: **54%**. Of the 15 open items:
 
-- **10 need no outside decision.** They are Track G below: staff attendance and leave, linen, laundry, utilities, purchase orders, staff incentives, management insights and the revenue manager.
+- **7 need no outside decision.** They are the rest of Track G below: linen, laundry, utilities, purchase orders, staff incentives, management insights and the revenue manager. Staff attendance and leave (G1) are done.
 - **2 need a provider.** Review management needs access to Google's Business Profile API and to Booking.com's reviews; competitor rate monitoring needs a rate-shopping provider. They are Track H.
 - **6 are already planned in Phases 1 and 2 and wait on those gates**: WhatsApp reservations (31.01, Meta's verification), advance payment collection and the wallets (31.02, 31.03, PayFast signed off), the assistant booking with a payment link (31.05, PayFast), CNIC and passport scanning (31.07, the owner's choice of reader) and police reports (31.08, the formats from the owner). They are not repeated here.
 
@@ -18,8 +18,8 @@ The score is the register's. Area 31 is outside the OPERA scope (areas 2–30), 
 
 | When | Founder's Priority 3 list (area 31) |
 |---|---:|
-| Now, 29 December 2026 | 52% |
-| After G1, staff attendance and leave | 54% |
+| When this plan was written, 29 December 2026 | 52% |
+| Now, 31 December 2026, with G1 (staff attendance and leave) done | 54% |
 | After G2, linen and laundry | 62% |
 | After G3, utilities | 66% |
 | After G4, purchase orders | 68% |
@@ -128,6 +128,6 @@ The same as Phase 2's ([definition of done](03-phase-2-plan.md#definition-of-don
 
 | WP | Status | Pull request | Notes |
 |---|---|---|---|
-| G1 | Slice 1 done 29 December 2026; slice 2 (leave) next | – | Attendance per day at each branch: marked by hand, clocked on the screen or loaded from the attendance machine's file. The monthly pay run takes unpaid days and overtime from it; the owner sets the working day and the overtime rate under Payroll, Accounts for payroll. 31.16 stays Partially completed until leave is done. |
+| G1 | Done 31 December 2026 | – | Slice 1, attendance: each person's day at their branch, marked by hand, clocked on the screen or loaded from the attendance machine's file. The monthly pay run takes unpaid days and overtime from it; the owner sets the working day and the overtime rate under Payroll, Accounts for payroll. Slice 2, leave (Administration, Leave): the owner's kinds of leave with the days of each a year; a request is entered at the branch and approved or refused by someone else, who finds it in their inbox; approved days go on the attendance sheet and cannot be changed by hand; each person's balance shows what they had, took and have left, in proportion in the year they joined; leave beyond the balance is unpaid and comes off the pay run; approved leave can be cancelled or ended early until that month's pay run is submitted. Not built: carrying unused days into the next year, and half days of leave. 31.16 is Completed. |
 | G2–G7 | Not started | – | |
 | H1, H2 | Waiting for gate | – | |

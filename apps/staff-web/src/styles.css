@@ -164,3 +164,4 @@ fieldset.plan { min-width: 0; }   /* a fieldset grows to fit its table by defaul
 .att-PRESENT { color: var(--clean); background: var(--clean-bg); } .att-ABSENT { color: var(--dirty); background: var(--dirty-bg); }
 .att-HALF_DAY, .att-UNPAID_LEAVE { color: var(--cleaning); background: var(--cleaning-bg); } .att-PAID_LEAVE { color: var(--inspected); background: var(--inspected-bg); }
 .att-OFF, .att-HOLIDAY { color: var(--muted); }
+.att-leave { outline: 1px solid currentColor; outline-offset: -1px; }
