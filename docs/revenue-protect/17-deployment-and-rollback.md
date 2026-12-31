@@ -1,6 +1,6 @@
 # 17 · Deployment and rollback
 
-**Nothing has been deployed.** The branch `claude/festive-mendel-2bebrb` is pushed and not merged. Production deployment follows [docs/releases.md](../releases.md): merge to `main`, then a production run that needs the owner's 6-digit approval code.
+**Deployed.** Merged into `main` on 26 December 2026 (#237) and released to the live system the same day with the owner's approval (release 74a8521e58cf), which applied migration 0124. Later releases follow [docs/releases.md](../releases.md): merge to `main`, then a production run that needs the owner's approval.
 
 ## 1. What a deployment does
 

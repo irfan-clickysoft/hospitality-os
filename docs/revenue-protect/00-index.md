@@ -2,7 +2,7 @@
 
 *Secure bookings. Reduce no-shows. Protect hotel revenue.*
 
-**Status, 26 December 2026:** built and tested on branch `claude/festive-mendel-2bebrb`. **Not deployed, not yet approved for production (decision D-4), and not tried with a real guest or a real payment.** The pilot at Creek, Ramna and Boulevard was approved on 26 December 2026 (D-3); it starts after deployment. Read [20 · Release readiness](20-release-readiness.md) first. It says what works, what is staff-assisted, what is not built and what is needed to go live.
+**Status, 31 December 2026:** merged on 26 December 2026 (#237) and on the live system since that day (decision D-4); risk when booked was added on 29 December 2026 and reached the live system on 31 December 2026. **Not yet tried with a real guest or a real payment.** The pilot at Creek, Ramna and Boulevard was approved on 26 December 2026 (D-3) and has not started. Read [20 · Release readiness](20-release-readiness.md) first. It says what works, what is staff-assisted, what is not built and what is needed to go live.
 
 Revenue Protect works inside the existing Stay360 system. It uses the existing bookings, bills, PayFast connection, messages, audit log, rights and background jobs. Nothing was rebuilt: it adds payment terms that stay with each booking, a payment status apart from the booking status, follow-up, a work queue, OTA cases recorded by staff, no-show checks and a dashboard.
 
