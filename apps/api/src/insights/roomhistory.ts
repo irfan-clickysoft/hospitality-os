@@ -25,7 +25,7 @@ export const roomHistory: Def = {
     }
     const r = await sql<Record<string, any>>`SELECT e.room_id AS rid, rm.number, rt.name AS rtype, e.from_status AS f, e.to_status AS t, e.reason, e.occurred_at AS ts, ${local(sql.raw('e.occurred_at'), c)} AS at, u.full_name AS who
       FROM room_status_event e JOIN room rm ON rm.id = e.room_id JOIN room_type rt ON rt.id = rm.room_type_id LEFT JOIN staff_user u ON u.id = e.actor_id
-      WHERE e.tenant_id = ${c.tenantId} AND e.property_id = ${c.propertyId} AND (e.occurred_at AT TIME ZONE ${c.prop.timezone})::date BETWEEN ${c.from}::date AND ${c.to}::date ORDER BY e.occurred_at, e.id`.execute(c.trx);
+      WHERE e.tenant_id = ${c.tenantId} AND e.property_id = ${c.propertyId} AND (e.occurred_at AT TIME ZONE ${c.prop.timezone})::date BETWEEN ${c.from}::date AND ${c.to}::date ORDER BY e.occurred_at, e.seq`.execute(c.trx);
     const ev = r.rows;
     // turnaround: each time a room became dirty, the next time it was marked clean or inspected
     const open = new Map<string, { ts: Date; at: string }>(); const turns: Array<{ room: string; rtype: string; from: string; to: string; mins: number; by: string }> = [];
