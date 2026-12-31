@@ -89,7 +89,7 @@ export function AllBranches({ business }: { business: string }) {
       <Top name={page.business.name} logoUrl={logo} />
       <main className="bp-main bp-search">
         <div className="bp-hero plain"><div><h1>{page.business.name}</h1><p>{t('all.lead', { n: page.branches.length })}</p></div></div>
-        <div ref={searchRef}><SearchForm key={`${search.arrival}|${search.departure}|${search.adults}|${search.children}|${search.abroad}`} page={limits} value={search} busy={busy} onSearch={(s) => void find(s)} /></div>
+        <div ref={searchRef}><SearchForm home={page.branches[0]?.branch.country} key={`${search.arrival}|${search.departure}|${search.adults}|${search.children}|${search.abroad}`} page={limits} value={search} busy={busy} onSearch={(s) => void find(s)} /></div>
         {notice && <Note tone="warn" icon="info" live="alert">{notice}</Note>}
         {found && (
           <section className="bp-results" aria-labelledby={`${id}-h`} aria-busy={busy}>

@@ -136,12 +136,13 @@ export class ArRemindersService {
       const kind = lines.some((x) => x.late > 0) ? 'OVERDUE' as const : 'BEFORE_DUE' as const;
       const propertyId = items.find((x) => x.id === lines[0]!.itemId)!.property_id;
       const to = await billsContact(trx, companyId);
+      const cheques = await trx.selectFrom('ar_receipt').select(['method', 'reference', 'amount_minor', 'received_on']).where('company_id', '=', companyId).where('status', '=', 'PENDING_VERIFICATION').where('method', 'in', ['CHEQUE', 'PAY_ORDER']).orderBy('received_on').limit(20).execute();
       const hotel = (await trx.selectFrom('property').select('name').where('id', '=', propertyId).executeTakeFirstOrThrow()).name;
       const r = await trx.insertInto('ar_reminder').values({ tenant_id: currentTenant().tenantId, company_id: companyId, property_id: propertyId, kind, automatic, sent_to: to?.email ?? null, status: to ? 'SENDING' : 'NO_ADDRESS',
         amount_minor: total.toString(), currency, items: JSON.stringify(lines.map(({ itemId, conf, guest, due, open, late }) => ({ itemId, conf, guest, due, open, late }))), created_by: userId }).returning('id').executeTakeFirstOrThrow();
       if (automatic) await trx.insertInto('ar_reminder_line').values(lines.map((x) => ({ tenant_id: currentTenant().tenantId, reminder_id: r.id, item_id: x.itemId, stage: x.stage! }))).execute();
       await this.audit.record(trx, { action: 'company.reminder', resourceType: 'company', resourceId: companyId, after: { reminderId: r.id, kind, automatic, to: to?.email ?? null, amount: total.toString(), items: lines.length } });
-      return { id: r.id, to, kind, total, currency, lines, hotel, company: c.name, propertyId };
+      return { id: r.id, to, kind, total, currency, lines, hotel, company: c.name, propertyId, cheques };
     });
     if (!made) return null;
     if (!made.to) return { id: made.id, status: 'NO_ADDRESS' as const };
@@ -172,7 +173,7 @@ export class ArRemindersService {
 }
 
 const amt = (m: bigint | string, cur: string) => { const [w = '0', f = '00'] = Money.ofMinor(BigInt(m), cur).toDecimalString().split('.'); return `${cur} ${w.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${f.padEnd(2, '0')}`; };
-function message(r: { to: { name: string | null; email: string } | null; kind: 'BEFORE_DUE' | 'OVERDUE'; total: bigint; currency: string; lines: Line[]; hotel: string; company: string }) {
+function message(r: { to: { name: string | null; email: string } | null; kind: 'BEFORE_DUE' | 'OVERDUE'; total: bigint; currency: string; lines: Line[]; hotel: string; company: string; cheques: Array<{ method: string; reference: string; amount_minor: string; received_on: string }> }) {
   const clean = (s: string) => s.replace(/[\r\n]+/g, ' ').trim();
   const hotel = clean(r.hotel), company = clean(r.company);
   const subject = (r.kind === 'OVERDUE' ? `Overdue payment to ${hotel}: ${amt(r.total, r.currency)}` : `Payment reminder from ${hotel}: ${amt(r.total, r.currency)} due by ${r.lines.map((x) => x.due).sort()[0]}`).slice(0, 200);
@@ -182,6 +183,8 @@ function message(r: { to: { name: string | null; email: string } | null; kind: '
   const text = [`Dear ${r.to?.name ? clean(r.to.name) : 'Accounts team'},`, '',
     r.kind === 'OVERDUE' ? `Our records show these bills for ${company} are open, and at least one is past its due date:` : `This is a friendly reminder about these bills for ${company}, with the date each falls due:`, '',
     ...rows, '', `Total open: ${amt(r.total, r.currency)}`, '',
+    // what they have already given us is said, so nobody is asked for the same money twice
+    ...(r.cheques.length ? ['We have received the following from you. The bank has not cleared it yet, so it is still included in the total above:', ...r.cheques.map((x) => `  - ${x.method === 'PAY_ORDER' ? 'Pay order' : 'Cheque'} ${clean(x.reference)}, received ${x.received_on}: ${amt(x.amount_minor, r.currency)}`), ''] : []),
     'If you have paid already, thank you, and please ignore this email. If anything on it looks wrong, reply to this email and we will look into it.', '', hotel].join('\n');
   return { subject, text: text.slice(0, 8000) };
 }

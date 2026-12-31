@@ -2,6 +2,7 @@ import { HttpException, Inject, Injectable } from '@nestjs/common';
 import { sql, type Selectable, type Transaction } from 'kysely';
 import type { DB } from '@hos/db';
 import { addDays, civilDateIn, hoursBeforeArrival } from '@hos/domain-types';
+import { homeCountry } from '../common/home-country.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { parse } from '../common/validate.js';
@@ -74,7 +75,8 @@ export class GuestSelfService {
     if (hoursBeforeArrival(arrival, from, p.timezone, this.clock.now()) > 0) return no('NOT_YET', { on: arrival, from });
     const pre = await trx.selectFrom('pre_checkin').select(['guests', 'checked_at']).where('reservation_id', '=', r.id).executeTakeFirst();
     if (!pre) return no('DETAILS');
-    if ((pre.guests as StoredGuest[]).some((g) => g.nationality && g.nationality !== 'PK')) return no('DESK');          // registered at the desk under the Foreigners Act
+    const home = await homeCountry(trx);
+    if ((pre.guests as StoredGuest[]).some((g) => g.nationality && g.nationality !== home)) return no('DESK');          // registered at the desk under the Foreigners Act
     if (!pre.checked_at) return no('DETAILS_CHECK');
     const money = await this.pricing.money(trx, r, live);
     if (money.balance > 0n) return no('PAY', { owed: fmt(money.balance, r.currency) });

@@ -1,16 +1,19 @@
 import { PmsPostingService } from '../finance/pms-posting.js';
 import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { sql } from 'kysely';
+import { sql, type Selectable } from 'kysely';
 import type { z } from 'zod';
+import type { DB } from '@hos/db';
 import { Money } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
+import { CLOCK, type ClockLike } from '../common/clock.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { FolioService } from '../folio/folio.service.js';
 import { IdempotencyService, hashRequest } from '../idempotency/idempotency.service.js';
 import { PaymentAccountsService } from '../payment-accounts/payment-accounts.service.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { CLEARING_DAYS, chequeView, expectedBy, isInstrument, sameBank } from './cheques.js';
 import { businessCurrency, CompaniesService, fail, fmt, type Trx } from './companies.service.js';
 import type * as S from './schemas.js';
 
@@ -28,6 +31,7 @@ export class ArService {
     @Inject(PmsPostingService) private readonly pms: PmsPostingService,
     @Inject(AuthorizationService) private readonly authz: AuthorizationService,
     @Inject(PaymentAccountsService) private readonly accounts: PaymentAccountsService,
+    @Inject(CLOCK) private readonly clock: ClockLike,
   ) {}
 
   private async requirePermission(userId: string, permission: string, propertyId: string) {
@@ -135,11 +139,34 @@ export class ArService {
   }
 
   // ───────────── receipts ─────────────
-  private receiptView(r: { id: string; company_id: string; method: string; amount_minor: string; withheld_minor: string; withholding_ref: string | null; currency: string; reference: string; counterparty: string | null; received_on: string; status: string; note: string | null; created_by: string; created_at: Date; verified_by: string | null; decision_note: string | null }, allocated = 0n) {
+  private today() { return new Date(this.clock.now()).toISOString().slice(0, 10); }
+  /** A day a cheque was paid in or cleared: today at the latest (a day ahead of UTC covers every hotel's evening, and a branch may already be on the next business day). */
+  private async notFuture(trx: Trx, ...days: Array<string | null | undefined>) {
+    const real = new Date(this.clock.now() + 14 * 3600_000).toISOString().slice(0, 10); const bd = await this.asOfDefault(trx);
+    if (days.some((d) => d && d > (bd > real ? bd : real))) throw fail(400, 'DATE_IN_FUTURE', 'The date cannot be in the future');
+  }
+  private receiptView(r: Selectable<DB['ar_receipt']>, allocated = 0n) {
     const total = BigInt(r.amount_minor) + BigInt(r.withheld_minor);
     return { id: r.id, companyId: r.company_id, method: r.method, amount: fmt(r.amount_minor, r.currency), withheld: fmt(r.withheld_minor, r.currency), withholdingRef: r.withholding_ref, total: fmt(total, r.currency), reference: r.reference, counterparty: r.counterparty,
-      receivedOn: r.received_on, status: r.status, note: r.note, createdBy: r.created_by, verifiedBy: r.verified_by, decisionNote: r.decision_note, applied: fmt(allocated, r.currency), onAccount: fmt(r.status === 'CAPTURED' ? total - allocated : 0n, r.currency) };
+      receivedOn: r.received_on, status: r.status, note: r.note, createdBy: r.created_by, verifiedBy: r.verified_by, decisionNote: r.decision_note, applied: fmt(allocated, r.currency), onAccount: fmt(r.status === 'CAPTURED' ? total - allocated : 0n, r.currency),
+      accountId: r.payment_account_id, cheque: chequeView(r, this.today()) };
   }
+  /** Where a cheque was paid in and by when its money should be there. The day written on a cheque comes first: a bank does not take it earlier. */
+  private async depositOf(trx: Trx, r: { method: 'CHEQUE' | 'PAY_ORDER'; receivedOn: string; chequeDate: string | null; drawnOn: string | null; currency: string }, i: { depositedOn: string; paymentAccountId?: string | null; expectedOn?: string | null }) {
+    await this.notFuture(trx, i.depositedOn);
+    if (i.depositedOn < r.receivedOn) throw fail(422, 'CHEQUE_BEFORE_RECEIVED', `It was received on ${r.receivedOn}, so it cannot have been paid in before that`);
+    if (r.chequeDate && i.depositedOn < r.chequeDate) throw fail(422, 'CHEQUE_POST_DATED', `This cheque is dated ${r.chequeDate}: the bank takes it from that day on`);
+    if (i.expectedOn && i.expectedOn < i.depositedOn) throw fail(422, 'CHEQUE_EXPECTED_EARLY', 'The money cannot be expected before the cheque was paid in');
+    const accountId = await this.accounts.resolve(trx, null, r.method, i.paymentAccountId, r.currency);
+    return { payment_account_id: accountId, deposited_on: i.depositedOn, expected_on: i.expectedOn ?? (await this.clearsBy(trx, i.depositedOn, r.drawnOn, accountId)).expectedOn };
+  }
+  private async clearsBy(trx: Trx, depositedOn: string, drawnOn: string | null, accountId: string | null) {
+    const ours = accountId ? (await trx.selectFrom('payment_account').select('bank_name').where('id', '=', accountId).executeTakeFirst())?.bank_name ?? null : null;
+    const same = sameBank(drawnOn, ours);
+    return { expectedOn: expectedBy(depositedOn, same), sameBank: same, workingDays: same ? CLEARING_DAYS.sameBank : CLEARING_DAYS.otherBank };
+  }
+  async clearingDate(q: z.infer<typeof S.ClearingQuery>) { return this.tdb.tx((trx) => this.clearsBy(trx, q.depositedOn, q.drawnOn ?? null, q.accountId ?? null)); }
+
   async recordReceipt(companyId: string, userId: string, i: z.infer<typeof S.RecordReceipt>) {
     return this.tdb.tx(async (trx) => {
       const c = await this.companies.row(trx, companyId, true);
@@ -147,29 +174,58 @@ export class ArService {
       const amount = Money.parse(i.amount, c.currency).minor; const withheld = Money.parse(i.withheld, c.currency).minor;
       if (amount <= 0n) throw fail(422, 'AMOUNT_INVALID', 'The amount must be more than zero');
       if (withheld > 0n && !i.withholdingRef) throw fail(422, 'WITHHOLDING_REF_REQUIRED', 'Enter the certificate or challan number for the tax withheld');
-      const accountId = await this.accounts.resolve(trx, null, i.method, i.paymentAccountId, c.currency);
+      // a cheque still in the hotel's hands is in no account yet; any other money is in one already
+      const paper = i.method === 'CHEQUE' || i.method === 'PAY_ORDER' ? { drawn_on: i.drawnOn || null, cheque_date: i.chequeDate ?? null,
+        ...(i.depositedOn ? { ...await this.depositOf(trx, { method: i.method, receivedOn: i.receivedOn, chequeDate: i.chequeDate ?? null, drawnOn: i.drawnOn || null, currency: c.currency }, { ...i, depositedOn: i.depositedOn }), deposited_by: userId } : {}) }
+        : { payment_account_id: await this.accounts.resolve(trx, null, i.method, i.paymentAccountId, c.currency) };
       let r;
       try {
-        r = await trx.insertInto('ar_receipt').values({ payment_account_id: accountId, tenant_id: currentTenant().tenantId, company_id: companyId, method: i.method, amount_minor: amount.toString(), withheld_minor: withheld.toString(), withholding_ref: i.withholdingRef || null,
+        r = await trx.insertInto('ar_receipt').values({ payment_account_id: null, ...paper, tenant_id: currentTenant().tenantId, company_id: companyId, method: i.method, amount_minor: amount.toString(), withheld_minor: withheld.toString(), withholding_ref: i.withholdingRef || null,
           currency: c.currency, reference: i.reference, counterparty: i.counterparty || null, received_on: i.receivedOn, apply_to: sql`${i.applyTo}::uuid[]` as never, note: i.note || null, created_by: userId } as never).returningAll().executeTakeFirstOrThrow();
       } catch (e) { if ((e as { code?: string }).code === '23505') throw fail(409, 'DUPLICATE_REFERENCE', 'This reference was already recorded for the company'); throw e; }
-      await this.audit.record(trx, { action: 'ar.receipt_record', resourceType: 'ar_receipt', resourceId: r.id, after: { companyId, method: i.method, amount: amount.toString(), withheld: withheld.toString(), reference: i.reference } });
+      await this.audit.record(trx, { action: 'ar.receipt_record', resourceType: 'ar_receipt', resourceId: r.id, after: { companyId, method: i.method, amount: amount.toString(), withheld: withheld.toString(), reference: i.reference, ...(r.drawn_on ? { drawnOn: r.drawn_on } : {}), ...(r.deposited_on ? { depositedOn: r.deposited_on, account: r.payment_account_id, expectedOn: r.expected_on } : {}) } });
       await this.outbox.publish(trx, { aggregateType: 'ar_receipt', aggregateId: r.id, eventType: 'CompanyReceiptPendingVerification', payload: { receiptId: r.id, companyId, amountMinor: amount.toString() } });
       return this.receiptView(r);
     });
   }
+  /** The payment, locked, while it still waits for its money. */
+  private async waiting(trx: Trx, receiptId: string) {
+    const found = await trx.selectFrom('ar_receipt').select(['company_id']).where('id', '=', receiptId).executeTakeFirst();
+    if (!found) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Receipt not found' });
+    await this.companies.row(trx, found.company_id, true);
+    const r = await trx.selectFrom('ar_receipt').selectAll().where('id', '=', receiptId).forUpdate().executeTakeFirstOrThrow();
+    if (r.status !== 'PENDING_VERIFICATION') throw fail(409, 'NOT_PENDING', 'This receipt is not waiting for verification');
+    return r;
+  }
+  /** A cheque or pay order was paid into the bank. Its money still counts nowhere: it has to clear first. */
+  async depositReceipt(receiptId: string, userId: string, i: z.infer<typeof S.DepositReceipt>) {
+    return this.tdb.tx(async (trx) => {
+      const r = await this.waiting(trx, receiptId);
+      if (r.method !== 'CHEQUE' && r.method !== 'PAY_ORDER') throw fail(409, 'NOT_A_CHEQUE', 'Only a cheque or a pay order is paid in at the bank');
+      const set = await this.depositOf(trx, { method: r.method, receivedOn: r.received_on, chequeDate: r.cheque_date, drawnOn: r.drawn_on, currency: r.currency }, i);
+      const u = await trx.updateTable('ar_receipt').set({ ...set, deposited_by: userId }).where('id', '=', receiptId).returningAll().executeTakeFirstOrThrow();
+      await this.audit.record(trx, { action: 'ar.receipt_deposit', resourceType: 'ar_receipt', resourceId: receiptId, ...(r.deposited_on ? { before: { depositedOn: r.deposited_on, account: r.payment_account_id, expectedOn: r.expected_on } } : {}), after: { companyId: r.company_id, depositedOn: u.deposited_on, account: u.payment_account_id, expectedOn: u.expected_on } });
+      return this.receiptView(u);
+    });
+  }
+  /** Someone other than the person who recorded it says what the bank statement shows: the money is there (a cheque: it cleared, on this day), or it is not (a cheque: it came back unpaid). */
   async verifyReceipt(receiptId: string, userId: string, i: z.infer<typeof S.VerifyReceipt>) {
     return this.tdb.tx(async (trx) => {
-      const found = await trx.selectFrom('ar_receipt').select(['company_id']).where('id', '=', receiptId).executeTakeFirst();
-      if (!found) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Receipt not found' });
-      await this.companies.row(trx, found.company_id, true);
-      const r = await trx.selectFrom('ar_receipt').selectAll().where('id', '=', receiptId).forUpdate().executeTakeFirstOrThrow();
-      if (r.status !== 'PENDING_VERIFICATION') throw fail(409, 'NOT_PENDING', 'This receipt is not waiting for verification');
+      const r = await this.waiting(trx, receiptId); const paper = isInstrument(r.method);
       if (r.created_by === userId) throw fail(403, 'SELF_VERIFICATION', 'A different person must verify this entry');
       if (!i.approve && !i.note) throw fail(422, 'NOTE_REQUIRED', 'Say why the receipt is rejected');
-      const u = await trx.updateTable('ar_receipt').set({ status: i.approve ? 'CAPTURED' : 'REJECTED', verified_by: userId, verified_at: new Date(), decision_note: i.note || null } as never).where('id', '=', receiptId).returningAll().executeTakeFirstOrThrow();
+      const returned = !i.approve && !!i.returned;
+      if (paper && (i.approve || returned) && !r.deposited_on) throw fail(409, 'CHEQUE_NOT_DEPOSITED', 'Say first when and into which account it was paid in');
+      if (returned && !paper) throw fail(409, 'NOT_A_CHEQUE', 'Only a cheque or a pay order can come back unpaid');
+      if (paper && i.approve) {
+        if (!i.clearedOn) throw fail(422, 'CLEARED_ON_REQUIRED', 'Enter the day the money arrived, from the bank statement');
+        if (i.clearedOn < r.deposited_on!) throw fail(422, 'CLEARED_BEFORE_DEPOSIT', `It was paid in on ${r.deposited_on}, so the money cannot have arrived before that`);
+        await this.notFuture(trx, i.clearedOn);
+      }
+      const clearedOn = paper && i.approve ? i.clearedOn! : null;
+      const u = await trx.updateTable('ar_receipt').set({ status: i.approve ? 'CAPTURED' : 'REJECTED', cleared_on: clearedOn, returned, verified_by: userId, verified_at: new Date(), decision_note: i.note || null } as never).where('id', '=', receiptId).returningAll().executeTakeFirstOrThrow();
       if (i.approve) { await this.applyCredit(trx, r.company_id); await this.pms.onCompanyReceipt(trx, receiptId); }
-      await this.audit.record(trx, { action: i.approve ? 'ar.receipt_verify' : 'ar.receipt_reject', resourceType: 'ar_receipt', resourceId: receiptId, after: { companyId: r.company_id, amount: r.amount_minor, withheld: r.withheld_minor }, note: i.note ?? undefined });
+      await this.audit.record(trx, { action: i.approve ? 'ar.receipt_verify' : returned ? 'ar.receipt_returned' : 'ar.receipt_reject', resourceType: 'ar_receipt', resourceId: receiptId, after: { companyId: r.company_id, amount: r.amount_minor, withheld: r.withheld_minor, ...(clearedOn ? { clearedOn } : {}) }, note: i.note ?? undefined });
       if (i.approve) await this.outbox.publish(trx, { aggregateType: 'ar_receipt', aggregateId: receiptId, eventType: 'CompanyReceiptCaptured', payload: { receiptId, companyId: r.company_id, amountMinor: r.amount_minor, withheldMinor: r.withheld_minor, currency: r.currency } });
       const al = await sql<{ s: string }>`SELECT coalesce(sum(applied_minor),0)::text AS s FROM ar_allocation WHERE tenant_id = ${currentTenant().tenantId} AND receipt_id = ${receiptId}`.execute(trx);
       return this.receiptView(u, BigInt(al.rows[0]!.s));
@@ -177,11 +233,12 @@ export class ArService {
   }
   async receipts(q: { companyId?: string; status?: string }) {
     return this.tdb.tx(async (trx) => {
-      const t = currentTenant().tenantId;
-      const rows = await sql<Record<string, never>>`SELECT r.*, c.name AS company_name, coalesce((SELECT sum(a.applied_minor) FROM ar_allocation a WHERE a.tenant_id = r.tenant_id AND a.receipt_id = r.id),0)::text AS applied
-        FROM ar_receipt r JOIN company c ON c.tenant_id = r.tenant_id AND c.id = r.company_id WHERE r.tenant_id = ${t}
-        ${q.companyId ? sql`AND r.company_id = ${q.companyId}` : sql``} ${q.status ? sql`AND r.status = ${q.status}` : sql``} ORDER BY r.created_at DESC LIMIT 200`.execute(trx);
-      return { items: rows.rows.map((r: any) => ({ ...this.receiptView({ ...r, received_on: String(r.received_on instanceof Date ? r.received_on.toISOString().slice(0, 10) : r.received_on) }, BigInt(r.applied)), companyName: r.company_name })) };
+      const rows = await trx.selectFrom('ar_receipt as r').innerJoin('company as c', 'c.id', 'r.company_id').leftJoin('payment_account as a', 'a.id', 'r.payment_account_id').leftJoin('staff_user as m', 'm.id', 'r.created_by').leftJoin('staff_user as v', 'v.id', 'r.verified_by')
+        .selectAll('r').select(['c.name as company_name', 'a.name as account_name', 'm.full_name as entered_by', 'v.full_name as decided_by',
+          sql<string>`coalesce((SELECT sum(x.applied_minor) FROM ar_allocation x WHERE x.tenant_id = r.tenant_id AND x.receipt_id = r.id), 0)::text`.as('applied'),
+          sql<number>`(SELECT count(*) FROM finance_attachment f WHERE f.tenant_id = r.tenant_id AND f.owner_type = 'AR_RECEIPT' AND f.owner_id = r.id AND f.removed_at IS NULL)::int`.as('files')])
+        .$if(!!q.companyId, (b) => b.where('r.company_id', '=', q.companyId!)).$if(!!q.status, (b) => b.where('r.status', '=', q.status as never)).orderBy('r.created_at', 'desc').limit(200).execute();
+      return { items: rows.map((r) => ({ ...this.receiptView(r, BigInt(r.applied)), companyName: r.company_name, account: r.account_name, enteredBy: r.entered_by, decidedBy: r.decided_by, files: r.files })) };
     });
   }
 
@@ -287,10 +344,10 @@ export class ArService {
           FROM ar_item i WHERE i.tenant_id = ${t} AND i.company_id = ${companyId}
         UNION ALL SELECT v.void_date::text, 'CANCELLED', i.confirmation_no, i.guest_name, '0', i.amount_minor::text, NULL, v.voided_at::text
           FROM ar_item_void v JOIN ar_item i ON i.tenant_id = v.tenant_id AND i.id = v.item_id WHERE v.tenant_id = ${t} AND i.company_id = ${companyId}
-        UNION ALL SELECT r.received_on::text, 'RECEIPT', r.reference, r.method, '0', r.amount_minor::text, NULL, r.verified_at::text FROM ar_receipt r WHERE r.tenant_id = ${t} AND r.company_id = ${companyId} AND r.status = 'CAPTURED'
+        UNION ALL SELECT coalesce(r.cleared_on, r.received_on)::text, 'RECEIPT', r.reference, r.method, '0', r.amount_minor::text, NULL, r.verified_at::text FROM ar_receipt r WHERE r.tenant_id = ${t} AND r.company_id = ${companyId} AND r.status = 'CAPTURED'
         UNION ALL SELECT a.applied_on::text, a.kind, coalesce(a.doc_no, i.confirmation_no), a.reason, '0', a.amount_minor::text, NULL, a.decided_at::text
           FROM ar_adjustment a JOIN ar_item i ON i.tenant_id = a.tenant_id AND i.id = a.item_id WHERE a.tenant_id = ${t} AND a.company_id = ${companyId} AND a.status = 'APPLIED'
-        UNION ALL SELECT r.received_on::text, 'WITHHELD', coalesce(r.withholding_ref, r.reference), 'tax withheld', '0', r.withheld_minor::text, NULL, r.verified_at::text FROM ar_receipt r WHERE r.tenant_id = ${t} AND r.company_id = ${companyId} AND r.status = 'CAPTURED' AND r.withheld_minor > 0
+        UNION ALL SELECT coalesce(r.cleared_on, r.received_on)::text, 'WITHHELD', coalesce(r.withholding_ref, r.reference), 'tax withheld', '0', r.withheld_minor::text, NULL, r.verified_at::text FROM ar_receipt r WHERE r.tenant_id = ${t} AND r.company_id = ${companyId} AND r.status = 'CAPTURED' AND r.withheld_minor > 0
         ORDER BY 1, 8`.execute(trx);
       let opening = 0n; let run = 0n; let debit = 0n; let credit = 0n;
       const lines: Array<{ date: string; kind: string; ref: string | null; text: string | null; debit: ReturnType<typeof fmt>; credit: ReturnType<typeof fmt>; balance: ReturnType<typeof fmt>; due: string | null }> = [];
@@ -302,10 +359,13 @@ export class ArService {
         debit += d; credit += cr;
         lines.push({ date: e.date, kind: e.kind, ref: e.ref, text: e.text, debit: fmt(d, c.currency), credit: fmt(cr, c.currency), balance: fmt(run, c.currency), due: e.due });
       }
+      // paper the company has given us and the bank has not paid yet: named, so it is not asked for twice, and not counted
+      const clearing = (await trx.selectFrom('ar_receipt').selectAll().where('company_id', '=', companyId).where('status', '=', 'PENDING_VERIFICATION').where('method', 'in', ['CHEQUE', 'PAY_ORDER']).where('received_on', '<=', to).orderBy('received_on').execute())
+        .map((x) => ({ method: x.method, reference: x.reference, drawnOn: x.drawn_on, receivedOn: x.received_on, depositedOn: x.deposited_on, expectedOn: x.expected_on, amount: fmt(x.amount_minor, c.currency) }));
       const aging = (await this.agingIn(trx, to, companyId))[0];
       const { _total, _onAccount, _b, ...ag } = aging ?? { companyId, company: c.name, currency: c.currency, buckets: {}, totalOpen: fmt(0n, c.currency), onAccount: fmt(0n, c.currency), net: fmt(0n, c.currency), _total: 0n, _onAccount: 0n, _b: [] as bigint[] };
       void _total; void _onAccount; void _b;
-      return { company: this.companies.view(c), from, to, opening: fmt(opening, c.currency), billed: fmt(debit, c.currency), received: fmt(credit, c.currency), closing: fmt(run, c.currency), lines, aging: ag };
+      return { company: this.companies.view(c), from, to, opening: fmt(opening, c.currency), billed: fmt(debit, c.currency), received: fmt(credit, c.currency), closing: fmt(run, c.currency), lines, clearing, aging: ag };
     });
   }
 }

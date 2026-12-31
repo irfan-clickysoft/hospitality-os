@@ -3,6 +3,7 @@ import { HttpException, Inject, Injectable, NotFoundException } from '@nestjs/co
 import { sql } from 'kysely';
 import type { z } from 'zod';
 import { Money } from '@hos/domain-types';
+import { homeCountry } from '../common/home-country.js';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -323,8 +324,8 @@ export class QuotationsService {
     let guestId = i.guestId ?? cur.q.guest_id;
     if (!guestId) {
       if (cur.q.residency === 'NON_RESIDENT') throw fail(422, 'GUEST_NEEDED', 'This quotation is for a foreign guest. Choose the guest first (open Guests to add them).');
-      const phone = cur.q.phone && /^[+\d][\d\s\-()+]{5,24}$/.test(cur.q.phone) ? cur.q.phone : null;
-      guestId = (await this.tdb.tx((trx) => this.guests.createIn(trx, { fullName: (cur.q.contact_name ?? cur.q.customer_name).trim().padEnd(2, ' '), phone, email: cur.q.email, nationality: 'PK', vip: false, allowDuplicate: true } as never))).id;
+      const phone = cur.q.phone && /^[+(\d][\d\s\-()+]{5,24}$/.test(cur.q.phone) ? cur.q.phone : null;
+      guestId = (await this.tdb.tx(async (trx) => this.guests.createIn(trx, { fullName: (cur.q.contact_name ?? cur.q.customer_name).trim().padEnd(2, ' '), phone, email: cur.q.email, nationality: await homeCountry(trx), vip: false, allowDuplicate: true } as never))).id;
     }
     await this.tdb.tx((trx) => trx.updateTable('quotation').set({ guest_id: guestId } as never).where('id', '=', id).execute());
     for (const [k, l] of cur.lines.entries()) if (fresh.lines[k]!.roomsLeft < l.rooms) throw fail(409, 'NOT_AVAILABLE', `${fresh.lines[k]!.roomTypeName} is not available for ${l.arrival} → ${l.departure} in that number: ${l.rooms} asked, ${fresh.lines[k]!.roomsLeft} free. Change the quotation or free the rooms.`);

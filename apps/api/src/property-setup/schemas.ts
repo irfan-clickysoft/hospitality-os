@@ -8,7 +8,9 @@ const tz = z.string().min(3).max(60).refine((v) => { try { new Intl.DateTimeForm
 
 export const CreateProperty = z.object({
   legalEntityId: uuid, brandId: uuid.nullish(), code: z.string().regex(/^[A-Za-z0-9_-]{2,20}$/), name: z.string().min(2).max(120),
-  timezone: tz.default('Asia/Karachi'), currency: z.string().regex(/^[A-Z]{3}$/).default('PKR'), openingBusinessDate: businessDate.optional(),
+  timezone: tz.default('Asia/Karachi'), currency: z.string().regex(/^[A-Z]{3}$/).default('PKR'),
+  /** Where the branch is. Left out, the country of the business's other branches. */
+  country: z.string().regex(/^[A-Z]{2}$/).optional(), openingBusinessDate: businessDate.optional(),
 });
 export const TimingFeeTiers = z.array(z.object({ upToMinutes: z.number().int().min(1).max(1440), percent: z.number().int().min(0).max(100) })).max(6);
 /** The share of a night to charge for arriving early or leaving late, by how many minutes off the standard time; beyond the last step, the whole night. */

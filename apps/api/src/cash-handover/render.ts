@@ -4,7 +4,7 @@ const money = (a: { amount: string; currency: string }): string => { const neg =
 
 type Amt = { amount: string; currency: string };
 export interface ReceiptView {
-  property: string; company: string; date: string; createdAt: string; handedBy: string; receivedBy: string; receivedByTitle: string | null; note: string | null;
+  property: string; company: string; date: string; createdAt: string; handedBy: string; receivedBy: string; receivedByTitle: string | null; /** The cash account it went to; none is head office. */ to: string | null; note: string | null;
   amount: Amt; safeBefore: Amt; difference: Amt; balanceAfter: Amt; since: string | null;
   envelopes: Array<{ date: string; register: string; amount: Amt; variance: Amt }>;
 }
@@ -20,7 +20,7 @@ table { width: 100%; border-collapse: collapse; margin: 10px 0; } th, td { text-
 .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; margin-top: 56px; } .line { border-top: 1px solid #1d2a30; padding-top: 4px; }
 @media print { body { padding: 0; } }
 </style></head><body>
-<div class="head"><h1>CASH HANDOVER TO HEAD OFFICE</h1><div class="muted">${esc(v.company)} · ${esc(v.property)} · ${esc(v.date)}</div></div>
+<div class="head"><h1>CASH HANDOVER${v.to ? '' : ' TO HEAD OFFICE'}</h1>${v.to ? `<div>To: <strong>${esc(v.to)}</strong></div>` : ''}<div class="muted">${esc(v.company)} · ${esc(v.property)} · ${esc(v.date)}</div></div>
 <p class="big">${money(v.amount)}</p>
 <table><tr><td>Handed over by</td><td>${esc(v.handedBy)}</td></tr><tr><td>Received by</td><td>${esc(v.receivedBy)}${v.receivedByTitle ? ` (${esc(v.receivedByTitle)})` : ''}</td></tr>
 <tr><td>Safe should have held (from the envelopes)</td><td>${money(v.safeBefore)}</td></tr><tr><td>Left in the safe after this handover</td><td>${money(v.balanceAfter)}</td></tr></table>

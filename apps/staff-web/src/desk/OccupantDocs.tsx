@@ -12,7 +12,7 @@ const DATE_FIELDS = new Set(['stayExpiry', 'entryDate']);
  */
 export function OccupantDocs({ index, all, matrix, corporate = false, onChange }: { index: number; all: Occupant[]; matrix: Matrix | null; corporate?: boolean; onChange: (patch: Partial<Occupant>) => void }) {
   const { t } = useT();
-  if (!matrix) return null;
+  if (!matrix?.types.length) return null;                 // not read yet, or a hotel outside Pakistan: these are Pakistan's document rules
   const o = all[index]!;
   const type = typeOf(o);
   const spec = matrix.types.find((x) => x.type === type);

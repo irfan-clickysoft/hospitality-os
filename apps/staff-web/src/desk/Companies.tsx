@@ -3,14 +3,14 @@ import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
-import { money, whatsappNumber } from '../lib/format.js';
+import { money, shortDate, whatsappNumber } from '../lib/format.js';
 import { useStepUp } from '../lib/stepup.js';
 import { useAuth, useLive } from '../state.js';
 import { Badge, Empty, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 import { EmailSend } from './EmailSend.js';
 import { CompanyBilling, CompanyContacts, CompanyPeople } from './CompanyContacts.js';
 import { AdjustItem, CompanyAdjustments, CompanyReminders, PendingAdjustments, ReceivablesSettings } from './ArAdjustments.js';
-import { AccountPicker } from './AccountPicker.js';
+import { ChequeLine, ChequeSteps, CompanyPaymentList, ReceiptFiles, ReceiptSheet, type Receipt } from './CompanyPayments.js';
 import { AccountSales } from './Sales.js';
 import { AccountContracts } from './SalesContracts.js';
 import type { Billing, CompanyLite } from './BillToCompany.js';
@@ -18,7 +18,6 @@ import type { Amount } from './types.js';
 import { Waiting } from '../ui/Waiting.js';
 
 interface Company extends CompanyLite { ntn: string | null; strn: string | null; address: string | null; contactName: string | null; contactPhone: string | null; contactEmail: string | null; holdReason: string | null; notes: string | null; overdue: Amount }
-interface Receipt { id: string; companyId: string; companyName?: string; method: string; amount: Amount; withheld: Amount; total: Amount; reference: string; receivedOn: string; status: string; withholdingRef: string | null; createdBy: string }
 interface Aging { asOf: string; totals: Record<string, Amount>; totalOpen: Amount; items: Array<{ companyId: string; company: string; totalOpen: Amount }> }
 const BUCKETS = ['current', 'd1_30', 'd31_60', 'd61_90', 'd90plus'] as const;
 const zero = (a?: Amount) => !a || /^-?0+(\.0+)?$/.test(a.amount);
@@ -59,7 +58,7 @@ export function Companies() {
 }
 
 function PendingReceipts({ items, onDone }: { items: Receipt[]; onDone: () => void }) {
-  const { t } = useT();
+  const { t, locale } = useT(); const { me } = useAuth();
   const [note, setNote] = useState<Record<string, string>>({});
   const { busy, problem, run } = useAction();
   const decide = async (r: Receipt, approve: boolean) => { if (await run(() => api('POST', `/v1/ar/receipts/${r.id}/verify`, { approve, ...(note[r.id]?.trim() ? { note: note[r.id]!.trim() } : {}) }))) onDone(); };
@@ -69,9 +68,13 @@ function PendingReceipts({ items, onDone }: { items: Receipt[]; onDone: () => vo
       {items.map((r) => (
         <div key={r.id} className="card inner small stack">
           <div className="row between"><strong>{r.companyName}</strong><strong>{money(r.amount)}</strong></div>
-          <span className="muted">{t(`ar.m.${r.method}` as Key)} · {r.reference} · {r.receivedOn}{!zero(r.withheld) ? ` · ${t('ar.withheldAmount', { amount: money(r.withheld) })}` : ''}</span>
-          <input value={note[r.id] ?? ''} placeholder={t('ar.rejectNote')} onChange={(e) => setNote({ ...note, [r.id]: e.target.value })} />
-          <div className="row"><button className="primary" disabled={busy} onClick={() => decide(r, true)}>{t('ar.verify')}</button><button disabled={busy || (note[r.id] ?? '').trim().length < 3} onClick={() => decide(r, false)}>{t('ar.reject')}</button></div>
+          <span className="muted">{t(`ar.m.${r.method}` as Key)} · <bdi dir="ltr">{r.reference}</bdi> · {shortDate(r.receivedOn, locale)}{r.account ? ` · ${r.account}` : ''}{!zero(r.withheld) ? ` · ${t('ar.withheldAmount', { amount: money(r.withheld) })}` : ''}</span>
+          {r.cheque && <ChequeLine c={r.cheque} />}
+          <ReceiptFiles id={r.id} count={r.files ?? 0} />
+          {r.cheque ? <ChequeSteps id={r.id} method={r.method} cheque={r.cheque} accountId={r.accountId} mine={r.createdBy === me?.user.id} onDone={onDone} /> : r.createdBy === me?.user.id ? <span className="muted">{t('tv.yours')}</span> : (<>
+            <input value={note[r.id] ?? ''} placeholder={t('ar.rejectNote')} aria-label={t('ar.rejectNote')} onChange={(e) => setNote({ ...note, [r.id]: e.target.value })} />
+            <div className="row"><button className="primary" disabled={busy} onClick={() => decide(r, true)}>{t('ar.verify')}</button><button disabled={busy || (note[r.id] ?? '').trim().length < 3} onClick={() => decide(r, false)}>{t('ar.reject')}</button></div>
+          </>)}
         </div>))}
       <ErrorLine code={problem?.code} detail={problem?.detail} />
     </div>
@@ -114,7 +117,8 @@ function CompanySheet({ id, onChanged, onClose }: { id: string; onChanged: () =>
   const [dialog, setDialog] = useState<'edit' | 'receipt' | 'status' | 'send' | null>(null);
   const [adjusted, setAdjusted] = useState<{ n: number; msg: string | null }>({ n: 0, msg: null });
   const c = co.data;
-  const done = () => { co.reload(); items.reload(); onChanged(); setDialog(null); };
+  const [paid, setPaid] = useState(0);
+  const done = () => { co.reload(); items.reload(); onChanged(); setPaid((n) => n + 1); setDialog(null); };
   const afterAdjust = (msg: string | null) => { co.reload(); items.reload(); onChanged(); setAdjusted((x) => ({ n: x.n + 1, msg })); };
   return (
     <Sheet title={c?.name ?? '…'} onClose={onClose}>
@@ -136,6 +140,7 @@ function CompanySheet({ id, onChanged, onClose }: { id: string; onChanged: () =>
           {can('company.manage') && <button onClick={() => setDialog('edit')}>{t('common.edit')}</button>}
           {can('company.manage') && <button onClick={() => setDialog('status')}>{t('co.status')}</button>}
         </div>
+        <CompanyPaymentList companyId={c.id} archived={c.status === 'ARCHIVED'} reloadKey={paid} onChanged={() => { co.reload(); items.reload(); onChanged(); }} />
         <CompanyContacts companyId={c.id} archived={c.status === 'ARCHIVED'} />
         <CompanyPeople companyId={c.id} />
         <CompanyBilling companyId={c.id} archived={c.status === 'ARCHIVED'} />
@@ -157,33 +162,6 @@ function CompanySheet({ id, onChanged, onClose }: { id: string; onChanged: () =>
         {dialog === 'receipt' && <ReceiptSheet company={c} onDone={done} onClose={() => setDialog(null)} />}
         {dialog === 'status' && <StatusSheet company={c} onDone={done} onClose={() => setDialog(null)} />}
       </>)}
-    </Sheet>
-  );
-}
-
-function ReceiptSheet({ company, onDone, onClose }: { company: Company; onDone: () => void; onClose: () => void }) {
-  const { t } = useT();
-  const { property } = useAuth();
-  const today = property!.businessDate;
-  const [f, setF] = useState({ method: 'BANK_TRANSFER', amount: '', reference: '', counterparty: '', receivedOn: today, withheld: '', withholdingRef: '', account: '' });
-  const { busy, problem, run } = useAction(); const [sent, setSent] = useState(false);
-  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
-  const go = async () => {
-    const body = { method: f.method, amount: f.amount.trim(), reference: f.reference.trim(), receivedOn: f.receivedOn, ...(f.counterparty.trim() ? { counterparty: f.counterparty.trim() } : {}), ...(f.account ? { paymentAccountId: f.account } : {}), ...(f.withheld.trim() ? { withheld: f.withheld.trim(), withholdingRef: f.withholdingRef.trim() } : {}) };
-    if (await run(() => api('POST', `/v1/companies/${company.id}/receipts`, body))) setSent(true);
-  };
-  if (sent) return (<Sheet title={t('ar.recordReceipt')} onClose={onDone}><p className="ok">✓ {t('ar.receiptSent')}</p><div className="actions"><button className="primary" onClick={onDone}>{t('common.close')}</button></div></Sheet>);
-  return (
-    <Sheet title={`${t('ar.recordReceipt')} · ${company.name}`} onClose={onClose}>
-      <label>{t('ar.method')}<select value={f.method} onChange={set('method')}>{['BANK_TRANSFER', 'CHEQUE', 'WALLET'].map((m) => <option key={m} value={m}>{t(`ar.m.${m}` as Key)}</option>)}</select></label>
-      <div className="grid2"><label>{t('ar.amount')}<input inputMode="decimal" value={f.amount} onChange={set('amount')} dir="ltr" /></label><label>{t('ar.receivedOn')}<input type="date" value={f.receivedOn} onChange={set('receivedOn')} dir="ltr" /></label></div>
-      <AccountPicker method={f.method} value={f.account} onChange={(id) => setF((x) => ({ ...x, account: id }))} />
-      <label>{t('ar.reference')}<input value={f.reference} onChange={set('reference')} dir="ltr" /></label>
-      <label>{t('ar.counterparty')}<input value={f.counterparty} onChange={set('counterparty')} /></label>
-      <div className="grid2"><label>{t('ar.withheld')}<input inputMode="decimal" value={f.withheld} onChange={set('withheld')} dir="ltr" /></label><label>{t('ar.withholdingRef')}<input value={f.withholdingRef} onChange={set('withholdingRef')} dir="ltr" /></label></div>
-      <p className="muted small">{t('ar.receiptHelp')}</p>
-      <ErrorLine code={problem?.code} detail={problem?.detail} />
-      <div className="actions"><button className="primary" disabled={busy || !f.amount.trim() || f.reference.trim().length < 3 || (!!f.withheld.trim() && f.withholdingRef.trim().length < 1)} onClick={go}>{t('common.save')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
     </Sheet>
   );
 }

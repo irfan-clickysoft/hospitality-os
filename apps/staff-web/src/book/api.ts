@@ -7,7 +7,7 @@ export interface Policy { cancellation: string; noShow: string; deposit: string;
 export interface BranchPage {
   business: { name: string; address: string };
   branch: { code: string; name: string; city: string | null; address: string | null; phone: string | null; landline: string | null; whatsapp: string | null; mapsUrl: string | null;
-    checkInTime: string; checkOutTime: string; currency: string; color: string | null; logoUrl: string | null; photos: Photo[] };
+    checkInTime: string; checkOutTime: string; currency: string; /** The hotel's own country. */ country?: string; color: string | null; logoUrl: string | null; photos: Photo[] };
   welcome: Bilingual; directBenefit: Bilingual | null;
   features: Array<{ name: string; nameUr: string | null; description: string | null; capacity: number | null; hours: string | null; media: Photo[] }>;
   rooms: Array<{ id: string; name: string; description: string | null; beds: string | null; sizeSqm: number | null; maxAdults: number; maxChildren: number; maxGuests: number;

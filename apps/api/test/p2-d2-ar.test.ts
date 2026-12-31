@@ -195,8 +195,12 @@ describe('payment reminders', () => {
     expect(mails[0]!.subject).toMatch(/^Payment reminder from .+: PKR 5,000\.00 due by 2026-11-12$/);
     expect(mails[0]!.text).toContain('Dear Usman Tariq,'); expect(mails[0]!.text).toContain(`Booking ${i1.confirmationNo}`); expect(mails[0]!.text).toContain('due 2026-11-12');
     expect(await run()).toEqual({ companies: 0, sent: 0, failed: 0, noAddress: 0 });     // once per stage
+    // a cheque it has given us is named in the next one, so nobody asks for the same money twice
+    await ok(call('POST', `/v1/companies/${c1.id}/receipts`, O(), { method: 'CHEQUE', amount: '5000', receivedOn: '2026-11-12', reference: '00456781', drawnOn: 'Habib Bank (HBL)' }), 201);
+    expect(mails[0]!.text).not.toContain('Cheque');
     await setBd(w, '2026-11-13');
     expect(await run()).toMatchObject({ companies: 2, sent: 1 });
+    expect(mails[1]!.text).toContain('We have received the following from you.'); expect(mails[1]!.text).toContain('Cheque 00456781, received 2026-11-12: PKR 5,000.00');
     expect(mails[1]!.subject).toMatch(/^Overdue payment to .+: PKR 5,000\.00$/); expect(mails[1]!.text).toContain('(1 day overdue)');
     await setBd(w, '2026-11-20');
     expect((await run()).companies).toBe(0);

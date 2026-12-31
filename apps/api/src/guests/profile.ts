@@ -1,3 +1,4 @@
+import { homeCountry } from '../common/home-country.js';
 import { moveOccasions } from './occasions.js';
 import { moveGuestLinks } from './links.js';
 import { moveMembership } from '../loyalty/loyalty.js';
@@ -379,7 +380,7 @@ export class GuestProfileService {
       const top = levels.sort((a, b) => b.rank - a.rank)[0]?.id ?? null;
       await trx.updateTable('guest').set({
         phone: keep.phone ?? gone.phone, phone_norm: keep.phone_norm ?? gone.phone_norm, email: keep.email ?? gone.email, nationality: keep.nationality ?? gone.nationality,
-        residency: keep.nationality ? keep.residency : gone.nationality ? residencyOf(gone.nationality) : keep.residency,            // set with the nationality, as everywhere else
+        residency: keep.nationality ? keep.residency : gone.nationality ? residencyOf(gone.nationality, await homeCountry(trx)) : keep.residency,            // set with the nationality, as everywhere else
         company_id: keep.company_id ?? gone.company_id, designation: keep.company_id || !gone.company_id ? keep.designation ?? gone.designation : gone.designation ?? keep.designation,
         notes: [keep.notes, gone.notes].filter(Boolean).join('\n').slice(0, 2000) || null, vip_level_id: top, vip: keep.vip || gone.vip || !!top, do_not_rent: keep.do_not_rent || gone.do_not_rent, version: sql`version + 1`,
       } as never).where('id', '=', keep.id).execute();

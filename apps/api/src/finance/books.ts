@@ -10,7 +10,8 @@ import { fmt } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { BookPostingService } from './book-posting.js';
-import { FinanceScope } from './scope.js';
+import { branchesOf, place, placeJoin } from './cash-place.js';
+import { FinanceScope, type Scope } from './scope.js';
 
 const ANY = { anyScope: true } as const;
 const err = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
@@ -21,8 +22,8 @@ const signed = z.string().trim().regex(/^-?\d{1,13}(\.\d{1,2})?$/, 'Use an amoun
 const text = (min: number, max: number) => z.string().trim().min(min).max(max);
 const opt = (max: number) => z.string().trim().max(max).optional().transform((v) => (v ? v : undefined));
 
-/** Which book: a bank account, a branch's cash, or head office's cash (the Cash Book with no branch). */
-const where = { accountId: uuid.optional(), branchId: uuid.optional(), headOffice: z.literal(true).optional() };
+/** Which book: a bank account, a branch's cash, head office's cash (the Cash Book with no branch), or the cash of a cash account (kept with a person). In a bank or cash account the branch says which branch the money was for. */
+const where = { accountId: uuid.optional(), branchId: uuid.optional(), headOffice: z.literal(true).optional(), cashAccountId: uuid.optional() };
 const EntryIn = z.object({
   book: z.enum(['BANK', 'CASH']), ...where,
   kind: z.enum(['EXPENSE', 'RECEIPT']), date, amount, party: text(2, 120), category: opt(60), purpose: text(3, 300), reference: opt(80), ledgerAccountId: uuid.optional(),
@@ -33,7 +34,7 @@ const TransferIn = z.object({ from: Side, to: Side, date, amount, purpose: text(
 const VoidIn = z.object({ reason: text(3, 300) }).strict();
 const OpeningIn = z.object({ book: z.enum(['BANK', 'CASH']), ...where, asOf: date, amount: signed }).strict();
 const BankQ = z.object({ accountId: uuid, from: date, to: date, branchId: uuid.optional() });
-const CashQ = z.object({ branchId: uuid.optional(), headOffice: z.enum(['true']).optional(), from: date, to: date });
+const CashQ = z.object({ branchId: uuid.optional(), headOffice: z.enum(['true']).optional(), cashAccountId: uuid.optional(), from: date, to: date });
 
 type Trx = Parameters<Parameters<TenantDb['tx']>[0]>[0];
 type Book = 'BANK' | 'CASH';
@@ -46,6 +47,8 @@ interface Move {
 export const PREFIX: Record<string, string> = { BANK: 'BB', CASH: 'CB', PETTY: 'PC' };
 export const number = (book: string, seq: number) => `${PREFIX[book]}-${String(seq).padStart(4, '0')}`;
 export const last4 = sql<string | null>`coalesce(a.last4, right(a.account_number, 4), right(a.iban, 4))`;
+/** How the other book of a move calls a cash book. */
+const cashLabel = (e: { cash_account: string | null; branch: string | null }) => `Cash · ${e.cash_account ?? e.branch ?? 'Head office'}`;
 /** How staff recognise an account: the bank and its last four digits. */
 export const accountLabel = (a: { name: string | null; bank_name: string | null; last4: string | null }) => `${a.bank_name ?? a.name ?? ''}${a.last4 ? ` ••••${a.last4}` : ''}`;
 
@@ -56,7 +59,8 @@ export const accountLabel = (a: { name: string | null; bank_name: string | null;
  * security deposits and their refunds, OTA payouts and, for cash, what is handed to head office. Expenses, other receipts and moves
  * between bank and cash are entered here, each with its bills. Nothing is changed afterwards: a wrong entry is voided with a reason.
  * Head office keeps a Cash Book too (no branch): the cash the branches hand over comes in, and it goes out to the bank, on expenses or
- * as petty cash. Only company-wide roles see it.
+ * as petty cash. Only company-wide roles see it. A cash account (cash a branch hands to somebody else, who keeps it) has a Cash Book of its
+ * own in the same way; a branch role sees it when it covers every branch that hands its cash over there.
  */
 @Injectable()
 export class BooksService {
@@ -78,13 +82,26 @@ export class BooksService {
       const banks = accts.filter((a) => (a.status === 'ACTIVE' || used.has(a.id)) && (sc.all || where(a.id).some((b) => this.scope.allows(sc, b))))
         .map((a) => ({ id: a.id, kind: a.kind, name: a.name, label: accountLabel(a), bankName: a.bank_name, title: a.account_title, last4: a.last4, currency: a.currency, closed: a.status !== 'ACTIVE', personal: a.owner_type !== 'COMPANY' ? a.owner_name : null, branches: where(a.id), opening: op(opens.find((o) => o.book === 'BANK' && o.payment_account_id === a.id)) }));
       const cats = (await trx.selectFrom('book_entry').select('category').distinct().where('category', 'is not', null).where('voided_at', 'is', null).execute()).map((x) => x.category!).sort((a, b) => a.localeCompare(b));
-      const ho = opens.find((o) => o.book === 'CASH' && o.property_id === null);
+      const ho = opens.find((o) => o.book === 'CASH' && o.property_id === null && !o.cash_account_id);
+      const kept = await trx.selectFrom('cash_account').select(['id', 'name', 'keeper_name', 'keeper_title', 'currency', 'status']).orderBy('name').execute();
+      const from = await trx.selectFrom('cash_account_branch').select(['cash_account_id', 'property_id']).execute();
+      const handers = (id: string) => from.filter((x) => x.cash_account_id === id).map((x) => x.property_id);
       return {
         banks, categories: cats, companyWide: sc.all, ledger: await this.posting.ledger(trx),
+        cashAccounts: kept.filter((a) => this.covers(sc, handers(a.id))).map((a) => ({ id: a.id, name: a.name, keeper: a.keeper_name, title: a.keeper_title, currency: a.currency.trim(), closed: a.status !== 'ACTIVE', branches: handers(a.id), opening: op(opens.find((o) => o.cash_account_id === a.id)) })),
         headOffice: sc.all ? { currency: await this.hoCurrency(trx), opening: op(ho) } : null,
         branches: branches.map((p) => ({ id: p.id, code: p.code, name: p.name, currency: p.currency, businessDate: p.business_date, opening: op(opens.find((o) => o.book === 'CASH' && o.property_id === p.id)) })),
       };
     });
+  }
+
+  /** A cash account's book belongs to the branches that hand their cash over there, together: a branch role has it when it covers them all. */
+  private covers(sc: Scope, branches: string[]) { return sc.all || (branches.length > 0 && branches.every((b) => this.scope.allows(sc, b))); }
+  /** Refuses unless the person may do this with the cash account's book. Returns the branch its money belongs to, when it is one branch's. */
+  async assertCashAccount(trx: Trx, permission: string, id: string): Promise<string | null> {
+    const of = await branchesOf(trx, id);
+    if (!this.covers(await this.scope.of(permission), of)) throw err(403, 'BRANCH_NOT_ALLOWED', 'You do not have this permission for every branch that hands its cash over to that cash account.');
+    return of.length === 1 ? of[0]! : null;
   }
 
   // ───────────── the books ─────────────
@@ -108,18 +125,28 @@ export class BooksService {
       const book = await this.assemble(trx, 'BANK', moves, a.currency, q.from, q.to, o ? { asOf: o.as_of, minor: BigInt(o.amount_minor) } : null, branches, partial);
       const pend = (await sql<{ n: number; s: string }>`SELECT count(*)::int AS n, coalesce(sum(amount_minor),0)::text AS s FROM (
           SELECT p.amount_minor FROM payment p WHERE p.payment_account_id = ${a.id} AND p.status = 'PENDING_VERIFICATION' AND p.kind <> 'REFUND' AND p.currency = ${a.currency} ${branches ? sql`AND p.property_id IN (${sql.join(branches.map((b) => sql`${b}::uuid`))})` : sql``}
-          UNION ALL SELECT r.amount_minor FROM ar_receipt r WHERE r.payment_account_id = ${a.id} AND r.status = 'PENDING_VERIFICATION' AND r.currency = ${a.currency} ${branches ? sql`AND false` : sql``}) x`.execute(trx)).rows[0]!;
-      return { book: 'BANK' as const, account: { id: a.id, kind: a.kind, label: accountLabel(a), name: a.name, title: a.account_title }, branchId: q.branchId ?? null, ...book, pending: pend.n ? { count: pend.n, amount: fmt(pend.s, a.currency) } : null };
+          UNION ALL SELECT r.amount_minor FROM ar_receipt r WHERE r.payment_account_id = ${a.id} AND r.status = 'PENDING_VERIFICATION' AND r.method NOT IN ('CHEQUE', 'PAY_ORDER') AND r.currency = ${a.currency} ${branches ? sql`AND false` : sql``}) x`.execute(trx)).rows[0]!;
+      // cheques paid in and not in the account yet: money to come, never part of the balance
+      const chq = branches ? { n: 0, s: '0', by: null } : (await sql<{ n: number; s: string; by: string | null }>`SELECT count(*)::int AS n, coalesce(sum(amount_minor), 0)::text AS s, max(expected_on)::text AS by FROM ar_receipt
+          WHERE payment_account_id = ${a.id} AND status = 'PENDING_VERIFICATION' AND method IN ('CHEQUE', 'PAY_ORDER') AND deposited_on IS NOT NULL AND currency = ${a.currency}`.execute(trx)).rows[0]!;
+      return { book: 'BANK' as const, account: { id: a.id, kind: a.kind, label: accountLabel(a), name: a.name, title: a.account_title }, branchId: q.branchId ?? null, ...book, pending: pend.n ? { count: pend.n, amount: fmt(pend.s, a.currency) } : null, clearing: chq.n ? { count: chq.n, amount: fmt(chq.s, a.currency), by: chq.by } : null };
     });
   }
 
   async cash(q: z.infer<typeof CashQ>) {
     if (q.to < q.from) throw err(400, 'VALIDATION_FAILED', 'The end date is before the start date');
-    if (!q.branchId === !q.headOffice) throw err(400, 'VALIDATION_FAILED', 'Choose the branch, or head office');
+    if ([q.branchId, q.headOffice, q.cashAccountId].filter(Boolean).length !== 1) throw err(400, 'VALIDATION_FAILED', 'Choose the branch, head office or a cash account');
+    if (q.cashAccountId) return this.tdb.tx(async (trx) => {
+      await this.assertCashAccount(trx, 'books.view', q.cashAccountId!);
+      const a = await trx.selectFrom('cash_account').select(['id', 'name', 'keeper_name', 'currency']).where('id', '=', q.cashAccountId!).executeTakeFirst(); if (!a) throw err(404, 'NOT_FOUND', 'No such cash account');
+      const o = await trx.selectFrom('book_opening').selectAll().where('cash_account_id', '=', a.id).executeTakeFirst(); const cur = a.currency.trim();
+      const book = await this.assemble(trx, 'CASH', this.accountMoves(a.id, cur), cur, q.from, q.to, o ? { asOf: o.as_of, minor: BigInt(o.amount_minor) } : null, null, false);
+      return { book: 'CASH' as const, branch: null, cashAccount: { id: a.id, name: a.name, keeper: a.keeper_name }, ...book };
+    });
     await this.scope.assert('books.view', [q.branchId ?? null]);
     if (q.headOffice) return this.tdb.tx(async (trx) => {
       const cur = await this.hoCurrency(trx);
-      const o = await trx.selectFrom('book_opening').selectAll().where('book', '=', 'CASH').where('property_id', 'is', null).executeTakeFirst();
+      const o = await trx.selectFrom('book_opening').selectAll().where('book', '=', 'CASH').where('property_id', 'is', null).where('cash_account_id', 'is', null).executeTakeFirst();
       const book = await this.assemble(trx, 'CASH', this.headOfficeMoves(cur), cur, q.from, q.to, o ? { asOf: o.as_of, minor: BigInt(o.amount_minor) } : null, null, false);
       return { book: 'CASH' as const, branch: null, headOffice: true, ...book };
     });
@@ -143,7 +170,7 @@ export class BooksService {
         LEFT JOIN guest fg ON fg.tenant_id = f.tenant_id AND fg.id = f.guest_id LEFT JOIN company c ON c.tenant_id = f.tenant_id AND c.id = coalesce(f.company_id, r.company_id)
       WHERE p.payment_account_id = ${accountId} AND p.status = 'CAPTURED' AND p.currency = ${cur}
       UNION ALL
-      SELECT 'COMPANY', x.id, x.received_on::text, x.created_at, NULL, NULL, co.name, 'COMPANY_RECEIPT', NULL, NULL, x.reference, x.method, x.amount_minor, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL
+      SELECT 'COMPANY', x.id, coalesce(x.cleared_on, x.received_on)::text, x.created_at, NULL, NULL, co.name, 'COMPANY_RECEIPT', NULL, NULL, x.reference, x.method, x.amount_minor, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL
       FROM ar_receipt x JOIN company co ON co.tenant_id = x.tenant_id AND co.id = x.company_id
       WHERE x.payment_account_id = ${accountId} AND x.status = 'CAPTURED' AND x.currency = ${cur}
       UNION ALL ${this.depositMoves(sql`d.payment_account_id = ${accountId}`, sql`e.payment_account_id = ${accountId}`, cur)}
@@ -176,27 +203,41 @@ export class BooksService {
       WHERE p.property_id = ${branchId} AND p.method = 'CASH' AND p.status = 'CAPTURED' AND p.currency = ${cur}
       UNION ALL ${this.depositMoves(sql`d.property_id = ${branchId} AND d.method = 'CASH'`, sql`e.property_id = ${branchId} AND e.method = 'CASH'`, cur)}
       UNION ALL
-      SELECT 'HANDOVER', h.id, h.business_date::text, h.created_at, h.property_id, pr.name, h.received_by_name, 'HANDOVER', NULL, NULL, NULL, 'CASH', 0, h.amount_minor, NULL, h.note, NULL, NULL, NULL, 0, u.full_name, NULL
-      FROM cash_handover h JOIN property pr ON pr.tenant_id = h.tenant_id AND pr.id = h.property_id LEFT JOIN staff_user u ON u.tenant_id = h.tenant_id AND u.id = h.created_by
+      SELECT 'HANDOVER', h.id, h.business_date::text, h.created_at, h.property_id, pr.name, h.received_by_name, CASE WHEN ca.id IS NULL THEN 'HANDOVER' ELSE 'HANDOVER_TO' END, ca.name, NULL, NULL, 'CASH', 0, h.amount_minor, NULL, h.note, NULL, NULL, NULL, 0, u.full_name, NULL
+      FROM cash_handover h ${placeJoin} LEFT JOIN cash_account ca ON ca.tenant_id = h.tenant_id AND ca.id = ${place} JOIN property pr ON pr.tenant_id = h.tenant_id AND pr.id = h.property_id LEFT JOIN staff_user u ON u.tenant_id = h.tenant_id AND u.id = h.created_by
       WHERE h.property_id = ${branchId} AND h.currency = ${cur} AND h.amount_minor > 0
-      UNION ALL ${this.entryMoves(sql`e.book = 'CASH' AND e.property_id = ${branchId}`)}`;
+      UNION ALL ${this.entryMoves(sql`e.book = 'CASH' AND e.property_id = ${branchId} AND e.cash_account_id IS NULL`)}`;
   }
 
-  /** Every movement of head office's cash: what each branch handed over, and what head office entered (banked, spent, issued as petty cash). */
-  private headOfficeMoves(cur: string) {
+  /** The cash the branches handed over to head office, or to a cash account (its id). */
+  private handedIn(to: string | null, cur: string) {
     return sql`
       SELECT 'HANDOVER_IN' AS src, h.id, h.business_date::text AS d, h.created_at AS at, h.property_id AS branch_id, pr.name AS branch, coalesce(u.full_name, pr.name) AS party, 'HANDOVER_IN' AS what,
         h.received_by_name AS doc, NULL::text AS no, NULL::text AS reference, 'CASH'::text AS method, h.amount_minor AS inn, 0::bigint AS out,
         NULL::text AS category, h.note AS purpose, NULL::uuid AS transfer_id, NULL::timestamptz AS voided_at, NULL::text AS void_reason, 0 AS files, u.full_name AS by, NULL::int AS seq
-      FROM cash_handover h JOIN property pr ON pr.tenant_id = h.tenant_id AND pr.id = h.property_id LEFT JOIN staff_user u ON u.tenant_id = h.tenant_id AND u.id = h.created_by
-      WHERE h.currency = ${cur} AND h.amount_minor > 0
+      FROM cash_handover h ${placeJoin} JOIN property pr ON pr.tenant_id = h.tenant_id AND pr.id = h.property_id LEFT JOIN staff_user u ON u.tenant_id = h.tenant_id AND u.id = h.created_by
+      WHERE h.currency = ${cur} AND h.amount_minor > 0 AND ${to ? sql`${place} = ${to}::uuid` : sql`${place} IS NULL`}`;
+  }
+  /** Every movement of a cash account's cash: what its branches handed over, and what was paid from it or moved in and out. */
+  private accountMoves(id: string, cur: string) { return sql`${this.handedIn(id, cur)} UNION ALL ${this.entryMoves(sql`e.book = 'CASH' AND e.cash_account_id = ${id}`)}`; }
+  /** What a cash account holds now: its opening balance and everything since. */
+  async cashAccountBalance(trx: Trx, id: string): Promise<bigint> {
+    const cur = (await trx.selectFrom('cash_account').select('currency').where('id', '=', id).executeTakeFirstOrThrow()).currency.trim();
+    const o = await trx.selectFrom('book_opening').select(['as_of', 'amount_minor']).where('cash_account_id', '=', id).executeTakeFirst();
+    const s = (await sql<{ s: string }>`SELECT coalesce(sum(m.inn - m.out), 0)::text AS s FROM (${this.accountMoves(id, cur)}) m WHERE m.voided_at IS NULL ${o ? sql`AND m.d >= ${o.as_of}` : sql``}`.execute(trx)).rows[0]!.s;
+    return BigInt(s) + BigInt(o?.amount_minor ?? 0);
+  }
+  /** Every movement of head office's cash: what each branch handed over, and what head office entered (banked, spent, issued as petty cash). */
+  private headOfficeMoves(cur: string) {
+    return sql`
+      ${this.handedIn(null, cur)}
       UNION ALL
       -- petty cash issued from head office cash before head office kept this book: only the petty cash side was written
       SELECT 'PETTY_ISSUE', e.id, e.entry_date::text, e.created_at, e.property_id, pr.name, pr.name, 'PETTY_ISSUE', NULL, NULL, e.reference, 'CASH', 0, e.amount_minor, NULL, e.purpose, NULL, NULL, NULL, 0, u.full_name, NULL
       FROM book_entry e JOIN property pr ON pr.tenant_id = e.tenant_id AND pr.id = e.property_id LEFT JOIN staff_user u ON u.tenant_id = e.tenant_id AND u.id = e.created_by
       WHERE e.book = 'PETTY' AND e.kind = 'TRANSFER' AND e.direction = 'IN' AND e.voided_at IS NULL AND e.currency = ${cur}
         AND NOT EXISTS (SELECT 1 FROM book_entry o WHERE o.tenant_id = e.tenant_id AND o.transfer_id = e.transfer_id AND o.id <> e.id)
-      UNION ALL ${this.entryMoves(sql`e.book = 'CASH' AND e.property_id IS NULL`)}`;
+      UNION ALL ${this.entryMoves(sql`e.book = 'CASH' AND e.property_id IS NULL AND e.cash_account_id IS NULL`)}`;
   }
 
   private depositMoves(taken: ReturnType<typeof sql>, refunded: ReturnType<typeof sql>, cur: string) {
@@ -229,8 +270,8 @@ export class BooksService {
     const rows = (await sql<Move>`SELECT * FROM (${moves}) m WHERE m.d >= ${start} AND m.d <= ${to} ${since} ${only} ORDER BY m.d, m.at, m.id`.execute(trx)).rows;
     // the other half of a move between books, so each says where the money came from or went to
     const tids = [...new Set(rows.filter((r) => r.src === 'ENTRY').map((r) => r.transfer_id).filter((x): x is string => !!x))];
-    const halves = tids.length ? await trx.selectFrom('book_entry as e').leftJoin('payment_account as a', 'a.id', 'e.payment_account_id').leftJoin('property as p', 'p.id', 'e.property_id')
-      .select(['e.id', 'e.transfer_id', 'e.book', 'p.name as branch', 'a.name', 'a.bank_name', last4.as('last4')]).where('e.transfer_id', 'in', tids).execute() : [];
+    const halves = tids.length ? await trx.selectFrom('book_entry as e').leftJoin('payment_account as a', 'a.id', 'e.payment_account_id').leftJoin('property as p', 'p.id', 'e.property_id').leftJoin('cash_account as c', 'c.id', 'e.cash_account_id')
+      .select(['e.id', 'e.transfer_id', 'e.book', 'p.name as branch', 'c.name as cash_account', 'a.name', 'a.bank_name', last4.as('last4')]).where('e.transfer_id', 'in', tids).execute() : [];
     // a card settlement's line says what arrived in the bank and what the bank kept, for that branch
     const sids = rows.filter((r) => r.src === 'SETTLEMENT').map((r) => r.id);
     const shares = new Map((sids.length ? await trx.selectFrom('card_settlement_share').select(['id', 'gross_minor', 'fee_minor', 'net_minor']).where('id', 'in', sids).execute() : []).map((x) => [x.id, x]));
@@ -244,7 +285,7 @@ export class BooksService {
       return {
         key: `${m.src}:${m.id}`, source: m.src, id: m.id, date: m.d, branch: m.branch_id ? { id: m.branch_id, name: m.branch } : null, party: m.party, what: m.what, doc: m.doc, receiptNo: m.no, reference: m.reference, method: m.method,
         in: i > 0n ? fmt(i, cur) : null, out: o > 0n ? fmt(o, cur) : null, balance: live ? fmt(run, cur) : null,
-        entry: m.src === 'ENTRY' ? { id: m.id, number: number(book, m.seq!), category: m.category, purpose: m.purpose, files: m.files, by: m.by, voided: m.voided_at ? { at: m.voided_at, reason: m.void_reason } : null, transferWith: other ? (other.book === 'BANK' ? accountLabel(other) : `${other.book === 'CASH' ? 'Cash' : 'Petty cash'} · ${other.branch ?? ''}`) : null }
+        entry: m.src === 'ENTRY' ? { id: m.id, number: number(book, m.seq!), category: m.category, purpose: m.purpose, files: m.files, by: m.by, voided: m.voided_at ? { at: m.voided_at, reason: m.void_reason } : null, transferWith: other ? (other.book === 'BANK' ? accountLabel(other) : other.book === 'CASH' ? cashLabel(other) : `Petty cash · ${other.branch ?? ''}`) : null }
           : null,
         settlement: m.src === 'SETTLEMENT' ? { id: m.transfer_id!, number: m.doc!, gross: fmt(shares.get(m.id)?.gross_minor ?? 0, cur), fee: fmt(shares.get(m.id)?.fee_minor ?? 0, cur), received: fmt(shares.get(m.id)?.net_minor ?? 0, cur), by: m.by, undone: m.voided_at ? { at: m.voided_at, reason: m.void_reason } : null } : null,
         note: m.src !== 'ENTRY' ? m.purpose : null,
@@ -263,11 +304,19 @@ export class BooksService {
 
   // ───────────── entering money ─────────────
   /** The book an entry or a transfer side goes into: the account or branch it names, checked, and its currency. */
-  async side(trx: Trx, s: { book: Book; accountId?: string; branchId?: string; headOffice?: true }) {
+  async side(trx: Trx, s: { book: Book; accountId?: string; branchId?: string; headOffice?: true; cashAccountId?: string }) {
+    if (s.cashAccountId && (s.book === 'BANK' || s.headOffice)) throw err(400, 'VALIDATION_FAILED', 'A cash account is a cash book of its own');
+    if (s.cashAccountId) {
+      const a = await trx.selectFrom('cash_account').select(['id', 'name', 'currency', 'status']).where('id', '=', s.cashAccountId).executeTakeFirst();
+      if (!a) throw err(404, 'NOT_FOUND', 'No such cash account'); if (a.status !== 'ACTIVE') throw err(409, 'ACCOUNT_CLOSED', 'That cash account is closed');
+      if (s.branchId && !(await trx.selectFrom('property').select('id').where('id', '=', s.branchId).executeTakeFirst())) throw err(400, 'BRANCH_UNKNOWN', 'That branch does not exist');
+      const o = await trx.selectFrom('book_opening').select('as_of').where('cash_account_id', '=', a.id).executeTakeFirst();
+      return { book: 'CASH' as const, accountId: null, branchId: s.branchId ?? null, cashAccountId: a.id, currency: a.currency.trim(), label: `Cash · ${a.name}`, startsOn: o?.as_of ?? null };
+    }
     if (s.headOffice && (s.book === 'BANK' || s.branchId)) throw err(400, 'VALIDATION_FAILED', 'Head office is a cash book of its own: choose it, or a branch, not both');
     if (s.headOffice) {
-      const o = await trx.selectFrom('book_opening').select('as_of').where('book', '=', 'CASH').where('property_id', 'is', null).executeTakeFirst();
-      return { book: 'CASH' as const, accountId: null, branchId: null, currency: await this.hoCurrency(trx), label: 'Cash · Head office', startsOn: o?.as_of ?? null };
+      const o = await trx.selectFrom('book_opening').select('as_of').where('book', '=', 'CASH').where('property_id', 'is', null).where('cash_account_id', 'is', null).executeTakeFirst();
+      return { book: 'CASH' as const, accountId: null, branchId: null, cashAccountId: null, currency: await this.hoCurrency(trx), label: 'Cash · Head office', startsOn: o?.as_of ?? null };
     }
     if (s.book === 'BANK') {
       if (!s.accountId) throw err(400, 'VALIDATION_FAILED', 'Choose the bank account');
@@ -275,12 +324,12 @@ export class BooksService {
       if (!a) throw err(404, 'NOT_FOUND', 'No such account'); if (a.status !== 'ACTIVE') throw err(409, 'ACCOUNT_CLOSED', 'That account is closed');
       if (s.branchId && !(await trx.selectFrom('property').select('id').where('id', '=', s.branchId).executeTakeFirst())) throw err(400, 'BRANCH_UNKNOWN', 'That branch does not exist');
       const o = await trx.selectFrom('book_opening').select('as_of').where('book', '=', 'BANK').where('payment_account_id', '=', a.id).executeTakeFirst();
-      return { book: 'BANK' as const, accountId: a.id, branchId: s.branchId ?? null, currency: a.currency, label: accountLabel(a), startsOn: o?.as_of ?? null };
+      return { book: 'BANK' as const, accountId: a.id, branchId: s.branchId ?? null, cashAccountId: null, currency: a.currency, label: accountLabel(a), startsOn: o?.as_of ?? null };
     }
     if (!s.branchId) throw err(400, 'VALIDATION_FAILED', 'Choose the branch, or head office');
     const p = await trx.selectFrom('property').select(['id', 'name', 'currency']).where('id', '=', s.branchId).executeTakeFirst(); if (!p) throw err(400, 'BRANCH_UNKNOWN', 'That branch does not exist');
     const o = await trx.selectFrom('book_opening').select('as_of').where('book', '=', 'CASH').where('property_id', '=', p.id).executeTakeFirst();
-    return { book: 'CASH' as const, accountId: null, branchId: p.id, currency: p.currency, label: `Cash · ${p.name}`, startsOn: o?.as_of ?? null };
+    return { book: 'CASH' as const, accountId: null, branchId: p.id, cashAccountId: null, currency: p.currency, label: `Cash · ${p.name}`, startsOn: o?.as_of ?? null };
   }
   /** Head office keeps its cash in the company's base currency (the ledger's), else the currency the branches use. */
   async hoCurrency(trx: Trx): Promise<string> {
@@ -300,19 +349,20 @@ export class BooksService {
   }
 
   async record(userId: string, i: z.infer<typeof EntryIn>) {
-    if (i.book === 'CASH' && !i.branchId && !i.headOffice) throw err(400, 'VALIDATION_FAILED', 'Choose the branch, or head office');
+    if (i.book === 'CASH' && !i.branchId && !i.headOffice && !i.cashAccountId) throw err(400, 'VALIDATION_FAILED', 'Choose the branch, or head office');
     await this.scope.assert('books.record', [i.branchId ?? null]);
     return this.tdb.tx(async (trx) => {
+      if (i.cashAccountId) await this.assertCashAccount(trx, 'books.record', i.cashAccountId);
       const s = await this.side(trx, i); await this.checkDate(trx, i.date, s.startsOn);
       const minor = Money.parse(i.amount, s.currency).minor; if (minor <= 0n) throw err(400, 'AMOUNT_INVALID', 'The amount must be more than zero');
       const gl = await this.posting.accountFor(trx, i.kind, i.date, i.ledgerAccountId, i.category);
       const seq = await this.nextSeq(trx, s.book);
       const r = await trx.insertInto('book_entry').values({
-        tenant_id: currentTenant().tenantId, seq, book: s.book, payment_account_id: s.accountId, property_id: s.branchId, direction: i.kind === 'EXPENSE' ? 'OUT' : 'IN', kind: i.kind,
+        tenant_id: currentTenant().tenantId, seq, book: s.book, payment_account_id: s.accountId, property_id: s.branchId, cash_account_id: s.cashAccountId, direction: i.kind === 'EXPENSE' ? 'OUT' : 'IN', kind: i.kind,
         entry_date: i.date, amount_minor: minor.toString(), currency: s.currency, party: i.party, category: i.category ?? null, purpose: i.purpose, reference: i.reference ?? null, gl_account_id: gl, created_by: userId,
       } as never).returning('id').executeTakeFirstOrThrow();
       await this.posting.onEntry(trx, r.id);
-      await this.audit.record(trx, { action: 'books.entry.add', resourceType: 'book_entry', resourceId: r.id, propertyId: s.branchId ?? undefined, after: { book: s.book, number: number(s.book, seq), kind: i.kind, amount: i.amount, party: i.party, date: i.date, account: s.accountId } });
+      await this.audit.record(trx, { action: 'books.entry.add', resourceType: 'book_entry', resourceId: r.id, propertyId: s.branchId ?? undefined, after: { book: s.book, number: number(s.book, seq), kind: i.kind, amount: i.amount, party: i.party, date: i.date, account: s.accountId ?? s.cashAccountId } });
       return { id: r.id, number: number(s.book, seq) };
     });
   }
@@ -321,12 +371,13 @@ export class BooksService {
     return !!(await trx.selectFrom('payroll_payment').select('id').where('book_entry_id', '=', id).executeTakeFirst()) || !!(await trx.selectFrom('payroll_advance').select('id').where('book_entry_id', '=', id).executeTakeFirst());
   }
   /** An entry another part of the system makes inside its own change (payroll), for a branch. The caller has checked who may, and records it in the audit trail. */
-  async enter(trx: Trx, userId: string, i: { book: Book; accountId?: string; branchId: string; kind: 'EXPENSE' | 'RECEIPT'; date: string; minor: bigint; currency: string; party: string; category: string; purpose: string; reference: string | null; gl: string | null }) {
-    const s = await this.side(trx, { book: i.book, accountId: i.accountId, branchId: i.branchId });
+  async enter(trx: Trx, userId: string, i: { book: Book; accountId?: string; cashAccountId?: string; branchId: string; kind: 'EXPENSE' | 'RECEIPT'; date: string; minor: bigint; currency: string; party: string; category: string; purpose: string; reference: string | null; gl: string | null }) {
+    if (i.cashAccountId) await this.assertCashAccount(trx, 'books.record', i.cashAccountId);
+    const s = await this.side(trx, { book: i.book, accountId: i.accountId, cashAccountId: i.cashAccountId, branchId: i.branchId });
     if (s.currency.trim() !== i.currency.trim()) throw err(400, 'CURRENCY_MISMATCH', `Choose an account kept in ${i.currency}`);
     await this.checkDate(trx, i.date, s.startsOn); const seq = await this.nextSeq(trx, s.book);
     const r = await trx.insertInto('book_entry').values({
-      tenant_id: currentTenant().tenantId, seq, book: s.book, payment_account_id: s.accountId, property_id: i.branchId, direction: i.kind === 'EXPENSE' ? 'OUT' : 'IN', kind: i.kind,
+      tenant_id: currentTenant().tenantId, seq, book: s.book, payment_account_id: s.accountId, property_id: i.branchId, cash_account_id: s.cashAccountId, direction: i.kind === 'EXPENSE' ? 'OUT' : 'IN', kind: i.kind,
       entry_date: i.date, amount_minor: i.minor.toString(), currency: s.currency, party: i.party, category: i.category, purpose: i.purpose.slice(0, 300), reference: i.reference, gl_account_id: i.gl, created_by: userId,
     } as never).returning('id').executeTakeFirstOrThrow();
     await this.posting.onEntry(trx, r.id); return { id: r.id, number: number(s.book, seq) };
@@ -339,22 +390,25 @@ export class BooksService {
 
   /** Money moved between books: cash deposited in the bank, cash drawn from it, or between two accounts. Both halves are entered at once. */
   async transfer(userId: string, i: z.infer<typeof TransferIn>) {
-    const key = (x: z.infer<typeof Side>) => `${x.book}:${x.headOffice ? 'HO' : x.accountId ?? x.branchId ?? ''}`;
+    const key = (x: z.infer<typeof Side>) => `${x.book}:${x.headOffice ? 'HO' : x.cashAccountId ?? x.accountId ?? x.branchId ?? ''}`;
     if (key(i.from) === key(i.to)) throw err(400, 'SAME_BOOK', 'Choose two different books');
-    await this.scope.assert('books.record', [i.from.book === 'CASH' ? i.from.branchId ?? null : i.from.branchId ?? i.to.branchId ?? null, i.to.book === 'CASH' ? i.to.branchId ?? null : i.to.branchId ?? i.from.branchId ?? null]);
     return this.tdb.tx(async (trx) => {
+      // the money in a cash account belongs to the branch that handed it over, when that is one branch: a move says so unless it names another
+      for (const x of [i.from, i.to]) if (x.cashAccountId) x.branchId ??= (await this.assertCashAccount(trx, 'books.record', x.cashAccountId)) ?? undefined;
+      const touches = (x: z.infer<typeof Side>, other: z.infer<typeof Side>) => (x.cashAccountId && !x.branchId ? [] : [x.book === 'CASH' ? x.branchId ?? null : x.branchId ?? other.branchId ?? null]);
+      await this.scope.assert('books.record', [...touches(i.from, i.to), ...touches(i.to, i.from)]);
       const a = await this.side(trx, i.from); const b = await this.side(trx, i.to);
       if (a.currency !== b.currency) throw err(400, 'CURRENCY_MISMATCH', 'Both books must be in the same currency');
       await this.checkDate(trx, i.date, a.startsOn); await this.checkDate(trx, i.date, b.startsOn);
       const minor = Money.parse(i.amount, a.currency).minor; if (minor <= 0n) throw err(400, 'AMOUNT_INVALID', 'The amount must be more than zero');
       // a bank half says which branch's cash it was, so the Bank Book shows where a deposit came from
-      const branchOf = (x: typeof a, y: typeof b) => x.branchId ?? (y.book === 'CASH' ? y.branchId : null);
+      const branchOf = (x: typeof a, y: typeof b) => x.branchId ?? (x.book === 'BANK' && y.book === 'CASH' ? y.branchId : null);
       const tid = (await sql<{ id: string }>`SELECT gen_random_uuid()::text AS id`.execute(trx)).rows[0]!.id;
       const out: Array<{ id: string; number: string }> = [];
       for (const [s, other, dir] of [[a, b, 'OUT'], [b, a, 'IN']] as const) {
         const seq = await this.nextSeq(trx, s.book);
         const r = await trx.insertInto('book_entry').values({
-          tenant_id: currentTenant().tenantId, seq, book: s.book, payment_account_id: s.accountId, property_id: branchOf(s, other), direction: dir, kind: 'TRANSFER', entry_date: i.date, amount_minor: minor.toString(), currency: s.currency,
+          tenant_id: currentTenant().tenantId, seq, book: s.book, payment_account_id: s.accountId, property_id: branchOf(s, other), cash_account_id: s.cashAccountId, direction: dir, kind: 'TRANSFER', entry_date: i.date, amount_minor: minor.toString(), currency: s.currency,
           party: other.label.slice(0, 120), category: null, purpose: i.purpose, reference: i.reference ?? null, transfer_id: tid, created_by: userId,
         } as never).returning('id').executeTakeFirstOrThrow();
         out.push({ id: r.id, number: number(s.book, seq) });
@@ -376,7 +430,8 @@ export class BooksService {
       if (e.voided_at) throw err(409, 'ALREADY_VOIDED', 'This entry is already voided');
       if (all.some((x) => x.book === 'PETTY')) throw err(409, 'PETTY_ISSUE', 'This money went into petty cash. Undo the issue from Petty Cash, so the branch’s petty cash is corrected too');
       if (await this.fromPayroll(trx, id)) throw err(409, 'PAYROLL_PAYMENT', 'This entry comes from Payroll. Undo it there, on its pay run or under Advances, so the staff record is corrected too');
-      await this.scope.assert('books.record', all.map((x) => x.property_id));
+      for (const x of all) if (x.cash_account_id) await this.assertCashAccount(trx, 'books.record', x.cash_account_id);
+      await this.scope.assert('books.record', all.filter((x) => !x.cash_account_id).map((x) => x.property_id));
       await trx.updateTable('book_entry').set({ voided_by: userId, voided_at: sql`now()`, void_reason: i.reason } as never).where('id', 'in', all.map((x) => x.id)).where('voided_at', 'is', null).execute();
       await this.posting.onVoid(trx, e, i.reason);
       for (const x of all) await this.audit.record(trx, { action: 'books.entry.void', resourceType: 'book_entry', resourceId: x.id, propertyId: x.property_id ?? undefined, before: { number: number(x.book, x.seq), amount: fmt(x.amount_minor, x.currency).amount }, after: { reason: i.reason } });
@@ -387,10 +442,10 @@ export class BooksService {
   /** The expense head (ledger account) of an expense or other receipt is corrected; if it is already in the ledger, a journal moves it. Works for petty cash entries too. */
   async setAccount(userId: string, id: string, i: z.infer<typeof AccountIn>) {
     return this.tdb.tx(async (trx) => {
-      const e = await trx.selectFrom('book_entry').select(['id', 'seq', 'book', 'kind', 'direction', 'property_id', 'transfer_id', 'gl_account_id', 'category', 'voided_at']).where('id', '=', id).forUpdate().executeTakeFirst(); if (!e) throw err(404, 'NOT_FOUND', 'No such entry');
+      const e = await trx.selectFrom('book_entry').select(['id', 'seq', 'book', 'kind', 'direction', 'property_id', 'cash_account_id', 'transfer_id', 'gl_account_id', 'category', 'voided_at']).where('id', '=', id).forUpdate().executeTakeFirst(); if (!e) throw err(404, 'NOT_FOUND', 'No such entry');
       if (e.voided_at) throw err(409, 'ALREADY_VOIDED', 'This entry is voided');
       if (e.kind === 'TRANSFER') throw err(409, 'NOT_FOR_TRANSFER', 'A move between books has no expense head: it goes from one money account to the other');
-      await this.scope.assert('books.record', [e.property_id]);
+      if (e.cash_account_id) await this.assertCashAccount(trx, 'books.record', e.cash_account_id); else await this.scope.assert('books.record', [e.property_id]);
       if (await this.fromPayroll(trx, id)) throw err(409, 'PAYROLL_PAYMENT', 'This entry comes from Payroll, which sets its account');
       const to = await this.posting.check(trx, i.accountId);      // the entry is locked: two changes at once take turns, so the second moves the amount from where the first put it
       if (e.gl_account_id === to.id) return { id, account: { code: to.code, name: to.name } };
@@ -406,17 +461,18 @@ export class BooksService {
 
   /** Where a book starts: the balance on its first day, from the bank statement or the cash counted. Nothing earlier is counted. */
   async setOpening(userId: string, i: z.infer<typeof OpeningIn>) {
-    if (i.book === 'BANK') await this.scope.requireAll('books.record', 'A bank account’s opening balance'); else await this.scope.assert('books.record', [i.headOffice ? null : i.branchId ?? null]);
+    if (i.book === 'BANK') await this.scope.requireAll('books.record', 'A bank account’s opening balance'); else if (!i.cashAccountId) await this.scope.assert('books.record', [i.headOffice ? null : i.branchId ?? null]);
     return this.tdb.tx(async (trx) => {
-      const s = await this.side(trx, { book: i.book, accountId: i.accountId, branchId: i.book === 'CASH' ? i.branchId : undefined, headOffice: i.book === 'CASH' ? i.headOffice : undefined });
-      const own = s.book === 'BANK' ? sql<boolean>`payment_account_id = ${s.accountId}` : s.branchId ? sql<boolean>`property_id = ${s.branchId}` : sql<boolean>`property_id IS NULL`;      // head office: no branch
+      if (i.cashAccountId) await this.assertCashAccount(trx, 'books.record', i.cashAccountId);
+      const s = await this.side(trx, { book: i.book, accountId: i.accountId, branchId: i.book === 'CASH' && !i.cashAccountId ? i.branchId : undefined, headOffice: i.book === 'CASH' ? i.headOffice : undefined, cashAccountId: i.cashAccountId });
+      const own = s.book === 'BANK' ? sql<boolean>`payment_account_id = ${s.accountId}` : s.cashAccountId ? sql<boolean>`cash_account_id = ${s.cashAccountId}` : s.branchId ? sql<boolean>`property_id = ${s.branchId} AND cash_account_id IS NULL` : sql<boolean>`property_id IS NULL AND cash_account_id IS NULL`;      // head office: no branch
       const minor = Money.parse(i.amount.replace(/^-/, ''), s.currency).minor * (i.amount.startsWith('-') ? -1n : 1n);
       const early = await trx.selectFrom('book_entry').select(['seq']).where('book', '=', s.book).where(own).where('entry_date', '<', i.asOf).where('voided_at', 'is', null).executeTakeFirst();
       if (early) throw err(409, 'ENTRIES_BEFORE_START', `Entry ${number(s.book, early.seq)} is dated before ${i.asOf}; it would stop counting. Void it or choose an earlier date.`);
       const was = await trx.selectFrom('book_opening').selectAll().where('book', '=', s.book).where(own).executeTakeFirst();
       if (was) await trx.updateTable('book_opening').set({ as_of: i.asOf, amount_minor: minor.toString(), currency: s.currency, set_by: userId, set_at: sql`now()` } as never).where('id', '=', was.id).execute();
-      else await trx.insertInto('book_opening').values({ tenant_id: currentTenant().tenantId, book: s.book, payment_account_id: s.accountId, property_id: s.book === 'CASH' ? s.branchId : null, as_of: i.asOf, amount_minor: minor.toString(), currency: s.currency, set_by: userId } as never).execute();
-      await this.audit.record(trx, { action: 'books.opening.set', resourceType: 'book_opening', resourceId: s.accountId ?? s.branchId ?? 'HEAD_OFFICE', propertyId: s.book === 'CASH' ? s.branchId ?? undefined : undefined, before: was ? { asOf: was.as_of, amount: fmt(was.amount_minor, was.currency).amount } : undefined, after: { book: s.book, asOf: i.asOf, amount: i.amount } });
+      else await trx.insertInto('book_opening').values({ tenant_id: currentTenant().tenantId, book: s.book, payment_account_id: s.accountId, property_id: s.book === 'CASH' ? s.branchId : null, cash_account_id: s.cashAccountId, as_of: i.asOf, amount_minor: minor.toString(), currency: s.currency, set_by: userId } as never).execute();
+      await this.audit.record(trx, { action: 'books.opening.set', resourceType: 'book_opening', resourceId: s.accountId ?? s.cashAccountId ?? s.branchId ?? 'HEAD_OFFICE', propertyId: s.book === 'CASH' ? s.branchId ?? undefined : undefined, before: was ? { asOf: was.as_of, amount: fmt(was.amount_minor, was.currency).amount } : undefined, after: { book: s.book, asOf: i.asOf, amount: i.amount } });
       return { asOf: i.asOf, amount: fmt(minor, s.currency) };
     });
   }

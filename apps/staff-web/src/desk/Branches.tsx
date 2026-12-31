@@ -10,6 +10,7 @@ import { useAuth } from '../state.js';
 import { StatusBadge } from '../ui/ds.js';
 import { ErrorLine, Sheet } from '../ui/kit.js';
 import type { ReservationDetail } from './types.js';
+import { homeCountry } from '../lib/home.js';
 
 /** Phase 1, work package A6: one screen that prices a stay at every branch and books any of them, and moving a booking to another branch (docs/opera-gap-analysis/01-phase-1-plan.md). */
 interface Amount { amount: string; currency: string }
@@ -94,7 +95,7 @@ function BookHere({ branch, option, onClose, onDone }: { branch: Branch; option:
       <label>{t('crs.source')}<select value={source} onChange={(e) => setSource(e.target.value as typeof source)}>{SOURCES.map((s) => <option key={s} value={s}>{t(`src.${s}` as Key)}</option>)}</select></label>
       <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
       <div className="actions"><button className="primary" disabled={!ready || a.busy} onClick={async () => {
-        const who = guest ? { guestId: guest.id } : { guest: { fullName: name.trim(), ...(phone.trim() ? { phone: phone.trim() } : {}), nationality: 'PK' } };
+        const who = guest ? { guestId: guest.id } : { guest: { fullName: name.trim(), ...(phone.trim() ? { phone: phone.trim() } : {}), nationality: homeCountry() } };
         const x = await a.run(() => api<{ id: string; confirmationNo: string }>('POST', `/v1/properties/${branch.id}/reservations`, { ...who, source, lines: [{ quoteToken: option.quoteToken }] }, ik()));
         if (x) onDone(x.id, x.confirmationNo);
       }}>{t('crs.confirm')}</button><button onClick={onClose}>{t('common.cancel')}</button></div>

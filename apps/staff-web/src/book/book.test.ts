@@ -142,7 +142,7 @@ describe('the booking page’s rules', () => {
     expect(holdTokens(offer({ id: 'a', total: '1', priceToken: 'T' }), 2)).toEqual(['T', 'T']);
   });
   it('checks a mobile number as the server does', () => {
-    for (const ok of ['0300 1234567', '+92 300 1234567', '0092-300-1234567', '+44 20 7946 0958']) expect(phoneOk(ok), ok).toBe(true);
+    for (const ok of ['0300 1234567', '(773) 555-0123', '+92 300 1234567', '0092-300-1234567', '+44 20 7946 0958']) expect(phoneOk(ok), ok).toBe(true);
     for (const bad of ['+12 345', 'abc', '', '12', '0300 12345678901234567']) expect(phoneOk(bad), bad).toBe(false);
     expect(emailOk('a@b.pk')).toBe(true); expect(emailOk('a@b')).toBe(false); expect(emailOk('a b@c.com')).toBe(false);
   });

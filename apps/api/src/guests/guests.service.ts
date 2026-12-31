@@ -2,6 +2,7 @@ import { HttpException, Inject, Injectable, NotFoundException } from '@nestjs/co
 import { sql, type Transaction } from 'kysely';
 import type { DB } from '@hos/db';
 import type { z } from 'zod';
+import { homeCountry } from '../common/home-country.js';
 import { AuditService } from '../audit/audit.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
@@ -26,7 +27,7 @@ export class GuestsService {
         if (dup.length) throw new HttpException({ code: 'DUPLICATE_GUEST', message: 'A guest with this phone number or email already exists. Use the existing profile or confirm it is a different person.', candidates: dup.map(dto) }, 409);
       }
       const g = await trx.insertInto('guest').values({ tenant_id: currentTenant().tenantId, full_name: i.fullName.trim(), phone: i.phone ?? null, phone_norm: norm, email: i.email ?? null,
-        nationality: i.nationality ?? null, residency: residencyOf(i.nationality), vip: i.vip, notes: i.notes ?? null }).returningAll().executeTakeFirstOrThrow();
+        nationality: i.nationality ?? null, residency: residencyOf(i.nationality, await homeCountry(trx)), vip: i.vip, notes: i.notes ?? null }).returningAll().executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'guest.create', resourceType: 'guest', resourceId: g.id, after: { fullName: g.full_name, nationality: g.nationality, vip: g.vip } });
       return dto(g);
     }
@@ -74,7 +75,7 @@ export class GuestsService {
       if (i.fullName !== undefined) m.full_name = i.fullName.trim();
       if (i.phone !== undefined) { m.phone = i.phone; m.phone_norm = normalizePhone(i.phone); }
       if (i.email !== undefined) m.email = i.email;
-      if (i.nationality !== undefined) { m.nationality = i.nationality; m.residency = residencyOf(i.nationality); }
+      if (i.nationality !== undefined) { m.nationality = i.nationality; m.residency = residencyOf(i.nationality, await homeCountry(trx)); }
       if (i.vip !== undefined) m.vip = i.vip;
       if (i.doNotRent !== undefined) m.do_not_rent = i.doNotRent;
       if (i.notes !== undefined) m.notes = i.notes;

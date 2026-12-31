@@ -51,8 +51,11 @@ export interface CardPerson {
   name: string; ageGroup: 'ADULT' | 'CHILD'; guestType: GuestType; hasId: boolean; documents: Partial<Record<DocumentKey, DocRecord>>; foreign?: ForeignDetails | null; /** An accompanying adult is linked. */ hasGuardian: boolean; idExpiry?: string | null;
 }
 export interface Gap { kind: 'ID' | 'DOCUMENT' | 'DETAIL' | 'GUARDIAN'; key: string }
-export interface PersonResult { name: string; guestType: GuestType; status: 'COMPLETE' | 'EXCEPTIONS' | 'MISSING'; missing: Gap[]; exceptions: Array<{ key: string; note: string | null }> }
+export interface PersonResult { name: string; guestType: GuestType | null; status: 'COMPLETE' | 'EXCEPTIONS' | 'MISSING'; missing: Gap[]; exceptions: Array<{ key: string; note: string | null }> }
 export interface CardResult { complete: boolean; missingCount: number; exceptionCount: number; people: PersonResult[] }
+
+/** A hotel outside Pakistan: these document rules are not its own, so nothing on the card is missing by them (the main guest's ID is checked at check-in all the same). */
+export const noMatrix = (names: string[]): CardResult => ({ complete: true, missingCount: 0, exceptionCount: 0, people: names.map((name) => ({ name, guestType: null, status: 'COMPLETE', missing: [], exceptions: [] })) });
 
 /**
  * Checks the whole card. "Missing" is something required that was neither seen nor given a reason; "exceptions" are required items the desk recorded as not available, with a reason —
