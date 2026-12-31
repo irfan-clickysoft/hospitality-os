@@ -3,7 +3,7 @@ import { sql } from 'kysely';
 import { AuthorizationService } from '../authz/authorization.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
-import { chequeView } from '../companies/cheques.js';
+import { chequeView, hotelsToday } from '../companies/cheques.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { fmt } from './folio.service.js';
@@ -65,7 +65,7 @@ export class TransfersService {
         FROM ar_receipt r JOIN company c ON c.tenant_id = r.tenant_id AND c.id = r.company_id LEFT JOIN staff_user u ON u.tenant_id = r.tenant_id AND u.id = r.created_by
         WHERE r.tenant_id = ${t} AND r.status = 'PENDING_VERIFICATION' ORDER BY r.received_on, r.created_at`.execute(trx)).rows : [];
 
-      const today = new Date(this.clock.now()).toISOString().slice(0, 10);
+      const today = await hotelsToday(trx, this.clock.now());
       const items: Item[] = [
         ...pays.map((x): Item => ({ id: x.id, source: 'GUEST', kind: x.kind, method: x.method, amount: fmt(x.amount, x.currency), minor: BigInt(x.amount), currency: x.currency, date: x.bd, createdAt: x.created_at, reference: x.reference, counterparty: x.counterparty, senderBank: x.sender_bank, note: x.note,
           branch: { id: x.property_id, code: x.code, name: x.pname }, guest: x.guest, company: x.company, confirmationNo: x.confirmation_no, reservationId: x.reservation_id, folioNo: x.folio_no, withheld: null, slipCount: x.slips, enteredBy: x.who, mine: x.created_by === userId, accountId: x.account_id, guestAccountId: x.guest_account_id, sameRef: x.same_ref ?? [] })),

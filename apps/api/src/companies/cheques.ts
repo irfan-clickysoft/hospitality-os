@@ -1,4 +1,13 @@
 import { addDays, isoWeekday } from '@hos/domain-types';
+import { sql, type Transaction } from 'kysely';
+import type { DB } from '@hos/db';
+import { currentTenant } from '../tenancy/tenant-context.js';
+
+/** Today for a company's money, which belongs to no one branch: the latest date any of the business's hotels has reached on its own clock. */
+export async function hotelsToday(trx: Transaction<DB>, now: number): Promise<string> {
+  const r = await sql<{ d: string | null }>`SELECT max((to_timestamp(${now / 1000}::float8) AT TIME ZONE timezone)::date)::text AS d FROM property WHERE tenant_id = ${currentTenant().tenantId}`.execute(trx);
+  return r.rows[0]?.d ?? new Date(now).toISOString().slice(0, 10);
+}
 
 /** Payments that the company's own bank has to honour first: the money arrives days after the paper does, or not at all. */
 export const INSTRUMENTS = ['CHEQUE', 'PAY_ORDER'] as const;

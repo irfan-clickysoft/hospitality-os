@@ -179,3 +179,49 @@ describe('a cheque from a company', () => {
     void hand;
   });
 });
+
+describe('the papers and dates of a company’s cheque', () => {
+  it('counts a pay order and a cheque with the same number as the same paper, while neither was turned down', async () => {
+    const c = await company(); const po = await ok(record(c, { method: 'PAY_ORDER', reference: 'PO-777001' }), 201);
+    expect(await code(record(c, { reference: ' po-777001 ' }), 409, 'DUPLICATE_REFERENCE')).toMatchObject({ detail: expect.stringContaining('as a pay order') });
+    await ok(record(c, { method: 'BANK_TRANSFER', reference: 'PO-777001', drawnOn: undefined, paymentAccountId: meezan }), 201);              // a transfer's reference is another kind of number
+    await ok(record(await company(), { reference: 'PO-777001' }), 201);                                              // another company's paper
+    await ok(verify(po.id, { approve: false, note: 'Entered as the wrong kind' }));
+    expect((await ok(record(c, { reference: 'PO-777001' }), 201)).method).toBe('CHEQUE');
+    await code(record(c, { method: 'PAY_ORDER', reference: 'PO-777001' }), 409, 'DUPLICATE_REFERENCE');
+  });
+
+  it('takes no day after the hotel’s own today as the day it cleared, however late in the day it is', async () => {
+    const c = await company(); const r = await ok(record(c, { depositedOn: '2026-11-05', paymentAccountId: alHabib }), 201);
+    try {
+      testClock.set(zonedToUtcMs('2026-11-05', '16:00', 'Asia/Karachi'));
+      await code(verify(r.id, { approve: true, clearedOn: '2026-11-06', accountId: alHabib }), 400, 'DATE_IN_FUTURE');
+      testClock.set(zonedToUtcMs('2026-11-05', '23:50', 'Asia/Karachi'));
+      await code(verify(r.id, { approve: true, clearedOn: '2026-11-06', accountId: alHabib }), 400, 'DATE_IN_FUTURE');
+      testClock.set(zonedToUtcMs('2026-11-06', '00:10', 'Asia/Karachi'));
+      expect((await ok(verify(r.id, { approve: true, clearedOn: '2026-11-06', accountId: alHabib }))).cheque).toMatchObject({ stage: 'CLEARED', clearedOn: '2026-11-06' });
+    } finally { day('2026-11-05'); }
+  });
+
+  it('is late from the hotel’s first minute of the day after it should have cleared', async () => {
+    const c = await company(); const r = await ok(record(c, { reference: 'LATE-1', depositedOn: '2026-11-05', paymentAccountId: alHabib }), 201);
+    expect(r.cheque).toMatchObject({ stage: 'CLEARING', expectedOn: '2026-11-10', late: false });
+    const late = async () => [(await list(c)).find((x) => x.id === r.id).cheque.late,
+      (await ok(call('GET', '/v1/bank-transfers/pending', A))).banks.flatMap((b: any) => b.items).find((i: any) => i.id === r.id).cheque.late];
+    try {
+      testClock.set(zonedToUtcMs('2026-11-10', '23:50', 'Asia/Karachi')); expect(await late()).toEqual([false, false]);
+      testClock.set(zonedToUtcMs('2026-11-11', '00:30', 'Asia/Karachi')); expect(await late()).toEqual([true, true]);   // still the 10th in UTC
+    } finally { day('2026-11-05'); }
+  });
+
+  it('keeps no new paper once the payment is decided, and reads no more than the largest paper allowed', async () => {
+    const c = await company(); const r = await ok(record(c), 201); const url = `/v1/ar/receipts/${r.id}/files`;
+    await code(upload(url, O, 'big.pdf', Buffer.concat([pdf(), Buffer.alloc(11 * 1024 * 1024)])), 413, 'MEDIA_TOO_LARGE');
+    await ok(upload(url, O, 'cheque.pdf', pdf()), 201);
+    await ok(deposit(r.id)); await ok(verify(r.id, { approve: true, clearedOn: '2026-11-05', accountId: alHabib }));
+    await code(upload(url, O, 'later.pdf', pdf()), 409, 'ATTACHMENT_LOCKED');
+    const turned = await ok(record(c), 201); await ok(verify(turned.id, { approve: false, note: 'Entered twice' }));
+    await code(upload(`/v1/ar/receipts/${turned.id}/files`, O, 'later.pdf', pdf()), 409, 'ATTACHMENT_LOCKED');
+    expect((await ok(call('GET', url, A))).items).toHaveLength(1);
+  });
+});

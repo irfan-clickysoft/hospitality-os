@@ -1,8 +1,9 @@
-import { BadRequestException, Controller, Delete, Get, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Req, Res, StreamableFile } from '@nestjs/common';
+import { Controller, Delete, Get, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Req, Res, StreamableFile } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Transaction } from 'kysely';
 import type { DB } from '@hos/db';
 import { AuditService } from '../audit/audit.service.js';
+import { readUpload } from '../common/upload.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { MediaService } from '../media/media.service.js';
@@ -70,6 +71,8 @@ export class AttachmentsService {
     try {
       return await this.tdb.tx(async (trx) => {
         const info = await this.ownerInfo(trx, type, id); await this.scope.assert(PERM[type].edit, info.branches);
+        // a company's payment is checked against its papers: once it is confirmed or turned down, nothing is added to what the checker saw
+        if (type === 'AR_RECEIPT' && info.locked) throw err(409, 'ATTACHMENT_LOCKED', 'This payment is already decided, so its papers cannot change');
         const n = Number((await trx.selectFrom('finance_attachment').select((e) => e.fn.countAll().as('n')).where('owner_type', '=', DB_TYPE(type)).where('owner_id', '=', id).where('removed_at', 'is', null).executeTakeFirst())?.n ?? 0);
         if (n >= MAX_PER_OWNER) throw err(409, 'ATTACHMENT_LIMIT', `At most ${MAX_PER_OWNER} files can be kept with one entry`);
         const r = await trx.insertInto('finance_attachment').values({ tenant_id: currentTenant().tenantId, owner_type: DB_TYPE(type), owner_id: id, file_name: stored.fileName, original_name: name.slice(0, 200) || 'file', content_type: stored.contentType, size_bytes: String(stored.size), uploaded_by: userId } as never).returning('id').executeTakeFirstOrThrow();
@@ -101,11 +104,8 @@ export class AttachmentsService {
   }
 }
 
-const file = async (req: FastifyRequest) => {
-  if (!req.isMultipart()) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Send the file as an upload' });
-  const part = await req.file(); if (!part) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'No file was sent' });
-  return { name: part.filename, data: await part.toBuffer() };
-};
+/** The one file of an upload, read no further than the most a kept paper may be. */
+const file = async (req: FastifyRequest) => { const { name, data } = await readUpload(req); return { name, data }; };
 const uuid = () => new ParseUUIDPipe();
 
 /** Sends a kept file inline, never cached, and never read as anything but what it is. */
