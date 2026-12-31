@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import { Money } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
+import { AuthorizationService } from '../authz/authorization.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -44,7 +45,7 @@ const LIVE_BILL = sql`EXISTS (SELECT 1 FROM purchase_bill b JOIN supplier_bill s
  */
 @Injectable()
 export class PurchasingService {
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(FinanceService) private readonly fin: FinanceService,
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuthorizationService) private readonly authz: AuthorizationService, @Inject(AuditService) private readonly audit: AuditService, @Inject(FinanceService) private readonly fin: FinanceService,
     @Inject(SuppliersService) private readonly suppliers: SuppliersService, @Inject(MailService) private readonly mail: MailService) {}
 
   private async branch(trx: Trx, id: string) {
@@ -57,6 +58,11 @@ export class PurchasingService {
   }
   private must(o: { status: string }, ...allowed: Status[]) {
     if (!(allowed as string[]).includes(o.status)) throw err(409, 'PURCHASE_STATUS', `This cannot be done to an order that is ${o.status.toLowerCase()}`, { status: o.status });
+  }
+  /** The supplier's bills are for those who approve orders or see the books. The kitchen orders and receives, and is told only that a bill exists. */
+  private async seesBills(propertyId: string) {
+    const can = async (permission: string) => (await this.authz.check(currentTenant().actorId!, { permission, scope: { propertyId } })).effect === 'ALLOW';
+    return (await can('purchase.approve')) || (await can('finance.view'));
   }
   private names = async (trx: Trx, ids: Array<string | null>) => {
     const u = [...new Set(ids.filter((x): x is string => !!x))];
@@ -86,7 +92,7 @@ export class PurchasingService {
 
   async list(propertyId: string, q: z.infer<typeof ListQ>) {
     return this.tdb.tx(async (trx) => {
-      const p = await this.branch(trx, propertyId);
+      const p = await this.branch(trx, propertyId); const sees = await this.seesBills(propertyId);
       // an order still needs someone while it is not finished, or while its bill has not come or differs
       const rows = (await sql<{ id: string; seq: number; supplier: string; status: Status; currency: string; total_minor: string; ordered_on: string; expected_on: string | null; raised_by: string; has_bill: boolean }>`
         SELECT o.id, o.seq, s.name AS supplier, o.status, o.currency, o.total_minor::text, o.ordered_on::text, o.expected_on::text, o.raised_by, ${LIVE_BILL} AS has_bill
@@ -97,7 +103,7 @@ export class PurchasingService {
         const differs = match.some((m) => m.orderId === r.id && m.state === 'DIFFERENT');
         return { id: r.id, number: orderNo(r.seq), supplier: r.supplier, status: r.status, partly: r.status === 'SENT' && got, total: Money.ofMinor(BigInt(r.total_minor), r.currency).toDecimalString(), currency: r.currency, orderedOn: r.ordered_on, expectedOn: r.expected_on,
           late: r.status === 'SENT' && !!r.expected_on && r.expected_on < p.today, raisedBy: who.get(r.raised_by) ?? null, what: mine.map((l) => l.description).slice(0, 3).join(', ') + (mine.length > 3 ? ` +${mine.length - 3}` : ''),
-          bill: differs ? 'DIFFERENT' as const : got && waits ? 'AWAITED' as const : r.has_bill ? 'IN' as const : null };
+          bill: !sees ? null : differs ? 'DIFFERENT' as const : got && waits ? 'AWAITED' as const : r.has_bill ? 'IN' as const : null };
       });
       return { today: p.today, items: q.show === 'all' ? items : items.filter((i) => ['PENDING', 'REJECTED', 'APPROVED', 'SENT'].includes(i.status) || i.bill === 'DIFFERENT' || i.bill === 'AWAITED') };
     });
@@ -114,7 +120,7 @@ export class PurchasingService {
       const bills = (await sql<{ id: string; bill_no: string; bill_date: string; total: string; reversed: boolean; vstatus: string; voucher_id: string; created_by: string; accepted_by: string | null; accept_note: string | null; paid: string }>`
         SELECT s.id, s.bill_no, s.bill_date::text, s.total_minor::text AS total, s.paid_minor::text AS paid, s.reversed, v.status AS vstatus, v.id AS voucher_id, b.created_by, b.accepted_by, b.accept_note
         FROM purchase_bill b JOIN supplier_bill s ON s.tenant_id = b.tenant_id AND s.id = b.bill_id JOIN voucher v ON v.tenant_id = s.tenant_id AND v.id = s.voucher_id WHERE b.order_id = ${id} ORDER BY b.created_at`.execute(trx)).rows;
-      const match = await orderBills(trx, { orderIds: [id] });
+      const match = await orderBills(trx, { orderIds: [id] }); const sees = await this.seesBills(propertyId);
       const who = await this.names(trx, [o.raised_by, o.decided_by, o.sent_by, o.ended_by, ...gr.flatMap((g) => [g.received_by, g.voided_by]), ...bills.flatMap((b) => [b.created_by, b.accepted_by])]);
       const n = (x: string | null) => (x ? who.get(x) ?? null : null);
       const diff = (d: Difference) => (d.kind === 'QTY' ? { kind: d.kind, what: d.what, billed: String(d.billed), agreed: String(d.received), unit: d.unit } : { kind: d.kind, what: d.what, billed: f(d.billedMinor), agreed: d.kind === 'PRICE' ? f(d.agreedMinor) : null, unit: null });
@@ -125,10 +131,11 @@ export class PurchasingService {
         supplier: { id: o.supplier_id, name: o.supplier, phone: o.supplier_phone, email: o.supplier_email, contact: o.supplier_contact },
         raisedBy: n(o.raised_by), raisedAt: o.raised_at, mine: o.raised_by === me, decidedBy: n(o.decided_by), decidedAt: o.decided_at, decisionNote: o.decision_note, withinLimit: !o.decided_by && !['PENDING', 'REJECTED', 'CANCELLED'].includes(o.status),
         sentBy: n(o.sent_by), sentAt: o.sent_at, sentHow: o.sent_how, sentTo: o.sent_to, endedBy: n(o.ended_by), endedAt: o.ended_at, endReason: o.end_reason,
-        lines: ls.map((l) => ({ id: l.id, stockItemId: l.stock_item_id, description: l.description, qty: Number(l.qty), unit: l.unit, price: f(l.price_minor), total: f(l.total_minor), received: Number(l.received), billed: Number(l.billed), account: last.find((x) => x.line_id === l.id)?.code ?? null })),
+        lines: ls.map((l) => ({ id: l.id, stockItemId: l.stock_item_id, description: l.description, qty: Number(l.qty), unit: l.unit, price: f(l.price_minor), total: f(l.total_minor), received: Number(l.received), billed: sees ? Number(l.billed) : null, account: sees ? last.find((x) => x.line_id === l.id)?.code ?? null : null })),
         receipts: gr.map((g) => ({ id: g.id, number: `${orderNo(o.seq)}/${g.seq}`, on: g.received_on, note: g.note, by: n(g.received_by), voided: !!g.voided_at, voidReason: g.void_reason, voidedBy: n(g.voided_by),
           lines: gl.filter((x) => x.receipt_id === g.id).map((x) => { const l = ls.find((y) => y.id === x.order_line_id)!; return { lineId: l.id, description: l.description, unit: l.unit, qty: Number(x.qty) }; }) })),
-        bills: bills.map((b) => { const m = match.get(b.id); return { id: b.id, billNo: b.bill_no, billDate: b.bill_date, total: f(b.total), paid: f(b.paid), voucherId: b.voucher_id, voucherStatus: b.reversed ? 'REVERSED' : b.vstatus, state: m?.state ?? null, differences: (m?.differences ?? []).map(diff), recordedBy: n(b.created_by), mine: b.created_by === me, acceptedBy: n(b.accepted_by), acceptNote: b.accept_note }; }) };
+        hasBill: match.size > 0, seesBills: sees,
+        bills: (sees ? bills : []).map((b) => { const m = match.get(b.id); return { id: b.id, billNo: b.bill_no, billDate: b.bill_date, total: f(b.total), paid: f(b.paid), voucherId: b.voucher_id, voucherStatus: b.reversed ? 'REVERSED' : b.vstatus, state: m?.state ?? null, differences: (m?.differences ?? []).map(diff), recordedBy: n(b.created_by), mine: b.created_by === me, acceptedBy: n(b.accepted_by), acceptNote: b.accept_note }; }) };
     });
   }
 

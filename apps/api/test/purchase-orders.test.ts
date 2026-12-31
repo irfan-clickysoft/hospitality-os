@@ -191,6 +191,15 @@ describe('inbox, list and other businesses', () => {
     const id = (await call('POST', u(w, 'stock-items'), k.O, { name: 'Sugar', unit: 'g', cost: '150', costPer: 'kg', reorderLevel: 3000 })).json().id;
     expect((await ok(call('GET', PO('/options'), chef))).stock.find((s: any) => s.id === id)).toMatchObject({ orderUnit: 'kg', onHand: 0, reorderLevel: 3, low: true, price: '150.00' });
   });
+  it('the kitchen orders and receives, but is not shown the supplier’s bill: only that there is one', async () => {
+    const s = await sent(); await ok(call('POST', PO(`/${s.id}/receipts`), cook, { lines: [{ lineId: s.lines[0].id, qty: 8 }] }), 201);
+    await ok(call('POST', PO(`/${s.id}/bills`), acc, billOf(s)), 201);
+    for (const h of [chef, cook]) {
+      const d = await ok(call('GET', PO(`/${s.id}`), h)); expect(d).toMatchObject({ hasBill: true, bills: [] }); expect(d.lines[0]).toMatchObject({ received: 8, billed: null, account: null });
+      expect((await ok(call('GET', PO('?show=all'), h))).items.find((x: any) => x.id === s.id).bill).toBeNull();
+    }
+    for (const h of [mgr, acc, bfm]) { const d = await ok(call('GET', PO(`/${s.id}`), h)); expect(d.bills[0].state).toBe('DIFFERENT'); expect(d.lines[0].billed).toBe(10); }
+  });
   it('another business sees none of it', async () => {
     const o = await order(); const T2 = await provision(k.app, 'purch2'); const r = await call('GET', PO(`/${o.id}`), as(T2.tenantId, T2.ownerUserId)); expect([403, 404]).toContain(r.statusCode);
   });

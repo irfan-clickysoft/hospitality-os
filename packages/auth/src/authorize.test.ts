@@ -107,9 +107,9 @@ describe('role templates', () => {
     for (const k of ['front_desk_agent', 'cashier']) for (const p of ['report.center', 'report.view', 'report.schedule', 'management.view', 'company.view', 'company.manage']) expect(ROLE_TEMPLATES.find((x) => x.key === k)!.permissions, `${k} ${p}`).not.toContain(p);
     for (const r of ROLE_TEMPLATES) if (['report.view', 'management.view', 'report.schedule'].some((p) => r.permissions.includes(p))) expect(r.permissions, r.key).toContain('report.center');
   });
-  it('the kitchen has its orders, menu and recipes, and can say that something is broken; nothing of the bookings, bills, reports or repairs', () => {
+  it('the kitchen has its orders, menu and recipes, can say that something is broken, and sees and receives purchase orders (only the head chef writes them, nobody there approves them); nothing of the bookings, bills, reports or repairs', () => {
     const of = (k: string) => [...ROLE_TEMPLATES.find((x) => x.key === k)!.permissions].sort();
-    expect(of('kitchen_cook')).toEqual(['fnb.manage', 'fnb.order', 'maintenance.request']); expect(of('head_chef')).toEqual(['fnb.manage', 'fnb.order', 'maintenance.request', 'menu.manage', 'recipe.approve']); expect(of('kitchen_support')).toEqual(['fnb.order']);
+    expect(of('kitchen_cook')).toEqual(['fnb.manage', 'fnb.order', 'maintenance.request', 'purchase.receive', 'purchase.view']); expect(of('head_chef')).toEqual(['fnb.manage', 'fnb.order', 'maintenance.request', 'menu.manage', 'purchase.raise', 'purchase.receive', 'purchase.view', 'recipe.approve']); expect(of('kitchen_support')).toEqual(['fnb.order']);
   });
   it('whoever runs a kitchen can change its menu and prices, except the cook', () => {
     for (const r of ROLE_TEMPLATES) expect(r.permissions.includes('menu.manage'), r.key).toBe(r.permissions.includes('fnb.manage') && r.key !== 'kitchen_cook');

@@ -15,12 +15,12 @@ type Status = 'PENDING' | 'REJECTED' | 'APPROVED' | 'SENT' | 'RECEIVED' | 'CLOSE
 type Tone = 'neutral' | 'warn' | 'clean' | 'urgent';
 const TONE: Record<Status, Tone> = { PENDING: 'warn', REJECTED: 'urgent', APPROVED: 'clean', SENT: 'neutral', RECEIVED: 'clean', CLOSED: 'neutral', CANCELLED: 'neutral' };
 interface Row { id: string; number: string; supplier: string; status: Status; partly: boolean; total: string; currency: string; orderedOn: string; expectedOn: string | null; late: boolean; raisedBy: string | null; what: string; bill: 'DIFFERENT' | 'AWAITED' | 'IN' | null }
-interface Line { id: string; stockItemId: string | null; description: string; qty: number; unit: string; price: string; total: string; received: number; billed: number; account: string | null }
+interface Line { id: string; stockItemId: string | null; description: string; qty: number; unit: string; price: string; total: string; received: number; billed: number | null; account: string | null }
 interface Diff { kind: 'QTY' | 'PRICE' | 'EXTRA'; what: string; billed: string; agreed: string | null; unit: string | null }
 interface Bill { id: string; billNo: string; billDate: string; total: string; paid: string; voucherStatus: string; state: 'MATCHED' | 'DIFFERENT' | 'ACCEPTED' | null; differences: Diff[]; recordedBy: string | null; mine: boolean; acceptedBy: string | null; acceptNote: string | null }
 interface Receipt { id: string; number: string; on: string; note: string | null; by: string | null; voided: boolean; voidReason: string | null; voidedBy: string | null; lines: Array<{ lineId: string; description: string; unit: string; qty: number }> }
 interface Order { id: string; number: string; version: number; status: Status; currency: string; total: string; orderedOn: string; expectedOn: string | null; note: string | null; supplier: { id: string; name: string; phone: string | null; email: string | null; contact: string | null };
-  raisedBy: string | null; mine: boolean; decidedBy: string | null; decisionNote: string | null; withinLimit: boolean; sentBy: string | null; sentAt: string | null; sentHow: 'EMAIL' | 'PRINT' | 'PHONE' | null; sentTo: string | null; endedBy: string | null; endReason: string | null; lines: Line[]; receipts: Receipt[]; bills: Bill[] }
+  raisedBy: string | null; mine: boolean; decidedBy: string | null; decisionNote: string | null; withinLimit: boolean; sentBy: string | null; sentAt: string | null; sentHow: 'EMAIL' | 'PRINT' | 'PHONE' | null; sentTo: string | null; endedBy: string | null; endReason: string | null; lines: Line[]; receipts: Receipt[]; hasBill: boolean; bills: Bill[] }
 interface StockOpt { id: string; name: string; unit: 'g' | 'ml' | 'pcs'; orderUnit: string; onHand: number; reorderLevel: number | null; low: boolean; price: string }
 interface Options { today: string; currency: string; limit: string; suppliers: Array<{ id: string; name: string; email: string | null }>; stock: StockOpt[] }
 const BUY: Record<StockOpt['unit'], string[]> = { g: ['kg', 'g'], ml: ['l', 'ml'], pcs: ['pcs'] };
@@ -41,7 +41,7 @@ export function Purchases() {
   return (
     <section className="stack">
       <div className="row between wrap"><h2>{t('pur.title')}</h2>{can('purchase.raise') && <button className="primary" onClick={() => { setDone(''); setForm('new'); }}>{t('pur.new')}</button>}</div>
-      <p className="muted">{t('pur.help')}</p>
+      <p className="muted">{t(can('purchase.approve') || can('finance.view') ? 'pur.help' : 'pur.helpKitchen')}</p>
       {done && <p className="okbox" role="status">{done}</p>}
       <label>{t('pur.show')}<select value={show} onChange={(e) => setShow(e.target.value as 'open' | 'all')}><option value="open">{t('pur.showOpen')}</option><option value="all">{t('pur.showAll')}</option></select></label>
       <ErrorLine code={problem?.code} detail={problem?.detail} />
@@ -137,7 +137,7 @@ function OrderSheet({ base, id, onEdit, onChanged, onClose }: { base: string; id
             {o.status === 'SENT' && raise && <button onClick={() => go('send')}>{t('pur.sendAgain')}</button>}
             {['APPROVED', 'SENT', 'RECEIVED', 'CLOSED'].includes(o.status) && <PrintButton />}
             {raise && o.status === 'SENT' && got && <button className="link" onClick={() => go('close')}>{t('pur.closeShort')}</button>}
-            {raise && ['PENDING', 'REJECTED', 'APPROVED', 'SENT'].includes(o.status) && !got && !live.length && <button className="link" onClick={() => go('cancel')}>{t('pur.cancel')}</button>}
+            {raise && ['PENDING', 'REJECTED', 'APPROVED', 'SENT'].includes(o.status) && !got && !o.hasBill && <button className="link" onClick={() => go('cancel')}>{t('pur.cancel')}</button>}
           </div>
         </div>
         <Printable title={`${t('pur.order')} ${o.number}`}>
@@ -146,7 +146,7 @@ function OrderSheet({ base, id, onEdit, onChanged, onClose }: { base: string; id
             <div className="grid2"><p><span className="muted small">{t('pur.supplier')}</span><br /><strong><bdi>{o.supplier.name}</bdi></strong>{o.supplier.contact && <><br /><bdi>{o.supplier.contact}</bdi></>}{o.supplier.phone && <><br /><span dir="ltr">{o.supplier.phone}</span></>}</p>
               <p><span className="muted small">{t('pur.for')}</span><br /><strong><bdi>{property!.name}</bdi></strong><br />{t('pur.date', { d: full(o.orderedOn) })}{o.expectedOn && <><br />{t('pur.neededBy', { d: full(o.expectedOn) })}</>}</p></div>
             <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('pur.item')}</th><th scope="col">{t('pur.qty')}</th><th scope="col">{t('pur.price')}</th><th scope="col">{t('pur.total')}</th>{got && <th scope="col" className="no-print">{t('pur.received')}</th>}{live.length > 0 && <th scope="col" className="no-print">{t('pur.billed')}</th>}</tr></thead>
-              <tbody>{o.lines.map((l) => <tr key={l.id}><th scope="row"><bdi>{l.description}</bdi></th><td>{q(l.qty, l.unit)}</td><td>{cash(l.price)}</td><td>{cash(l.total)}</td>{got && <td className="no-print">{q(l.received, l.unit)}</td>}{live.length > 0 && <td className="no-print">{q(l.billed, l.unit)}</td>}</tr>)}</tbody>
+              <tbody>{o.lines.map((l) => <tr key={l.id}><th scope="row"><bdi>{l.description}</bdi></th><td>{q(l.qty, l.unit)}</td><td>{cash(l.price)}</td><td>{cash(l.total)}</td>{got && <td className="no-print">{q(l.received, l.unit)}</td>}{live.length > 0 && <td className="no-print">{q(l.billed ?? 0, l.unit)}</td>}</tr>)}</tbody>
               <tfoot><tr><th scope="row" colSpan={3}>{t('pur.total')}</th><td><strong>{cash(o.total)}</strong></td>{got && <td className="no-print" />}{live.length > 0 && <td className="no-print" />}</tr></tfoot></table></div>
             {o.note && <p><bdi>{o.note}</bdi></p>}
           </div>
@@ -155,7 +155,7 @@ function OrderSheet({ base, id, onEdit, onChanged, onClose }: { base: string; id
           {o.receipts.length > 0 && <><h3>{t('pur.receipts')}</h3><ul className="plain stack">{o.receipts.map((g) => (
             <li key={g.id} className="card inner stack"><div className="row wrap"><strong dir="ltr">{g.number}</strong><span>{t('pur.receivedOn', { d: d(g.on), who: g.by ?? '—' })}</span>{g.voided && <Badge tone="neutral">{t('pur.voided')}</Badge>}</div>
               <p className="small">{g.lines.map((l, i) => <span key={l.lineId}>{i > 0 && ' · '}<bdi>{l.description}: {q(l.qty, l.unit)}</bdi></span>)}{g.note && <><br /><span className="muted"><bdi>{g.note}</bdi></span></>}{g.voided && <><br /><span className="muted">{t('pur.voidedBy', { who: g.voidedBy ?? '—', why: g.voidReason ?? '' })}</span></>}</p>
-              {!g.voided && !live.length && can('purchase.receive') && <div><button className="link" onClick={() => go({ voids: g })}>{t('pur.voidReceipt')}</button></div>}</li>))}</ul></>}
+              {!g.voided && !o.hasBill && can('purchase.receive') && <div><button className="link" onClick={() => go({ voids: g })}>{t('pur.voidReceipt')}</button></div>}</li>))}</ul></>}
           {o.bills.length > 0 && <><h3>{t('pur.bills')}</h3><ul className="plain stack">{o.bills.map((b) => (
             <li key={b.id} className="card inner stack"><div className="row between wrap"><span className="row wrap"><strong dir="ltr">{b.billNo}</strong><span>{d(b.billDate)}</span>
               {b.state ? <Badge tone={b.state === 'DIFFERENT' ? 'urgent' : b.state === 'ACCEPTED' ? 'warn' : 'clean'}>{t(`pur.match.${b.state}` as Key)}</Badge> : <Badge tone="neutral">{t(`fin.sb.${b.voucherStatus}` as Key)}</Badge>}</span><strong>{cash(b.total)}</strong></div>
@@ -223,7 +223,7 @@ function BillSheet({ url, o, onClose, onDone }: { url: string; o: Order; onClose
   const { t } = useT(); const { property } = useAuth(); const { busy, problem, run } = useAction(); const [accts, setAccts] = useState<Acct[]>([]);
   useEffect(() => { void run(() => api<{ items: Acct[] }>('GET', '/v1/finance/accounts')).then((r) => r && setAccts(r.items.filter((a) => !a.isGroup && a.active && (a.type === 'EXPENSE' || a.type === 'ASSET') && !a.control))); /* eslint-disable-line react-hooks/exhaustive-deps */ }, []);
   const [f, setF] = useState({ billNo: '', billDate: property!.businessDate, dueDate: '' });
-  const due = (l: Line) => Math.max(0, round3(l.received - l.billed));
+  const due = (l: Line) => Math.max(0, round3(l.received - (l.billed ?? 0)));
   const [v, setV] = useState(o.lines.map((l) => ({ id: l.id, qty: due(l) ? String(due(l)) : '', amount: due(l) ? (Math.round(due(l) * Number(l.price) * 100) / 100).toFixed(2) : '', account: l.account ?? '' }))); const [extra, setExtra] = useState<Array<{ what: string; amount: string; account: string }>>([]);
   const set = (i: number, x: Partial<(typeof v)[number]>) => setV(v.map((y, k) => (k === i ? { ...y, ...x } : y))); const setX = (i: number, x: Partial<(typeof extra)[number]>) => setExtra(extra.map((y, k) => (k === i ? { ...y, ...x } : y)));
   const used = v.filter((x) => x.qty !== '' || x.amount !== ''); const all = [...used, ...extra]; const total = all.reduce((s, x) => s + (Number(x.amount) || 0), 0);
@@ -236,7 +236,7 @@ function BillSheet({ url, o, onClose, onDone }: { url: string; o: Order; onClose
       <p className="muted">{t('pur.billHelp')}</p>
       <div className="grid3"><label>{t('fin.billNo')}<input value={f.billNo} required maxLength={60} dir="ltr" autoFocus onChange={(e) => setF({ ...f, billNo: e.target.value })} /></label><label>{t('fin.billDate')}<input type="date" value={f.billDate} required dir="ltr" onChange={(e) => setF({ ...f, billDate: e.target.value })} /></label><label>{t('fin.dueDate')} ({t('common.optional')})<input type="date" value={f.dueDate} dir="ltr" onChange={(e) => setF({ ...f, dueDate: e.target.value })} /></label></div>
       {o.lines.map((l, i) => { const x = v[i]!; return <fieldset key={l.id} className="card inner stack"><legend><bdi>{l.description}</bdi></legend>
-        <p className="muted small">{t('pur.toBill', { got: q(l.received, l.unit), billed: q(l.billed, l.unit), price: money(l.price, o.currency) })}</p>
+        <p className="muted small">{t('pur.toBill', { got: q(l.received, l.unit), billed: q(l.billed ?? 0, l.unit), price: money(l.price, o.currency) })}</p>
         <div className="grid3"><label>{t('pur.billQty')} ({l.unit})<input inputMode="decimal" value={x.qty} dir="ltr" onChange={(e) => set(i, { qty: clean(e.target.value) })} /></label><label>{t('fin.amount')}<input inputMode="decimal" value={x.amount} dir="ltr" onChange={(e) => set(i, { amount: clean(e.target.value) })} /></label>{Pick(x.account, (a) => set(i, { account: a }), l.description)}</div></fieldset>; })}
       {extra.map((x, i) => <fieldset key={i} className="card inner stack"><legend>{t('pur.extra')}</legend><div className="grid3"><label>{t('pur.what')}<input value={x.what} maxLength={200} onChange={(e) => setX(i, { what: e.target.value })} /></label><label>{t('fin.amount')}<input inputMode="decimal" value={x.amount} dir="ltr" onChange={(e) => setX(i, { amount: clean(e.target.value) })} /></label>{Pick(x.account, (a) => setX(i, { account: a }), t('pur.extra'))}</div>
         <div><button type="button" className="link" onClick={() => setExtra(extra.filter((_, k) => k !== i))}>{t('pur.removeLine')}</button></div></fieldset>)}
