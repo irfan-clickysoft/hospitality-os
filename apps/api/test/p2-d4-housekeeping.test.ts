@@ -118,7 +118,7 @@ describe('turndown and the touch-up status', () => {
     await ok(call('POST', hk(w, `rooms/${w.room['103']}/pickup`), sup, {}), 201);
     await ok(call('PUT', hk(w, 'settings'), O(), { pickup: false }));
     expect(await hkOf(w, w.room['103']!)).toBe('DIRTY');
-    const history = await adminDb.selectFrom('room_status_event').select(['from_status', 'to_status', 'reason']).where('room_id', '=', room).orderBy('occurred_at').execute();
+    const history = await adminDb.selectFrom('room_status_event').select(['from_status', 'to_status', 'reason']).where('room_id', '=', room).orderBy('occurred_at').orderBy('seq').execute();
     expect(history.map((h) => h.to_status)).toEqual(['PICKUP', 'CLEANING', 'PICKUP', 'CLEANING', 'CLEAN']);
   });
 });

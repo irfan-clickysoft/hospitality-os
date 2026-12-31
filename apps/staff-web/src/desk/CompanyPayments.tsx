@@ -13,7 +13,7 @@ import type { Amount } from './types.js';
 
 export interface Cheque { stage: 'IN_HAND' | 'CLEARING' | 'CLEARED' | 'RETURNED' | 'REJECTED'; drawnOn: string | null; chequeDate: string | null; depositedOn: string | null; expectedOn: string | null; clearedOn: string | null; late: boolean }
 export interface Receipt {
-  id: string; companyId: string; companyName?: string; method: string; amount: Amount; withheld: Amount; total: Amount; reference: string; counterparty: string | null; receivedOn: string; status: string; withholdingRef: string | null; createdBy: string;
+  id: string; companyId: string; companyName?: string; method: string; amount: Amount; withheld: Amount; total: Amount; reference: string; counterparty: string | null; receivedOn: string; status: string; withholdingRef: string | null; createdBy: string; depositedBy?: string | null;
   decisionNote: string | null; accountId: string | null; account?: string | null; cheque: Cheque | null; files?: number; enteredBy?: string | null; decidedBy?: string | null;
 }
 const METHODS = ['BANK_TRANSFER', 'CHEQUE', 'PAY_ORDER', 'WALLET'] as const;
@@ -34,9 +34,11 @@ export function ChequeLine({ c }: { c: Cheque }) {
 /** The pictures and PDFs kept with a payment, and (while nobody has decided on it) a way to add another. */
 export function ReceiptFiles({ id, count, canAdd, onAdded }: { id: string; count: number; canAdd?: boolean; onAdded?: () => void }) {
   const { t } = useT(); const a = useAction(); const [added, setAdded] = useState(0); const n = count + added;
-  const l = useLive<{ items: Array<{ id: string }> }>(n > 0 ? `/v1/ar/receipts/${id}/files` : null, 600_000);
+  // cheques and slips show account numbers and signatures: only those who record or confirm company payments see them (as the server checks, at any branch)
+  const { me } = useAuth(); const sees = !!me?.grants.some((g) => g.permission === 'ar.receipt' || g.permission === 'ar.verify');
+  const l = useLive<{ items: Array<{ id: string }> }>(sees && n > 0 ? `/v1/ar/receipts/${id}/files` : null, 600_000);
   const add = async (files: File[]) => { for (const f of files) { if (!(await a.run(() => upload(id, f)))) return; } setAdded(added + files.length); l.reload(); onAdded?.(); };
-  if (!n && !canAdd) return null;
+  if (!sees || (!n && !canAdd)) return null;
   return (
     <span className="row chq-files">
       {(l.data?.items ?? []).map((f, i, all) => <a key={f.id} className="button" href={`/v1/ar/receipts/${id}/files/${f.id}`} target="_blank" rel="noreferrer">{t('chq.view')}{all.length > 1 ? ` ${i + 1}` : ''}</a>)}
@@ -63,7 +65,7 @@ function DepositFields({ method, drawnOn, v, onChange }: { method: string; drawn
 const depositBody = (v: Deposit) => ({ depositedOn: v.on, ...(v.account ? { paymentAccountId: v.account } : {}), ...(v.expected ? { expectedOn: v.expected } : {}) });
 
 /** What can be done next with a cheque or pay order: pay it in, then say that its money arrived or that the bank sent it back. The person who recorded it cannot say the last. */
-export function ChequeSteps({ id, method, cheque: c, accountId, mine, onDone }: { id: string; method: string; cheque: Cheque; accountId: string | null; mine: boolean; onDone: () => void }) {
+export function ChequeSteps({ id, method, cheque: c, accountId, mine, paidInByMe = false, onDone }: { id: string; method: string; cheque: Cheque; accountId: string | null; mine: boolean; paidInByMe?: boolean; onDone: () => void }) {
   const { t } = useT(); const { can, property } = useAuth(); const a = useAction();
   const [mode, setMode] = useState<'deposit' | 'arrived' | 'returned' | 'mistake' | null>(null);
   const [dep, setDep] = useState<Deposit>({ account: accountId ?? '', on: c.depositedOn ?? property!.businessDate, expected: null });
@@ -71,7 +73,7 @@ export function ChequeSteps({ id, method, cheque: c, accountId, mine, onDone }: 
   const send = async (path: string, body: object) => { if (await a.run(() => api('POST', `/v1/ar/receipts/${id}/${path}`, body))) { setMode(null); setNote(''); onDone(); } };
   const cancel = <button type="button" disabled={a.busy} onClick={() => { setMode(null); setNote(''); a.clear(); }}>{t('common.cancel')}</button>;
   const problem = <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />;
-  const decides = can('ar.verify') && !mine; const pays = can('ar.receipt');
+  const decides = can('ar.verify') && !mine && !paidInByMe; const pays = can('ar.receipt');
   if (mode === 'deposit') return (
     <div className="stack chq-step" role="group" aria-label={t('chq.markPaidIn')}>
       <DepositFields method={method} drawnOn={c.drawnOn} v={dep} onChange={(f) => setDep(f)} />{problem}
@@ -81,13 +83,13 @@ export function ChequeSteps({ id, method, cheque: c, accountId, mine, onDone }: 
     <div className="stack chq-step" role="group" aria-label={t('chq.arrived')}>
       <label>{t('chq.arrivedOn')}<input type="date" value={on} min={c.depositedOn ?? undefined} onChange={(e) => setOn(e.target.value)} dir="ltr" /></label>
       <p className="muted small">{t('chq.arrivedHelp')}</p>{problem}
-      <div className="row"><button className="primary" disabled={a.busy || !on} onClick={() => send('verify', { approve: true, clearedOn: on })}>{t('chq.confirmArrived')}</button>{cancel}</div>
+      <div className="row"><button className="primary" disabled={a.busy || !on} onClick={() => send('verify', { approve: true, clearedOn: on, accountId })}>{t('chq.confirmArrived')}</button>{cancel}</div>
     </div>);
   if (mode) return (
     <div className="stack chq-step" role="group" aria-label={t(mode === 'returned' ? 'chq.returned' : 'chq.mistake')}>
       <label>{t(mode === 'returned' ? 'chq.whyReturned' : 'chq.whyMistake')}<input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder={mode === 'returned' ? t('chq.whyReturnedEg') : ''} /></label>
       <p className="muted small">{t(mode === 'returned' ? 'chq.returnedHelp' : 'chq.mistakeHelp')}</p>{problem}
-      <div className="row"><button className="danger" disabled={a.busy || note.trim().length < 3} onClick={() => send('verify', { approve: false, returned: mode === 'returned', note: note.trim() })}>{t(mode === 'returned' ? 'chq.confirmReturned' : 'chq.confirmMistake')}</button>{cancel}</div>
+      <div className="row"><button className="danger" disabled={a.busy || note.trim().length < 3} onClick={() => send('verify', { approve: false, returned: mode === 'returned', note: note.trim(), accountId })}>{t(mode === 'returned' ? 'chq.confirmReturned' : 'chq.confirmMistake')}</button>{cancel}</div>
     </div>);
   const paidIn = c.stage === 'CLEARING';
   return (<>
@@ -97,6 +99,7 @@ export function ChequeSteps({ id, method, cheque: c, accountId, mine, onDone }: 
       {paidIn && decides && <button onClick={() => setMode('returned')}>{t('chq.returned')}</button>}
       {paidIn && pays && <button onClick={() => setMode('deposit')}>{t('chq.fixDeposit')}</button>}
       {decides && <button onClick={() => setMode('mistake')}>{t('chq.mistake')}</button>}
+      {paidIn && paidInByMe && can('ar.verify') && !mine && <span className="muted small">{t('chq.paidInByYou')}</span>}
     </div>
     {paidIn && mine && can('ar.verify') && <span className="muted small">{t('chq.yours')}</span>}
   </>);
@@ -118,7 +121,7 @@ export function CompanyPaymentList({ companyId, archived, reloadKey, onChanged }
             {r.cheque && <ChequeLine c={r.cheque} />}
             {r.status === 'REJECTED' && r.decisionNote && <span className="small">{r.decisionNote}</span>}
             <ReceiptFiles id={r.id} count={r.files ?? 0} canAdd={can('ar.receipt') && !archived && r.status === 'PENDING_VERIFICATION'} />
-            {r.cheque && r.status === 'PENDING_VERIFICATION' && !archived && <ChequeSteps id={r.id} method={r.method} cheque={r.cheque} accountId={r.accountId} mine={r.createdBy === me?.user.id} onDone={done} />}
+            {r.cheque && r.status === 'PENDING_VERIFICATION' && !archived && <ChequeSteps id={r.id} method={r.method} cheque={r.cheque} accountId={r.accountId} mine={r.createdBy === me?.user.id} paidInByMe={!!r.depositedBy && r.depositedBy === me?.user.id} onDone={done} />}
           </li>))}</ul>)}
       {items.length > 5 && !all && <div><button onClick={() => setAll(true)}>{t('chq.showAll', { n: items.length })}</button></div>}
     </section>);
