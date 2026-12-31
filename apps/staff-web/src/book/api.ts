@@ -45,6 +45,15 @@ export interface Booked {
 }
 export type Pay = 'AT_HOTEL' | 'TRANSFER';
 
+/**
+ * What a page address of a business that is there answers when it takes no bookings (code NOT_ONLINE): the hotel's name, how to call its
+ * branches (at a branch's address, that branch alone), and whether another branch takes bookings. Any other address only says NOT_FOUND.
+ */
+export interface NotOnline {
+  business: string;
+  branches: Array<{ name: string; city: string | null; phone: string | null; landline: string | null; whatsapp: string | null }>;
+  elsewhere: boolean;
+}
 /** The page of all a business's branches (step 7): each branch's page as its own address gives it, and one search's answer at each. */
 export interface BusinessPage { business: { name: string; address: string }; branches: BranchPage[] }
 export interface BusinessOffers extends Search {

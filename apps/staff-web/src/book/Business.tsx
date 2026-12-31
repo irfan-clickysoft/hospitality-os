@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { businessApi, pageApi, type BranchPage, type BusinessOffers, type BusinessPage, type Offer, type Search } from './api.js';
+import { businessApi, pageApi, type BranchPage, type BusinessOffers, type BusinessPage, type NotOnline, type Offer, type Search } from './api.js';
+import { Away } from './Away.js';
 import { ALL, askedSearch, branchHref as hrefOf, byRoom, firstSearch, fits, holdTokens, hotelOf, keep, kept, withinRooms, withoutSearch } from './flow.js';
 import { useWords } from './locale.js';
 import { CallButtons, ResultsHead, RoomCard, SearchForm } from './Search.js';
@@ -27,7 +28,7 @@ export function AllBranches({ business }: { business: string }) {
   const { t, locale } = useWords(); const trouble = useTrouble();
   const a = useMemo(() => businessApi(business), [business]);
   const [asked] = useState(() => askedSearch(window.location.search));       // the dates and guests the link brings (the hotel's website button)
-  const [page, setPage] = useState<BusinessPage | null>(null); const [failed, setFailed] = useState<string | null>(null);
+  const [page, setPage] = useState<BusinessPage | null>(null); const [failed, setFailed] = useState<string | null>(null); const [away, setAway] = useState<NotOnline | null>(null);
   const [search, setSearch] = useState<Search | null>(null); const [found, setFound] = useState<BusinessOffers | null>(null);
   const [busy, setBusy] = useState(false); const [notice, setNotice] = useState<string | null>(null);
   const searchRef = useRef<HTMLDivElement>(null); const id = useId();
@@ -51,7 +52,7 @@ export function AllBranches({ business }: { business: string }) {
       if (asked) window.history.replaceState(null, '', `${window.location.pathname}${withoutSearch(window.location.search)}`);
       setPage(p);
       if (go) setOpening(go);
-    } catch (e) { setFailed(troubleOf(e).code); }
+    } catch (e) { const x = troubleOf(e); setAway(x.code === 'NOT_ONLINE' ? (x.body.hotel as NotOnline) : null); setFailed(x.code); }
   }, [a, business, asked]);
   useEffect(() => { void load(); }, [load]);
   // the first search, once the page is there: apart from `load`, so a new render never loads the page again
@@ -76,7 +77,8 @@ export function AllBranches({ business }: { business: string }) {
     }
   };
 
-  if (!page || !search || !limits) return <Empty kind={failed} onRetry={failed && failed !== 'NOT_FOUND' ? () => void load() : undefined} />;
+  if (away && !page) return <Away business={business} hotel={away} />;
+  if (!page || !search || !limits) return <Empty kind={failed} onRetry={failed && failed !== 'NOT_FOUND' && failed !== 'NOT_ONLINE' ? () => void load() : undefined} />;
   const first = page.branches[0]!.branch;
   const logo = page.branches.every((b) => b.branch.logoUrl === first.logoUrl) ? first.logoUrl : null;
   // branches with rooms first, each in the business's own order

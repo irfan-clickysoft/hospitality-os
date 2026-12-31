@@ -1,7 +1,8 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { GIcon } from '../pages/guest/icons.js';
 import { AllBranches } from './Business.js';
-import { isCallUs, pageApi, previewApi, previewOf, stopOffers, type Booked, type BranchPage, type CallUs, type Guest, type Hold, type Offer, type Offers, type Pay, type Search, type Summary } from './api.js';
+import { isCallUs, pageApi, previewApi, previewOf, stopOffers, type Booked, type BranchPage, type CallUs, type Guest, type Hold, type NotOnline, type Offer, type Offers, type Pay, type Search, type Summary } from './api.js';
+import { Away } from './Away.js';
 import { BookedView, CallUsView, EndedView } from './Done.js';
 import { DetailsForm, HoldBar, Review, StayCard } from './Checkout.js';
 import { ALL, askedSearch, businessHref, firstSearch, fits, holdTokens, hotelOf, keep, kept, pageAt, withinRooms, withoutSearch } from './flow.js';
@@ -68,7 +69,7 @@ function StopOffers() {
 function Loaded({ business, branch, preview = null }: { business: string; branch: string; preview?: string | null }) {
   const { t, locale } = useWords(); const trouble = useTrouble();
   const a = useMemo(() => (preview ? previewApi(preview) : pageApi(business, branch)), [business, branch, preview]);
-  const [page, setPage] = useState<BranchPage | null>(null); const [failed, setFailed] = useState<string | null>(null);
+  const [page, setPage] = useState<BranchPage | null>(null); const [failed, setFailed] = useState<string | null>(null); const [away, setAway] = useState<NotOnline | null>(null);
   const [step, setStep] = useState<Step>({ k: 'search' }); const [search, setSearch] = useState<Search | null>(null); const [found, setFound] = useState<Offers | null>(null);
   const [busy, setBusy] = useState(false); const [notice, setNotice] = useState<string | null>(null); const [draft, setDraft] = useState<Guest | null>(null); const [badField, setBadField] = useState<'phone' | null>(null);
   const searchRef = useRef<HTMLDivElement>(null);
@@ -98,7 +99,7 @@ function Loaded({ business, branch, preview = null }: { business: string; branch
       if (asked) window.history.replaceState(null, '', `${window.location.pathname}${withoutSearch(window.location.search)}`);
       setPage(p);
       if (go) setOpening(go);
-    } catch (e) { setFailed(troubleOf(e).code); }
+    } catch (e) { const x = troubleOf(e); setAway(x.code === 'NOT_ONLINE' ? (x.body.hotel as NotOnline) : null); setFailed(x.code); }
   }, [a, business, branch, preview, store, asked]);
   useEffect(() => { void load(); }, [load]);
   // the link's search, once the page is there: apart from `load`, so a new render never loads the page again
@@ -148,7 +149,8 @@ function Loaded({ business, branch, preview = null }: { business: string; branch
   };
   const ended = useCallback(() => { store({ search: search ?? undefined }); setStep({ k: 'ended' }); }, [store, search]);
 
-  if (!page || !search) return <Empty kind={failed} onRetry={failed && failed !== 'NOT_FOUND' ? () => void load() : undefined} />;
+  if (away && !page) return <Away business={business} hotel={away} />;
+  if (!page || !search) return <Empty kind={failed} onRetry={failed && failed !== 'NOT_FOUND' && failed !== 'NOT_ONLINE' ? () => void load() : undefined} />;
   const holding = step.k === 'details' || step.k === 'review';
   return (
     <div className="bp" style={brandStyle(page.branch.color)}>
