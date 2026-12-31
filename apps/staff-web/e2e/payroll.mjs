@@ -1,4 +1,4 @@
-// Browser test: Payroll. The accountant adds a guard paid by bank, raises the salary, corrects it and records the last day; a manager does not see payroll at all.
+// Browser test: Payroll. The accountant adds a guard paid by bank with his identity card, family contacts and pictures, raises the salary, corrects it and records the last day; a manager does not see payroll at all.
 import { chromium } from 'playwright';
 import { BASE, mainNav, PASSWORD } from './lib.mjs';
 
@@ -17,12 +17,31 @@ const page = await signIn('accountant@sunset.local');
 check('the accountant has Payroll in the menu', await mainNav(page).getByText('Payroll', { exact: true }).first().waitFor().then(() => true, () => false));
 await open(page, 'employees'); await page.getByRole('heading', { name: 'Employees' }).waitFor();
 await page.getByRole('button', { name: 'Add an employee' }).click(); const form = page.getByRole('dialog'); const save = form.getByRole('button', { name: 'Save employee' });
-await form.getByLabel('Full name').fill(name); await form.getByLabel('Job').fill('Security guard'); await form.getByLabel(/^Monthly salary/).fill('35000');
+await form.getByLabel('Full name').fill(name); await form.getByLabel('Designation').fill('Security guard'); await form.getByLabel(/^Monthly salary/).fill('35000');
 await form.getByLabel('Paid by').selectOption('BANK'); check('a bank account is needed to pay by bank', await save.isDisabled());
 await form.getByLabel('Bank', { exact: true }).fill('SCB'); await form.getByLabel(/IBAN/).fill('PK36SCBL0000001123456703'); check('a mistyped IBAN is caught', (await form.getByText('This IBAN is not right').isVisible()) && (await save.isDisabled()));
-await form.getByLabel(/IBAN/).fill('PK36 SCBL 0000 0011 2345 6702'); await shot(page, 'add'); await save.click(); await form.waitFor({ state: 'detached' });
+await form.getByLabel(/IBAN/).fill('PK36 SCBL 0000 0011 2345 6702');
+// the rest of the record: who he is, his card, who to call, how he is employed, and the pictures
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'); const picture = (n) => ({ name: `${n}.png`, mimeType: 'image/png', buffer: png });
+await form.getByLabel("Father's name").fill('Gul Khan'); await form.getByLabel('Date of birth').fill('1990-03-05'); await form.getByLabel('Gender').selectOption('MALE');
+await form.getByLabel('CNIC number').fill('3520212345671'); await form.getByLabel('CNIC expiry date').fill('2030-01-01'); check('the card number is shown the way it is printed', (await form.getByLabel('CNIC number').inputValue()) === '35202-1234567-1');
+await form.getByLabel('Address').fill('House 4, Street 2'); await form.getByLabel('City').fill('Lahore'); await form.getByLabel('District').fill('Lahore'); await form.getByLabel('Village or town').fill('Kot Lakhpat'); await form.getByLabel('Mobile number').fill('0300 1234567');
+const first = form.getByRole('group', { name: 'Emergency contact 1' }); await first.getByLabel('Name').fill('Gul Khan'); await first.getByLabel('Relationship').fill('Father');
+check('an emergency contact needs a number too', (await form.getByText('Each emergency contact needs a name and a number').isVisible()) && (await save.isDisabled())); await first.getByLabel('Number').fill('0300 1112223');
+await form.getByRole('button', { name: 'Add another contact' }).click(); const second = form.getByRole('group', { name: 'Emergency contact 2' }); await second.getByLabel('Name').fill('Amna'); await second.getByLabel('Relationship').fill('Wife'); await second.getByLabel('Number').fill('0301 4445556');
+await form.getByLabel('Department').fill('Security'); await form.getByLabel('Employment').selectOption('CONTRACT'); await form.getByLabel('Contract ends on').fill('2030-12-31'); await form.getByLabel('Working days a week').selectOption('6');
+await form.getByLabel('Picture of the person').setInputFiles(picture('face')); await form.getByLabel('CNIC front').setInputFiles(picture('front')); await form.getByLabel('CNIC back').setInputFiles(picture('back'));
+await shot(page, 'add'); await save.click(); await form.waitFor({ state: 'detached' });
 await page.getByLabel('Find by name, job or number').fill(name); const row = page.getByRole('row').filter({ hasText: name });
 check('the list shows the salary and only the last digits of the account', /35,000/.test(await row.innerText()) && /••6702/.test(await row.innerText()));
+check('the list shows the picture, the department and that he is on a contract', (await row.locator('img.pr-face').evaluate((i) => i.complete && i.naturalWidth > 0)) && /Security guard · Security/.test(await row.innerText()) && /Contractual/.test(await row.innerText()));
+await row.getByRole('button', { name: /^Edit/ }).click(); const again = page.getByRole('dialog'); await again.getByLabel('CNIC number').waitFor();
+check('the form opens with everything that was saved', (await again.getByLabel('CNIC number').inputValue()) === '35202-1234567-1' && (await again.getByLabel("Father's name").inputValue()) === 'Gul Khan' && (await again.getByLabel('Village or town').inputValue()) === 'Kot Lakhpat'
+  && (await again.getByRole('group', { name: 'Emergency contact 2' }).getByLabel('Number').inputValue()) === '0301 4445556' && (await again.getByLabel('Working days a week').inputValue()) === '6' && (await again.getByRole('link', { name: 'View' }).count()) === 3);
+await shot(page, 'edit'); await again.getByRole('button', { name: 'Remove emergency contact 1' }).click(); await again.getByRole('button', { name: 'Remove: CNIC back' }).click(); await again.getByRole('button', { name: 'Save employee' }).click(); await again.waitFor({ state: 'detached' });
+await row.getByRole('button', { name: /^Edit/ }).click(); await again.getByLabel('CNIC number').waitFor();
+check('a contact and a picture that were removed are gone, the rest stays', (await again.getByRole('group', { name: 'Emergency contact 1' }).getByLabel('Name').inputValue()) === 'Amna' && (await again.getByRole('group', { name: 'Emergency contact 2' }).count()) === 0 && (await again.getByRole('link', { name: 'View' }).count()) === 2);
+await again.getByRole('button', { name: 'Cancel' }).click(); await again.waitFor({ state: 'detached' });
 await row.getByRole('button', { name: /^Salary of/ }).click(); const pay = page.getByRole('dialog');
 for (const [amount, why] of [['40000', 'Raise'], ['41500', 'Typed wrong before']]) { await pay.getByLabel(/^Monthly salary/).fill(amount); await pay.getByLabel('Reason').fill(why); await pay.getByRole('button', { name: 'Save salary' }).click(); await pay.getByRole('cell', { name: why }).waitFor(); }
 check('a corrected salary stays on the list, marked', await pay.getByText('Corrected').first().isVisible()); await shot(page, 'salary');

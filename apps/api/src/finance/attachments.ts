@@ -96,7 +96,7 @@ export class AttachmentsService {
   }
 }
 
-const file = async (req: FastifyRequest) => {
+export const file = async (req: FastifyRequest) => {
   if (!req.isMultipart()) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Send the file as an upload' });
   const part = await req.file(); if (!part) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'No file was sent' });
   return { name: part.filename, data: await part.toBuffer() };
@@ -104,9 +104,9 @@ const file = async (req: FastifyRequest) => {
 const uuid = () => new ParseUUIDPipe();
 
 /** Sends a kept file inline, never cached, and never read as anything but what it is. */
-function sendFile(f: Awaited<ReturnType<AttachmentsService['open']>>, reply: FastifyReply) {
+export function sendFile(f: { type: string; name: string; stream: () => NodeJS.ReadableStream }, reply: FastifyReply) {
   reply.header('Content-Type', f.type).header('Content-Disposition', `inline; filename="${f.name.replace(/[^A-Za-z0-9._-]/g, '_')}"`).header('Cache-Control', 'private, no-store').header('X-Content-Type-Options', 'nosniff');
-  return new StreamableFile(f.stream());
+  return new StreamableFile(f.stream() as never);
 }
 
 @Controller('v1/finance')
