@@ -54,7 +54,8 @@ export class MailService {
   private from() { const f = (process.env.MAIL_FROM ?? '').trim(); return /^[^\s<>"@]+@[^\s<>"@]+\.[^\s<>"@]+$/.test(f) ? f : null; }
   status() { return { configured: !!this.from() && (!!process.env.SES_REGION || this.transport.constructor !== SesTransport), from: this.from() }; }
 
-  async send(propertyId: string, userId: string | null, i: z.infer<typeof S.Send> & { html?: string }) {
+  /** `recordText` is kept in place of the text where the text carries a secret (a password link): the email goes out whole, the record does not hold it. */
+  async send(propertyId: string, userId: string | null, i: z.infer<typeof S.Send> & { html?: string; recordText?: string }) {
     const from = this.from();
     if (!this.status().configured || !from) throw fail(503, 'EMAIL_NOT_CONFIGURED', 'Email is not switched on for this system. Copy the message and send it from your own mail instead.');
     const tenantId = currentTenant().tenantId;
@@ -68,13 +69,14 @@ export class MailService {
       else if (i.purpose === 'DIGEST') { if (!(await trx.selectFrom('owner_digest').select('id').where('id', '=', i.refId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Summary not found' }); }
       else if (i.purpose === 'NIGHT_RUN') { if (!(await trx.selectFrom('night_run_attempt').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Night audit not found' }); }
       else if (i.purpose === 'BRIEF') { if (!(await trx.selectFrom('daily_brief').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Summary not found' }); }
+      else if (i.purpose === 'PASSWORD_RESET') { if (!(await trx.selectFrom('user_token').select('id').where('id', '=', i.refId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Password request not found' }); }
       else if (i.purpose === 'GROUP') { if (!(await trx.selectFrom('group_letter').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Letter not found' }); }
       else if (i.purpose === 'PROPOSAL') { if (!(await trx.selectFrom('rate_proposal').select('id').where('id', '=', i.refId).where('property_id', '=', propertyId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Proposal not found' }); }
       else if (!(await trx.selectFrom('company').select('id').where('id', '=', i.refId).executeTakeFirst())) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Company not found' });
       if (await trx.selectFrom('email_suppression').select('address').where('address', '=', i.to).executeTakeFirst()) throw fail(409, 'EMAIL_SUPPRESSED', 'This address bounced or was reported as spam before, so the system will not email it again. Check the address with the person, or ask a manager to allow it.');
       const recent = await sql<{ n: string }>`SELECT count(*)::text AS n FROM email_message WHERE tenant_id = ${tenantId} AND created_at > now() - interval '1 hour'`.execute(trx);
       if (Number(recent.rows[0]!.n) >= HOURLY_LIMIT) throw fail(429, 'EMAIL_LIMIT', 'Too many emails were sent in the last hour. Try again later.');
-      const m = await trx.insertInto('email_message').values({ tenant_id: tenantId, property_id: propertyId, purpose: i.purpose, ref_id: i.refId, to_address: i.to, subject: i.subject, body: i.text, created_by: userId } as never).returning(['id']).executeTakeFirstOrThrow();
+      const m = await trx.insertInto('email_message').values({ tenant_id: tenantId, property_id: propertyId, purpose: i.purpose, ref_id: i.refId, to_address: i.to, subject: i.subject, body: i.recordText ?? i.text, created_by: userId } as never).returning(['id']).executeTakeFirstOrThrow();
       return { id: m.id, name: p.name };
     });
     try {
