@@ -68,11 +68,12 @@ export const SECTIONS: Section[] = [
     { id: 'contracts', label: 'crm.contracts', show: any('sales.view'), Page: L(() => import('../desk/SalesContracts.js'), 'SalesContracts') },
   ] },
   { id: 'inbox', path: '/inbox', label: 'nav.inbox', icon: 'inbox', show: exceptKitchen(() => true), primary: true },
-  { id: 'tasks', path: '/tasks', label: 'nav.tasks', icon: 'tasks', show: exceptKitchen(any('maintenance.view', 'maintenance.request', 'compliance.view', 'fnb.order', 'visitor.log', 'arrivals.view_masked', 'frontdesk.check_in', 'damage.view', 'damage.report', 'case.view', 'case.report')), tabs: [
+  { id: 'tasks', path: '/tasks', label: 'nav.tasks', icon: 'tasks', show: exceptKitchen(any('maintenance.view', 'maintenance.request', 'utility.view', 'compliance.view', 'fnb.order', 'visitor.log', 'arrivals.view_masked', 'frontdesk.check_in', 'damage.view', 'damage.report', 'case.view', 'case.report')), tabs: [
     { id: 'gate', label: 'nav.gate', show: any('visitor.log', 'arrivals.view_masked'), Page: L(() => import('../desk/Gate.js'), 'Gate') },
     { id: 'hoteleye', label: 'nav.hotelEye', show: any('frontdesk.check_in'), Page: L(() => import('../desk/HotelEye.js'), 'HotelEye') },
     { id: 'closures', label: 'cl.nav', show: any('inventory.block'), Page: L(() => import('../desk/Closures.js'), 'Closures') },
     { id: 'maintenance', label: 'nav.maintenance', show: any('maintenance.view', 'maintenance.request'), Page: L(() => import('../desk/Maintenance.js'), 'Maintenance') },
+    { id: 'utilities', label: 'ut.nav', show: any('utility.view'), Page: L(() => import('../screens/Utilities.js'), 'Utilities') },
     { id: 'compliance', label: 'nav.compliance', show: any('compliance.view'), Page: L(() => import('../desk/Compliance.js'), 'Compliance') },
     { id: 'damage', label: 'dm.nav', show: any('damage.view', 'damage.report'), Page: L(() => import('../desk/Damage.js'), 'Damage') },
     { id: 'cases', label: 'cs.nav', show: any('case.view', 'case.report'), Page: L(() => import('../desk/Cases.js'), 'Cases') },

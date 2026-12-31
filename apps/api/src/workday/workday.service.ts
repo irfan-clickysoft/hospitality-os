@@ -17,6 +17,7 @@ import { requestNeeded } from '../guest-portal/request-needed.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { notReady } from '../housekeeping/status.js';
 import { incomeAuditWaiting } from '../night-audit/income-audit.js';
+import { JUMP_DAYS, daysBetween, dueState, steps as utilitySteps } from '../maintenance/utilities.js';
 
 export type Level = 'BLOCKER' | 'ACTION' | 'INFO';
 export interface Blocker { code: string; level: Level; amount?: { amount: string; currency: string } }
@@ -394,6 +395,29 @@ export class WorkdayService {
           items.push(r.late ? { id: `LAUNDRY_TICKET_LATE:${r.id}`, kind: 'LAUNDRY_TICKET_LATE', level: 'ACTION', at: r.at.toISOString(), title: `${no} · room ${r.room} · due ${r.due} · ${r.branch}` }
             : { id: `LAUNDRY_GUEST_LEAVING:${r.id}`, kind: 'LAUNDRY_GUEST_LEAVING', level: 'ACTION', at: r.at.toISOString(), title: `${no} · room ${r.room} · leaves ${r.leaves} · ${r.branch}` });
         }
+      }
+      // utilities (G3): meters whose reading is late, for whoever reads them (one item a branch); and a newest reading that used much more than the
+      // meter's usual, for whoever keeps the meters and their costs. Both are worked out from the live readings, as the screen does.
+      {
+        const [rec, keep] = await Promise.all([this.authz.allowedBranches(userId, 'utility.record'), this.authz.allowedBranches(userId, 'utility.setup')]);
+        const covers = (sc: typeof rec, b: string) => sc.all || sc.ids.includes(b);
+        const meters = rec.all || rec.ids.length || keep.all || keep.ids.length ? (await sql<{ id: string; property_id: string; branch: string; name: string; mode: 'READING' | 'AMOUNT'; read_every: 'DAY' | 'WEEK' | 'MONTH'; jump_pct: number; active: boolean; made_on: string; today: string; at: Date }>`
+          SELECT m.id, m.property_id, p.name AS branch, m.name, m.mode, m.read_every, m.jump_pct, m.active, to_char(m.created_at AT TIME ZONE p.timezone, 'YYYY-MM-DD') AS made_on,
+            to_char(now() AT TIME ZONE p.timezone, 'YYYY-MM-DD') AS today, m.created_at AS at
+          FROM utility_meter m JOIN property p ON p.tenant_id = m.tenant_id AND p.id = m.property_id WHERE m.tenant_id = ${t} AND m.active ORDER BY p.name, lower(m.name) LIMIT 400`.execute(trx)).rows : [];
+        const reads = meters.length ? (await sql<{ id: string; meter_id: string; on: string; value: string; restart: boolean; at: Date }>`
+          SELECT id, meter_id, read_on::text AS on, value::text, restart, created_at AS at FROM (SELECT r.*, row_number() OVER (PARTITION BY r.meter_id ORDER BY r.read_on DESC, r.created_at DESC, r.id DESC) AS k
+            FROM utility_reading r WHERE r.tenant_id = ${t} AND r.voided_at IS NULL) x WHERE k <= 24 ORDER BY meter_id, read_on, created_at, id`.execute(trx)).rows : [];
+        const late = new Map<string, { branch: string; names: string[]; at: Date }>();
+        for (const m of meters) {
+          const mine = reads.filter((r) => r.meter_id === m.id); const last = utilitySteps(m.mode, m.jump_pct, mine.map((r) => ({ id: r.id, on: r.on, value: Number(r.value), restart: r.restart, rateMinor: null, costMinor: null }))).steps.at(-1) ?? null;
+          if (covers(rec, m.property_id) && dueState(m, last?.on ?? null, m.made_on, m.today).late) {
+            const x = late.get(m.property_id) ?? { branch: m.branch, names: [], at: mine.at(-1)?.at ?? m.at }; x.names.push(m.name); late.set(m.property_id, x);
+          }
+          if (covers(keep, m.property_id) && last?.jump && daysBetween(last.on, m.today) <= JUMP_DAYS)
+            items.push({ id: `UTILITY_JUMP:${last.id}`, kind: 'UTILITY_JUMP', level: 'INFO', at: (mine.at(-1)?.at ?? m.at).toISOString(), title: `${m.name} · +${last.over}% · ${last.on} · ${m.branch}` });
+        }
+        for (const [pid, x] of late) items.push({ id: `UTILITY_READING_DUE:${pid}`, kind: 'UTILITY_READING_DUE', level: 'ACTION', at: x.at.toISOString(), title: `${x.names.slice(0, 4).join(', ')}${x.names.length > 4 ? ` +${x.names.length - 4}` : ''} · ${x.branch}` });
       }
       // payroll: pay runs waiting for someone who had no hand in them, and the ones sent back to whoever prepared them. No amounts here.
       {

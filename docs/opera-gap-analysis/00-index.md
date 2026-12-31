@@ -2,7 +2,7 @@
 
 **Status, 26 December 2026:** an analysis, not a plan anyone has approved. It reads the code at commit `8416ded` (#242): 124 database migrations, 794 API routes, the staff app and the guest pages. The test suite was not run for it. The OPERA Cloud side is the feature overview the founder prepared, in 30 areas, and Oracle's Property Management data sheet, which added 25 features checked against the code on 26 December 2026 ([review](02-property-management-datasheet-review.md)).
 
-**Updated 29 December 2026:** the register now counts Phase 1 Track A, Phase 2's Track D and events (F1), all merged ([PR 268](https://github.com/irfan-clickysoft/hospitality-os/pull/268) the last), and the work main shipped on its own since this analysis: each branch's booking page where guests book direct (PRs 258, 259 and 260), payroll (PR 265) and each business's own currency (PR 267). **31 December 2026:** staff attendance and leave (Phase 3 G1) are built, and so are linen and laundry (G2): the hotel's linen with its laundry batches, and guest laundry tickets charged to the bill. That takes the founder's Priority 3 list from 52% to 62%.
+**Updated 29 December 2026:** the register now counts Phase 1 Track A, Phase 2's Track D and events (F1), all merged ([PR 268](https://github.com/irfan-clickysoft/hospitality-os/pull/268) the last), and the work main shipped on its own since this analysis: each branch's booking page where guests book direct (PRs 258, 259 and 260), payroll (PR 265) and each business's own currency (PR 267). **31 December 2026:** staff attendance and leave (Phase 3 G1) are built, and so are linen and laundry (G2): the hotel's linen with its laundry batches, and guest laundry tickets charged to the bill. **1 January 2027:** electricity and utilities (G3) are built: meters, readings, and use and cost per occupied room. Together they take the founder's Priority 3 list from 52% to 66%.
 
 Stay360 covers **86%** of OPERA Cloud's functional scope today (areas 2–30, 538 features; 72% when this analysis was made on 26 December 2026). If every item planned for each phase is delivered, that becomes 89% after Phase 1, 91% after Phase 2 and 100% after Phase 3.
 
@@ -75,7 +75,7 @@ An area's score is the average of its features' scores, each feature counting th
 | 28. User management and security | P1 | 16 | 15 | 0 | 1 | 0 | 0 | 97% | 97% | 100% | 100% |
 | 29. Mobile operations | P1 | 9 | 9 | 0 | 0 | 0 | 0 | 100% | 100% | 100% | 100% |
 | 30. APIs and third-party integrations | P2 | 21 | 1 | 0 | 5 | 14 | 1 | 17% | 33% | 43% | 100% |
-| 31. Stay360 differentiators (your Priority 3) | P3 | 25 | 12 | 0 | 7 | 2 | 4 | 62% | 64% | 80% | 100% |
+| 31. Stay360 differentiators (your Priority 3) | P3 | 25 | 13 | 0 | 7 | 2 | 3 | 66% | 68% | 84% | 100% |
 
 ## Score by OPERA section (areas 2–30)
 
@@ -98,7 +98,7 @@ The windows are a proposal. They depend on the size of the team and on the found
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | Phase 1 | Jan–Jun 2027 | Complete the core PMS and open distribution | 25 | 25 | 0 | 0 | 3 | 14 | 6 | 2 | Founder Priority 1 areas from 90% to 94% |
 | Phase 2 | Jul–Dec 2027 | Enterprise capabilities | 22 | 10 | 5 | 7 | 1 | 12 | 9 | 0 | Founder Priority 2 areas from 78% to 83% |
-| Phase 3 | 2028 | Differentiators and long tail | 59 | 0 | 36 | 23 | 26 | 28 | 4 | 1 | Founder Priority 3 list from 62% to 100% |
+| Phase 3 | 2028 | Differentiators and long tail | 58 | 0 | 35 | 23 | 25 | 28 | 4 | 1 | Founder Priority 3 list from 66% to 100% |
 
 **Phase 1** — channel manager (following the channel-manager blueprint; its booking engine, the booking page, is built); central reservations across Creek, Boulevard and Ramna on one screen; billing windows and automatic routing; guest profile merge, structured preferences, VIP levels and consent; waitlist, copy booking, market segment, alerts, group check-in and check-out, undo check-out; traces, guest messages and wake-up calls; housekeeping auto-allocation and discrepancies; online deposits live once the owner signs off PayFast testing.
 
@@ -113,7 +113,7 @@ Two choices differ from the founder's first priority tables: loyalty is in Phase
 | Tier | Open | Phase 1 | Phase 2 | Phase 3 |
 |---|---:|---:|---:|---:|
 | Core | 35 | 25 | 10 | 0 |
-| Optional | 41 | 0 | 5 | 36 |
+| Optional | 40 | 0 | 5 | 35 |
 | Enterprise | 30 | 0 | 7 | 23 |
 
 ## Keeping the register current
