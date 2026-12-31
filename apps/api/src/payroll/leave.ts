@@ -1,13 +1,14 @@
 import { Body, Controller, Get, HttpCode, Inject, Injectable, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
-import type { DB, LeaveStatus } from '@hos/db';
+import type { AttendanceStatus, DB, LeaveStatus, ReplacedDay } from '@hos/db';
 import { AuditService } from '../audit/audit.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
-import { ANY, P, addDays, closedBy, date, employed, err, leaveNo, locked, type Person } from './attendance.js';
+import { ANY, P, addDays, closedBy, date, employed, err, leaveLock, leaveNo, locked, type Person } from './attendance.js';
+import { FinanceScope } from '../finance/scope.js';
 
 type Trx = Transaction<DB>;
 /** The longest one request may run, and how far ahead leave can be asked for. */
@@ -35,7 +36,6 @@ interface Req { id: string; seq: number; employee_id: string; property_id: strin
 /** What a request comes to: the days it would write on the sheet, which of them are paid, and the pay run that closes any of them. */
 interface Plan { days: string[]; paid: string[]; unpaid: string[]; lockedBy: string | null }
 const REQ = sql`id, seq, employee_id, property_id, leave_type_id, from_date::text, to_date::text, reason, status, paid_days, unpaid_days, requested_by, decided_by, decision_note`;
-export const leaveLock = (trx: Trx) => sql`SELECT pg_advisory_xact_lock(hashtext(${`leave:${currentTenant().tenantId}`}))`.execute(trx);
 
 /**
  * Staff leave. The owner sets the kinds of leave and the days of each a year. Leave is asked for at the person's branch and decided by someone other
@@ -163,20 +163,25 @@ export class LeaveService {
       if (plan.lockedBy) throw locked(plan.lockedBy);
       if (!plan.days.length) throw err(409, 'NO_LEAVE_DAYS', 'Every one of these days is already a weekly off, a holiday or a day at work');
       const paid = new Set(plan.paid);
+      // a day already marked by hand (absent, say) is kept with the leave day, to be put back if the leave is cancelled
+      const prior = new Map((await sql<{ d: string; status: AttendanceStatus; source: 'DESK' | 'CLOCK' | 'DEVICE'; note: string | null; marked_by: string; marked_at: Date }>`
+        SELECT work_date::text AS d, status, source, note, marked_by, marked_at FROM attendance_day WHERE employee_id = ${e.id} AND work_date IN (${sql.join(plan.days.map((d) => sql`${d}::date`))}) AND source <> 'LEAVE'`.execute(trx)).rows.map((x) => [x.d, x]));
       for (const d of plan.days) {
-        const v = { property_id: r.property_id, status: paid.has(d) ? 'PAID_LEAVE' as const : 'UNPAID_LEAVE' as const, time_in: null, time_out: null, overtime_minutes: 0, overtime_set: false, source: 'LEAVE' as const, note: null, marked_by: userId, marked_at: new Date(), leave_request_id: r.id };
+        const was = prior.get(d); const replaced: ReplacedDay | null = was ? { status: was.status, source: was.source, note: was.note, marked_by: was.marked_by, marked_at: was.marked_at.toISOString() } : null;
+        const v = { property_id: r.property_id, status: paid.has(d) ? 'PAID_LEAVE' as const : 'UNPAID_LEAVE' as const, time_in: null, time_out: null, overtime_minutes: 0, overtime_set: false, break_minutes: 0, source: 'LEAVE' as const, note: null, marked_by: userId, marked_at: new Date(), leave_request_id: r.id, replaced: replaced ? JSON.stringify(replaced) : null };
         await trx.insertInto('attendance_day').values({ tenant_id: currentTenant().tenantId, employee_id: e.id, work_date: d, ...v }).onConflict((oc) => oc.columns(['tenant_id', 'employee_id', 'work_date']).doUpdateSet(v)).execute();
       }
       await trx.updateTable('leave_request').set({ status: 'APPROVED', paid_days: plan.paid.length, unpaid_days: plan.unpaid.length, ...base }).where('id', '=', r.id).execute();
-      await this.audit.record(trx, { action: 'leave.approve', resourceType: 'leave_request', resourceId: r.id, propertyId: pid, after: { number: leaveNo(r.seq), employee: `EMP-${String(e.seq).padStart(4, '0')}`, kind: k.name, from: r.from_date, to: r.to_date, paidDays: plan.paid.length, unpaidDays: plan.unpaid.length } });
+      await this.audit.record(trx, { action: 'leave.approve', resourceType: 'leave_request', resourceId: r.id, propertyId: pid, after: { number: leaveNo(r.seq), employee: `EMP-${String(e.seq).padStart(4, '0')}`, kind: k.name, from: r.from_date, to: r.to_date, paidDays: plan.paid.length, unpaidDays: plan.unpaid.length, ...(prior.size ? { replaced: [...prior.values()].map((x) => ({ date: x.d, status: x.status })) } : {}) } });
       return { status: 'APPROVED' as const, paidDays: plan.paid.length, unpaidDays: plan.unpaid.length };
     });
   }
 
-  /** Takes back a request nobody has decided yet. */
+  /** Takes back a request nobody has decided yet: only whoever entered it. Anyone else who decides leave refuses it, with a reason. */
   async withdraw(pid: string, userId: string, id: string) {
     return this.tdb.tx(async (trx) => {
       const r = await this.load(trx, pid, id); if (r.status !== 'REQUESTED') throw err(409, 'LEAVE_DECIDED', 'This request has already been decided or withdrawn');
+      if (r.requested_by !== userId) throw err(403, 'NOT_YOUR_REQUEST', 'Only the person who entered this request can withdraw it. To turn it down, refuse it and say why.');
       await trx.updateTable('leave_request').set({ status: 'CANCELLED', closed_by: userId, closed_at: new Date() }).where('id', '=', r.id).execute();
       await this.audit.record(trx, { action: 'leave.withdraw', resourceType: 'leave_request', resourceId: r.id, propertyId: pid, after: { number: leaveNo(r.seq) } });
       return { status: 'CANCELLED' as const };
@@ -193,15 +198,55 @@ export class LeaveService {
       if (r.status !== 'APPROVED') throw err(409, 'LEAVE_NOT_APPROVED', 'Only approved leave can be cancelled or ended early');
       const whole = !from || from <= r.from_date;
       if (from && from > r.to_date) throw err(400, 'LEAVE_BAD_DATES', 'That day is after the leave ends');
-      const gone = (await sql<{ d: string }>`SELECT work_date::text AS d FROM attendance_day WHERE leave_request_id = ${r.id} ${whole ? sql`` : sql`AND work_date >= ${from}::date`} ORDER BY work_date`.execute(trx)).rows.map((x) => x.d);
-      for (const m of new Set(gone.map((d) => d.slice(0, 7)))) { const run = await closedBy(trx, r.employee_id, `${m}-01`); if (run) throw locked(run); }
-      if (gone.length) await trx.deleteFrom('attendance_day').where('leave_request_id', '=', r.id).where('work_date', 'in', gone).execute();
+      const gone = (await sql<{ d: string; status: AttendanceStatus; replaced: ReplacedDay | null }>`SELECT work_date::text AS d, status, replaced FROM attendance_day WHERE leave_request_id = ${r.id} ${whole ? sql`` : sql`AND work_date >= ${from}::date`} ORDER BY work_date`.execute(trx)).rows;
+      for (const m of new Set(gone.map((x) => x.d.slice(0, 7)))) { const run = await closedBy(trx, r.employee_id, `${m}-01`); if (run) throw locked(run); }
+      // a day that was marked by hand before the leave covered it is marked so again; the rest leave the sheet
+      const back = gone.filter((x) => x.replaced); const drop = gone.filter((x) => !x.replaced).map((x) => x.d);
+      for (const x of back) {
+        const w = x.replaced!;
+        await trx.updateTable('attendance_day').set({ status: w.status, source: w.source, note: w.note, marked_by: w.marked_by, marked_at: w.marked_at, leave_request_id: null, replaced: null, time_in: null, time_out: null, overtime_minutes: 0, overtime_set: false, break_minutes: 0 })
+          .where('employee_id', '=', r.employee_id).where('work_date', '=', x.d).execute();
+      }
+      if (drop.length) await trx.deleteFrom('attendance_day').where('leave_request_id', '=', r.id).where('work_date', 'in', drop).execute();
       const kept = (await sql<{ paid: number; unpaid: number }>`SELECT count(*) FILTER (WHERE status = 'PAID_LEAVE')::int AS paid, count(*) FILTER (WHERE status = 'UNPAID_LEAVE')::int AS unpaid FROM attendance_day WHERE leave_request_id = ${r.id}`.execute(trx)).rows[0]!;
       const ended = !whole && kept.paid + kept.unpaid > 0;     // nothing left of it: it is cancelled
       await trx.updateTable('leave_request').set({ status: ended ? 'APPROVED' : 'CANCELLED', ...(ended ? { to_date: addDays(from!, -1) } : {}), paid_days: kept.paid, unpaid_days: kept.unpaid, closed_by: userId, closed_at: new Date() }).where('id', '=', r.id).execute();
-      await this.audit.record(trx, { action: ended ? 'leave.end_early' : 'leave.cancel', resourceType: 'leave_request', resourceId: r.id, propertyId: pid, before: { to: r.to_date, paidDays: r.paid_days, unpaidDays: r.unpaid_days }, after: { number: leaveNo(r.seq), ...(ended ? { to: addDays(from!, -1) } : {}), daysRemoved: gone.length, paidDays: kept.paid, unpaidDays: kept.unpaid } });
-      return { status: ended ? 'APPROVED' as const : 'CANCELLED' as const, daysRemoved: gone.length, paidDays: kept.paid, unpaidDays: kept.unpaid };
+      await this.audit.record(trx, { action: ended ? 'leave.end_early' : 'leave.cancel', resourceType: 'leave_request', resourceId: r.id, propertyId: pid, before: { to: r.to_date, paidDays: r.paid_days, unpaidDays: r.unpaid_days }, after: { number: leaveNo(r.seq), ...(ended ? { to: addDays(from!, -1) } : {}), daysRemoved: gone.length, paidDays: kept.paid, unpaidDays: kept.unpaid, ...(back.length ? { markedAgain: back.map((x) => ({ date: x.d, status: x.replaced!.status })) } : {}) } });
+      // the paid days given back go to this person's later leave of the same kind that ran past the balance
+      const years = [...new Set(gone.filter((x) => x.status === 'PAID_LEAVE').map((x) => Number(x.d.slice(0, 4))))];
+      const repaid = await this.repay(trx, pid, r.employee_id, r.leave_type_id, years);
+      return { status: ended ? 'APPROVED' as const : 'CANCELLED' as const, daysRemoved: gone.length, paidDays: kept.paid, unpaidDays: kept.unpaid, markedAgain: back.length, repaid };
     });
+  }
+
+  /**
+   * Paid days given back to a balance (leave cancelled or ended early) are paid on the person's approved leave of the same kind that ran past the
+   * balance that year, earliest day first, except in a month whose pay run is submitted or approved. Each request changed is in the audit log.
+   */
+  private async repay(trx: Trx, pid: string, employeeId: string, kindId: string, years: number[]): Promise<Array<{ number: string; days: number }>> {
+    const k = (await this.kinds(trx)).find((x) => x.id === kindId); if (!k?.paid || !years.length) return [];
+    const e = await this.person(trx, employeeId); const done = new Map<string, { seq: number; dates: string[] }>();
+    for (const y of years.sort()) {
+      const taken = (await this.taken(trx, [e.id], `${y}-01-01`, `${y}-12-31`)).get(`${e.id}:${k.id}:${y}`) ?? 0;
+      let left = entitled(k.days_per_year!, e.joined_on, y) - taken; if (left <= 0) continue;
+      const days = (await sql<{ d: string; r: string; seq: number }>`SELECT a.work_date::text AS d, r.id AS r, r.seq FROM attendance_day a JOIN leave_request r ON r.tenant_id = a.tenant_id AND r.id = a.leave_request_id
+        WHERE a.employee_id = ${e.id} AND a.status = 'UNPAID_LEAVE' AND r.leave_type_id = ${k.id} AND r.status = 'APPROVED' AND a.work_date BETWEEN ${`${y}-01-01`}::date AND ${`${y}-12-31`}::date ORDER BY a.work_date`.execute(trx)).rows;
+      const closed = new Map<string, boolean>();
+      for (const x of days) {
+        if (left <= 0) break; const m = x.d.slice(0, 7);
+        if (!closed.has(m)) closed.set(m, !!(await closedBy(trx, e.id, `${m}-01`)));
+        if (closed.get(m)) continue;
+        await trx.updateTable('attendance_day').set({ status: 'PAID_LEAVE' }).where('employee_id', '=', e.id).where('work_date', '=', x.d).execute(); left--;
+        const c = done.get(x.r) ?? { seq: x.seq, dates: [] }; c.dates.push(x.d); done.set(x.r, c);
+      }
+    }
+    const out = [];
+    for (const [rid, c] of done) {
+      await sql`UPDATE leave_request SET paid_days = paid_days + ${c.dates.length}, unpaid_days = unpaid_days - ${c.dates.length} WHERE id = ${rid}`.execute(trx);
+      await this.audit.record(trx, { action: 'leave.repaid', resourceType: 'leave_request', resourceId: rid, propertyId: pid, after: { number: leaveNo(c.seq), employee: `EMP-${String(e.seq).padStart(4, '0')}`, kind: k.name, nowPaid: c.dates } });
+      out.push({ number: leaveNo(c.seq), days: c.dates.length });
+    }
+    return out;
   }
 
   async types() { return this.tdb.tx(async (trx) => (await this.kinds(trx)).map((k) => ({ id: k.id, name: k.name, paid: k.paid, daysPerYear: k.days_per_year, active: k.active }))); }
@@ -242,8 +287,9 @@ export class LeaveController {
 /** The business's kinds of leave: seen by whoever keeps attendance, set by whoever approves payroll (the owner). */
 @Controller('v1/leave/types')
 export class LeaveTypesController {
-  constructor(@Inject(LeaveService) private readonly svc: LeaveService) {}
+  constructor(@Inject(LeaveService) private readonly svc: LeaveService, @Inject(FinanceScope) private readonly scope: FinanceScope) {}
   @Get() @RequirePermission('attendance.view', ANY) list() { return this.svc.types(); }
-  @Post() @RequirePermission('payroll.approve', ANY) add(@Body() b: unknown) { return this.svc.saveType(currentTenant().actorId!, null, parse(TypeIn, b)); }
-  @Put(':id') @RequirePermission('payroll.approve', ANY) change(@Param('id', new ParseUUIDPipe()) id: string, @Body() b: unknown) { return this.svc.saveType(currentTenant().actorId!, id, parse(TypeIn, b)); }
+  // the kinds of leave hold at every branch, so they are set by someone who approves payroll everywhere
+  @Post() @RequirePermission('payroll.approve', ANY) async add(@Body() b: unknown) { const i = parse(TypeIn, b); await this.scope.requireAll('payroll.approve', 'Setting the kinds of leave'); return this.svc.saveType(currentTenant().actorId!, null, i); }
+  @Put(':id') @RequirePermission('payroll.approve', ANY) async change(@Param('id', new ParseUUIDPipe()) id: string, @Body() b: unknown) { const i = parse(TypeIn, b); await this.scope.requireAll('payroll.approve', 'Setting the kinds of leave'); return this.svc.saveType(currentTenant().actorId!, id, i); }
 }

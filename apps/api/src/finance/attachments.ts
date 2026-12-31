@@ -1,8 +1,9 @@
-import { BadRequestException, Controller, Delete, Get, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Req, Res, StreamableFile } from '@nestjs/common';
+import { Controller, Delete, Get, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Req, Res, StreamableFile } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Transaction } from 'kysely';
 import type { DB } from '@hos/db';
 import { AuditService } from '../audit/audit.service.js';
+import { readUpload } from '../common/upload.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { MediaService } from '../media/media.service.js';
@@ -18,7 +19,8 @@ type Owner = 'VOUCHER' | 'REQUEST' | 'BOOK_ENTRY' | 'PETTY_ENTRY' | 'AR_RECEIPT'
 /** A petty cash entry is a book entry kept by the branch: its bills are stored the same way and added by whoever keeps the petty cash. */
 const DB_TYPE = (t: Owner) => (t === 'PETTY_ENTRY' ? 'BOOK_ENTRY' : t);
 /** Who may see an owner's papers, and who may add or take them away. */
-const PERM: Record<Owner, { view: string; edit: string }> = { VOUCHER: { view: 'finance.view', edit: 'finance.prepare' }, REQUEST: { view: 'finance.view', edit: 'finance.prepare' }, BOOK_ENTRY: { view: 'books.view', edit: 'books.record' }, PETTY_ENTRY: { view: 'books.view', edit: 'pettycash.keep' }, AR_RECEIPT: { view: 'company.view', edit: 'ar.receipt' } };
+const PERM: Record<Owner, { view: string; edit: string }> = { VOUCHER: { view: 'finance.view', edit: 'finance.prepare' }, REQUEST: { view: 'finance.view', edit: 'finance.prepare' }, BOOK_ENTRY: { view: 'books.view', edit: 'books.record' }, PETTY_ENTRY: { view: 'books.view', edit: 'pettycash.keep' }, AR_RECEIPT: { view: 'ar.receipt', edit: 'ar.receipt' } };
+const notYours = (type: Owner) => (type === 'AR_RECEIPT' ? err(403, 'PERMISSION_DENIED', 'Only those who record or confirm company payments see their papers.') : err(403, 'BRANCH_NOT_ALLOWED', 'You do not have this permission for that branch.'));
 const RESOURCE: Record<Owner, string> = { VOUCHER: 'voucher', REQUEST: 'expense_request', BOOK_ENTRY: 'book_entry', PETTY_ENTRY: 'book_entry', AR_RECEIPT: 'ar_receipt' };
 
 /** Copies of invoices and receipts kept with a voucher (a bill, a payment, any entry) or an expense request. Stored on the server's private disk folder and opened only through a route that checks the branch. */
@@ -49,13 +51,17 @@ export class AttachmentsService {
     const r = await trx.selectFrom('expense_request').select(['property_id', 'status']).where('id', '=', id).executeTakeFirst(); if (!r) throw err(404, 'NOT_FOUND', 'No such request');
     return { branches: [r.property_id], locked: r.status === 'BILLED' || r.status === 'REJECTED' || r.status === 'CANCELLED' };
   }
-  private async mayView(type: Owner, info: { branches: Array<string | null> }) { const sc = await this.scope.of(PERM[type].view); return sc.all || info.branches.every((b) => this.scope.allows(sc, b)); }
+  private async mayView(type: Owner, info: { branches: Array<string | null> }) {
+    // a company's payment is in no branch, so no branch check stops anyone: its cheques and slips show account numbers and signatures, for those who record or confirm payments only
+    if (type === 'AR_RECEIPT') { for (const p of ['ar.receipt', 'ar.verify']) { const sc = await this.scope.of(p); if (sc.all || sc.ids.length) return true; } return false; }
+    const sc = await this.scope.of(PERM[type].view); return sc.all || info.branches.every((b) => this.scope.allows(sc, b));
+  }
   private dto(a: { id: string; original_name: string; content_type: string; size_bytes: string | number | bigint; uploaded_by: string; uploaded_at: Date | string }) {
     return { id: a.id, name: a.original_name, contentType: a.content_type, sizeBytes: Number(a.size_bytes), uploadedBy: a.uploaded_by, uploadedAt: a.uploaded_at };
   }
   async list(type: Owner, id: string) {
     return this.tdb.tx(async (trx) => {
-      const info = await this.ownerInfo(trx, type, id); if (!(await this.mayView(type, info))) throw err(403, 'BRANCH_NOT_ALLOWED', 'You do not have this permission for that branch.');
+      const info = await this.ownerInfo(trx, type, id); if (!(await this.mayView(type, info))) throw notYours(type);
       const rows = await trx.selectFrom('finance_attachment').selectAll().where('owner_type', '=', DB_TYPE(type)).where('owner_id', '=', id).where('removed_at', 'is', null).orderBy('uploaded_at').execute();
       return { items: rows.map((r) => this.dto(r)), locked: info.locked };
     });
@@ -65,6 +71,8 @@ export class AttachmentsService {
     try {
       return await this.tdb.tx(async (trx) => {
         const info = await this.ownerInfo(trx, type, id); await this.scope.assert(PERM[type].edit, info.branches);
+        // a company's payment is checked against its papers: once it is confirmed or turned down, nothing is added to what the checker saw
+        if (type === 'AR_RECEIPT' && info.locked) throw err(409, 'ATTACHMENT_LOCKED', 'This payment is already decided, so its papers cannot change');
         const n = Number((await trx.selectFrom('finance_attachment').select((e) => e.fn.countAll().as('n')).where('owner_type', '=', DB_TYPE(type)).where('owner_id', '=', id).where('removed_at', 'is', null).executeTakeFirst())?.n ?? 0);
         if (n >= MAX_PER_OWNER) throw err(409, 'ATTACHMENT_LIMIT', `At most ${MAX_PER_OWNER} files can be kept with one entry`);
         const r = await trx.insertInto('finance_attachment').values({ tenant_id: currentTenant().tenantId, owner_type: DB_TYPE(type), owner_id: id, file_name: stored.fileName, original_name: name.slice(0, 200) || 'file', content_type: stored.contentType, size_bytes: String(stored.size), uploaded_by: userId } as never).returning('id').executeTakeFirstOrThrow();
@@ -75,7 +83,7 @@ export class AttachmentsService {
   }
   async open(type: Owner, id: string, attId: string) {
     const a = await this.tdb.tx(async (trx) => {
-      const info = await this.ownerInfo(trx, type, id); if (!(await this.mayView(type, info))) throw err(403, 'BRANCH_NOT_ALLOWED', 'You do not have this permission for that branch.');
+      const info = await this.ownerInfo(trx, type, id); if (!(await this.mayView(type, info))) throw notYours(type);
       const row = await trx.selectFrom('finance_attachment').select(['file_name', 'original_name']).where('id', '=', attId).where('owner_type', '=', DB_TYPE(type)).where('owner_id', '=', id).where('removed_at', 'is', null).executeTakeFirst();
       if (!row) throw err(404, 'NOT_FOUND', 'No such file'); return row;
     });
@@ -96,11 +104,8 @@ export class AttachmentsService {
   }
 }
 
-const file = async (req: FastifyRequest) => {
-  if (!req.isMultipart()) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Send the file as an upload' });
-  const part = await req.file(); if (!part) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'No file was sent' });
-  return { name: part.filename, data: await part.toBuffer() };
-};
+/** The one file of an upload, read no further than the most a kept paper may be. */
+const file = async (req: FastifyRequest) => { const { name, data } = await readUpload(req); return { name, data }; };
 const uuid = () => new ParseUUIDPipe();
 
 /** Sends a kept file inline, never cached, and never read as anything but what it is. */

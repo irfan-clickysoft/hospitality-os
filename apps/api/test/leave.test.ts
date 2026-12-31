@@ -130,20 +130,26 @@ describe('leave: the sheet and the leave never disagree', () => {
   it('is ended early from the day the person came back, or cancelled: the days leave the sheet and return to the balance', async () => {
     const id = (await year()).requests.find((x: any) => x.number === 'L-0001').id; const before = await balance('Asma', 'Annual');
     await code(call('POST', `${L()}/requests/${id}/cancel`, DESK, {}), 403, 'PERMISSION_DENIED'); await code(call('POST', `${L()}/requests/${id}/cancel`, ADM, { from: '2026-09-12' }), 400, 'LEAVE_BAD_DATES');
-    expect(await ok(call('POST', `${L()}/requests/${id}/cancel`, ADM, { from: '2026-09-10' }))).toEqual({ status: 'APPROVED', daysRemoved: 2, paidDays: 3, unpaidDays: 0 });
+    // the two days given back pay the first two days of L-0003 that ran past the balance (6 and 7 October)
+    expect(await ok(call('POST', `${L()}/requests/${id}/cancel`, ADM, { from: '2026-09-10' }))).toEqual({ status: 'APPROVED', daysRemoved: 2, paidDays: 3, unpaidDays: 0, markedAgain: 0, repaid: [{ number: 'L-0003', days: 2 }] });
     const s = await sheet('2026-09', 'Asma'); expect([s.days['2026-09-09']?.status, s.days['2026-09-10'], s.days['2026-09-11']]).toEqual(['PAID_LEAVE', undefined, undefined]);
     expect((await year()).requests.find((x: any) => x.number === 'L-0001')).toMatchObject({ status: 'APPROVED', from: '2026-09-07', to: '2026-09-09', paidDays: 3 });
-    expect((await balance('Asma', 'Annual')).taken).toBe(before.taken - 2);
+    expect((await balance('Asma', 'Annual')).taken).toBe(before.taken);
+    const oct = await sheet('2026-10', 'Asma'); expect(['06', '07', '08'].map((d) => oct.days[`2026-10-${d}`].status)).toEqual(['PAID_LEAVE', 'PAID_LEAVE', 'UNPAID_LEAVE']);
+    expect((await year()).requests.find((x: any) => x.number === 'L-0003')).toMatchObject({ paidDays: 7, unpaidDays: 1 });
     await ok(day('Asma', '2026-09-10', { status: 'PRESENT' }));                                                           // she came back on the 10th
-    expect(await ok(call('POST', `${L()}/requests/${id}/cancel`, GM, {}))).toEqual({ status: 'CANCELLED', daysRemoved: 3, paidDays: 0, unpaidDays: 0 });
-    expect((await balance('Asma', 'Annual')).taken).toBe(before.taken - 5); expect((await sheet('2026-09', 'Asma')).days['2026-09-07']).toBeUndefined();
+    // three days given back: one pays the last unpaid day of L-0003, two stay in the balance
+    expect(await ok(call('POST', `${L()}/requests/${id}/cancel`, GM, {}))).toEqual({ status: 'CANCELLED', daysRemoved: 3, paidDays: 0, unpaidDays: 0, markedAgain: 0, repaid: [{ number: 'L-0003', days: 1 }] });
+    expect((await balance('Asma', 'Annual')).taken).toBe(before.taken - 2); expect((await sheet('2026-09', 'Asma')).days['2026-09-07']).toBeUndefined();
     expect(await ok(ask('Asma', 'Annual', '2026-09-07', '2026-09-08'), 201)).toMatchObject({ paidDays: 2 });           // those days are free to ask for again
   });
 
   it('cannot touch a month whose pay run is submitted, until the pay run is sent back', async () => {
     const waiting = await ok(ask('Bashir', 'Sick', '2026-10-13', '2026-10-14'), 201); const october = (await year()).requests.find((x: any) => x.name === 'Asma' && x.from === '2026-10-01');
+    // her annual leave in October is all paid now (the days given back above); two days without pay are not
+    const unpaid = await ok(ask('Asma', 'Unpaid', '2026-10-15', '2026-10-16'), 201); await ok(decide(unpaid.id, true));
     const run = (await ok(call('POST', 'payroll/runs', ACC, { month: '2026-10', branchId: A }), 201)).id;
-    const d = await ok(call('GET', `payroll/runs/${run}`, ACC)); expect(d.lines.find((l: any) => l.name === 'Asma')).toMatchObject({ unpaidDays: 3, earned: '27000.00' });
+    const d = await ok(call('GET', `payroll/runs/${run}`, ACC)); expect(d.lines.find((l: any) => l.name === 'Asma')).toMatchObject({ unpaidDays: 2, earned: '28000.00' });
     await ok(call('POST', `payroll/runs/${run}/submit`, ACC));
     await code(ask('Bashir', 'Annual', '2026-10-19', '2026-10-20'), 409, 'ATTENDANCE_LOCKED'); await code(decide(waiting.id, true), 409, 'ATTENDANCE_LOCKED');
     await code(call('POST', `${L()}/requests/${october.id}/cancel`, ADM, {}), 409, 'ATTENDANCE_LOCKED');
@@ -151,13 +157,13 @@ describe('leave: the sheet and the leave never disagree', () => {
     await ok(call('POST', `payroll/runs/${run}/decide`, OM, { approve: false, note: 'Leave still to decide' }));
     expect(await ok(decide(waiting.id, true))).toEqual({ status: 'APPROVED', paidDays: 2, unpaidDays: 0 });
     // cancelling unpaid leave while the pay run is prepared makes the pay run out of date
-    await ok(call('POST', `${L()}/requests/${october.id}/cancel`, ADM, { from: '2026-10-07' }));
+    await ok(call('POST', `${L()}/requests/${unpaid.id}/cancel`, ADM, {}));
     expect((await ok(call('GET', `payroll/runs/${run}`, ACC))).outOfDate).toBe(1);
   });
 
   it('keeps every step in the audit log, without anyone else’s business seeing it', async () => {
     const n = await sql<{ action: string }>`SELECT action FROM audit_log WHERE tenant_id = ${T.tenantId} AND action LIKE 'leave.%' GROUP BY action ORDER BY action`.execute(adminDb);
-    expect(n.rows.map((r) => r.action)).toEqual(['leave.approve', 'leave.cancel', 'leave.end_early', 'leave.refuse', 'leave.request', 'leave.type', 'leave.withdraw']);
+    expect(n.rows.map((r) => r.action)).toEqual(['leave.approve', 'leave.cancel', 'leave.end_early', 'leave.refuse', 'leave.repaid', 'leave.request', 'leave.type', 'leave.withdraw']);
     const other = await provision(app, 'leave-other'); const O2 = as(other.tenantId, other.ownerUserId, { mfa: true });
     expect([403, 404]).toContain((await call('GET', `${L()}?year=2026`, O2)).statusCode); expect(await ok(call('GET', 'leave/types', O2))).toEqual([]);
   });

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { zonedToUtcMs } from '@hos/domain-types';
+import { sql } from 'kysely';
 import { addUser, adminDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
 
 let app: NestFastifyApplication;
@@ -194,5 +195,67 @@ describe('cash kept with a person', () => {
     expect(Number((await ok(call('GET', HO, A))).closing.amount)).toBe(before - 900);
     const b = await ok(call('GET', `/v1/books/cash?branchId=${pid}&from=2026-11-01&to=2026-11-30`, A));
     expect(b.lines.map((l: any) => [l.party, l.in?.amount])).toEqual([['Cash · Head office', '900.00']]); expect(b.closing.amount).toBe('900.00');
+  });
+
+  it('refuses a handover from a screen that did not know of the branch’s cash account, instead of booking it to head office', async () => {
+    testClock.set(zonedToUtcMs('2026-11-05', '10:00', 'Asia/Karachi'));
+    const pid = await branch('CAK', 'Karachi');
+    const u = await addUser(T.tenantId, 'ck@cashacc.test'); await assignRole(T.tenantId, u, 'cashier', 'PROPERTY', pid); await takings(pid, as(T.tenantId, u), '8000');
+    const AM = as(T.tenantId, (await adminDb.selectFrom('staff_user').select('id').where('email', '=', 'acc@cashacc.test').executeTakeFirstOrThrow()).id, { mfa: true });
+    const send = (amount: string, safeBefore: string, place: Record<string, unknown>) => call('POST', `/v1/properties/${pid}/cash-safe/handovers`, OM, { amount, receivedByName: 'Keeper Two', safeBefore, note: 'Part of it', ...place });
+    const stored = (id: string) => adminDb.selectFrom('cash_handover').select(['cash_account_id', 'place_chosen']).where('id', '=', id).executeTakeFirstOrThrow();
+    // no cash account, and the screen says so: head office, as always
+    expect((await ok(call('GET', `/v1/properties/${pid}/cash-safe`, O))).goesTo).toBeNull();
+    expect(await stored((await ok(send('1000', '8000', { cashAccountId: null, goesTo: null }), 201)).id)).toEqual({ cash_account_id: null, place_chosen: false });
+    // finance sets one up while the screen is still open: what it sends is refused, and nothing is booked
+    const acct = await ok(call('POST', '/v1/cash-accounts', AM, { name: 'Cash in Karachi', keeperName: 'Keeper Two', branches: [{ id: pid, since: '2026-11-05' }] }), 201);
+    expect(await code(send('1000', '7000', { cashAccountId: null, goesTo: null }), 409, 'CASH_PLACE_CHANGED')).toMatchObject({ goesTo: { id: acct.id, name: 'Cash in Karachi' } });
+    expect((await ok(call('GET', `/v1/properties/${pid}/cash-safe`, O))).balance.amount).toBe('7000.00');
+    // once the screen shows the account: to it, or to head office when that is chosen
+    expect(await stored((await ok(send('1000', '7000', { cashAccountId: acct.id, goesTo: acct.id }), 201)).id)).toEqual({ cash_account_id: acct.id, place_chosen: true });
+    expect(await stored((await ok(send('1000', '6000', { cashAccountId: null, goesTo: acct.id }), 201)).id)).toEqual({ cash_account_id: null, place_chosen: true });
+    await code(send('1000', '5000', { goesTo: '00000000-0000-4000-8000-000000000000' }), 409, 'CASH_PLACE_CHANGED');
+  });
+
+  it('keeps a closed cash account empty: no void or undo brings money back into it, and a close never slips in under a handover', async () => {
+    testClock.set(zonedToUtcMs('2026-11-05', '10:00', 'Asia/Karachi'));
+    const accId = (await adminDb.selectFrom('staff_user').select('id').where('email', '=', 'acc@cashacc.test').executeTakeFirstOrThrow()).id; const AM = as(T.tenantId, accId, { mfa: true });
+    const open = async (code: string, name: string, amount: string) => {
+      const pid = await branch(code, name); const u = await addUser(T.tenantId, `c${code.toLowerCase()}@cashacc.test`); await assignRole(T.tenantId, u, 'cashier', 'PROPERTY', pid); await takings(pid, as(T.tenantId, u), amount);
+      const acct = await ok(call('POST', '/v1/cash-accounts', AM, { name: `Cash in ${name}`, keeperName: 'Keeper Three', branches: [{ id: pid, since: '2026-11-05' }] }), 201);
+      return { pid, id: acct.id as string };
+    };
+    const version = async (id: string) => (await ok(call('GET', '/v1/cash-accounts', A))).items.find((x: any) => x.id === id).version as number;
+    const day = { date: '2026-11-05' };
+
+    // emptied and closed after a bill, a petty cash issue and a move to head office
+    const v = await open('CAV', 'Valley', '5000'); await hand(v.pid, '5000', '5000');
+    const gas = (await ok(call('GET', '/v1/books', A))).ledger.expense.find((a: any) => a.code === '5150').id as string;
+    const bill = await ok(call('POST', '/v1/books/entries', A, { book: 'CASH', cashAccountId: v.id, branchId: v.pid, kind: 'EXPENSE', ...day, amount: '300', party: 'Gas company', purpose: 'Gas bill', ledgerAccountId: gas }), 201);
+    await ok(call('PUT', `/v1/petty/funds/${v.pid}`, A, { issueAmount: '500', openingDate: '2026-11-01' }));
+    const issue = await ok(call('POST', '/v1/petty/issues', A, { branchId: v.pid, source: 'CASH_ACCOUNT', cashAccountId: v.id, ...day }), 201);
+    await ok(call('POST', '/v1/books/transfers', A, { from: { book: 'CASH', cashAccountId: v.id }, to: { book: 'CASH', headOffice: true }, ...day, amount: '4200', purpose: 'All of it' }), 201);
+    await ok(call('POST', `/v1/cash-accounts/${v.id}/close`, AM, { version: await version(v.id) }));
+    // voiding the bill or undoing the issue would put money back into it: refused, and its book stays at nothing
+    await code(call('POST', `/v1/books/entries/${bill.id}/void`, A, { reason: 'Paid by the landlord' }), 409, 'ACCOUNT_CLOSED');
+    await code(call('POST', `/v1/petty/issues/${issue.id}/undo`, A, { reason: 'Issued twice' }), 409, 'ACCOUNT_CLOSED');
+    expect((await ok(cashBook(v.id))).closing.amount).toBe('0.00');
+
+    // a handover already under way when the account is closed: it waits for the close, then is refused instead of landing in the closed account
+    const w = await open('CAW', 'Woods', '2000');
+    const pending = await adminDb.transaction().execute(async (tx) => {
+      await tx.selectFrom('cash_account').select('id').where('id', '=', w.id).forUpdate().execute();           // as the close holds it
+      const req = call('POST', `/v1/properties/${w.pid}/cash-safe/handovers`, OM, { amount: '2000', receivedByName: 'Keeper Three', safeBefore: '2000' });
+      for (let i = 0; i < 100; i++) {
+        const waiting = await sql<{ n: number }>`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND locktype IN ('transactionid', 'tuple')`.execute(adminDb);
+        if (waiting.rows[0]!.n > 0) break; await new Promise((r) => setTimeout(r, 20));
+      }
+      await tx.deleteFrom('cash_account_branch').where('cash_account_id', '=', w.id).execute();
+      await tx.updateTable('cash_account').set({ status: 'CLOSED' }).where('id', '=', w.id).execute();
+      return { req };
+    });
+    await code(pending.req, 409, 'CASH_PLACE_CHANGED');
+    expect(await adminDb.selectFrom('cash_handover').select('id').where('cash_account_id', '=', w.id).execute()).toEqual([]);
+    expect((await ok(call('GET', `/v1/properties/${w.pid}/cash-safe`, O))).balance.amount).toBe('2000.00');
   });
 });

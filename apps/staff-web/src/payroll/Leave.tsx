@@ -79,7 +79,7 @@ export function Leave() {
 
       <Kinds kinds={d.types} onSaved={() => void load()} />
       {refuse && <RefuseSheet pid={pid} r={refuse} onClose={() => setRefuse(null)} onDone={() => { setDone(t('lv.refused', { n: refuse.number, name: refuse.name })); setRefuse(null); void load(); }} />}
-      {end && <EndSheet pid={pid} r={end} when={span(end)} onClose={() => setEnd(null)} onDone={(whole) => { setDone(t(whole ? 'lv.cancelled' : 'lv.ended', { n: end.number, name: end.name })); setEnd(null); void load(); }} />}
+      {end && <EndSheet pid={pid} r={end} when={span(end)} onClose={() => setEnd(null)} onDone={(whole, res) => { setDone([t(whole ? 'lv.cancelled' : 'lv.ended', { n: end.number, name: end.name }), res.markedAgain ? t('lv.markedAgain', { k: res.markedAgain }) : '', res.repaid.length ? t('lv.repaid', { list: res.repaid.map((x) => `${x.number} (${x.days})`).join(', ') }) : ''].filter(Boolean).join(' ')); setEnd(null); void load(); }} />}
     </section>
   );
 }
@@ -126,10 +126,11 @@ function RefuseSheet({ pid, r, onClose, onDone }: { pid: string; r: Request; onC
   );
 }
 
-function EndSheet({ pid, r, when, onClose, onDone }: { pid: string; r: Request; when: string; onClose: () => void; onDone: (whole: boolean) => void }) {
+interface Ended { status: Status; markedAgain: number; repaid: Array<{ number: string; days: number }> }
+function EndSheet({ pid, r, when, onClose, onDone }: { pid: string; r: Request; when: string; onClose: () => void; onDone: (whole: boolean, res: Ended) => void }) {
   const { t } = useT(); const { busy, problem, run } = useAction(); const oneDay = r.from === r.to;
   const [whole, setWhole] = useState(true); const [back, setBack] = useState(r.to);
-  const send = async () => { const res = await run(() => api<{ status: Status }>('POST', `/v1/properties/${pid}/leave/requests/${r.id}/cancel`, whole ? {} : { from: back })); if (res) onDone(res.status === 'CANCELLED'); };
+  const send = async () => { const res = await run(() => api<Ended>('POST', `/v1/properties/${pid}/leave/requests/${r.id}/cancel`, whole ? {} : { from: back })); if (res) onDone(res.status === 'CANCELLED', res); };
   return (
     <Sheet sticky title={t('lv.endTitle', { n: r.number, name: r.name })} onClose={onClose}>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void send(); }}>

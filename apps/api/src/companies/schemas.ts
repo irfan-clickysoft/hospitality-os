@@ -36,7 +36,8 @@ export const RecordReceipt = z.object({
   drawnOn: z.string().trim().min(2).max(80).nullish(), chequeDate: businessDate.nullish(), depositedOn: businessDate.nullish(), expectedOn: businessDate.nullish(),
 });
 /** `clearedOn`: the day the bank statement shows a cheque's money. `returned`: the bank sent the cheque back unpaid. */
-export const VerifyReceipt = z.object({ approve: z.boolean(), note: text(300).nullish(), clearedOn: businessDate.nullish(), returned: z.boolean().optional() });
+/** accountId: the account the person deciding saw a cheque or pay order paid into. Saying it arrived, or came back, needs it, so a change made after they looked is not approved unseen. */
+export const VerifyReceipt = z.object({ approve: z.boolean(), note: text(300).nullish(), clearedOn: businessDate.nullish(), returned: z.boolean().optional(), accountId: uuid.nullish() });
 export const DepositReceipt = z.object({ depositedOn: businessDate, paymentAccountId: uuid.nullish(), expectedOn: businessDate.nullish() });
 export const ClearingQuery = z.object({ depositedOn: businessDate, drawnOn: z.string().trim().max(80).optional(), accountId: uuid.optional() });
 export const StatementQuery = z.object({ from: businessDate.optional(), to: businessDate.optional() });

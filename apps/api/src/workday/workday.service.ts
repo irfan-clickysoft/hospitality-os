@@ -367,7 +367,8 @@ export class WorkdayService {
         const waiting = ap.all || ap.ids.length ? (await sql<{ id: string; seq: number; name: string; kind: string; f: string; t: string; property_id: string; branch: string; at: Date }>`
           SELECT r.id, r.seq, e.full_name AS name, k.name AS kind, r.from_date::text AS f, r.to_date::text AS t, r.property_id, p.name AS branch, r.requested_at AS at
           FROM leave_request r JOIN payroll_employee e ON e.tenant_id = r.tenant_id AND e.id = r.employee_id JOIN leave_type k ON k.tenant_id = r.tenant_id AND k.id = r.leave_type_id JOIN property p ON p.tenant_id = r.tenant_id AND p.id = r.property_id
-          WHERE r.tenant_id = ${t} AND r.status = 'REQUESTED' AND r.requested_by <> ${userId} ORDER BY r.requested_at LIMIT 50`.execute(trx)).rows : [];
+          WHERE r.tenant_id = ${t} AND r.status = 'REQUESTED' AND r.requested_by <> ${userId}
+            ${ap.all ? sql`` : sql`AND r.property_id IN (${sql.join(ap.ids.map((i) => sql`${i}::uuid`))})`} ORDER BY r.requested_at LIMIT 50`.execute(trx)).rows : [];     // the branch first, then the 50 oldest, so other branches' requests never crowd these out
         for (const r of waiting) if (ap.all || ap.ids.includes(r.property_id)) items.push({ id: `LEAVE_TO_APPROVE:${r.id}`, kind: 'LEAVE_TO_APPROVE', level: 'ACTION', at: r.at.toISOString(), title: `L-${String(r.seq).padStart(4, '0')} · ${r.name} · ${r.kind} · ${r.f}${r.t === r.f ? '' : ` to ${r.t}`} · ${r.branch}` });
       }
       // linen: laundry batches past the day they were due back, at the branches where this person keeps the linen

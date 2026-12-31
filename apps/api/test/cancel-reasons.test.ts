@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { zonedToUtcMs } from '@hos/domain-types';
-import { addUser, adminDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
+import { addUser, adminDb, aroundNow, as, assignRole, createTestApp, provision, testClock } from './harness.js';
 
 let app: NestFastifyApplication;
 let T: Awaited<ReturnType<typeof provision>>;
@@ -51,7 +51,7 @@ const folioOf = (w: W, b: { id: string }) => ok(call('GET', u(w, `reservations/$
 const csv = async (url: string, h = O, status = 200) => { const r = await call('GET', url, h); expect(r.statusCode, r.body).toBe(status); return r; };
 const lines = (body: string) => body.replace(/^﻿/, '').trim().split('\r\n');
 
-const rows = async (w: W, q = '') => (await ok(call('GET', u(w, `insights/cancellations?from=2026-10-01&to=2026-12-31${q}`), O))).rows as any[];
+const rows = async (w: W, q = '') => (await ok(call('GET', u(w, `insights/cancellations?${aroundNow()}${q}`), O))).rows as any[];
 
 describe('cancellation reasons', () => {
   it('keeps a standard reason and who started it, and the report groups by them', async () => {
@@ -70,7 +70,7 @@ describe('cancellation reasons', () => {
     expect(by(await conf(c))).toMatchObject({ reason: 'Cancelled by the booking channel', initiator: 'Booking channel' });
     expect(by(await conf(d))).toMatchObject({ reason: 'Not recorded', initiator: 'Not recorded' });
     const byInit = await rows(w, '&group=initiator'); expect(byInit.map((x) => [x.what, x.n]).sort()).toEqual([['Booking channel', 1], ['Guest', 1], ['Not recorded', 1], ['Property', 1]]);
-    const byReason = await ok(call('GET', u(w, 'insights/cancellations?from=2026-10-01&to=2026-12-31&group=reason'), O)); expect(byReason.rows).toHaveLength(4); expect(byReason.rows.reduce((s: number, x: any) => s + x.n, 0)).toBe(4); expect(byReason.chart.series[0].key).toBe('n');
+    const byReason = await ok(call('GET', u(w, `insights/cancellations?${aroundNow()}&group=reason`), O)); expect(byReason.rows).toHaveLength(4); expect(byReason.rows.reduce((s: number, x: any) => s + x.n, 0)).toBe(4); expect(byReason.chart.series[0].key).toBe('n');
     // reinstating clears the reason with the cancellation
     await ok(call('POST', u(w, `reservations/${a.id}/reinstate`), O, { reason: 'Guest is coming after all' }));
     const aConf = await conf(a); expect((await rows(w)).find((x) => x.conf === aConf)).toBeUndefined();

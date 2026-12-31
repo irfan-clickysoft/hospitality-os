@@ -71,7 +71,7 @@ function PendingReceipts({ items, onDone }: { items: Receipt[]; onDone: () => vo
           <span className="muted">{t(`ar.m.${r.method}` as Key)} · <bdi dir="ltr">{r.reference}</bdi> · {shortDate(r.receivedOn, locale)}{r.account ? ` · ${r.account}` : ''}{!zero(r.withheld) ? ` · ${t('ar.withheldAmount', { amount: money(r.withheld) })}` : ''}</span>
           {r.cheque && <ChequeLine c={r.cheque} />}
           <ReceiptFiles id={r.id} count={r.files ?? 0} />
-          {r.cheque ? <ChequeSteps id={r.id} method={r.method} cheque={r.cheque} accountId={r.accountId} mine={r.createdBy === me?.user.id} onDone={onDone} /> : r.createdBy === me?.user.id ? <span className="muted">{t('tv.yours')}</span> : (<>
+          {r.cheque ? <ChequeSteps id={r.id} method={r.method} cheque={r.cheque} accountId={r.accountId} mine={r.createdBy === me?.user.id} paidInByMe={!!r.depositedBy && r.depositedBy === me?.user.id} onDone={onDone} /> : r.createdBy === me?.user.id ? <span className="muted">{t('tv.yours')}</span> : (<>
             <input value={note[r.id] ?? ''} placeholder={t('ar.rejectNote')} aria-label={t('ar.rejectNote')} onChange={(e) => setNote({ ...note, [r.id]: e.target.value })} />
             <div className="row"><button className="primary" disabled={busy} onClick={() => decide(r, true)}>{t('ar.verify')}</button><button disabled={busy || (note[r.id] ?? '').trim().length < 3} onClick={() => decide(r, false)}>{t('ar.reject')}</button></div>
           </>)}

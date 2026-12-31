@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { zonedToUtcMs } from '@hos/domain-types';
-import { addUser, adminDb, as, assignRole, createTestApp, provision, testClock } from './harness.js';
+import { addUser, adminDb, aroundNow, as, assignRole, createTestApp, provision, testClock } from './harness.js';
 
 let app: NestFastifyApplication;
 let T: Awaited<ReturnType<typeof provision>>;
@@ -74,10 +74,10 @@ describe('Reporting Center', () => {
     }
     const ci = await ok(call('GET', u(w, 'insights/checkins?from=2026-11-05&to=2026-11-05'), O));
     expect(ci.rows).toHaveLength(1); expect(ci.rows[0]).toMatchObject({ room: '102', registration: 'ID recorded' });
-    const mv = await ok(call('GET', u(w, 'insights/room-moves?from=2026-10-01&to=2026-12-31'), O));
+    const mv = await ok(call('GET', u(w, `insights/room-moves?${aroundNow()}`), O));
     expect(mv.rows).toHaveLength(1); expect(mv.rows[0]).toMatchObject({ from: '101', to: '102', reason: 'Noisy AC' });
-    const cn = await ok(call('GET', u(w, 'insights/cancellations?from=2026-10-01&to=2026-12-31&view=noshow'), O)); expect(cn.rows).toHaveLength(0);
-    const cn2 = await ok(call('GET', u(w, 'insights/cancellations?from=2026-10-01&to=2026-12-31'), O)); expect(cn2.rows).toHaveLength(1); expect(cn2.rows[0]).toMatchObject({ type: 'Cancelled', why: 'Guest changed plans' });
+    const cn = await ok(call('GET', u(w, `insights/cancellations?${aroundNow()}&view=noshow`), O)); expect(cn.rows).toHaveLength(0);
+    const cn2 = await ok(call('GET', u(w, `insights/cancellations?${aroundNow()}`), O)); expect(cn2.rows).toHaveLength(1); expect(cn2.rows[0]).toMatchObject({ type: 'Cancelled', why: 'Guest changed plans' });
     const ca = await ok(call('GET', u(w, 'insights/cashier?from=2026-11-05&to=2026-11-05'), O));
     expect(ca.rows[0]).toMatchObject({ status: 'Closed', float: '100000', cashIn: '500000', expected: '600000', counted: '580000', variance: '-20000' });
     const hi = await ok(call('GET', u(w, 'insights/historical?from=2026-11-05&to=2026-11-05'), O)); expect(hi.rows[0]).toMatchObject({ period: '2026-11-05', sold: 1, avail: 4, occ: 25 });
