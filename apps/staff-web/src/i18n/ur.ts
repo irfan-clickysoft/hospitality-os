@@ -31,6 +31,7 @@ import { g3Ur } from './g3.js';
 import { g4Ur } from './g4.js';
 import { g5Ur } from './g5.js';
 import { g6Ur } from './g6.js';
+import { g7Ur } from './g7.js';
 import { f1bUr } from './f1b.js';
 import { agUr } from './ag.js';
 
@@ -650,6 +651,7 @@ export const ur: Record<Key, string> = {
   ...g4Ur,
   ...g5Ur,
   ...g6Ur,
+  ...g7Ur,
   ...f1bUr,
   ...agUr,
 };

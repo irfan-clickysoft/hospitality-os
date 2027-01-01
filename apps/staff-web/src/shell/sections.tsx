@@ -161,6 +161,7 @@ export const SECTIONS: Section[] = [
     { id: 'seasons', label: 'sea.nav', show: any('rate.manage', 'rate.approve'), Page: L(() => import('../desk/Seasons.js'), 'Seasons') },
     { id: 'currencies', label: 'fx.nav', show: any('rate.manage', 'fx.rate_set'), Page: L(() => import('../desk/Currencies.js'), 'Currencies') },
     { id: 'copy-settings', label: 'bc.nav', show: any('property.manage'), Page: L(() => import('../desk/BranchCopy.js'), 'CopySettings') },
+    { id: 'suggestions', label: 'psg.nav', show: any('rate.manage'), Page: L(() => import('../desk/PriceSuggestions.js'), 'PriceSuggestions') },
     { id: 'pricing', label: 'prl.nav', show: any('rate.manage', 'rate.approve'), Page: L(() => import('../desk/PricingRules.js'), 'PricingRules') },
     { id: 'tax', label: 'nav.tax', show: any('tax.configure', 'tax.approve'), Page: L(() => import('../desk/Tax.js'), 'Tax') },
     { id: 'accounts', label: 'nav.accounts', show: any('paymentaccount.view'), Page: L(() => import('../desk/Accounts.js'), 'Accounts') },
