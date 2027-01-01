@@ -165,6 +165,13 @@ export class UtilityService {
     });
   }
 
+  /** The branch's meters whose reading on this day was a jump, with how far over the usual it was, in percent. */
+  async jumpsOn(trx: Trx, pid: string, date: string): Promise<Array<{ name: string; over: number }>> {
+    const meters = await this.meters(trx, pid); if (!meters.length) return [];
+    const rows = await this.readings(trx, pid, { from: addDays(date, -400), to: date });
+    return meters.flatMap((m) => steps(m.mode, m.jump_pct, rows.filter((r) => r.meter_id === m.id).map(live)).steps.filter((s) => s.on === date && s.jump).map((s) => ({ name: m.name, over: s.over! })));
+  }
+
   async saveMeter(pid: string, userId: string, id: string | null, i: z.infer<typeof MeterIn>) {
     return this.tdb.tx(async (trx) => {
       const b = await this.branch(trx, pid); const before = id ? await this.meter(trx, pid, id, true) : null;

@@ -83,6 +83,7 @@ export const SECTIONS: Section[] = [
   ] },
   { id: 'reports', path: '/reports', label: 'nav.reports', icon: 'reports', show: any('report.center', 'nightaudit.run', 'audit.view', 'books.view', 'income_audit.review'), tabs: [
     { id: 'day', label: 'dy.nav', show: any('management.view'), Page: L(() => import('../insights/DayReview.js'), 'DayReview') },
+    { id: 'changed', label: 'bi.nav', show: any('management.view'), Page: L(() => import('../insights/WhatChanged.js'), 'WhatChanged') },
     { id: 'center', label: 'ins.nav', show: any('report.center'), Page: L(() => import('../insights/ReportingCenter.js'), 'ReportingCenter') },
     { id: 'schedules', label: 'sch.nav', show: any('report.center'), Page: L(() => import('../insights/Scheduled.js'), 'Scheduled') },
     { id: 'overview', label: 'nav.management', show: any('management.view'), Page: L(() => import('../desk/Management.js'), 'Management') },

@@ -15,7 +15,7 @@ import { Guard, isStaleChunk, mayReload } from '../ui/Guard.js';
 import { promptInstall, useInstall } from '../lib/install.js';
 import { useNewVersion } from '../lib/update.js';
 import { CommandsProvider, InboxProvider, type InboxData } from './context.js';
-import { Link, lastIn, navigate, useRememberPlace, useRoute, useScrollMemory } from './router.js';
+import { forgetRecords, Link, lastIn, navigate, useRememberPlace, useRoute, useScrollMemory } from './router.js';
 import { kitchenOnly, kitchenPlace, personaOf, SECTIONS, sectionFor } from './sections.js';
 import { Inbox } from '../pages/Inbox.js';
 import { Feedback, ReportSheet } from '../pages/Feedback.js';
@@ -52,7 +52,7 @@ function Popover({ label, icon, badge, children, align = 'end' }: { label: strin
 
 function Frame() {
   const { t, locale, setLocale } = useT();
-  const { me, property, properties, can, logout, offlineBoot, refreshProperties } = useAuth(); const switchBranch = useSwitchBranch();
+  const { me, property, properties, setPropertyId, can, logout, offlineBoot, refreshProperties } = useAuth(); const switchBranch = useSwitchBranch();
   const work = useWork();
   const route = useRoute();
   const [account, setAccount] = useState(false); const [report, setReport] = useState(false); const [display, setDisplayOpen] = useState(false); const [palette, setPalette] = useState(false); const [help, setHelp] = useState(false); const [more, setMore] = useState(false); const [install, setInstall] = useState(false);
@@ -67,6 +67,14 @@ function Frame() {
   // someone who works only in the kitchen has no Today, Tasks or Administration: those places, and links to them, open their own screens
   const inKitchen = kitchenOnly(can); const moved = inKitchen ? kitchenPlace(route.seg[0], route.query.get('tab')) : null;
   useEffect(() => { if (moved) navigate(moved, { replace: true }); }, [moved]);
+  // a link from the morning account names its branch (`at`): the screen opens at that branch, and the address keeps only the place
+  const at = route.query.get('at');
+  useEffect(() => {
+    if (!at) return;
+    const [p, q = ''] = route.full.split('?'); const rest = new URLSearchParams(q); rest.delete('at'); const s = rest.toString();
+    if (at !== property?.id && properties.some((x) => x.id === at)) { forgetRecords(); setPropertyId(at); }
+    navigate(s ? `${p}?${s}` : p!, { replace: true });
+  }, [at]);
   const home = inKitchen ? 'orders' : 'inbox';                                    // where the number of waiting items shows
   const base = property ? `/v1/properties/${property.id}` : null;
   const inbox = useLive<InboxData>(base ? `${base}/inbox` : null, 45_000, base ? `inbox-${property!.id}` : undefined);

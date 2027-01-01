@@ -16,6 +16,7 @@ import { Link, useRoute, useSetQuery } from '../shell/router.js';
 import { inboxTarget } from './Inbox.js';
 import { bookingLink } from '../lib/booking-link.js';
 import { hourText } from '../lib/hour.js';
+import { StandsOut } from '../insights/WhatChanged.js';
 import { SalesCard, type Sales } from '../insights/SalesCard.js';
 import { personaOf } from '../shell/sections.js';
 import { Chip, Empty } from '../ui/kit.js';
@@ -184,6 +185,7 @@ function DeskToday() {
       <WaitlistDue />
       {inbox.data && inbox.data.summary.blockers > 0 && can('management.view') && <Banner level="BLOCKER" title={t('today.mgrBlockers', { n: inbox.data.summary.blockers })} action={<Link className="button" to="/inbox">{t('shell.openInbox')}</Link>} />}
       {can('management.view') && <SalesToday />}
+      {can('management.view') && <StandsOut />}
       {can('management.view') && <ManagerQueue />}
       {!d ? <Waiting on={today} rows={5} /> : (<>
         <div className="kpis stat-cards" role="group" aria-label={t('today.summary')}>
