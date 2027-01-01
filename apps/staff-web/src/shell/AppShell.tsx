@@ -15,7 +15,7 @@ import { Guard, isStaleChunk, mayReload } from '../ui/Guard.js';
 import { promptInstall, useInstall } from '../lib/install.js';
 import { useNewVersion } from '../lib/update.js';
 import { CommandsProvider, InboxProvider, type InboxData } from './context.js';
-import { Link, lastIn, navigate, useRememberPlace, useRoute, useScrollMemory } from './router.js';
+import { forgetRecords, Link, lastIn, navigate, useRememberPlace, useRoute, useScrollMemory } from './router.js';
 import { kitchenOnly, kitchenPlace, personaOf, SECTIONS, sectionFor } from './sections.js';
 import { Inbox } from '../pages/Inbox.js';
 import { Feedback, ReportSheet } from '../pages/Feedback.js';
@@ -23,7 +23,7 @@ import { Help } from '../pages/Help.js';
 import { Today } from '../pages/Today.js';
 import { Workspace } from '../pages/Workspace.js';
 import { SectionPage, Guests, RoomsLive } from '../pages/Section.js';
-import { LEAVE_TARGET, payrollTarget, pettyTarget } from '../lib/petty-link.js';
+import { LAUNDRY_TARGET, LEAVE_TARGET, LINEN_TARGET, UTILITY_TARGET, payrollTarget, pettyTarget, purchaseTarget, incentiveTarget } from '../lib/petty-link.js';
 import { bookingLink } from '../lib/booking-link.js';
 import { Waiting } from '../ui/Waiting.js';
 
@@ -52,7 +52,7 @@ function Popover({ label, icon, badge, children, align = 'end' }: { label: strin
 
 function Frame() {
   const { t, locale, setLocale } = useT();
-  const { me, property, properties, can, logout, offlineBoot, refreshProperties } = useAuth(); const switchBranch = useSwitchBranch();
+  const { me, property, properties, setPropertyId, can, logout, offlineBoot, refreshProperties } = useAuth(); const switchBranch = useSwitchBranch();
   const work = useWork();
   const route = useRoute();
   const [account, setAccount] = useState(false); const [report, setReport] = useState(false); const [display, setDisplayOpen] = useState(false); const [palette, setPalette] = useState(false); const [help, setHelp] = useState(false); const [more, setMore] = useState(false); const [install, setInstall] = useState(false);
@@ -67,6 +67,14 @@ function Frame() {
   // someone who works only in the kitchen has no Today, Tasks or Administration: those places, and links to them, open their own screens
   const inKitchen = kitchenOnly(can); const moved = inKitchen ? kitchenPlace(route.seg[0], route.query.get('tab')) : null;
   useEffect(() => { if (moved) navigate(moved, { replace: true }); }, [moved]);
+  // a link from the morning account names its branch (`at`): the screen opens at that branch, and the address keeps only the place
+  const at = route.query.get('at');
+  useEffect(() => {
+    if (!at) return;
+    const [p, q = ''] = route.full.split('?'); const rest = new URLSearchParams(q); rest.delete('at'); const s = rest.toString();
+    if (at !== property?.id && properties.some((x) => x.id === at)) { forgetRecords(); setPropertyId(at); }
+    navigate(s ? `${p}?${s}` : p!, { replace: true });
+  }, [at]);
   const home = inKitchen ? 'orders' : 'inbox';                                    // where the number of waiting items shows
   const base = property ? `/v1/properties/${property.id}` : null;
   const inbox = useLive<InboxData>(base ? `${base}/inbox` : null, 45_000, base ? `inbox-${property!.id}` : undefined);
@@ -136,7 +144,7 @@ function Frame() {
                 <h2 className="pop-title">{t('shell.alerts')}</h2>
                 {!inbox.data ? <Waiting on={inbox} rows={2} /> : inbox.data.items.length === 0 ? <p className="muted">{t('inbox.clear')}</p> : (
                   <ul className="plain">{inbox.data.items.filter((i) => i.level !== 'INFO').slice(0, 5).map((i) => (
-                    <li key={i.id}><Link to={i.kind.startsWith('PETTY_') ? pettyTarget(i) : i.kind.startsWith('PAYROLL_') ? payrollTarget(i) : i.kind === 'LEAVE_TO_APPROVE' ? LEAVE_TARGET : i.kind === 'PAYMENT_TO_VERIFY' || i.kind === 'DRAWER_BEFORE_AUDIT' ? '/reservations?tab=cashier' : i.kind === 'REFUND_TO_APPROVE' || i.kind === 'REFUND_TO_SEND' || i.kind === 'BILL_FIX_TO_APPROVE' ? '/finance?tab=refunds' : i.kind.startsWith('RATE_') ? '/admin?tab=seasons' : i.kind === 'CALLBACK_REQUEST' ? '/reservations?tab=callbacks' : i.kind === 'ROOM_SERVICE_ORDER' || i.kind === 'FOOD_TO_APPROVE' ? '/tasks?tab=kitchen' : i.kind.startsWith('GUEST_PROBLEM') || i.kind === 'CASE_WORK_DONE' ? `/tasks?tab=cases&id=${i.id.split(':')[1]}` : i.kind === 'ROOM_CLOSING' || i.kind === 'ROOM_REOPENING' ? '/housekeeping' : i.kind.startsWith('AUDIT_') ? '/reports?tab=nightaudit' : i.kind === 'ONLINE_PAYMENT_REVIEW' || i.kind === 'BILL_FIX_TURNED_DOWN' || i.kind.startsWith('DEPOSIT_TO_') ? `/reservations/${i.reservationId}?tab=bill` : i.reservationId ? bookingLink(i.reservationId, i.lineId) : i.kind.startsWith('FEEDBACK_') ? `/feedback?id=${i.id.split(':')[1]}${i.kind === 'FEEDBACK_NEW' ? '&tab=queue' : ''}` : '/inbox'} onClick={close} className="alert-row"><Icon name={i.level === 'BLOCKER' ? 'stop' : 'alert'} size={16} /><span>{t(`ib.${i.kind}` as Key, { guest: i.guest ?? '', room: i.roomNumber ?? '', n: i.count ?? 0, title: i.title ?? '' })}</span></Link></li>))}</ul>)}
+                    <li key={i.id}><Link to={i.kind.startsWith('PETTY_') ? pettyTarget(i) : i.kind.startsWith('PAYROLL_') ? payrollTarget(i) : i.kind === 'LEAVE_TO_APPROVE' ? LEAVE_TARGET : i.kind === 'LINEN_BATCH_LATE' ? LINEN_TARGET : i.kind.startsWith('LAUNDRY_') ? LAUNDRY_TARGET : i.kind.startsWith('UTILITY_') ? UTILITY_TARGET : i.kind.startsWith('PURCHASE_') ? purchaseTarget(i) : i.kind.startsWith('INCENTIVE_') ? incentiveTarget(i) : i.kind === 'PAYMENT_TO_VERIFY' || i.kind === 'DRAWER_BEFORE_AUDIT' ? '/reservations?tab=cashier' : i.kind === 'REFUND_TO_APPROVE' || i.kind === 'REFUND_TO_SEND' || i.kind === 'BILL_FIX_TO_APPROVE' ? '/finance?tab=refunds' : i.kind.startsWith('RATE_') ? '/admin?tab=seasons' : i.kind === 'CALLBACK_REQUEST' ? '/reservations?tab=callbacks' : i.kind === 'ROOM_SERVICE_ORDER' || i.kind === 'FOOD_TO_APPROVE' ? '/tasks?tab=kitchen' : i.kind.startsWith('GUEST_PROBLEM') || i.kind === 'CASE_WORK_DONE' ? `/tasks?tab=cases&id=${i.id.split(':')[1]}` : i.kind === 'ROOM_CLOSING' || i.kind === 'ROOM_REOPENING' ? '/housekeeping' : i.kind.startsWith('AUDIT_') ? '/reports?tab=nightaudit' : i.kind === 'ONLINE_PAYMENT_REVIEW' || i.kind === 'BILL_FIX_TURNED_DOWN' || i.kind.startsWith('DEPOSIT_TO_') ? `/reservations/${i.reservationId}?tab=bill` : i.reservationId ? bookingLink(i.reservationId, i.lineId) : i.kind.startsWith('FEEDBACK_') ? `/feedback?id=${i.id.split(':')[1]}${i.kind === 'FEEDBACK_NEW' ? '&tab=queue' : ''}` : '/inbox'} onClick={close} className="alert-row"><Icon name={i.level === 'BLOCKER' ? 'stop' : 'alert'} size={16} /><span>{t(`ib.${i.kind}` as Key, { guest: i.guest ?? '', room: i.roomNumber ?? '', n: i.count ?? 0, title: i.title ?? '' })}</span></Link></li>))}</ul>)}
                 {inKitchen ? <Link to="/orders" className="button" onClick={close}>{t('kt.openOrders')}</Link> : <Link to="/inbox" className="button" onClick={close}>{t('shell.openInbox')}</Link>}
               </div>)}
           </Popover>

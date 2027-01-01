@@ -336,6 +336,7 @@ html[data-contrast="high"] .navitem.on { border: 2px solid var(--brand); }
 .ins-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .ins-card { display: flex; flex-direction: column; gap: 6px; }
 .ins-link { text-decoration: none; color: inherit; }
+.bi-line { color: inherit; text-underline-offset: 4px; text-decoration-color: color-mix(in srgb, currentColor 30%, transparent); } .bi-line:hover { color: var(--brand); text-decoration-color: currentColor; }
 .ins-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 6px 20px; margin: 0; }
 .ins-meta dt { color: var(--muted, #5d6b72); font-size: 12px; } .ins-meta dd { margin: 0; }
 .ins-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }

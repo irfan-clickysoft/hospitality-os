@@ -235,31 +235,31 @@ export class RatesService {
   }
 
   /** Range price edit with guard rails: dry-run preview, and changes of more than 30% against the current price need explicit confirmation. */
-  async setOverrides(propertyId: string, planId: string, i: z.infer<typeof S.SetOverrides>) {
-    return this.tdb.tx(async (trx) => {
-      const p = await this.prop(trx, propertyId); const cur = p.currency;
-      await this.requireBasePlan(trx, propertyId, planId);
-      const plan = this.toDef(await this.planRow(trx, propertyId, planId), cur);
-      const amount = minor(i.amount, cur);
-      if (amount <= 0n) throw new UnprocessableEntityException({ code: 'PRICE_INVALID', message: 'Price must be greater than zero (use a complimentary rate plan for free stays)' });
-      const dates = nightsOf(i.from, i.to, 800);
-      const book = (await this.loadBooks(trx, propertyId, [planId])).get(planId)!;
-      const preview = dates.map((d) => {
-        const now = calendarNight(plan, book, i.roomTypeId, d, p.weekend_days);
-        return { date: d, from: now ? now.amount : null, to: amount, source: now?.source ?? 'NONE' };
-      });
-      const warnings = preview.filter((r) => r.from !== null && r.from > 0n && ((r.to > r.from! ? r.to - r.from! : r.from! - r.to) * 100n) / r.from! > WARN_CHANGE_PCT).map((r) => ({ date: r.date, code: 'LARGE_CHANGE', message: `Changes the price by more than ${WARN_CHANGE_PCT}% (${fmt(r.from!, cur).amount} → ${fmt(r.to, cur).amount})` }));
-      const out = { nights: preview.length, warnings: warnings.slice(0, 20), warningCount: warnings.length,
-        preview: preview.slice(0, 31).map((r) => ({ date: r.date, current: r.from === null ? null : fmt(r.from, cur).amount, new: fmt(r.to, cur).amount, source: r.source })) };
-      if (i.dryRun) return { applied: false, ...out };
-      if (warnings.length && !i.confirmWarnings) throw new HttpException({ code: 'CONFIRMATION_REQUIRED', message: `${warnings.length} night(s) change by more than ${WARN_CHANGE_PCT}%. Review and confirm.`, warnings: out.warnings }, 409);
-      await trx.insertInto('rate_override').values(dates.map((d) => ({ tenant_id: currentTenant().tenantId, property_id: propertyId, rate_plan_id: planId, room_type_id: i.roomTypeId, business_date: d, amount_minor: amount.toString() })))
-        .onConflict((oc) => oc.columns(['tenant_id', 'rate_plan_id', 'room_type_id', 'business_date']).doUpdateSet((eb) => ({ amount_minor: eb.ref('excluded.amount_minor') }))).execute();
-      await this.audit.record(trx, { action: 'rate.override_set', resourceType: 'rate_plan', resourceId: planId, propertyId, before: preview.slice(0, 60).map((r) => ({ date: r.date, price: r.from === null ? null : fmt(r.from, cur).amount })),
-        after: { roomTypeId: i.roomTypeId, from: i.from, to: i.to, price: i.amount, nights: dates.length }, reasonCode: warnings.length ? 'LARGE_CHANGE_CONFIRMED' : undefined });
-      await this.outbox.publish(trx, { aggregateType: 'rate_plan', aggregateId: planId, eventType: 'RateChanged', propertyId, payload: { reason: 'override', roomTypeId: i.roomTypeId, from: i.from, to: i.to } });
-      return { applied: true, ...out };
+  async setOverrides(propertyId: string, planId: string, i: z.infer<typeof S.SetOverrides>) { return this.tdb.tx((trx) => this.overridesIn(trx, propertyId, planId, i)); }
+  /** The same inside the caller's transaction, so a decision and the price it sets are written together or not at all. */
+  async overridesIn(trx: Trx, propertyId: string, planId: string, i: z.infer<typeof S.SetOverrides>) {
+    const p = await this.prop(trx, propertyId); const cur = p.currency;
+    await this.requireBasePlan(trx, propertyId, planId);
+    const plan = this.toDef(await this.planRow(trx, propertyId, planId), cur);
+    const amount = minor(i.amount, cur);
+    if (amount <= 0n) throw new UnprocessableEntityException({ code: 'PRICE_INVALID', message: 'Price must be greater than zero (use a complimentary rate plan for free stays)' });
+    const dates = nightsOf(i.from, i.to, 800);
+    const book = (await this.loadBooks(trx, propertyId, [planId])).get(planId)!;
+    const preview = dates.map((d) => {
+      const now = calendarNight(plan, book, i.roomTypeId, d, p.weekend_days);
+      return { date: d, from: now ? now.amount : null, to: amount, source: now?.source ?? 'NONE' };
     });
+    const warnings = preview.filter((r) => r.from !== null && r.from > 0n && ((r.to > r.from! ? r.to - r.from! : r.from! - r.to) * 100n) / r.from! > WARN_CHANGE_PCT).map((r) => ({ date: r.date, code: 'LARGE_CHANGE', message: `Changes the price by more than ${WARN_CHANGE_PCT}% (${fmt(r.from!, cur).amount} → ${fmt(r.to, cur).amount})` }));
+    const out = { nights: preview.length, warnings: warnings.slice(0, 20), warningCount: warnings.length,
+      preview: preview.slice(0, 31).map((r) => ({ date: r.date, current: r.from === null ? null : fmt(r.from, cur).amount, new: fmt(r.to, cur).amount, source: r.source })) };
+    if (i.dryRun) return { applied: false, ...out };
+    if (warnings.length && !i.confirmWarnings) throw new HttpException({ code: 'CONFIRMATION_REQUIRED', message: `${warnings.length} night(s) change by more than ${WARN_CHANGE_PCT}%. Review and confirm.`, warnings: out.warnings }, 409);
+    await trx.insertInto('rate_override').values(dates.map((d) => ({ tenant_id: currentTenant().tenantId, property_id: propertyId, rate_plan_id: planId, room_type_id: i.roomTypeId, business_date: d, amount_minor: amount.toString() })))
+      .onConflict((oc) => oc.columns(['tenant_id', 'rate_plan_id', 'room_type_id', 'business_date']).doUpdateSet((eb) => ({ amount_minor: eb.ref('excluded.amount_minor') }))).execute();
+    await this.audit.record(trx, { action: 'rate.override_set', resourceType: 'rate_plan', resourceId: planId, propertyId, before: preview.slice(0, 60).map((r) => ({ date: r.date, price: r.from === null ? null : fmt(r.from, cur).amount })),
+      after: { roomTypeId: i.roomTypeId, from: i.from, to: i.to, price: i.amount, nights: dates.length }, reasonCode: warnings.length ? 'LARGE_CHANGE_CONFIRMED' : undefined });
+    await this.outbox.publish(trx, { aggregateType: 'rate_plan', aggregateId: planId, eventType: 'RateChanged', propertyId, payload: { reason: 'override', roomTypeId: i.roomTypeId, from: i.from, to: i.to } });
+    return { applied: true, ...out };
   }
 
   async createRestriction(propertyId: string, planId: string, i: z.infer<typeof S.CreateRestriction>) {
@@ -389,6 +389,16 @@ export class RatesService {
   }
 
   // ───────── calendar ─────────
+  /** What a base plan asks for each room type on each night from `from` to before `to`, and whether the night is closed for sale on it. */
+  async nightPrices(trx: Trx, propertyId: string, planId: string, from: string, to: string, roomTypeIds: readonly string[]) {
+    const p = await this.prop(trx, propertyId); const row = await this.planRow(trx, propertyId, planId); const def = this.toDef(row, p.currency);
+    const book = (await this.loadBooks(trx, propertyId, [planId])).get(planId)!; const closed = ((await this.loadRestrictions(trx, [planId], from, to)).get(planId) ?? []).filter((r) => r.stopSell);
+    return roomTypeIds.flatMap((rt) => nightsOf(from, to, 400).flatMap((date) => {
+      const n = calendarNight(def, book, rt, date, p.weekend_days);
+      return n && (!row.valid_from || row.valid_from <= date) && (!row.valid_to || date <= row.valid_to) && !closed.some((r) => (r.roomTypeId === null || r.roomTypeId === rt) && r.start <= date && date < r.end) ? [{ roomTypeId: rt, date, minor: n.amount }] : [];
+    }));
+  }
+
   async calendar(propertyId: string, planId: string, from: string, to: string) {
     return this.tdb.tx(async (trx) => {
       const p = await this.prop(trx, propertyId); const cur = p.currency;

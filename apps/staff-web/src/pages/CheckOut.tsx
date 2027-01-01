@@ -24,7 +24,7 @@ import type { Stay } from './useStay.js';
 import { DueAlerts, dueAlerts } from '../desk/Alerts.js';
 import { AccountName } from '../ui/AccountName.js';
 
-interface Preview { foodToApprove?: WaitingFood[]; foodOpen?: OpenOrder[]; eligible: boolean; hoursStayed: number; night: Amount; default: 'RULE' | 'FULL_NIGHT'; options: Array<{ mode: string; percent: number; charge: Amount }> }
+interface Preview { foodToApprove?: WaitingFood[]; foodOpen?: OpenOrder[]; laundryOpen?: Array<{ id: string; number: string; pieces: number; total: Amount }>; eligible: boolean; hoursStayed: number; night: Amount; default: 'RULE' | 'FULL_NIGHT'; options: Array<{ mode: string; percent: number; charge: Amount }> }
 const minor = (a: Amount) => Math.round(parseFloat(a.amount) * 100);
 const asAmount = (m: number, cur: string): Amount => ({ amount: (m / 100).toFixed(2), currency: cur });
 
@@ -47,7 +47,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
   // a guest who checks in and leaves the same day has had a short stay: how it is charged is chosen here, and the bill below follows the choice
   const pre = useLive<Preview>(can('frontdesk.check_out') && ln.status === 'CHECKED_IN' ? `/v1/properties/${property!.id}/reservations/${res.id}/rooms/${ln.id}/check-out-preview` : null, 15_000);
   // from the kitchen and not on the bill, so the guest cannot leave before somebody has said what becomes of it: `food` is not on the menu and not approved yet, `orders` were not marked as handed over
-  const food = pre.data?.foodToApprove ?? []; const orders = pre.data?.foodOpen ?? []; const unbilled = food.length + orders.length > 0;
+  const food = pre.data?.foodToApprove ?? []; const orders = pre.data?.foodOpen ?? []; const bags = pre.data?.laundryOpen ?? []; const unbilled = food.length + orders.length + bags.length > 0;   // a bag of laundry is charged when it is handed back
   const sp = pre.data?.eligible ? pre.data : null;
   const [mode, setMode] = useState<'' | 'RULE' | 'FULL_NIGHT' | 'CUSTOM'>(''); const [custom, setCustom] = useState({ amount: '', why: '' });
   const chosen = sp ? (mode || sp.default) : null;
@@ -163,6 +163,9 @@ export function CheckOut({ stay }: { stay: Stay }) {
           {food.length > 0 && <Banner level="ACTION" title={t('co.foodTitle')} action={can('fnb.order') ? <Link className="button" to="/tasks?tab=kitchen">{t('co.foodOpen')}</Link> : undefined}>
             <ul className="plain">{food.map((x) => <li key={x.id}>{x.what} · <strong dir="ltr">{money(x.total)}</strong> <span className="muted small" dir="ltr">{x.number}</span></li>)}</ul>
             <p>{t('co.foodText')}</p></Banner>}
+          {bags.length > 0 && <Banner level="ACTION" title={t('co.laundryTitle')} action={can('laundry.view') ? <Link className="button" to="/housekeeping?tab=laundry">{t('co.laundryOpen')}</Link> : undefined}>
+            <ul className="plain">{bags.map((x) => <li key={x.id}><span dir="ltr">{x.number}</span> · {t('co.laundryPieces', { n: x.pieces })} · <strong dir="ltr">{money(x.total)}</strong></li>)}</ul>
+            <p>{t('co.laundryText')}</p></Banner>}
         </section>
 
         <section className="step" aria-labelledby="s-settle"><h3 id="s-settle"><span className="stepno">2</span> {t('co.settle')}</h3>
@@ -222,7 +225,7 @@ export function CheckOut({ stay }: { stay: Stay }) {
       <StepUpSlot />
       <div className="actionbar" role="region" aria-label={t('co.title')}>
         <div className="ab-msg" role="status" aria-live="polite">
-          {!f ? t('common.loading') : outAlerts.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('alert.m.pending')}</span></> : food.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('co.msg.food')}</span></> : orders.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('co.msg.openFood')}</span></> : fixBlocked ? <><Icon name="alert" size={16} /> <span>{t('co.msg.correction')}</span></> : partial ? (needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{t('co.msg.stays')}</span></>) : owes ? <><Icon name="alert" size={16} /> <span>{t('co.msg.owes')}</span></> : credit && !refundPending ? <><Icon name="info" size={16} /> <span>{t('co.msg.credit')}</span></> : needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{refundPending ? t('co.msg.refundPending') : t('co.msg.ready')}</span></>}
+          {!f ? t('common.loading') : outAlerts.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('alert.m.pending')}</span></> : food.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('co.msg.food')}</span></> : orders.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('co.msg.openFood')}</span></> : bags.length > 0 ? <><Icon name="alert" size={16} /> <span>{t('co.msg.laundry')}</span></> : fixBlocked ? <><Icon name="alert" size={16} /> <span>{t('co.msg.correction')}</span></> : partial ? (needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{t('co.msg.stays')}</span></>) : owes ? <><Icon name="alert" size={16} /> <span>{t('co.msg.owes')}</span></> : credit && !refundPending ? <><Icon name="info" size={16} /> <span>{t('co.msg.credit')}</span></> : needReason ? <><Icon name="alert" size={16} /> <span>{t('co.msg.reason')}</span></> : <><Icon name="check" size={16} /> <span>{refundPending ? t('co.msg.refundPending') : t('co.msg.ready')}</span></>}
         </div>
         <Link className="button" to={`/reservations/${res.id}`}>{t('common.cancel')}</Link>
         {primaryIsPay ? (<>

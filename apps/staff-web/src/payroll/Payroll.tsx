@@ -9,7 +9,7 @@ import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 
 interface Employee {
   id: string; number: string; fullName: string; jobTitle: string; branchId: string; branch: string; joinedOn: string; leftOn: string | null; left: boolean; phone: string | null;
-  payMethod: 'CASH' | 'BANK'; bankName: string | null; accountTitle: string | null; accountLast4: string | null; note: string | null; salary: string | null; next: { fromMonth: string; amount: string } | null;
+  payMethod: 'CASH' | 'BANK'; bankName: string | null; accountTitle: string | null; accountLast4: string | null; note: string | null; userId: string | null; login: string | null; salary: string | null; next: { fromMonth: string; amount: string } | null;
 }
 interface List { currency: string; items: Employee[]; active: number; monthly: string }
 interface Salary { id: string; fromMonth: string; amount: string; reason: string; by: string | null; at: string; replaced: boolean }
@@ -53,12 +53,14 @@ export function Employees() {
 
 function EmployeeSheet({ of, currency, onClose, onDone }: { of: Employee | null; currency: string; onClose: () => void; onDone: () => void }) {
   const { t } = useT(); const { property, properties } = useAuth(); const { busy, problem, run } = useAction();
-  const [f, setF] = useState({ fullName: of?.fullName ?? '', jobTitle: of?.jobTitle ?? '', branchId: of?.branchId ?? property!.id, joinedOn: of?.joinedOn ?? property!.businessDate, leftOn: of?.leftOn ?? '', phone: of?.phone ?? '', payMethod: of?.payMethod ?? 'CASH', bankName: of?.bankName ?? '', accountTitle: of?.accountTitle ?? '', accountNumber: '', note: of?.note ?? '', salary: '' });
+  const [f, setF] = useState({ fullName: of?.fullName ?? '', jobTitle: of?.jobTitle ?? '', branchId: of?.branchId ?? property!.id, joinedOn: of?.joinedOn ?? property!.businessDate, leftOn: of?.leftOn ?? '', phone: of?.phone ?? '', payMethod: of?.payMethod ?? 'CASH', bankName: of?.bankName ?? '', accountTitle: of?.accountTitle ?? '', accountNumber: '', note: of?.note ?? '', userId: of?.userId ?? '', salary: '' });
+  const [logins, setLogins] = useState<Array<{ id: string; name: string; employeeId: string | null }> | null>(null);
+  useEffect(() => { void api<{ items: Array<{ id: string; name: string; employeeId: string | null }> }>('GET', '/v1/payroll/logins').then((r) => setLogins(r.items), () => undefined); }, []);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const bank = f.payMethod === 'BANK'; const tidy = tidyIban(f.accountNumber); const badIban = /^PK/.test(tidy) && !ibanValid(tidy);
   const ok = f.fullName.trim().length >= 2 && f.jobTitle.trim().length >= 2 && !!f.joinedOn && (of || Number(f.salary) > 0) && (!bank || (f.bankName.trim() && (f.accountNumber.trim() || of?.accountLast4) && !badIban));
   const save = async () => {
-    const { salary, leftOn, accountNumber, ...rest } = f; const body = { ...rest, ...(bank && accountNumber.trim() ? { accountNumber } : {}) };
+    const { salary, leftOn, accountNumber, userId, ...rest } = f; const body = { ...rest, ...(logins ? { userId: userId || null } : {}), ...(bank && accountNumber.trim() ? { accountNumber } : {}) };
     if (await run(() => (of ? api('PUT', `/v1/payroll/employees/${of.id}`, { ...body, leftOn: leftOn || null }) : api('POST', '/v1/payroll/employees', { ...body, salary })))) onDone();
   };
   return (
@@ -68,6 +70,7 @@ function EmployeeSheet({ of, currency, onClose, onDone }: { of: Employee | null;
         <div className="grid2"><label>{t('pr.job')}<input value={f.jobTitle} onChange={set('jobTitle')} maxLength={80} list="pr-jobs" autoComplete="off" /></label><datalist id="pr-jobs">{JOBS.map((j) => <option key={j} value={j} />)}</datalist>
           <label>{t('pr.branch')}<select value={f.branchId} onChange={set('branchId')}>{properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}{!properties.some((p) => p.id === f.branchId) && <option value={f.branchId}>{of?.branch}</option>}</select></label></div>
         <div className="grid2"><label>{t('pr.joined')}<input type="date" value={f.joinedOn} onChange={set('joinedOn')} dir="ltr" /></label><label>{t('pr.phone')}<input value={f.phone} onChange={set('phone')} maxLength={30} inputMode="tel" autoComplete="off" dir="ltr" /></label></div>
+        {logins && <><label>{t('pr.login')}<select value={f.userId} onChange={set('userId')}><option value="">{t('pr.noLogin')}</option>{logins.map((u) => { const other = !!u.employeeId && u.employeeId !== of?.id; return <option key={u.id} value={u.id} disabled={other}>{other ? t('pr.loginOf', { n: u.name }) : u.name}</option>; })}</select></label><p className="muted small">{t('pr.loginHelp')}</p></>}
         {!of && <label>{t('pr.monthlySalary', { c: currency })}<input inputMode="decimal" value={f.salary} onChange={(e) => setF({ ...f, salary: clean(e.target.value) })} dir="ltr" /></label>}
         <label>{t('pr.paidBy')}<select value={f.payMethod} onChange={(e) => setF({ ...f, payMethod: e.target.value as 'CASH' | 'BANK' })}><option value="CASH">{t('pr.CASH')}</option><option value="BANK">{t('pr.BANK')}</option></select></label>
         {bank && <><div className="grid2"><label>{t('pr.bank')}<input value={f.bankName} onChange={set('bankName')} maxLength={80} autoComplete="off" /></label><label>{t('pr.accTitle')}<input value={f.accountTitle} onChange={set('accountTitle')} maxLength={120} autoComplete="off" /></label></div>

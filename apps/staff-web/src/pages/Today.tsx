@@ -16,6 +16,7 @@ import { Link, useRoute, useSetQuery } from '../shell/router.js';
 import { inboxTarget } from './Inbox.js';
 import { bookingLink } from '../lib/booking-link.js';
 import { hourText } from '../lib/hour.js';
+import { StandsOut } from '../insights/WhatChanged.js';
 import { SalesCard, type Sales } from '../insights/SalesCard.js';
 import { personaOf } from '../shell/sections.js';
 import { Chip, Empty } from '../ui/kit.js';
@@ -75,7 +76,7 @@ function Grouped<T>({ rows, group, render }: { rows: T[]; group: (r: T) => 'atte
     </div>))}</>;
 }
 
-const MANAGER_KINDS = new Set(['REFUND_TO_APPROVE', 'BILL_FIX_TO_APPROVE', 'REFUND_TO_SEND', 'FOOD_TO_APPROVE', 'PETTY_TO_APPROVE', 'PAYROLL_TO_APPROVE', 'PETTY_TO_ISSUE', 'PAYMENT_TO_VERIFY', 'ONLINE_PAYMENT_REVIEW', 'RATE_TO_APPROVE', 'COMPLIANCE_TASKS', 'CHARGE_REVIEWS', 'WORK_ORDER_URGENT', 'NO_SHOW_CANDIDATES', 'GUEST_FLAGGED']);
+const MANAGER_KINDS = new Set(['REFUND_TO_APPROVE', 'BILL_FIX_TO_APPROVE', 'REFUND_TO_SEND', 'FOOD_TO_APPROVE', 'PETTY_TO_APPROVE', 'PAYROLL_TO_APPROVE', 'INCENTIVE_TO_APPROVE', 'PETTY_TO_ISSUE', 'PAYMENT_TO_VERIFY', 'ONLINE_PAYMENT_REVIEW', 'RATE_TO_APPROVE', 'COMPLIANCE_TASKS', 'CHARGE_REVIEWS', 'WORK_ORDER_URGENT', 'NO_SHOW_CANDIDATES', 'GUEST_FLAGGED']);
 /** What the branch has sold so far today and how it was paid, for the managers; it refreshes while the page is open. */
 function SalesToday() {
   const { t } = useT(); const { property } = useAuth();
@@ -184,6 +185,7 @@ function DeskToday() {
       <WaitlistDue />
       {inbox.data && inbox.data.summary.blockers > 0 && can('management.view') && <Banner level="BLOCKER" title={t('today.mgrBlockers', { n: inbox.data.summary.blockers })} action={<Link className="button" to="/inbox">{t('shell.openInbox')}</Link>} />}
       {can('management.view') && <SalesToday />}
+      {can('management.view') && <StandsOut />}
       {can('management.view') && <ManagerQueue />}
       {!d ? <Waiting on={today} rows={5} /> : (<>
         <div className="kpis stat-cards" role="group" aria-label={t('today.summary')}>

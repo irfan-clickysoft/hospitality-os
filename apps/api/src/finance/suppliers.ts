@@ -10,6 +10,7 @@ import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { BankingService } from './banking.js';
 import { FinanceService } from './finance.js';
+import { orderBills } from './purchase-match.js';
 import { FinanceScope } from './scope.js';
 
 type Trx = Transaction<DB>;
@@ -110,8 +111,9 @@ export class SuppliersService {
           coalesce((SELECT sum(a.amount_minor) FROM supplier_payment_alloc a JOIN supplier_payment sp ON sp.tenant_id = a.tenant_id AND sp.id = a.payment_id JOIN voucher pv ON pv.tenant_id = sp.tenant_id AND pv.id = sp.voucher_id WHERE a.bill_id = b.id AND pv.status IN ('DRAFT','SUBMITTED','REJECTED')),0)::text AS pending
         FROM supplier_bill b JOIN supplier s ON s.tenant_id = b.tenant_id AND s.id = b.supplier_id JOIN property p ON p.tenant_id = b.tenant_id AND p.id = b.property_id JOIN voucher v ON v.tenant_id = b.tenant_id AND v.id = b.voucher_id
         WHERE v.status <> 'CANCELLED' ${this.scope.filter(sc, 'b.property_id')} ${q.supplierId ? sql`AND b.supplier_id = ${q.supplierId}` : sql``} ORDER BY b.due_date, b.bill_no LIMIT 500`.execute(trx);
-      const items = rows.rows.map((b) => { const out = BigInt(b.total) - BigInt(b.paid); const od = b.vstatus === 'POSTED' && !b.reversed && out > 0n ? Math.max(0, Math.round((Date.parse(today) - Date.parse(b.due)) / 86_400_000)) : 0;
-        return { id: b.id, supplierId: b.sid, supplier: b.supplier, branch: b.branch, billNo: b.no, billDate: b.bdate, dueDate: b.due, total: f(BigInt(b.total)), paid: f(BigInt(b.paid)), outstanding: f(b.reversed ? 0n : out), available: f(b.vstatus === 'POSTED' && !b.reversed ? out - BigInt(b.pending) : 0n), status: b.reversed ? 'REVERSED' : b.vstatus !== 'POSTED' ? b.vstatus : out === 0n ? 'PAID' : BigInt(b.paid) > 0n ? 'PART_PAID' : 'OPEN', overdueDays: od, voucherId: b.vid, narration: b.narration }; });
+      const match = await orderBills(trx, { billIds: rows.rows.map((b) => b.id) });
+      const items = rows.rows.map((b) => { const m = match.get(b.id); const out = BigInt(b.total) - BigInt(b.paid); const od = b.vstatus === 'POSTED' && !b.reversed && out > 0n ? Math.max(0, Math.round((Date.parse(today) - Date.parse(b.due)) / 86_400_000)) : 0;
+        return { id: b.id, supplierId: b.sid, supplier: b.supplier, branch: b.branch, billNo: b.no, billDate: b.bdate, dueDate: b.due, total: f(BigInt(b.total)), paid: f(BigInt(b.paid)), outstanding: f(b.reversed ? 0n : out), available: f(b.vstatus === 'POSTED' && !b.reversed ? out - BigInt(b.pending) : 0n), status: b.reversed ? 'REVERSED' : b.vstatus !== 'POSTED' ? b.vstatus : out === 0n ? 'PAID' : BigInt(b.paid) > 0n ? 'PART_PAID' : 'OPEN', overdueDays: od, voucherId: b.vid, narration: b.narration, order: m ? { id: m.orderId, number: m.orderNo, state: m.state } : null }; });
       return { items: q.unpaid === 'true' ? items.filter((x) => x.status === 'OPEN' || x.status === 'PART_PAID') : items };
     });
   }
@@ -128,6 +130,7 @@ export class SuppliersService {
         const b = (await this.bills({ supplierId: i.supplierId })).items.find((x) => x.id === a.billId); if (!b) throw err(404, 'NOT_FOUND', 'One of the bills is not this supplier\'s');
         const want = Money.parse(a.amount, cur).minor; if (want <= 0n) throw err(400, 'VALIDATION_FAILED', 'Each amount must be more than zero');
         if (b.status !== 'OPEN' && b.status !== 'PART_PAID') throw err(409, 'BILL_NOT_PAYABLE', `Bill ${b.billNo} is ${b.status === 'PAID' ? 'already paid' : 'not approved yet'}`);
+        if (b.order?.state === 'DIFFERENT') throw err(409, 'BILL_DIFFERS', `Bill ${b.billNo} does not agree with purchase order ${b.order.number}. The difference has to be accepted before it can be paid.`);
         if (want > Money.parse(b.available, cur).minor) throw err(409, 'OVERPAYMENT', `Bill ${b.billNo}: only ${b.available} can still be paid`);
         const br = await trx.selectFrom('supplier_bill').select('property_id').where('id', '=', a.billId).executeTakeFirstOrThrow(); if (br.property_id !== i.branchId) throw err(409, 'USE_INTERBRANCH', `Bill ${b.billNo} belongs to another branch. Pay it from that branch, or use an inter-branch expense voucher.`);
         total += want;

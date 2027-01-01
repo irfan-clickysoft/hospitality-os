@@ -6,14 +6,17 @@ const monday = (d: string) => { const t = new Date(`${d}T00:00:00Z`); const w = 
 const keyOf = (d: string, unit: string) => (unit === 'month' ? `${d.slice(0, 8)}01` : unit === 'week' ? monday(d) : d);
 const dayList = (from: string, to: string) => { const out: string[] = []; for (let d = from; d <= to; d = addDays(d, 1)) out.push(d); return out; };
 
+/** The branch and stay dates a figure is asked for. */
+export type Span = Pick<Ctx, 'trx' | 'tenantId' | 'propertyId' | 'from' | 'to'>;
+
 /** Room nights and revenue on the books right now for a range of stay dates (confirmed and in-house; tentative holds are not counted). */
-async function booksNow(c: Ctx) {
+export async function booksNow(c: Span) {
   const r = await sql<{ d: string; n: number; rev: string }>`SELECT n.business_date::text AS d, count(*)::int AS n, coalesce(sum(n.total_minor), 0)::text AS rev FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id
     WHERE n.tenant_id = ${c.tenantId} AND n.property_id = ${c.propertyId} AND n.business_date BETWEEN ${c.from}::date AND ${c.to}::date AND l.status IN ('CONFIRMED','CHECKED_IN') GROUP BY n.business_date`.execute(c.trx);
   return new Map(r.rows.map((x) => [x.d, { n: x.n, rev: BigInt(x.rev) }]));
 }
 /** Rooms that could be sold on each date: active rooms less those blocked that night. */
-async function sellable(c: Ctx) {
+export async function sellable(c: Span) {
   const r = await sql<{ d: string; s: number }>`WITH d AS (SELECT generate_series(${c.from}::date, ${c.to}::date, '1 day')::date AS day)
     SELECT d.day::text AS d, ((SELECT count(*) FROM room WHERE tenant_id = ${c.tenantId} AND property_id = ${c.propertyId} AND status = 'ACTIVE') - (SELECT count(DISTINCT b.room_id) FROM room_block b WHERE b.tenant_id = ${c.tenantId} AND b.property_id = ${c.propertyId} AND b.cancelled_at IS NULL AND b.start_date <= d.day AND b.end_date > d.day))::int AS s FROM d`.execute(c.trx);
   return new Map(r.rows.map((x) => [x.d, x.s]));
@@ -84,6 +87,14 @@ export const BUCKETS: Array<[number, number]> = [[0, 0], [1, 1], [2, 2], [3, 3],
 export const bucketOf = (lead: number) => BUCKETS.findIndex(([a, b]) => lead >= a && lead <= b);
 export const MIN_SAMPLES = 8;
 
+/** What bookings usually still add at each distance from a stay date, from the last 90 dates (the forecast and the price suggestions rest on it). `hist`: how many past pairs there are. */
+export async function typicalPickup(trx: Ctx['trx'], t: string, propertyId: string, bd: string) {
+  const hist = await sql<{ lead: number; pickup: number }>`WITH h AS (SELECT snapshot_date AS sd, stay_date AS d, sum(rooms)::int AS otb FROM booking_snapshot WHERE tenant_id = ${t} AND property_id = ${propertyId} AND stay_date BETWEEN ${addDays(bd, -90)}::date AND ${addDays(bd, -1)}::date AND snapshot_date <= stay_date GROUP BY 1, 2)
+      SELECT (h.d - h.sd)::int AS lead, (s.rooms_sold - h.otb)::int AS pickup FROM h JOIN daily_property_stats s ON s.tenant_id = ${t} AND s.property_id = ${propertyId} AND s.business_date = h.d`.execute(trx);
+  const stats = BUCKETS.map(() => ({ n: 0, sum: 0 })); for (const x of hist.rows) { const b = bucketOf(x.lead); if (b >= 0) { stats[b]!.n++; stats[b]!.sum += x.pickup; } }
+  return { hist: hist.rows.length, stats };
+}
+
 export const forecast: Def = {
   id: 'forecast', name: 'Occupancy and revenue forecast', category: 'sales', kind: 'analytical', permissions: ['management.view', 'report.view'], roles: ['manager', 'accounts'],
   purpose: 'Expected room nights, occupancy and room revenue for coming dates: what is on the books plus the pickup that usually follows at that distance from the date, with the evidence shown, and the group business on the books and still held.',
@@ -98,9 +109,7 @@ export const forecast: Def = {
     { term: 'Not the same as', text: 'On the books (confirmed only), the sales pipeline (unconfirmed), recognized revenue (earned) or cash collected. A forecast is an estimate, never a promise.' }],
   async run(c) {
     const bd = c.prop.businessDate;
-    const hist = await sql<{ lead: number; pickup: number }>`WITH h AS (SELECT snapshot_date AS sd, stay_date AS d, sum(rooms)::int AS otb FROM booking_snapshot WHERE tenant_id = ${c.tenantId} AND property_id = ${c.propertyId} AND stay_date BETWEEN ${addDays(bd, -90)}::date AND ${addDays(bd, -1)}::date AND snapshot_date <= stay_date GROUP BY 1, 2)
-      SELECT (h.d - h.sd)::int AS lead, (s.rooms_sold - h.otb)::int AS pickup FROM h JOIN daily_property_stats s ON s.tenant_id = ${c.tenantId} AND s.property_id = ${c.propertyId} AND s.business_date = h.d`.execute(c.trx);
-    const stats = BUCKETS.map(() => ({ n: 0, sum: 0 })); for (const x of hist.rows) { const b = bucketOf(x.lead); if (b >= 0) { stats[b]!.n++; stats[b]!.sum += x.pickup; } }
+    const { hist, stats } = await typicalPickup(c.trx, c.tenantId, c.propertyId, bd);
     const now = await booksNow(c); const sell = await sellable(c); const grp = await groupNights(c); const addGroups = c.params.view === 'ADD';
     let unpriced = 0;
     const adrRow = await sql<{ rev: string; sold: string }>`SELECT coalesce(sum(room_revenue_minor), 0)::text AS rev, coalesce(sum(rooms_sold), 0)::text AS sold FROM daily_property_stats WHERE tenant_id = ${c.tenantId} AND property_id = ${c.propertyId} AND business_date BETWEEN ${addDays(bd, -30)}::date AND ${addDays(bd, -1)}::date`.execute(c.trx);
@@ -122,7 +131,7 @@ export const forecast: Def = {
     const ok = rows.filter((r) => r.nights !== null); const tN = ok.reduce((t, r) => t + Number(r.nights), 0); const tO = ok.reduce((t, r) => t + Number(r.otb), 0); const tS = ok.reduce((t, r) => t + (sell.get(r.date as string) ?? 0), 0);
     const tRev = ok.reduce((t, r) => t + BigInt((r.revenue as string | null) ?? 0), 0n);
     const warnings: string[] = [];
-    if (hist.rows.length === 0) warnings.push('No snapshot history yet, so no forecast can be made. Snapshots are saved each time a business day closes; a forecast needs a few weeks of them.');
+    if (hist === 0) warnings.push('No snapshot history yet, so no forecast can be made. Snapshots are saved each time a business day closes; a forecast needs a few weeks of them.');
     else if (missing) warnings.push(`${missing} of ${rows.length} dates do not have enough history at their distance (fewer than ${MIN_SAMPLES} samples) and show no forecast.`);
     if (unpriced) warnings.push(`${unpriced} group room-night(s) still held have no agreed rate and no ADR to value them with, so they are counted at nothing.`);
     const gOn = rows.reduce((t, r) => t + BigInt(r.gRev as string), 0n); const gHeld = rows.reduce((t, r) => t + BigInt(r.heldRev as string), 0n); const hN = rows.reduce((t, r) => t + Number(r.held), 0);

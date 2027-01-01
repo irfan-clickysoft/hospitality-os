@@ -13,7 +13,9 @@ export interface Month {
 const lastDay = (m: string) => { const t = new Date(`${m}-01T00:00:00Z`); t.setUTCMonth(t.getUTCMonth() + 1); t.setUTCDate(0); return t.toISOString().slice(0, 10); };
 
 /** Budget, actual to date and what is already on the books for the rest of the month, for one property. */
-export async function monthFigures(trx: Trx, tenantId: string, propertyId: string, bd: string): Promise<Month> {
+export async function monthFigures(trx: Trx, tenantId: string, propertyId: string, bd: string, finished = false): Promise<Month> {
+  // on the running day a guest still expected counts; once the day is over, only those who stayed
+  const counted = finished ? sql`l.status IN ('CHECKED_IN','CHECKED_OUT')` : sql`l.status IN ('CONFIRMED','CHECKED_IN','CHECKED_OUT')`;
   const month = bd.slice(0, 7); const first = `${month}-01`; const end = lastDay(month); const days = Number(end.slice(8, 10)); const elapsed = Number(bd.slice(8, 10));
   const r = await sql<Record<string, any>>`SELECT
       (SELECT count(*) FROM room WHERE tenant_id = ${tenantId} AND property_id = ${propertyId} AND status = 'ACTIVE')::int AS rooms,
@@ -23,8 +25,8 @@ export async function monthFigures(trx: Trx, tenantId: string, propertyId: strin
       EXISTS (SELECT 1 FROM budget_month WHERE tenant_id = ${tenantId} AND property_id = ${propertyId} AND month = ${first}::date) AS has_b,
       (SELECT coalesce(sum(least(b.end_date, ${end}::date + 1) - greatest(b.start_date, ${first}::date)), 0) FROM room_block b WHERE b.tenant_id = ${tenantId} AND b.property_id = ${propertyId} AND b.cancelled_at IS NULL AND b.start_date <= ${end}::date AND b.end_date > ${first}::date)::int AS blocked_m,
       (SELECT coalesce(sum(least(b.end_date, ${bd}::date + 1) - greatest(b.start_date, ${first}::date)), 0) FROM room_block b WHERE b.tenant_id = ${tenantId} AND b.property_id = ${propertyId} AND b.cancelled_at IS NULL AND b.start_date <= ${bd}::date AND b.end_date > ${first}::date)::int AS blocked_td,
-      (SELECT count(*) FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id WHERE n.tenant_id = ${tenantId} AND n.property_id = ${propertyId} AND n.business_date BETWEEN ${first}::date AND ${bd}::date AND l.status IN ('CONFIRMED','CHECKED_IN','CHECKED_OUT'))::int AS sold,
-      (SELECT coalesce(sum(n.total_minor), 0) FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id WHERE n.tenant_id = ${tenantId} AND n.property_id = ${propertyId} AND n.business_date BETWEEN ${first}::date AND ${bd}::date AND l.status IN ('CONFIRMED','CHECKED_IN','CHECKED_OUT'))::text AS rev,
+      (SELECT count(*) FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id WHERE n.tenant_id = ${tenantId} AND n.property_id = ${propertyId} AND n.business_date BETWEEN ${first}::date AND ${bd}::date AND ${counted})::int AS sold,
+      (SELECT coalesce(sum(n.total_minor), 0) FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id WHERE n.tenant_id = ${tenantId} AND n.property_id = ${propertyId} AND n.business_date BETWEEN ${first}::date AND ${bd}::date AND ${counted})::text AS rev,
       (SELECT count(*) FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id WHERE n.tenant_id = ${tenantId} AND n.property_id = ${propertyId} AND n.business_date BETWEEN ${addDays(bd, 1)}::date AND ${end}::date AND l.status IN ('CONFIRMED','CHECKED_IN'))::int AS otb_n,
       (SELECT coalesce(sum(n.total_minor), 0) FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id WHERE n.tenant_id = ${tenantId} AND n.property_id = ${propertyId} AND n.business_date BETWEEN ${addDays(bd, 1)}::date AND ${end}::date AND l.status IN ('CONFIRMED','CHECKED_IN'))::text AS otb_rev,
       (SELECT coalesce(sum(p.amount_minor), 0) FROM folio_posting p JOIN folio f ON f.tenant_id = p.tenant_id AND f.id = p.folio_id WHERE p.tenant_id = ${tenantId} AND p.property_id = ${propertyId} AND p.posting_type = 'CHARGE' AND p.txn_code = 'FNB' AND f.folio_type <> 'HOUSE' AND p.business_date BETWEEN ${first}::date AND ${bd}::date)::text AS fnb`.execute(trx);
@@ -55,9 +57,10 @@ export const variance: Def = {
   basis: [{ id: 'asof', label: 'The business date’s month, to date' }], range: 'none',
   definitions: [{ term: 'Budget', text: 'Entered by the property manager for each month: room revenue, food and beverage revenue and occupancy.' }, { term: 'Actual to date', text: 'Room revenue (before tax) and food and beverage charges for the month up to the business date.' }, { term: 'Forecast', text: 'Actual to date + confirmed and in-house nights on the books for the rest of the month.' }],
   async run(c: Ctx) {
-    const m = await monthFigures(c.trx, c.tenantId, c.propertyId, c.prop.businessDate); const rows = varianceRows(m);
+    // as at an earlier day when the address asks for one (the morning account does)
+    const on = c.to < c.prop.businessDate ? c.to : c.prop.businessDate; const m = await monthFigures(c.trx, c.tenantId, c.propertyId, on, on < c.prop.businessDate); const rows = varianceRows(m);
     return { kpis: [{ key: 'rev', label: 'Room revenue vs budget to date', value: m.hasBudget ? `${pct(m.actual.room, prorate(m.budget.room, m))}%` : 'No budget', type: 'text', tone: !m.hasBudget ? 'warn' : m.actual.room >= prorate(m.budget.room, m) ? 'ok' : 'warn', definition: 'Actual minus budget to date, as a percent of budget to date.' }, { key: 'fc', label: 'Room revenue forecast for the month', value: dec(m.actual.room + m.otb.room), type: 'money', definition: 'Actual so far plus booked for the rest of the month.' }, { key: 'bud', label: 'Room revenue budget', value: dec(m.budget.room), type: 'money', definition: 'For the whole month.' }],
-      columns: COLS, rows, warnings: m.hasBudget ? [] : [`No budget is set for ${m.month}. Add it in Reports → Budgets.`], notes: NOTES };
+      columns: COLS, rows, warnings: m.hasBudget ? [] : [`No budget is set for ${m.month}. Add it in Reports → Budgets.`], notes: [...(on < c.prop.businessDate ? [`These are the figures as at ${on}, not today’s.`] : []), ...NOTES] };
   },
 };
 

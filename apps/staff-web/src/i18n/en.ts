@@ -21,6 +21,13 @@ import { f1En } from './f1.js';
 import { f1cEn } from './f1c.js';
 import { g1En } from './g1.js';
 import { g1bEn } from './g1b.js';
+import { g2En } from './g2.js';
+import { g2bEn } from './g2b.js';
+import { g3En } from './g3.js';
+import { g4En } from './g4.js';
+import { g5En } from './g5.js';
+import { g6En } from './g6.js';
+import { g7En } from './g7.js';
 import { f1bEn } from './f1b.js';
 import { agEn } from './ag.js';
 import { a8En } from './a8.js';
@@ -636,6 +643,13 @@ export const en = {
   ...f1cEn,
   ...g1En,
   ...g1bEn,
+  ...g2En,
+  ...g2bEn,
+  ...g3En,
+  ...g4En,
+  ...g5En,
+  ...g6En,
+  ...g7En,
   ...f1bEn,
   ...agEn,
 } as const;

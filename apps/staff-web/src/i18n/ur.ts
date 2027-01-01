@@ -25,6 +25,13 @@ import { f1Ur } from './f1.js';
 import { f1cUr } from './f1c.js';
 import { g1Ur } from './g1.js';
 import { g1bUr } from './g1b.js';
+import { g2Ur } from './g2.js';
+import { g2bUr } from './g2b.js';
+import { g3Ur } from './g3.js';
+import { g4Ur } from './g4.js';
+import { g5Ur } from './g5.js';
+import { g6Ur } from './g6.js';
+import { g7Ur } from './g7.js';
 import { f1bUr } from './f1b.js';
 import { agUr } from './ag.js';
 
@@ -638,6 +645,13 @@ export const ur: Record<Key, string> = {
   ...f1cUr,
   ...g1Ur,
   ...g1bUr,
+  ...g2Ur,
+  ...g2bUr,
+  ...g3Ur,
+  ...g4Ur,
+  ...g5Ur,
+  ...g6Ur,
+  ...g7Ur,
   ...f1bUr,
   ...agUr,
 };
