@@ -12,3 +12,5 @@ export const UTILITY_TARGET = '/tasks?tab=utilities';
 export const payrollTarget = (i: { id: string }): string => `/payroll?tab=runs&run=${i.id.split(':')[1]}`;
 /** A purchase order that waits, is late, or whose bill differs opens itself. */
 export const purchaseTarget = (i: { id: string }): string => `/finance?tab=purchases&order=${i.id.split(':')[1]}`;
+/** A month's incentives in the inbox or the bell open that month at that branch. */
+export const incentiveTarget = (i: { id: string }): string => { const [, month, branch] = i.id.split(':'); return `/payroll?tab=incentives&month=${month}&branch=${branch}`; };

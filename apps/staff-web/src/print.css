@@ -5,6 +5,7 @@
    The print window saves the same pages as a PDF. Paper is always light, whatever the screen's theme.
    ───────────────────────────────────────────────────────────────── */
 .prn-head { display: none; }
+@media screen { .prn-only { display: none; } }
 @page {
   size: A4; margin: 12mm 12mm 15mm;
   @bottom-left { font: 8pt system-ui, sans-serif; color: #566171; }

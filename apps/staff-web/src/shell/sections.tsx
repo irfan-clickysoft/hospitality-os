@@ -136,6 +136,7 @@ export const SECTIONS: Section[] = [
   { id: 'payroll', path: '/payroll', label: 'pr.nav', icon: 'user', show: any('payroll.view'), tabs: [
     { id: 'runs', label: 'pr.runs', show: any('payroll.view'), Page: L(() => import('../payroll/Runs.js'), 'PayRuns') },
     { id: 'advances', label: 'pr.advances', show: any('payroll.view'), Page: L(() => import('../payroll/Advances.js'), 'Advances') },
+    { id: 'incentives', label: 'inc.nav', show: any('payroll.view'), Page: L(() => import('../payroll/Incentives.js'), 'Incentives') },
     { id: 'reports', label: 'pr.reports', show: any('payroll.view'), Page: L(() => import('../payroll/Reports.js'), 'PayrollReports') },
     { id: 'employees', label: 'pr.employees', show: any('payroll.view'), Page: L(() => import('../payroll/Payroll.js'), 'Employees') },
     { id: 'accounts', label: 'pr.accounts', show: any('payroll.view'), Page: L(() => import('../payroll/Payroll.js'), 'PayrollAccounts') },

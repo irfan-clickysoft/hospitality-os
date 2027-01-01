@@ -452,6 +452,18 @@ export class WorkdayService {
           else if (r.status === 'DRAFT' && r.prepared && covers(pre, r.property_id)) items.push({ id: `PAYROLL_RETURNED:${r.id}`, kind: 'PAYROLL_RETURNED', level: 'ACTION', at: r.at.toISOString(), title: `${what}: ${(r.note ?? '').slice(0, 160)}` });
         }
       }
+      // incentives: a month's statement waiting for someone who did not send it, and the last one sent back to whoever did, until a new one is sent
+      {
+        const [ap, pre] = await Promise.all([this.authz.allowedBranches(userId, 'payroll.approve'), this.authz.allowedBranches(userId, 'payroll.prepare')]); const covers = (sc: typeof ap, b: string) => sc.all || sc.ids.includes(b);
+        const rows = ap.all || ap.ids.length || pre.all || pre.ids.length ? (await sql<{ id: string; month: string; status: string; property_id: string; branch: string; mine: boolean; at: Date; note: string | null }>`
+          SELECT DISTINCT ON (s.property_id, s.month) s.id, to_char(s.month, 'YYYY-MM') AS month, s.status, s.property_id, p.name AS branch, s.submitted_by = ${userId} AS mine, coalesce(s.decided_at, s.submitted_at) AS at, s.note
+          FROM incentive_statement s JOIN property p ON p.tenant_id = s.tenant_id AND p.id = s.property_id WHERE s.tenant_id = ${t} AND (s.status = 'SUBMITTED' OR s.submitted_at > now() - interval '90 days') ORDER BY s.property_id, s.month, s.status IN ('SUBMITTED','APPROVED') DESC, s.submitted_at DESC`.execute(trx)).rows : [];
+        for (const r of rows) {
+          const id = `${r.month}:${r.property_id}`; const what = `${r.month} · ${r.branch}`;
+          if (r.status === 'SUBMITTED' && !r.mine && covers(ap, r.property_id)) items.push({ id: `INCENTIVE_TO_APPROVE:${id}:${r.id}`, kind: 'INCENTIVE_TO_APPROVE', level: 'ACTION', at: r.at.toISOString(), title: what });
+          else if (r.status === 'RETURNED' && r.mine && covers(pre, r.property_id)) items.push({ id: `INCENTIVE_RETURNED:${id}:${r.id}`, kind: 'INCENTIVE_RETURNED', level: 'ACTION', at: r.at.toISOString(), title: `${what}: ${(r.note ?? '').slice(0, 160)}` });
+        }
+      }
       // petty cash: the summaries waiting for approval (from every branch the approver covers), and at this branch what its keeper and finance must do next
       {
         const claims = await sql<{ id: string; seq: number; property_id: string; branch: string; submitted_at: Date; submitted_by: string; spent: string; currency: string }>`

@@ -12,6 +12,7 @@ import { BooksService } from '../finance/books.js';
 import { FinanceService } from '../finance/finance.js';
 import { owing, payrollLock } from './advances.js';
 import { monthTotals, overtimePay, payrollSettings, type MonthTotals, type PayrollSettings } from './attendance.js';
+import { incentivesFor } from './incentives.js';
 import { FinanceScope, type Scope } from '../finance/scope.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 
@@ -99,14 +100,14 @@ export class PayrollRunsService {
         FROM payroll_payment m JOIN book_entry b ON b.tenant_id = m.tenant_id AND b.id = m.book_entry_id JOIN property p ON p.tenant_id = m.tenant_id AND p.id = m.property_id LEFT JOIN payment_account a ON a.tenant_id = b.tenant_id AND a.id = b.payment_account_id LEFT JOIN cash_account c ON c.tenant_id = b.tenant_id AND c.id = b.cash_account_id
         LEFT JOIN staff_user u ON u.tenant_id = m.tenant_id AND u.id = m.created_by WHERE m.run_id = ${id} ORDER BY m.created_at, p.name`.execute(trx)).rows;
       const sum = (k: 'net' | 'earned' | 'overtime' | 'bonus' | 'sales' | 'advance' | 'tax', only = lines) => only.reduce((t, l) => t + BigInt(l[k]), 0n);
-      const att = await this.attendance(trx, r, lines.map((l) => l.employee_id));
+      const att = await this.attendance(trx, r, lines.map((l) => l.employee_id)); const inc = await this.incentives(trx, r, lines.map((l) => l.employee_id));
       const owe = r.status === 'DRAFT' && r.kind === 'MONTHLY' ? await owing(trx, r.id) : null; const open = r.status === 'DRAFT' || r.status === 'SUBMITTED'; const mine = await this.hands(trx, r); const branches = [...new Map(lines.map((l) => [l.property_id, l.branch])).entries()];
       return {
         id: r.id, number: number(r.seq), kind: r.kind, title: r.title, bonusDate: r.bonus_date, joinedBy: r.joined_by, month: r.month, branchId: r.property_id, branch: h.branch, status: r.status, currency: r.currency, preparedBy: h.prepared, submittedBy: h.submitted, decidedBy: h.decided, decidedAt: h.decided_at ? new Date(h.decided_at).toISOString() : null,
         note: h.note, closeReason: h.reason, costDate: r.cost_date, voucher: h.voucher_no, touchedByMe: mine.has(me), outOfDate: open ? (await this.stale(trx, r)).length : 0, notIncluded: open ? (await this.people(trx, r, r.id)).filter((p) => !p.in_run).length : 0,
         totals: { salaries: f(sum('earned') + sum('overtime')), bonus: f(sum('bonus') + sum('sales')), deductions: f(sum('advance') + sum('tax')), net: f(sum('net')), due: f(lines.filter((l) => !l.payment_id).reduce((t, l) => t + BigInt(l.net), 0n)) },
         byBranch: branches.map(([bid, name]) => { const of = lines.filter((l) => l.property_id === bid); return { branchId: bid, branch: name, people: of.length, net: f(sum('net', of)) }; }),
-        lines: lines.map((l) => ({ id: l.id, number: `EMP-${String(l.seq).padStart(4, '0')}`, name: l.name, jobTitle: l.job, branchId: l.property_id, branch: l.branch, payMethod: l.method, bank: l.bank, accountLast4: l.last4, salary: f(l.salary), outsideDays: l.outside, unpaidDays: Number(l.unpaid), earned: f(l.earned), overtime: f(l.overtime), bonus: f(l.bonus), salesBonus: f(l.sales), advance: f(l.advance), owes: owe ? f(owe.get(l.employee_id) ?? 0n) : null, tax: f(l.tax), net: f(l.net), note: l.note, paid: !!l.payment_id, typedByHand: l.typed,
+        lines: lines.map((l) => ({ id: l.id, number: `EMP-${String(l.seq).padStart(4, '0')}`, name: l.name, jobTitle: l.job, branchId: l.property_id, branch: l.branch, payMethod: l.method, bank: l.bank, accountLast4: l.last4, salary: f(l.salary), outsideDays: l.outside, unpaidDays: Number(l.unpaid), earned: f(l.earned), overtime: f(l.overtime), bonus: f(l.bonus), salesBonus: f(l.sales), advance: f(l.advance), owes: owe ? f(owe.get(l.employee_id) ?? 0n) : null, tax: f(l.tax), net: f(l.net), note: l.note, paid: !!l.payment_id, typedByHand: l.typed, incentives: r.kind === 'MONTHLY' ? f(inc.get(l.employee_id) ?? 0n) : null,
           attendance: att ? (() => { const a = att.totals.get(l.employee_id); const x = this.fromAttendance(att, l.employee_id, BigInt(l.salary), l.outside, this.unit(r.currency)); return { markedDays: a?.marked ?? 0, absent: a?.absent ?? 0, halfDays: a?.half ?? 0, unpaidLeave: a?.unpaidLeave ?? 0, unpaidDays: x.unpaid, overtimeMinutes: a?.overtimeMinutes ?? 0, overtimePay: f(x.overtime) }; })() : null })),
         overtimeSettings: att?.settings ?? null,
         payments: pays.map((p) => ({ id: p.id, branch: p.branch, entry: `${p.book === 'BANK' ? 'BB' : 'CB'}-${String(p.seq).padStart(4, '0')}`, book: p.book, account: p.account, date: p.d, amount: f(p.amount), people: p.people, reference: p.reference, by: p.by, undone: p.undone, reason: p.reason, waiting: p.waiting })),
@@ -145,6 +146,7 @@ export class PayrollRunsService {
   private async fill(trx: Trx, r: Run) {
     const now = await this.people(trx, r, r.id); const have = new Map((await trx.selectFrom('payroll_line').selectAll().where('run_id', '=', r.id).execute()).map((l) => [l.employee_id, l])); const unit = this.unit(r.currency);
     const owe = r.kind === 'MONTHLY' ? await owing(trx, r.id) : new Map<string, bigint>(); const att = await this.attendance(trx, r, now.map((p) => p.employee_id));
+    const inc = await this.incentives(trx, r, now.map((p) => p.employee_id));
     const gone = [...have.values()].filter((l) => !now.some((p) => p.employee_id === l.employee_id)).map((l) => l.id);
     if (gone.length) await trx.deleteFrom('payroll_line').where('id', 'in', gone).execute();
     for (const p of now) {
@@ -154,9 +156,10 @@ export class PayrollRunsService {
       const unpaid = byHand ? Math.min(Number(l.unpaid_days), 30 - outside) : fromAtt.unpaid; const e = r.kind === 'MONTHLY' ? earned(salary, outside + unpaid, unit) : 0n;
       const overtime = byHand ? BigInt(l.overtime_minor) : fromAtt.overtime;
       const bonus = byHand ? BigInt(l.bonus_minor) : bonusOf(r, salary, unit); const advance = byHand ? BigInt(l.advance_minor) : autoAdvance(p, owe, e);
-      const net = e + overtime + bonus + BigInt(l?.sales_bonus_minor ?? 0) - advance - BigInt(l?.tax_minor ?? 0);
+      const sales = byHand ? BigInt(l.sales_bonus_minor) : inc.get(p.employee_id) ?? 0n;      // the approved incentives this month pays
+      const net = e + overtime + bonus + sales - advance - BigInt(l?.tax_minor ?? 0);
       if (net < 0n) throw err(409, 'NET_BELOW_ZERO', 'For someone in this pay run the deductions are now more than they earn. Lower the deductions first.');
-      const v = { property_id: p.property_id, salary_minor: salary.toString(), outside_days: outside, unpaid_days: String(unpaid), earned_minor: e.toString(), overtime_minor: overtime.toString(), bonus_minor: bonus.toString(), advance_minor: advance.toString(), net_minor: net.toString() };
+      const v = { property_id: p.property_id, salary_minor: salary.toString(), outside_days: outside, unpaid_days: String(unpaid), earned_minor: e.toString(), overtime_minor: overtime.toString(), bonus_minor: bonus.toString(), sales_bonus_minor: sales.toString(), advance_minor: advance.toString(), net_minor: net.toString() };
       if (l) await trx.updateTable('payroll_line').set(v).where('id', '=', l.id).execute();
       else await trx.insertInto('payroll_line').values({ tenant_id: currentTenant().tenantId, run_id: r.id, employee_id: p.employee_id, month: `${r.month}-01`, kind: r.kind, ...v }).execute();
     }
@@ -294,19 +297,21 @@ export class PayrollRunsService {
   private async attendance(trx: Trx, r: Pick<Run, 'kind' | 'month'>, ids: string[]): Promise<{ totals: Map<string, MonthTotals>; settings: PayrollSettings } | null> {
     return r.kind === 'MONTHLY' ? { totals: await monthTotals(trx, r.month, ids), settings: await payrollSettings(trx) } : null;
   }
+  /** The approved incentives a monthly run pays; a bonus run pays none. */
+  private async incentives(trx: Trx, r: Pick<Run, 'kind' | 'month'>, ids: string[]) { return r.kind === 'MONTHLY' ? incentivesFor(trx, r.month, ids) : new Map<string, bigint>(); }
   /** What attendance makes of a person's month: the unpaid days, within the days that count, and the overtime pay. */
   private fromAttendance(att: { totals: Map<string, MonthTotals>; settings: PayrollSettings }, employeeId: string, salary: bigint, outside: number, unit: bigint) {
     const a = att.totals.get(employeeId); return { unpaid: Math.min(a?.unpaidDays ?? 0, 30 - outside), overtime: overtimePay(salary, a?.overtimeMinutes ?? 0, att.settings, unit) };
   }
-  /** The people in the run whose salary, branch or dates have changed since it was prepared, or, while it is still being prepared, whose advance has. */
+  /** The people in the run whose salary, branch, dates, attendance or incentives have changed since it was prepared, or, while it is still being prepared, whose advance has. */
   private async stale(trx: Trx, r: Run) {
     const now = new Map((await this.people(trx, r, r.id)).map((p) => [p.employee_id, p])); const owe = r.kind === 'MONTHLY' && r.status === 'DRAFT' ? await owing(trx, r.id) : null;
-    const lines = await trx.selectFrom('payroll_line').select(['employee_id', 'property_id', 'salary_minor', 'outside_days', 'unpaid_days', 'overtime_minor', 'earned_minor', 'advance_minor', 'updated_by']).where('run_id', '=', r.id).execute();
-    const att = await this.attendance(trx, r, lines.map((l) => l.employee_id)); const unit = this.unit(r.currency);
+    const lines = await trx.selectFrom('payroll_line').select(['employee_id', 'property_id', 'salary_minor', 'outside_days', 'unpaid_days', 'overtime_minor', 'earned_minor', 'sales_bonus_minor', 'advance_minor', 'updated_by']).where('run_id', '=', r.id).execute();
+    const att = await this.attendance(trx, r, lines.map((l) => l.employee_id)); const unit = this.unit(r.currency); const inc = await this.incentives(trx, r, lines.map((l) => l.employee_id));
     const attChanged = (l: (typeof lines)[number], p: Person) => { if (!att || l.updated_by) return false; const a = this.fromAttendance(att, l.employee_id, BigInt(p.salary), this.outside(r, p), unit); return a.unpaid !== Number(l.unpaid_days) || a.overtime !== BigInt(l.overtime_minor); };
-    return lines.filter((l) => { const p = now.get(l.employee_id); return !p || p.salary !== l.salary_minor || p.property_id !== l.property_id || this.outside(r, p) !== l.outside_days || (!!owe && !l.updated_by && autoAdvance(p, owe, BigInt(l.earned_minor)) !== BigInt(l.advance_minor)) || attChanged(l, p); });
+    return lines.filter((l) => { const p = now.get(l.employee_id); return !p || p.salary !== l.salary_minor || p.property_id !== l.property_id || this.outside(r, p) !== l.outside_days || (!!owe && !l.updated_by && autoAdvance(p, owe, BigInt(l.earned_minor)) !== BigInt(l.advance_minor)) || attChanged(l, p) || (!l.updated_by && (inc.get(l.employee_id) ?? 0n) !== BigInt(l.sales_bonus_minor)); });
   }
-  private async assertFresh(trx: Trx, r: Run) { if ((await this.stale(trx, r)).length) throw err(409, 'PAYROLL_CHANGED', 'An employee’s salary, branch, dates or attendance changed after this pay run was prepared. Update the pay run first.'); }
+  private async assertFresh(trx: Trx, r: Run) { if ((await this.stale(trx, r)).length) throw err(409, 'PAYROLL_CHANGED', 'An employee’s salary, branch, dates, attendance or incentives changed after this pay run was prepared. Update the pay run first.'); }
   private async close(trx: Trx, r: Run, userId: string, status: 'CANCELLED' | 'REVERSED', reason: string | null) {
     await trx.updateTable('payroll_line').set({ live: false }).where('run_id', '=', r.id).execute();
     await trx.updateTable('payroll_run').set({ status, closed_by: userId, closed_at: new Date(), close_reason: reason }).where('id', '=', r.id).execute();
