@@ -57,7 +57,7 @@ This plan says how to build them on the code as it is now, in which order, and w
 | B-8 | Same-day bookings | **Allowed until 18:00 hotel time, pay at hotel only.** |
 | B-9 | Size of one online booking | **Up to 3 rooms and 30 nights.** Larger: *Ask the hotel to call you*. |
 | B-10 | When the page cannot take a booking (guest on the *do not rent* list, a compliance rule that needs a manager's approval, too large) | **The guest sees "Please call us", with the branch's number and a call-back form. The desk gets the call-back request.** The guest is never told why. |
-| B-11 | Pilot | **Creek:** first visible only to staff with a test link, then open to everyone for two weeks, then Boulevard and Ramna. |
+| B-11 | Pilot | ~~**Creek** first, then Boulevard and Ramna.~~ **Changed by the owner on 1 January 2027: Boulevard:** first visible only to staff with a test link, then open to everyone for two weeks, then Creek and Ramna. |
 
 ---
 
@@ -442,7 +442,7 @@ Each step is a pull request of its own. The page stays **off** for every branch 
 
 ### Step 9: pilot and guide
 - A guide for staff in English and Urdu: where web bookings appear, verifying transfers, call-back requests, turning the page off.
-- Creek in TEST, then ON for two weeks, then all branches (B-11). Watch the share of searches that become bookings ([I §I.7](channel-manager/I-financial-commission.md)), lapsed transfers, and call-back requests.
+- Boulevard in TEST, then ON for two weeks, then all branches (B-11). Watch the share of searches that become bookings ([I §I.7](channel-manager/I-financial-commission.md)), lapsed transfers, and call-back requests.
 - **Built, 27 December 2026.** The pilot itself is for people to do: **[booking-page-pilot.md](booking-page-pilot.md)** says who does what, the four
   things to finish first, each stage with what to check, what the figures mean, when to pause at once, and a record to keep.
   - **Main merged in again** (Phase 2's packages, D1). Its `0136_packages.sql` came first, and then
@@ -622,14 +622,14 @@ Hours as in [K §K.1](channel-manager/K-roadmap.md): experienced engineers who k
 
 K estimated 704 hours for the same tasks (P1-07, 08, 09, 11, 12, 13, 14). Reusing the server pieces saves time. That is spent on what K did not count: the manager's screen, link previews, and the page's own small download.
 
-With K's recommended team, this is about 8 to 10 weeks of building, then two weeks at Creek. With one engineer on the server and one on the web page, it is about 14 to 16 weeks.
+With K's recommended team, this is about 8 to 10 weeks of building, then two weeks at the first branch. With one engineer on the server and one on the web page, it is about 14 to 16 weeks.
 
 ## Going live
 
 - **The test system first.** A release reaches the live system only with your code (#235).
 - **The page's own address first:** one DNS record for staging and one for the live system, and `BOOK_ADDRESS` in each one's settings (docs/hosting.md, "The booking page's own address"). Check that an old `/book/` link moves to it.
 - **Hotels' own addresses when wanted:** `HOTEL_ADDRESSES=on` in each one's settings, staging first, then a hotel's name tried there before the live system (docs/hosting.md, "Each hotel's own address").
-- **Creek first.** TEST, then ON for two weeks, then Boulevard and Ramna.
+- **Boulevard first** (the owner, 1 January 2027). TEST, then ON for two weeks, then Creek and Ramna.
 - **Way back:** set the page to OFF. Bookings already made stay as they are.
 
 ## Later

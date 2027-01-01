@@ -1,19 +1,21 @@
-# The booking page pilot at Creek
+# The booking page pilot at Boulevard
 
-How the booking page ([plan](booking-page.md), [threat model](booking-page-security.md)) goes from the test system to guests: Creek first,
-seen only by staff; then open to everyone at Creek for two weeks; then Boulevard and Ramna (B-11). Each stage below starts only when the one
+How the booking page ([plan](booking-page.md), [threat model](booking-page-security.md)) goes from the test system to guests: Boulevard first,
+seen only by staff; then open to everyone at Boulevard for two weeks; then Creek and Ramna (B-11; the owner put Boulevard
+first on 1 January 2027). Each stage below starts only when the one
 before it has ended well, and the owner says so. Nothing here is done by the system on its own: a person changes each setting.
 
-**Status, 27 December 2026:** steps 1 to 9 are built and tested on a copy of the system. Nothing below has been done yet. The first open item is
-the Urdu review.
+**Status, 1 January 2027:** the page is released, and the live system serves it at `book.sunsetbb.com`. Every branch's page there is still off, so
+it shows only how to call Boulevard. Of the five things to finish below, the release (2), the owner's decisions (4) and the page's own address (5)
+are done; the Urdu review (1) and email (3) are open. No stage has been started.
 
 ## Who does what
 
 | Who | What |
 |---|---|
 | The owner | Says yes to each stage. Decided the threat model's three questions on 28 December 2026 ([the decisions](booking-page-security.md#the-owners-decisions-28-december-2026)), and adds the DNS records for the page's own address. |
-| Creek's manager | Sets the page, makes the test bookings, looks at the figures each morning, pauses the page if something is wrong. |
-| The front desk at Creek | Web bookings in the Inbox, guests' transfer slips, call-back requests. |
+| Boulevard's manager | Sets the page, makes the test bookings, looks at the figures each morning, pauses the page if something is wrong. |
+| The front desk at Boulevard | Web bookings in the Inbox, guests' transfer slips, call-back requests. |
 | Accounts | Approves each bank transfer against the statement (Finance, Transfers to approve). |
 | A native Urdu speaker | Checks every Urdu text before guests see one. |
 
@@ -36,10 +38,10 @@ for their work, and the help link at the top of the booking page and Call-backs 
 5. **The page's own address.** The owner adds one DNS record for the live system (`book.sunsetbb.com`) and one for staging (for example
    `book-s.sunsetbb.com`), and the name goes into each one's settings as `BOOK_ADDRESS` ([hosting](hosting.md#the-booking-pages-own-address)).
    Do it before Stage 1, so the address, the QR card and the website button are printed and shared only once.
-   If Creek wants its own name instead (such as `book.creekhotel.pk`), decide it now for the same reason: `HOTEL_ADDRESSES=on` on staging and
+   If Boulevard wants its own name instead (such as `book.boulevardhotel.pk`), decide it now for the same reason: `HOTEL_ADDRESSES=on` on staging and
    the live system, and the owner sets the name on the booking page screen ([hosting](hosting.md#each-hotels-own-address)).
 
-Not part of the pilot: paying online by card. Guests at Creek pay at the hotel or by bank transfer. PayFast stays on the test system until its
+Not part of the pilot: paying online by card. Guests at Boulevard pay at the hotel or by bank transfer. PayFast stays on the test system until its
 own testing is finished.
 
 ## Stage 1: the test system
@@ -49,9 +51,9 @@ On the test system ([note for the team](team-testing.md)), with its made-up data
 1. **The address check** from a phone on mobile data, Wi-Fi off: `/v1/health/address` shows the phone's own address
    ([hosting](hosting.md#each-visitors-own-address)), on the staff app's name and on the page's own. If it shows the server's, stop: every
    guest would count as one visitor.
-2. Creek's manager opens **Administration, Booking page**. The **Selling online** list is all done, and the page's address shows the page's
+2. Boulevard's manager opens **Administration, Booking page**. The **Selling online** list is all done, and the page's address shows the page's
    own name. An old link at the staff app's name (`…/book/<business>/<branch>`) moves to it.
-3. **The share for bookings not yet paid**, under *Booking rules*: 50% to start. With Creek's rooms, check how many bookings to pay at the
+3. **The share for bookings not yet paid**, under *Booking rules*: 50% to start. With Boulevard's rooms, check how many bookings to pay at the
    hotel the page can take on a busy night, and set the share with the manager.
 4. **In test.** The preview shows the page as guests will. Make two test bookings at the bottom of the screen, one paid at the hotel and one by
    bank transfer. Each goes through every step and is then undone.
@@ -63,14 +65,14 @@ On the test system ([note for the team](team-testing.md)), with its made-up data
    of the bookings gives the page a place again.
 8. The desk staff who will work the pilot do steps 5 and 6 themselves, with the guide under Help open.
 
-## Stage 2: Creek in test, on the live system (one or two days)
+## Stage 2: Boulevard in test, on the live system (one or two days)
 
 1. The address check again, on the live address.
 2. **In test**, and the two test bookings again: with live prices, taxes and the real transfer account.
 3. Check what guests will be sent to: the address and QR card printed for reception, and the button for the hotel's website.
 4. The owner says yes to opening it.
 
-## Stage 3: Creek on, for two weeks
+## Stage 3: Boulevard on, for two weeks
 
 **The first hour.** Turn it **On** and tell nobody yet. A member of staff books one room from their own phone on mobile data, paying at the
 hotel, at the live price. Check it in the Inbox and the email, then cancel it as any booking. Then share the address: reception, the
@@ -126,10 +128,11 @@ they are. Tell the owner, write it in the record, and turn it **On** again only 
 
 **Off** instead of Paused: the page is not in use, and its address says there is no page. Use it to end the pilot.
 
-## Stage 4: Boulevard and Ramna
+## Stage 4: Creek and Ramna
 
-When Creek's two weeks have ended with no reason to pause left open, the figures understood, the desk at ease with it, and the owner's yes.
-One branch at a time, a few days apart: stage 2 for it, then stage 3's first hour. Once two branches are on, the page of all branches
+When Boulevard's two weeks have ended with no reason to pause left open, the figures understood, the desk at ease with it, and the owner's yes.
+One branch at a time, a few days apart: first check that the branch is live in Stay360 with its phone numbers (on 1 January 2027 the live page
+named neither), then stage 2 for it, then stage 3's first hour. Once two branches are on, the page of all branches
 (`/book/sunset`) lists both, with one search across them.
 
 ## The record
