@@ -1,4 +1,4 @@
--- 0199 Purchase orders and goods received (Phase 3 G4, register 31.11). A branch raises an order from a supplier for stock items, services or anything
+-- 0200 Purchase orders and goods received (Phase 3 G4, register 31.11). A branch raises an order from a supplier for stock items, services or anything
 -- else; an order above the amount the business sets needs a second person; it is then sent. What arrives is recorded against it (in parts if need be) and
 -- stock items go into stock at the order's price. The supplier's bill is recorded against the order's lines and compared with what was ordered and what was
 -- received: a bill that differs cannot be paid until a second person accepts the difference. The bill itself stays an ordinary supplier bill in the books.
@@ -145,4 +145,4 @@ GRANT SELECT, INSERT, DELETE ON purchase_order_line TO hos_app;
 GRANT SELECT, INSERT ON goods_receipt_line, purchase_bill_line TO hos_app;
 
 ALTER TABLE email_message DROP CONSTRAINT email_message_purpose_check;
-ALTER TABLE email_message ADD CONSTRAINT email_message_purpose_check CHECK (purpose IN ('GUEST','COMPANY','QUOTATION','PROPOSAL','REPORT','BRIEF','DIGEST','SIGN_IN','NIGHT_RUN','GROUP','PURCHASE'));
+ALTER TABLE email_message ADD CONSTRAINT email_message_purpose_check CHECK (purpose IN ('GUEST','COMPANY','QUOTATION','PROPOSAL','REPORT','BRIEF','DIGEST','SIGN_IN','NIGHT_RUN','GROUP','PASSWORD_RESET','PURCHASE'));

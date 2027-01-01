@@ -165,7 +165,7 @@ export class IdentityService {
       const problems = this.passwords.violations(input.password, { email: user.email, fullName: user.full_name });
       if (problems.length) throw new BadRequestException({ code: 'WEAK_PASSWORD', message: problems.join('; ') });
       const h = await this.passwords.hash(input.password);
-      await trx.updateTable('user_token').set({ used_at: sql`now()` as never }).where('id', '=', t.id).execute();
+      await trx.updateTable('user_token').set({ used_at: sql`now()` as never }).where('user_id', '=', user.id).where('used_at', 'is', null).execute();          // this link and any other still open for the person
       await trx.updateTable('staff_user').set({ password_hash: h, status: user.status === 'DISABLED' ? 'DISABLED' : 'ACTIVE', password_changed_at: sql`now()` as never, failed_login_count: 0, locked_until: null })
         .where('id', '=', user.id).execute();
       await this.sessions.revokeAllForUser(trx, user.id);

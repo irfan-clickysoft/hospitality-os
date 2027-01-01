@@ -1,4 +1,4 @@
--- 0197 Guest laundry (Phase 3 G2 slice 2): a guest's clothes are taken on a ticket, one per bag. The branch keeps a price list: a garment, and what it
+-- 0198 Guest laundry (Phase 3 G2 slice 2): a guest's clothes are taken on a ticket, one per bag. The branch keeps a price list: a garment, and what it
 -- costs to wash, to press and to dry clean it (a service with no price is not offered). A ticket names the stay, the pieces by garment and service at
 -- the price on the day, and the day the bag is due back. Nothing is on the guest's bill until the bag is handed back: delivering the ticket posts each
 -- of its lines as a laundry charge, once. A ticket that is not delivered is cancelled with a reason and charges nothing.

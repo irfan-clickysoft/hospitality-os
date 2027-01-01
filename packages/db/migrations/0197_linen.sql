@@ -1,4 +1,4 @@
--- 0196 Hotel linen (Phase 3 G2 slice 1): each branch's linen by item, with how many pieces a made-up room takes and how many sets the branch should hold
+-- 0197 Hotel linen (Phase 3 G2 slice 1): each branch's linen by item, with how many pieces a made-up room takes and how many sets the branch should hold
 -- (its par). Linen is in one of three places: the store, the floors (in the rooms and on the trolleys) or at the laundry. Every change is a movement of
 -- whole pieces from one place to another, so the count can always be explained: new linen comes into the store, is issued to the floors, goes to the
 -- laundry in a batch and comes back to the store; what is torn, worn out or lost leaves with a reason. A count sets a place right, and what was short is a loss.
