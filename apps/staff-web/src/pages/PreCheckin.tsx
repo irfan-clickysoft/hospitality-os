@@ -5,7 +5,7 @@ import type { Key } from '../i18n/en.js';
 import { GIcon } from './guest/icons.js';
 import { Section } from './guest/kit.js';
 import { COUNTRIES } from '../lib/countries.js';
-import { idTypes, usualId } from '../lib/home.js';
+import { idTypes, usualId, idName } from '../lib/home.js';
 
 export interface PreGuestView { fullName: string; ageGroup: 'ADULT' | 'CHILD'; nationality: string | null; idType: string | null; idMasked: string | null; idExpiry: string | null; relationship: string | null }
 export interface PreState {
@@ -74,10 +74,10 @@ function PreForm({ token, pre, guestName, onSaved, onCancel, onReadRules }: { to
           <label>{t('gp.pre.nationality')}<select value={r.nationality} onChange={(e) => set(k, { nationality: e.target.value, ...(r.keepId ? {} : { idType: e.target.value && e.target.value !== home ? 'PASSPORT' : r.idType }) })}>
             <option value="">{t('gp.pre.choose')}</option>{COUNTRIES.map((c) => <option key={c} value={c}>{country(c)}</option>)}</select></label>
           {r.keepId ? (
-            <p className="row between wrap"><span>✓ {t(`ci.id.${r.idType}` as Key)} <span dir="ltr">{r.idMasked}</span></span><button type="button" className="link" onClick={() => set(k, { keepId: false, idNumber: '' })}>{t('gp.pre.changeId')}</button></p>
+            <p className="row between wrap"><span>✓ {t(idName(r.idType, home))} <span dir="ltr">{r.idMasked}</span></span><button type="button" className="link" onClick={() => set(k, { keepId: false, idNumber: '' })}>{t('gp.pre.changeId')}</button></p>
           ) : (
             <div className="grid2">
-              <label>{t('gp.pre.idType')}<select value={r.idType} onChange={(e) => set(k, { idType: e.target.value })}>{idTypes(home).map((x) => <option key={x} value={x}>{t(`ci.id.${x}` as Key)}</option>)}</select></label>
+              <label>{t('gp.pre.idType')}<select value={r.idType} onChange={(e) => set(k, { idType: e.target.value })}>{idTypes(home).map((x) => <option key={x} value={x}>{t(idName(x, home))}</option>)}</select></label>
               <label>{t('gp.pre.idNumber')}<input dir="ltr" value={r.idNumber} maxLength={40} autoComplete="off" inputMode={r.idType === 'CNIC' || r.idType === 'NICOP' ? 'numeric' : 'text'}
                 placeholder={r.idType === 'CNIC' || r.idType === 'NICOP' ? '35202-1234567-1' : ''} onChange={(e) => set(k, { idNumber: e.target.value })} /></label>
             </div>)}
@@ -122,7 +122,7 @@ function PreSummary({ token, pre, onEdit, onChange }: { token: string; pre: PreS
         const mine = pre.files.filter((f) => f.guestIndex === k);
         return (
           <li key={k} className="gb-wifi"><strong>{g.fullName}</strong>
-            <span className="muted small">{[g.ageGroup === 'CHILD' ? t('gp.pre.child') : null, g.relationship, g.idType ? `${t(`ci.id.${g.idType}` as Key)} ` : null].filter(Boolean).join(' · ')}{g.idMasked && <span dir="ltr">{g.idMasked}</span>}</span>
+            <span className="muted small">{[g.ageGroup === 'CHILD' ? t('gp.pre.child') : null, g.relationship, g.idType ? `${t(idName(g.idType, pre.home))} ` : null].filter(Boolean).join(' · ')}{g.idMasked && <span dir="ltr">{g.idMasked}</span>}</span>
             {g.idType && pre.canSend && <span className="row wrap">
               {(['FRONT', 'BACK'] as const).map((side) => { const f = mine.find((x) => x.side === side); return f
                 ? <span key={side} className="small">✓ {t(`gp.pre.side.${side}` as Key)} <button className="link" disabled={busy} onClick={() => void remove(f.id)}>{t('gp.pre.remove')}</button></span>

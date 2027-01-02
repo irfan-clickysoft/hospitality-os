@@ -12,6 +12,7 @@ import { Chip, Empty, ErrorLine, hkNotReady } from '../ui/kit.js';
 import { Link, useRoute, useSetQuery } from '../shell/router.js';
 import { GuestProfile } from './GuestProfile.js';
 import { GuestDuplicates } from '../desk/GuestExtras.js';
+import { NewGuest } from '../desk/NewGuest.js';
 import type { Section } from '../shell/sections.js';
 import { bookingLink } from '../lib/booking-link.js';
 import { Waiting } from '../ui/Waiting.js';
@@ -48,12 +49,10 @@ interface GuestHit { id: string; fullName: string; phone: string | null; email: 
 function GuestStays({ id }: { id: string }) {
   const { t, locale } = useT();
   const { property } = useAuth();
-  const g = useLive<{ fullName: string }>(`/v1/guests/${id}`, 60_000);
-  const name = g.data?.fullName ?? '';
-  const stays = useLive<{ items: ListItem[] }>(name ? `/v1/properties/${property!.id}/reservations?q=${encodeURIComponent(name)}&limit=10` : null, 60_000);
-  if (!stays.data) return <Waiting on={[g, stays]} rows={2} />;
+  const stays = useLive<{ items: ListItem[] }>(`/v1/properties/${property!.id}/reservations?guestId=${id}&limit=10`, 60_000);
+  if (!stays.data) return <Waiting on={stays} rows={2} />;
   if (!stays.data.items.length) return <p className="muted small">{t('guests.noStays')}</p>;
-  return <ul className="plain">{stays.data.items.filter((i) => i.guest.fullName === name).map((i) => (
+  return <ul className="plain">{stays.data.items.map((i) => (
     <li key={i.lineId}><Link to={bookingLink(i.reservationId, i.lineId)} className="qrow slim"><span className="q-main"><strong>{i.confirmationNo}</strong><span className="muted small">{new Date(`${i.arrival}T00:00:00Z`).toLocaleDateString(intlTag(locale), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })} → {i.departure} · {i.roomType?.code}</span></span><span className="q-badges"><ResStatus status={i.status} /></span><span className="q-next"><Icon name="chevron" size={18} /></span></Link></li>))}</ul>;
 }
 
@@ -61,13 +60,14 @@ function GuestStays({ id }: { id: string }) {
 export function Guests() {
   const { t } = useT();
   const route = useRoute(); const setQuery = useSetQuery();
-  const q = route.query.get('q') ?? ''; const open = route.query.get('guest');
+  const q = route.query.get('q') ?? ''; const open = route.query.get('guest'); const adding = route.query.get('new') === '1';
+  const { can } = useAuth();
   const [d, setD] = useState(q);
   useEffect(() => { const id = setTimeout(() => setQuery({ q: d.trim() || null }), 300); return () => clearTimeout(id); }, [d, setQuery]);
   const hits = useLive<{ items: GuestHit[] }>(q.length >= 2 ? `/v1/guests/search?q=${encodeURIComponent(q)}` : null, 3_600_000);
   return (
     <section aria-labelledby="h-guests">
-      <div className="page-head"><h1 id="h-guests">{t('nav.guests')}</h1></div>
+      <div className="page-head"><h1 id="h-guests">{t('nav.guests')}</h1>{can('guest.manage') && <button className="primary" aria-haspopup="dialog" onClick={() => setQuery({ new: '1', guest: null })}>{t('nwg.new')}</button>}</div>
       <input type="search" value={d} onChange={(e) => setD(e.target.value)} className="filter wide" placeholder={t('guests.search')} aria-label={t('guests.search')} />
       {q.length < 2 ? <Empty text={t('guests.hint')} /> : !hits.data ? <Waiting on={hits} rows={3} /> : hits.data.items.length === 0 ? <Empty text={t('d.nothing')} /> : (
         <ul className="plain queue" aria-label={t('nav.guests')}>{hits.data.items.map((g) => (
@@ -78,6 +78,7 @@ export function Guests() {
             </button>
           </li>))}</ul>)}
       {q.length < 2 && <GuestDuplicates onOpen={(id) => setQuery({ guest: id })} />}
+      {adding && !open && can('guest.manage') && <NewGuest initial={d.trim()} onOpen={(id) => setQuery({ guest: id, new: null })} onClose={() => setQuery({ new: null })} />}
       {open && <GuestProfile key={open} id={open} stays={<GuestStays id={open} />} onOpen={(id) => setQuery({ guest: id })} onClose={() => setQuery({ guest: null })} />}
     </section>
   );

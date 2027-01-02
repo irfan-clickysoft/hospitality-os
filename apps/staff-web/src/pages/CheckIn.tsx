@@ -24,7 +24,7 @@ import { ErrorLine, hkNotReady } from '../ui/kit.js';
 import { Link, navigate, useSetQuery } from '../shell/router.js';
 import type { Stay } from './useStay.js';
 import { DueAlerts, dueAlerts } from '../desk/Alerts.js';
-import { homeCountry, idTypes, usualId } from '../lib/home.js';
+import { homeCountry, idTypes, usualId, idName } from '../lib/home.js';
 
 type Errors = OccErrors;
 const LABEL: Record<keyof Errors, Key> = { fullName: 'ci.name', idType: 'ci.idType', idNumber: 'ci.idNumber', nationality: 'ci.nationality', idExpiry: 'ci.expiry' };
@@ -145,7 +145,7 @@ export function CheckIn({ stay }: { stay: Stay }) {
               {i === 0 && onFile?.found && !o.onFile && o.pre === undefined && <IdOnFileOffer info={onFile} onUse={() => set(0, { fullName: onFile.fullName ?? o.fullName, idType: onFile.idType ?? o.idType, idNumber: onFile.masked ?? '', nationality: onFile.nationality ?? o.nationality, idExpiry: onFile.expiry ?? '', onFile: true })} />}
               {o.pre !== undefined ? <PreIdUsed type={o.idType} masked={o.idNumber} onClear={() => set(i, { pre: undefined, idNumber: '', idExpiry: '' })} />
                 : o.onFile ? <IdOnFileUsed type={o.idType} masked={o.idNumber} onClear={() => set(i, { onFile: false, idNumber: '', idExpiry: '' })} /> : <div className="grid2">
-                <Field label={t('ci.idType')} required error={show('idType')}>{(p) => <select {...p} value={o.idType} onChange={(x) => set(i, { idType: x.target.value })} onBlur={() => blur('idType')}>{idTypes().map((k) => <option key={k} value={k}>{t(`ci.id.${k}` as Key)}</option>)}</select>}</Field>
+                <Field label={t('ci.idType')} required error={show('idType')}>{(p) => <select {...p} value={o.idType} onChange={(x) => set(i, { idType: x.target.value })} onBlur={() => blur('idType')}>{idTypes().map((k) => <option key={k} value={k}>{t(idName(k))}</option>)}</select>}</Field>
                 <Field label={t('ci.idNumber')} required={i === 0} hint={i === 0 ? (o.idType === 'CNIC' ? t('ci.cnicHint') : undefined) : o.ageGroup === 'CHILD' ? t('ci.h.childNoId') : t('ci.h.sharedId')} error={show('idNumber')}>{(p) => <input {...p} value={o.idNumber} dir="ltr" inputMode={o.idType === 'CNIC' || o.idType === 'NICOP' ? 'numeric' : 'text'} placeholder={o.idType === 'CNIC' ? '35202-1234567-1' : ''} autoComplete="off" onChange={(x) => set(i, { idNumber: x.target.value })} onBlur={() => { set(i, { idNumber: formatId(o.idType, o.idNumber) }); blur('idNumber'); }} />}</Field>
               </div>}
               <div className="grid2">

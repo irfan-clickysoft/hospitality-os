@@ -384,17 +384,19 @@ export class ReservationsService {
       if (q.segment) qb = qb.where('r.market_segment', '=', q.segment);
       if (q.atRisk) qb = qb.where('r.at_risk', '=', q.atRisk === 'true');
       if (q.agentId) qb = qb.where((eb) => eb.exists(eb.selectFrom('reservation_agent as ra').select('ra.agent_id').whereRef('ra.reservation_id', '=', 'r.id').where('ra.agent_id', '=', q.agentId!)));
+      if (q.guestId) qb = qb.where('r.guest_id', '=', q.guestId);
       if (q.q) {
         const t = q.q.trim(); const digits = t.replace(/\D/g, '');
         qb = qb.where((eb) => eb.or([eb('r.confirmation_no', 'ilike', `${t.replace(/[%_]/g, '')}%`), eb('g.full_name', 'ilike', `%${t.replace(/[%_]/g, '')}%`), eb('r.external_ref', '=', t),
           ...(digits.length >= 6 ? [eb('g.phone_norm', 'like', `%${digits.slice(-9)}`)] : [])]));
       }
+      const after = q.guestId ? '<' : '>', dir = q.guestId ? 'desc' : 'asc';
       if (q.cursor) {
         const [a, id] = Buffer.from(q.cursor, 'base64url').toString().split('|');
         if (!a || !id || !/^\d{4}-\d{2}-\d{2}$/.test(a) || !/^[0-9a-f-]{36}$/i.test(id)) throw new BadRequestException({ code: 'INVALID_CURSOR', message: 'Invalid cursor' });
-        qb = qb.where((eb) => eb.or([eb('rr.arrival', '>', a), eb.and([eb('rr.arrival', '=', a), eb('rr.id', '>', id)])]));
+        qb = qb.where((eb) => eb.or([eb('rr.arrival', after, a), eb.and([eb('rr.arrival', '=', a), eb('rr.id', after, id)])]));
       }
-      const rows = await qb.orderBy('rr.arrival').orderBy('rr.id').limit(q.limit + 1).execute();
+      const rows = await qb.orderBy('rr.arrival', dir).orderBy('rr.id', dir).limit(q.limit + 1).execute();
       const page = rows.slice(0, q.limit);
       const types = await trx.selectFrom('room_type').select(['id', 'code', 'name']).where('property_id', '=', propertyId).execute();
       const assigns = page.length ? await trx.selectFrom('room_assignment as a').innerJoin('room as r', 'r.id', 'a.room_id').select(['a.assignment_ref', 'r.number']).where('a.assignment_ref', 'in', page.map((r) => r.line_id)).where('a.status', 'in', ['ASSIGNED', 'IN_HOUSE']).execute() : [];

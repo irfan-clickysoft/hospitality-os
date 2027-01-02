@@ -1056,7 +1056,7 @@ export class FrontDeskService {
         SELECT COALESCE(sum(CASE WHEN py.kind = 'REFUND' THEN -py.amount_minor ELSE py.amount_minor END), 0)::text AS advance
         FROM payment py JOIN folio f ON f.id = py.folio_id WHERE py.tenant_id = ${tenantId} AND f.reservation_id = ${id} AND py.status = 'CAPTURED'`.execute(trx);
       const totalNights = nights.rows.reduce((t, x) => t + x.n, 0) || nightsOf(row.arrival, row.departure, 366).length;
-      return { company: le.name, property: p.name, confirmationNo: row.confirmation_no, room: row.room, roomType: row.type, arrival: row.arrival, departure: row.departure, adults: row.adults, children: row.children, printedOn: p.business_date, idRevealed: full,
+      return { home: await homeCountry(trx), company: le.name, property: p.name, confirmationNo: row.confirmation_no, room: row.room, roomType: row.type, arrival: row.arrival, departure: row.departure, adults: row.adults, children: row.children, printedOn: p.business_date, idRevealed: full,
         guestName: row.guest_name, guestPhone: row.guest_phone, purpose: row.purpose, checkInTime: p.check_in_time, checkOutTime: p.check_out_time, checkedInAt: row.checked_in_at,
         rent: { currency: p.currency, nights: totalNights, bands: nights.rows.map((x) => ({ nights: x.n, rateMinor: x.rate })), subtotalMinor: row.subtotal, discountMinor: row.discount, totalMinor: row.total, advanceMinor: paid.rows[0]?.advance ?? '0' },
         rules: row.signature ? (row.signed_rules ?? p.registration_rules ?? DEFAULT_RULES) : (p.registration_rules?.trim() || DEFAULT_RULES),

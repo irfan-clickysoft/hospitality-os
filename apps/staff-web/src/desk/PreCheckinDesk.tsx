@@ -1,6 +1,7 @@
 import { api } from '../api/client.js';
 import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
+import { idName } from '../lib/home.js';
 import { useAction } from '../lib/action.js';
 import { dateTime } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
@@ -22,7 +23,7 @@ export function PreCheckinOffer({ data, reservationId, onUse }: { data: Extract<
     <div className="card inner stack" role="group" aria-label={t('pci.title')}>
       <div className="row between wrap"><strong>{t('pci.title')}</strong><span className="muted small">{t('pci.sentAt', { when })}</span></div>
       <ul className="plain small">{data.guests.map((g) => (
-        <li key={g.index}>{g.fullName}{g.ageGroup === 'CHILD' ? ` · ${t('ci.child')}` : ''}{g.relationship ? ` · ${g.relationship}` : ''}{g.idType ? ` · ${t(`ci.id.${g.idType}` as Key)} ` : ''}{g.idMasked && <span dir="ltr">{g.idMasked}</span>}{g.nationality ? ` · ${g.nationality}` : ''}
+        <li key={g.index}>{g.fullName}{g.ageGroup === 'CHILD' ? ` · ${t('ci.child')}` : ''}{g.relationship ? ` · ${g.relationship}` : ''}{g.idType ? ` · ${t(idName(g.idType))} ` : ''}{g.idMasked && <span dir="ltr">{g.idMasked}</span>}{g.nationality ? ` · ${g.nationality}` : ''}
           {can('frontdesk.check_in') && data.files.filter((f) => f.guestIndex === g.index).map((f) => <a key={f.id} className="link" style={{ marginInlineStart: 8 }} href={file(f.id)} target="_blank" rel="noreferrer">{t(`pci.side.${f.side}` as Key)}</a>)}
         </li>))}</ul>
       {(data.arrivalTime || data.purposeOfVisit) && <p className="small">{[data.arrivalTime ? t('pci.arriving', { time: data.arrivalTime }) : null, data.purposeOfVisit].filter(Boolean).join(' · ')}</p>}
@@ -35,7 +36,7 @@ export function PreCheckinOffer({ data, reservationId, onUse }: { data: Extract<
 /** What replaces the ID fields for a person taken from the guest's details: the number stays on the server. */
 export function PreIdUsed({ type, masked, onClear }: { type: string; masked: string; onClear: () => void }) {
   const { t } = useT();
-  return <p className="row between wrap" role="status"><span>✓ {t('pci.used', { type: t(`ci.id.${type}` as Key) })} <span dir="ltr">{masked}</span></span><button type="button" className="link" onClick={onClear}>{t('ci.enterOther')}</button></p>;
+  return <p className="row between wrap" role="status"><span>✓ {t('pci.used', { type: t(idName(type)) })} <span dir="ltr">{masked}</span></span><button type="button" className="link" onClick={onClear}>{t('ci.enterOther')}</button></p>;
 }
 
 /**
@@ -53,7 +54,7 @@ export function PreCheckinBlock({ r }: { r: ReservationDetail }) {
   return (<section className="block" aria-labelledby="h-pre"><h2 id="h-pre">{t('pci.title')}</h2>
     <p className="muted small">{t('pci.sentAt', { when: dateTime(d.at, locale, property!.timezone) })}</p>
     <ul className="plain small">{d.guests.map((g) => (
-      <li key={g.index}>{g.fullName}{g.ageGroup === 'CHILD' ? ` · ${t('ci.child')}` : ''}{g.idType ? ` · ${t(`ci.id.${g.idType}` as Key)} ` : ''}{g.idMasked && <span dir="ltr">{g.idMasked}</span>}{g.nationality ? ` · ${g.nationality}` : ''}
+      <li key={g.index}>{g.fullName}{g.ageGroup === 'CHILD' ? ` · ${t('ci.child')}` : ''}{g.idType ? ` · ${t(idName(g.idType))} ` : ''}{g.idMasked && <span dir="ltr">{g.idMasked}</span>}{g.nationality ? ` · ${g.nationality}` : ''}
         {may && d.files.filter((f) => f.guestIndex === g.index).map((f) => <a key={f.id} className="link" style={{ marginInlineStart: 8 }} href={file(f.id)} target="_blank" rel="noreferrer">{t(`pci.side.${f.side}` as Key)}</a>)}
       </li>))}</ul>
     {d.checked ? <p className="okbox" role="status">✓ {t('pci.checkedBy', { who: d.checked.by ?? '—', when: dateTime(d.checked.at, locale, property!.timezone) })}</p> : <p className="hint">{t('pci.checkHint')}</p>}

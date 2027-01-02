@@ -9,7 +9,7 @@ import { useAuth, useLive } from '../state.js';
 import { InlineConfirm, StatusBadge } from '../ui/ds.js';
 import { ErrorLine, Sheet } from '../ui/kit.js';
 import { Waiting } from '../ui/Waiting.js';
-import { homeCountry, idTypes, usualId } from '../lib/home.js';
+import { homeCountry, idTypes, usualId, idName } from '../lib/home.js';
 
 /** Phase 1, work package A3: groups and stay changes (docs/opera-gap-analysis/01-phase-1-plan.md). */
 interface Amount { amount: string; currency: string }
@@ -65,7 +65,7 @@ export function GroupRooms({ base, groupId, onChange }: { base: string; groupId:
               <label className="check"><input type="checkbox" checked={v.on} onChange={(e) => set(r, { on: e.target.checked })} /> {r.room?.number ?? t('sb.noRoom')} · {r.guest}</label>
               {v.on && <div className="grid2">
                 <label>{t('sb.mainGuest')}<input value={v.name} maxLength={120} onChange={(e) => set(r, { name: e.target.value })} /></label>
-                <label>{t('sb.idType')}<select value={v.idType} onChange={(e) => set(r, { idType: e.target.value })}>{idTypes().map((x) => <option key={x} value={x}>{t(`sb.id.${x}` as Key)}</option>)}</select></label>
+                <label>{t('sb.idType')}<select value={v.idType} onChange={(e) => set(r, { idType: e.target.value })}>{idTypes().map((x) => <option key={x} value={x}>{t(idName(x))}</option>)}</select></label>
                 <label>{t('sb.idNumber')}<input value={v.idNumber} dir="ltr" maxLength={30} onChange={(e) => set(r, { idNumber: e.target.value })} /></label>
               </div>}
             </div>); })}

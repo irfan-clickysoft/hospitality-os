@@ -6,9 +6,11 @@ import type { DB } from '@hos/db';
 import { addDays, nightsOf } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
 import { RequirePermission } from '../authz/decorators.js';
+import { homeCountry } from '../common/home-country.js';
 import { parse } from '../common/validate.js';
 import { TenantDb } from '../db/tenant-db.js';
-import { normalizePhone } from '../guests/phone.js';
+import { guestsOnFile, matchEarlier, matchOnFile } from '../guests/match.js';
+import { normalizePhone, phoneFromSheet } from '../guests/phone.js';
 import { GuestsService } from '../guests/guests.service.js';
 import { IdempotencyService, hashRequest } from '../idempotency/idempotency.service.js';
 import { nationalityCode } from '../imports/nationality.js';
@@ -27,17 +29,16 @@ const cell = z.union([z.string(), z.number()]).nullish().transform((v) => (v ===
 const Row = z.object({ fullName: cell, phone: cell, email: cell, nationality: cell, roomType: cell, room: cell, arrival: cell, departure: cell, adults: cell, children: cell, notes: cell });
 const RoomingImport = z.object({ rows: z.array(Row).min(1).max(MAX_ROWS) });
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-/** Excel strips the leading zero of 0300-1234567. */
-const cleanPhone = (raw: string) => { const d = raw.replace(/[^\d+]/g, ''); return /^3\d{9}$/.test(d) ? `0${d}` : raw; };
-/** 2026-11-12, or 12/11/2026 and 12-11-2026 (day first, as spreadsheets in Pakistan write it). */
-function isoDate(raw: string): string | null {
+/** 2026-11-12, or 12/11/2026 and 12-11-2026 as the hotel's country writes them: the month first in the United States, the day first elsewhere. */
+export function isoDate(raw: string, country: string): string | null {
   let y: number, m: number, d: number; let x = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(raw);
-  if (x) { y = +x[1]!; m = +x[2]!; d = +x[3]!; } else { x = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(raw); if (!x) return null; d = +x[1]!; m = +x[2]!; y = +x[3]!; }
+  if (x) { y = +x[1]!; m = +x[2]!; d = +x[3]!; } else { x = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(raw); if (!x) return null; [d, m] = country === 'US' ? [+x[2]!, +x[1]!] : [+x[1]!, +x[2]!]; y = +x[3]!; }
   const dt = new Date(Date.UTC(y, m - 1, d)); if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 interface Clean { roomId: string | null; roomNumber: string | null; fullName: string; phone: string | null; norm: string | null; email: string | null; nationality: string | null; roomTypeId: string; roomTypeCode: string; arrival: string; departure: string; adults: number; children: number; notes: string | null }
-interface Res_ { row: number; status: 'OK' | 'INVALID'; errors: string[]; guest?: 'NEW' | 'EXISTING'; existing?: { id: string; name: string }; clean?: Clean }
+interface Res_ { row: number; status: 'OK' | 'INVALID'; errors: string[]; guest?: 'NEW' | 'EXISTING'; existing?: { id: string; name: string }; /** someone else with this phone or email: this row is not them */ sharedWith?: string;
+  fullName?: string; roomType?: string; arrival?: string; departure?: string; clean?: Clean }
 
 /** Fills a group from a rooming list (a sheet of the guests, with room type and dates): checks every row against the group's block, then books each guest from the block in one go — or books nobody. */
 @Injectable()
@@ -50,13 +51,14 @@ export class RoomingListService {
   private async classify(trx: Trx, propertyId: string, groupId: string, rows: z.infer<typeof RoomingImport>['rows']): Promise<{ out: Res_[]; group: { company: string | null } }> {
     const g = await trx.selectFrom('reservation_group').selectAll().where('id', '=', groupId).where('property_id', '=', propertyId).executeTakeFirst(); if (!g) throw fail(404, 'NOT_FOUND', 'No such group');
     if (g.status !== 'OPEN') throw fail(409, 'GROUP_CLOSED', 'This group is cancelled');
+    const home = await homeCountry(trx); const { country } = await trx.selectFrom('property').select('country').where('id', '=', propertyId).executeTakeFirstOrThrow(); const day = (raw: string) => isoDate(raw, country);
     const types = await trx.selectFrom('room_type').select(['id', 'code']).where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').execute();
     const blocks = await trx.selectFrom('group_block').selectAll().where('group_id', '=', groupId).where('released_at', 'is', null).orderBy('arrival').orderBy('id').execute();
     const nightRows = blocks.length ? await trx.selectFrom('group_block_night').select(['block_id', 'business_date', 'rooms', 'picked']).where('block_id', 'in', blocks.map((b) => b.id)).execute() : [];
     const sim = blocks.map((b) => ({ id: b.id, typeId: b.room_type_id, arrival: String(b.arrival).slice(0, 10), departure: String(b.departure).slice(0, 10), held: new Map(nightRows.filter((n) => n.block_id === b.id).map((n) => [String(n.business_date).slice(0, 10), n.rooms])), left: new Map(nightRows.filter((n) => n.block_id === b.id).map((n) => [String(n.business_date).slice(0, 10), n.rooms - n.picked])) }));
     const rooms = await trx.selectFrom('room').select(['id', 'number', 'room_type_id', 'status']).where('property_id', '=', propertyId).execute();
     const wantRooms = rows.some((r) => r.room);
-    const fromTo = (() => { const ds = rows.flatMap((r) => [isoDate(r.arrival), isoDate(r.departure)]).filter((x): x is string => !!x).concat(blocks.flatMap((b) => [String(b.arrival).slice(0, 10), String(b.departure).slice(0, 10)])); return ds.length ? [ds.sort()[0]!, ds.sort().reverse()[0]!] as const : null; })();
+    const fromTo = (() => { const ds = rows.flatMap((r) => [day(r.arrival), day(r.departure)]).filter((x): x is string => !!x).concat(blocks.flatMap((b) => [String(b.arrival).slice(0, 10), String(b.departure).slice(0, 10)])); return ds.length ? [ds.sort()[0]!, ds.sort().reverse()[0]!] as const : null; })();
     const taken = wantRooms && fromTo ? await sql<{ room_id: string; a: string; d: string }>`SELECT room_id, lower(stay_range)::text AS a, upper(stay_range)::text AS d FROM room_assignment WHERE tenant_id = ${currentTenant().tenantId} AND property_id = ${propertyId} AND status IN ('ASSIGNED','IN_HOUSE') AND stay_range && daterange(${fromTo[0]}::date, ${fromTo[1]}::date, '[]')`.execute(trx) : { rows: [] };
     const outOfOrder = wantRooms && fromTo ? await trx.selectFrom('room_block').select(['room_id', 'start_date', 'end_date']).where('property_id', '=', propertyId).where('cancelled_at', 'is', null).where('start_date', '<=', fromTo[1]).where('end_date', '>', fromTo[0]).execute() : [];
     const claimed: Array<{ roomId: string; a: string; d: string; row: number }> = [];
@@ -64,7 +66,7 @@ export class RoomingListService {
     const parsed = rows.map((r, i) => {
       const errors: string[] = []; const name = r.fullName.replace(/\s+/g, ' ');
       if (name.length < 2) errors.push('NAME_REQUIRED'); else if (name.length > 160) errors.push('NAME_TOO_LONG');
-      const phoneRaw = r.phone ? cleanPhone(r.phone) : ''; const norm = phoneRaw ? normalizePhone(phoneRaw) : null; if (phoneRaw && !norm) errors.push('PHONE_INVALID');
+      const phoneRaw = r.phone ? phoneFromSheet(r.phone, home) : ''; const norm = phoneRaw ? normalizePhone(phoneRaw, home) : null; if (phoneRaw && !norm) errors.push('PHONE_INVALID');
       const email = r.email.toLowerCase(); if (email && (!EMAIL.test(email) || email.length > 254)) errors.push('EMAIL_INVALID');
       const nat = nationalityCode(r.nationality); if (nat === null) errors.push('NATIONALITY_UNKNOWN');
       const typeIds = [...new Set(blocks.map((b) => b.room_type_id))];
@@ -73,7 +75,7 @@ export class RoomingListService {
       let type = r.roomType ? types.find((t) => t.code.toLowerCase() === r.roomType.toLowerCase()) : room && room.status === 'ACTIVE' ? types.find((t) => t.id === room.room_type_id) : typeIds.length === 1 ? types.find((t) => t.id === typeIds[0]) : undefined;
       if (!type) errors.push(r.roomType ? 'ROOM_TYPE_UNKNOWN' : 'ROOM_TYPE_REQUIRED'); else if (room && room.room_type_id !== type.id) errors.push('ROOM_WRONG_TYPE');
       const mine = type ? sim.filter((b) => b.typeId === type!.id) : [];
-      let arrival = r.arrival ? isoDate(r.arrival) : mine.length === 1 ? mine[0]!.arrival : null; let departure = r.departure ? isoDate(r.departure) : mine.length === 1 ? mine[0]!.departure : null;
+      let arrival = r.arrival ? day(r.arrival) : mine.length === 1 ? mine[0]!.arrival : null; let departure = r.departure ? day(r.departure) : mine.length === 1 ? mine[0]!.departure : null;
       if (type) { if (!arrival) errors.push(r.arrival ? 'DATE_INVALID' : 'DATES_REQUIRED'); if (!departure) errors.push(r.departure ? 'DATE_INVALID' : 'DATES_REQUIRED'); }
       if (arrival && departure && departure <= arrival) errors.push('DEPARTURE_BEFORE_ARRIVAL');
       const adults = r.adults ? Number(r.adults) : 2; const children = r.children ? Number(r.children) : 0;
@@ -82,8 +84,8 @@ export class RoomingListService {
       if (norm) norms.add(norm); if (email) emails.add(email);
       return { i, room: room && room.status === 'ACTIVE' ? room : undefined, errors: [...new Set(errors)], name, phone: phoneRaw || null, norm, email: email || null, nat: nat ?? null, type, arrival, departure, adults, children, notes: r.notes || null };
     });
-    const existing = norms.size || emails.size ? await trx.selectFrom('guest').select(['id', 'full_name', 'phone_norm', 'email']).where((eb) => eb.or([...(norms.size ? [eb('phone_norm', 'in', [...norms])] : []), ...(emails.size ? [eb('email', 'in', [...emails])] : [])])).execute() : [];
-    const out: Res_[] = []; const seen = new Set<string>();
+    const existing = await guestsOnFile(trx, norms, emails);
+    const out: Res_[] = []; const seen: Array<{ name: string; norm: string | null; email: string | null }> = [];
     for (const p of parsed) {
       const errors = [...p.errors];
       if (!errors.length && p.room && p.arrival && p.departure) {                            // the room asked for must be free for these nights: not out of order, not on another stay, not given to an earlier row
@@ -100,9 +102,11 @@ export class RoomingListService {
       }
       if (!errors.length && p.room && p.arrival && p.departure) claimed.push({ roomId: p.room.id, a: p.arrival, d: p.departure, row: p.i + 1 });          // a room is only held for later rows once this row is good
       if (errors.length) { out.push({ row: p.i + 1, status: 'INVALID', errors }); continue; }
-      const ex = existing.find((x) => (p.norm && x.phone_norm === p.norm) || (p.email && x.email === p.email));
-      const dupKey = p.norm ?? p.email ?? ''; const again = !!dupKey && seen.has(dupKey); if (dupKey) seen.add(dupKey);
-      out.push({ row: p.i + 1, status: 'OK', errors: [], guest: ex || again ? 'EXISTING' : 'NEW', ...(ex ? { existing: { id: ex.id, name: ex.full_name } } : {}),
+      // the same person only when the name agrees as well as the phone or email: a wedding party gives one number for the whole family
+      const { same: ex, other } = matchOnFile(existing, p); const { same: again, other: otherRow } = matchEarlier(seen, p); seen.push({ name: p.name, norm: p.norm, email: p.email });
+      const sharedWith = ex || again ? undefined : other?.full_name ?? otherRow?.name;
+      out.push({ row: p.i + 1, status: 'OK', errors: [], guest: ex || again ? 'EXISTING' : 'NEW', ...(ex ? { existing: { id: ex.id, name: ex.full_name } } : {}), ...(sharedWith ? { sharedWith } : {}),
+        fullName: p.name, roomType: p.type!.code, arrival: p.arrival!, departure: p.departure!,
         clean: { roomId: p.room?.id ?? null, roomNumber: p.room?.number ?? null, fullName: p.name, phone: p.phone, norm: p.norm, email: p.email, nationality: p.nat, roomTypeId: p.type!.id, roomTypeCode: p.type!.code, arrival: p.arrival!, departure: p.departure!, adults: p.adults, children: p.children, notes: p.notes } });
     }
     return { out, group: { company: g.company_id } };
@@ -138,11 +142,11 @@ export class RoomingListService {
   private async commitIn(trx: Trx, propertyId: string, groupId: string, userId: string, i: z.infer<typeof RoomingImport>, tokens: Map<number, string>) {
     const { out } = await this.classify(trx, propertyId, groupId, i.rows);                  // never trust the earlier check: classify again, inside this transaction
     if (out.some((r) => r.status === 'INVALID')) throw fail(409, 'ROOMING_LIST_CHANGED', 'The group changed while the list was being read. Check the list again.', { rows: out.map(({ clean, ...r }) => (void clean, r)) });
-    const guestOf = new Map<string, string>(); const booked: Array<{ row: number; guest: string; reservationId: string; confirmationNo: string; room: string | null }> = [];
+    const made: Array<{ name: string; norm: string | null; email: string | null; id: string }> = []; const booked: Array<{ row: number; guest: string; reservationId: string; confirmationNo: string; room: string | null }> = [];
     for (const r of out) {
-      const c = r.clean!; const key = c.norm ?? c.email ?? `row${r.row}`;
-      let guestId = r.existing?.id ?? guestOf.get(key);
-      if (!guestId) { const g = await this.guests.createIn(trx, { fullName: c.fullName, phone: c.phone, email: c.email, nationality: c.nationality, vip: false, notes: null, allowDuplicate: true }); guestId = g.id as string; guestOf.set(key, guestId); }
+      const c = r.clean!; const who = { name: c.fullName, norm: c.norm, email: c.email };
+      let guestId = r.existing?.id ?? matchEarlier(made, who).same?.id;
+      if (!guestId) { const g = await this.guests.createIn(trx, { fullName: c.fullName, phone: c.phone, email: c.email, nationality: c.nationality, vip: false, notes: null, allowDuplicate: true }); guestId = g.id as string; made.push({ ...who, id: guestId }); }
       const token = tokens.get(r.row); if (!token) throw fail(409, 'ROOMING_LIST_CHANGED', 'Prices changed while the list was being read. Check the list again.');
       const res = await this.groups.bookIn(trx, propertyId, userId, groupId, { guestId, source: 'PHONE', lines: [{ quoteToken: token }], ...(c.notes ? { specialRequests: c.notes } : {}) } as never) as { id: string; confirmationNo?: string; lines: Array<{ id: string }> };
       if (c.roomId) { const lineId = res.lines[0]!.id; await this.res.assignIn(trx, propertyId, { id: lineId, room_type_id: c.roomTypeId, arrival: c.arrival, departure: c.departure }, c.roomId, 'ASSIGN'); await this.res.history(trx, propertyId, res.id, { lineId, action: 'ROOM_ASSIGNED', details: { from: null, to: c.roomNumber } }); }

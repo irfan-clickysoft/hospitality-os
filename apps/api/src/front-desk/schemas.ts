@@ -10,7 +10,7 @@ export const Occupant = z.object({
   isPrimary: z.boolean().default(false),
   ageGroup: z.enum(['ADULT', 'CHILD']).default('ADULT'),
   /** Children, and family members covered by one ID, may have none. The main guest's is required (checked with the booking, not here). */
-  idType: z.enum(['CNIC', 'NICOP', 'PASSPORT', 'DRIVING_LICENSE', 'OTHER']).nullish(),
+  idType: z.enum(['CNIC', 'NICOP', 'PASSPORT', 'DRIVING_LICENSE', 'STATE_ID', 'OTHER']).nullish(),
   idNumber: z.string().trim().max(40).nullish(),
   nationality: z.string().regex(/^[A-Za-z]{2}$/, 'two-letter country code like PK').transform((v) => v.toUpperCase()).nullish(),
   idExpiry: businessDate.nullish(),

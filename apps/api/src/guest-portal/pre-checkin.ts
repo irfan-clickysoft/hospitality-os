@@ -18,7 +18,7 @@ import { currentTenant } from '../tenancy/tenant-context.js';
 
 type Trx = Transaction<DB>;
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
-const ID_TYPES = ['CNIC', 'NICOP', 'PASSPORT', 'DRIVING_LICENSE', 'OTHER'] as const;
+const ID_TYPES = ['CNIC', 'NICOP', 'PASSPORT', 'DRIVING_LICENSE', 'STATE_ID', 'OTHER'] as const;
 const MAX_FILES = 12, MAX_EDITS = 30;
 
 /** One person the guest says is coming. The ID number is optional for children and for family members covered by another's card. */

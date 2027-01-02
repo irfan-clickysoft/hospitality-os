@@ -20,10 +20,10 @@ import type { Amount, RackData } from './types.js';
 import { homeCountry, usualId } from '../lib/home.js';
 
 interface PlanOption { roomType: { id: string }; plan: { id: string; name: string; mealPlan: string }; totalExTax: Amount; subtotal: Amount; bookable: boolean; quoteToken: string | null; discount: { pct: number; amount: string } | null }
-interface Known { id: string; fullName: string; phone: string | null; nationality: string | null; residency: 'RESIDENT' | 'NON_RESIDENT'; vip: boolean; doNotRent: boolean; stays: number; lastStay: string | null; matchedById: boolean }
+interface Known { id: string; fullName: string; phone: string | null; nationality: string | null; residency: 'RESIDENT' | 'NON_RESIDENT'; vip: boolean; doNotRent: boolean; stays?: number; lastStay: string | null; matchedById: boolean }
 
 /** A guest at the desk with no booking: find them if they have stayed before, price it, book it and check them in as one step. */
-export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation }: { businessDate: string; /** the day a guest who arrives now is booked from: today, also while last night's night audit has not been run */ arrivalDate: string; onClose: () => void; onOpenReservation: (id: string) => void }) {
+export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation, forGuest }: { /** the guest it was started for, from Guests */ forGuest?: Omit<Known, 'stays' | 'lastStay' | 'matchedById' | 'doNotRent'> & { doNotRent?: boolean }; businessDate: string; /** the day a guest who arrives now is booked from: today, also while last night's night audit has not been run */ arrivalDate: string; onClose: () => void; onOpenReservation: (id: string) => void }) {
   const { t, locale } = useT();
   const { property, can } = useAuth();
   const base = `/v1/properties/${property!.id}`;
@@ -61,6 +61,7 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation }
     return () => { dead = true; clearTimeout(h); };
   }, [q, known]);
   const pick = (g: Known) => { setKnown(g); setName(g.fullName); setPhone(g.phone ?? ''); setForeign(g.residency === 'NON_RESIDENT'); setQ(''); setHits([]); if (g.nationality) setOcc((o) => o.map((x, i) => (i === 0 ? { ...x, nationality: g.nationality! } : x))); };
+  useEffect(() => { if (forGuest) pick({ ...forGuest, doNotRent: forGuest.doNotRent ?? false, lastStay: null, matchedById: false }); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const clearKnown = () => { setKnown(null); };
 
   const negQ = JSON.stringify(negotiationParams(neg, arrival));
@@ -105,13 +106,13 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation }
         {known ? (
           <div className="card inner stack" role="status">
             <div className="row between"><strong>{known.fullName}{known.vip ? ' ★' : ''}</strong><button className="link" onClick={clearKnown}>{t('wi.notThem')}</button></div>
-            <p className="muted small">{t('wi.returning')} · {known.stays > 0 ? t('wi.stays', { n: known.stays }) : t('wi.noStays')}{known.lastStay ? ` · ${t('wi.last')} ${shortDate(known.lastStay, locale)}` : ''}{known.phone ? ` · ${known.phone}` : ''}</p>
+            <p className="muted small">{known.stays === undefined ? t('wi.onFile') : <>{t('wi.returning')} · {known.stays > 0 ? t('wi.stays', { n: known.stays }) : t('wi.noStays')}</>}{known.lastStay ? ` · ${t('wi.last')} ${shortDate(known.lastStay, locale)}` : ''}{known.phone ? ` · ${known.phone}` : ''}</p>
             {known.doNotRent && <Banner level="BLOCKER" title={t('bl.GUEST_FLAGGED')}>{t('bl.d.GUEST_FLAGGED')}</Banner>}
           </div>
         ) : (
           <div className="stack">
             <label>{t('wi.find')}<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('wi.findHint')} autoComplete="off" /></label>
-            {hits.length > 0 && <ul className="plain" aria-label={t('wi.results')}>{hits.map((g) => <li key={g.id}><button className="wide pick" onClick={() => pick(g)}><strong>{g.fullName}</strong> <span className="muted small">{[g.phone, g.nationality, g.stays > 0 ? t('wi.stays', { n: g.stays }) : null, g.matchedById ? t('wi.byId') : null].filter(Boolean).join(' · ')}</span></button></li>)}</ul>}
+            {hits.length > 0 && <ul className="plain" aria-label={t('wi.results')}>{hits.map((g) => <li key={g.id}><button className="wide pick" onClick={() => pick(g)}><strong>{g.fullName}</strong> <span className="muted small">{[g.phone, g.nationality, (g.stays ?? 0) > 0 ? t('wi.stays', { n: g.stays ?? 0 }) : null, g.matchedById ? t('wi.byId') : null].filter(Boolean).join(' · ')}</span></button></li>)}</ul>}
             {searched && hits.length === 0 && <p className="muted small">{t('wi.noMatch')}</p>}
           </div>
         )}

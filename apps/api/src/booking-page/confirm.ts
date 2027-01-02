@@ -7,7 +7,7 @@ import { homeCountry, localGuest } from '../common/home-country.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { guestTokenIn } from '../guest-portal/guest-portal.service.js';
-import { normalizePhone } from '../guests/phone.js';
+import { normalizePhone, phoneExample } from '../guests/phone.js';
 import { residencyOf } from '../guests/schemas.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { RatesService } from '../rates/rates.service.js';
@@ -81,7 +81,8 @@ export class BookingConfirmService {
    */
   async details(trx: Trx, at: Place, token: string, i: z.infer<typeof GuestBody>) {
     const h = await this.open(trx, at, token);
-    if (!normalizePhone(i.phone)) throw fail(422, 'PHONE_INVALID', 'Give a mobile number we can call, with the area or country code, like 0300 1234567 or +44 7700 900123.');
+    const home = await homeCountry(trx);
+    if (!normalizePhone(i.phone, home)) throw fail(422, 'PHONE_INVALID', `Give a mobile number we can call, with the area or country code, like ${phoneExample(home)}.`);
     const g: Guest = { name: i.fullName, phone: i.phone, email: i.email.toLowerCase(), nationality: i.nationality, requests: i.requests || null, arrivalTime: i.arrivalTime ?? null, offers: i.offers };
     await trx.updateTable('booking_hold').set({ guest_name: g.name, guest_phone: g.phone, guest_email: g.email, guest_nationality: g.nationality, requests: g.requests, arrival_time: g.arrivalTime, offers: g.offers }).where('id', '=', h.id).execute();
     const held = { ...h, guest_name: g.name, guest_phone: g.phone, guest_email: g.email, guest_nationality: g.nationality, requests: g.requests, arrival_time: g.arrivalTime, offers: g.offers };
@@ -160,7 +161,7 @@ export class BookingConfirmService {
 
   /** A guest marked "do not rent" with the same mobile or email. The reason is for staff; the guest never sees it. */
   private async doNotRent(trx: Trx, g: Guest) {
-    const norm = normalizePhone(g.phone);
+    const norm = normalizePhone(g.phone, await homeCountry(trx));
     const hit = await trx.selectFrom('guest').select('id').where('do_not_rent', '=', true)
       .where((eb) => eb.or([...(norm ? [eb('phone_norm', '=', norm)] : []), eb(sql<string>`lower(email)`, '=', g.email.toLowerCase())])).limit(1).executeTakeFirst();
     return hit ? 'The mobile number or email matches a guest marked "do not rent".' : null;
@@ -275,7 +276,7 @@ export class BookingConfirmService {
     const first = lines[0]!;
     const rooms = lines.map((l) => l.name).join(', ');
     const topic = `Booking page: ${lines.length} room${lines.length === 1 ? '' : 's'} (${rooms}), ${first.arrival} to ${first.departure}, ${g.email}, nationality ${g.nationality}. Not booked: ${why}`.slice(0, 500);
-    const row = await trx.insertInto('callback_request').values({ tenant_id: currentTenant().tenantId, property_id: at.propertyId, connection_id: null, name: g.name.slice(0, 120), phone: normalizePhone(g.phone) ?? g.phone,
+    const row = await trx.insertInto('callback_request').values({ tenant_id: currentTenant().tenantId, property_id: at.propertyId, connection_id: null, name: g.name.slice(0, 120), phone: normalizePhone(g.phone, await homeCountry(trx)) ?? g.phone,
       phone_source: 'GIVEN', topic, preferred_time: null, arrival: first.arrival, departure: first.departure, guests: lines.reduce((a, l) => a + l.adults + l.children, 0), language: null }).returning(['id']).executeTakeFirstOrThrow();
     await this.audit.record(trx, { action: 'callback.request', resourceType: 'callback_request', resourceId: row.id, propertyId: at.propertyId, after: { source: 'BOOKING_PAGE' } });
     await this.outbox.publish(trx, { aggregateType: 'callback_request', aggregateId: row.id, eventType: 'CallbackRequested', propertyId: at.propertyId, payload: { callbackId: row.id } });

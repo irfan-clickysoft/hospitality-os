@@ -4,7 +4,7 @@ import { businessDate, uuid } from '../property-setup/schemas.js';
 
 const iso2 = z.string().regex(/^[A-Za-z]{2}$/, 'two-letter country code like PK').transform((v) => v.toUpperCase());
 export const ACTIONS = ['INFO', 'WARN', 'REQUIRE_APPROVAL', 'REQUIRE_TASK', 'REQUIRE_DOCUMENT', 'BLOCK_BOOKING'] as const;
-export const ID_TYPES = ['CNIC', 'NICOP', 'PASSPORT', 'DRIVING_LICENSE', 'OTHER'] as const;
+export const ID_TYPES = ['CNIC', 'NICOP', 'PASSPORT', 'DRIVING_LICENSE', 'STATE_ID', 'OTHER'] as const;
 export const Conditions = z.object({
   nationalities: z.array(iso2).max(60).optional(), excludeNationalities: z.array(iso2).max(60).optional(), residency: z.enum(['RESIDENT', 'NON_RESIDENT']).optional(),
   propertyIds: z.array(uuid).max(50).optional(), minGuests: z.number().int().min(1).max(50).optional(), minNights: z.number().int().min(1).max(365).optional(),

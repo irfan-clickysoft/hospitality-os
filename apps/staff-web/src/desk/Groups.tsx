@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api/client.js';
-import { useT } from '../i18n/index.js';
+import { useT, intlTag } from '../i18n/index.js';
+import { dateExample } from '../lib/home.js';
 import { useAction } from '../lib/action.js';
 import { useAuth, useLive } from '../state.js';
 import { GroupRate, GroupRooms } from './StayBatch.js';
@@ -237,16 +238,19 @@ function GroupBill({ groupId, base, onChange }: { groupId: string; base: string;
   );
 }
 
-interface RlRow { row: number; status: 'OK' | 'INVALID'; errors: string[]; guest?: 'NEW' | 'EXISTING'; existing?: { id: string; name: string } }
+interface RlRow { row: number; status: 'OK' | 'INVALID'; errors: string[]; guest?: 'NEW' | 'EXISTING'; existing?: { id: string; name: string }; sharedWith?: string; fullName?: string; roomType?: string; arrival?: string; departure?: string }
 interface RlResult { summary: { total: number; ok: number; invalid: number; newGuests: number; existingGuests: number; roomNights: number; roomsAssigned?: number }; rows: RlRow[]; booked?: Array<{ row: number; guest: string; confirmationNo: string; room?: string | null }> }
 
 /** Fill the group from a rooming list: paste the sheet (or open a CSV), see what each row will do against the block, then book everyone at once — or nobody. */
 function RoomingList({ groupId, base, onClose, onDone }: { groupId: string; base: string; onClose: () => void; onDone: () => void }) {
-  const { t } = useT(); const { busy, problem, run, clear } = useAction(); const [text, setText] = useState(''); const [preview, setPreview] = useState<RlResult | null>(null); const [done, setDone] = useState<RlResult | null>(null); const key = useState(newKey)[0];
+  const { t, locale } = useT(); const { busy, problem, run, clear } = useAction(); const [text, setText] = useState(''); const [preview, setPreview] = useState<RlResult | null>(null); const [done, setDone] = useState<RlResult | null>(null); const key = useState(newKey)[0];
   const parsed = tableToRows('rooming', parseTable(text)); const reset = () => { setPreview(null); setDone(null); clear(); };
   const check = async () => { const r = await run(() => api<RlResult>('POST', `${base}/groups/${groupId}/rooming-list/preview`, { rows: parsed.rows })); if (r) setPreview(r); };
   const commit = async () => { const r = await run(() => api<RlResult>('POST', `${base}/groups/${groupId}/rooming-list`, { rows: parsed.rows }, { 'idempotency-key': key })); if (r) { setDone(r); setPreview(null); onDone(); } };
-  const label = (e: string) => t(`rl.e.${e}` as never) === `rl.e.${e}` ? e : t(`rl.e.${e}` as never);
+  const label = (e: string) => t(`rl.e.${e}` as never) === `rl.e.${e}` ? e : t(`rl.e.${e}` as never, { eg: dateExample() });
+  // the month in words, so that 12/11 read the wrong way round is seen before anyone is booked
+  const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString(intlTag(locale), { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const who = (r: RlRow) => (r.sharedWith ? t('rlp.shared', { name: r.sharedWith }) : r.existing ? t('rlp.onFile', { name: r.existing.name }) : r.guest === 'EXISTING' ? t('rlp.again') : '');
   const res = done ?? preview;
   return (
     <Sheet title={t('rl.title')} onClose={onClose} wide>
@@ -261,6 +265,7 @@ function RoomingList({ groupId, base, onClose, onDone }: { groupId: string; base
         {done ? <strong className="ok">✓ {t('rl.done', { n: done.booked?.length ?? 0 })}</strong> : <strong>{preview!.summary.invalid > 0 ? t('rl.fix', { n: preview!.summary.invalid }) : t('rl.ready', { n: preview!.summary.ok, nights: preview!.summary.roomNights })}</strong>}
         {!done && <p className="muted">{t('rl.guests', { a: res.summary.newGuests, b: res.summary.existingGuests })}{res.summary.roomsAssigned ? ` ${t('rl.roomsAssigned', { n: res.summary.roomsAssigned })}` : ''}</p>}
         <ul className="plain">{(done ? [] : res.rows.filter((r) => r.status === 'INVALID')).slice(0, 100).map((r) => <li key={r.row} className="row between"><span>{t('imp.row', { n: r.row })}</span><span className="muted">{r.errors.map(label).join(' · ')}</span></li>)}</ul>
+        {!done && <ul className="plain" aria-label={t('rl.title')}>{res.rows.filter((r) => r.status === 'OK').map((r) => <li key={r.row}><strong>{r.fullName}</strong> · {r.roomType} · {day(r.arrival!)} → {day(r.departure!)}{who(r) && <p className={r.sharedWith ? 'warnbox small' : 'muted'}>{who(r)}</p>}</li>)}</ul>}
         {done?.booked && <ul>{done.booked.map((b) => <li key={b.row}>{b.guest} <span dir="ltr" className="muted">{b.confirmationNo}</span>{b.room && <> · {t('rl.room', { n: b.room })}</>}</li>)}</ul>}
       </div>)}
     </Sheet>

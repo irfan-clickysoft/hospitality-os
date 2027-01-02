@@ -1,7 +1,7 @@
 import { createHmac, hkdfSync } from 'node:crypto';
 import { UnprocessableEntityException } from '@nestjs/common';
 
-export type IdType = 'CNIC' | 'NICOP' | 'PASSPORT' | 'DRIVING_LICENSE' | 'OTHER';
+export type IdType = 'CNIC' | 'NICOP' | 'PASSPORT' | 'DRIVING_LICENSE' | 'STATE_ID' | 'OTHER';
 
 const bad = (message: string) => new UnprocessableEntityException({ code: 'ID_INVALID', message });
 

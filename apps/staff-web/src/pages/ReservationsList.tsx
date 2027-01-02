@@ -4,7 +4,7 @@ import { useT } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { money, shortDate } from '../lib/format.js';
 import { useAuth, useLive } from '../state.js';
-import { NewBooking } from '../desk/NewBooking.js';
+import { NewBooking, type GuestHit } from '../desk/NewBooking.js';
 import { WalkIn } from '../desk/WalkIn.js';
 import { useHotelDay } from '../lib/hotel-day.js';
 import type { ListItem } from '../desk/types.js';
@@ -35,7 +35,13 @@ export function ReservationsList() {
   const view = VIEWS.find((v) => v === route.query.get('view')) ?? 'upcoming';
   const q = route.query.get('q') ?? '';
   const [dlg, setDlg] = useState<'new' | 'walkin' | null>(null);
-  useEffect(() => { const n = route.query.get('new'); if (n === '1' || n === 'walkin') { setDlg(n === 'walkin' ? 'walkin' : 'new'); setQuery({ new: null }); } }, [route.query, setQuery]);
+  const [forGuest, setForGuest] = useState<GuestHit | null>(null);        // from Guests: the booking is for this guest
+  useEffect(() => {
+    const n = route.query.get('new'); if (n !== '1' && n !== 'walkin') return;
+    const id = route.query.get('guest'); const show = (g: GuestHit | null) => { setForGuest(g); setDlg(n === 'walkin' ? 'walkin' : 'new'); };
+    setQuery({ new: null, guest: null });
+    if (id) api<GuestHit>('GET', `/v1/guests/${encodeURIComponent(id)}`).then(show, () => show(null)); else show(null);
+  }, [route.query, setQuery]);
   const searching = q.trim().length >= 2;
   // where the booking came from and its market segment narrow any view (D4 slice 4: the list many bookings are picked from)
   const source = SOURCES.find((x) => x === route.query.get('source')) ?? '';
@@ -96,8 +102,8 @@ export function ReservationsList() {
       {picking && <RecentRuns key={runs} />}
       {changing && <BulkChange items={[...picked.values()]} onDone={() => { list.reload(); setRuns((n) => n + 1); }} onClose={() => { setChanging(false); setPicked(new Map()); list.reload(); }} />}
       {cursor && <p className="center"><button disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? t('common.loading') : t('rl.more')}</button></p>}
-      {dlg === 'new' && day.ready && <NewBooking initial={{ arrival: day.arrivalDate }} businessDate={day.businessDate} today={day.arrivalDate} onClose={() => { setDlg(null); list.reload(); }} onOpenReservation={(id) => { setDlg(null); navigate(`/reservations/${id}`); }} />}
-      {dlg === 'walkin' && day.ready && <WalkIn businessDate={day.businessDate} arrivalDate={day.arrivalDate} onClose={() => { setDlg(null); list.reload(); }} onOpenReservation={(id) => { setDlg(null); navigate(`/reservations/${id}`); }} />}
+      {dlg === 'new' && day.ready && <NewBooking forGuest={forGuest ?? undefined} initial={{ arrival: day.arrivalDate }} businessDate={day.businessDate} today={day.arrivalDate} onClose={() => { setDlg(null); list.reload(); }} onOpenReservation={(id) => { setDlg(null); navigate(`/reservations/${id}`); }} />}
+      {dlg === 'walkin' && day.ready && <WalkIn forGuest={forGuest ?? undefined} businessDate={day.businessDate} arrivalDate={day.arrivalDate} onClose={() => { setDlg(null); list.reload(); }} onOpenReservation={(id) => { setDlg(null); navigate(`/reservations/${id}`); }} />}
     </section>
   );
 }

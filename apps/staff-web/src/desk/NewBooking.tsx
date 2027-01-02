@@ -29,7 +29,7 @@ interface Option {
 const MAX_ROOMS = 10;
 /** The member a quote was made for (D9): rates sold to members only open to them, and the booking is made for them. */
 interface QuotedMember { id: string; memberNo: string; guestId: string; name: string; residency: 'RESIDENT' | 'NON_RESIDENT'; tier: { name: string; nameUr: string | null } }
-interface GuestHit { id: string; fullName: string; phone: string | null; email: string | null; nationality: string | null; residency: 'RESIDENT' | 'NON_RESIDENT'; vip: boolean; stays?: number; matchedById?: boolean }
+export interface GuestHit { id: string; fullName: string; phone: string | null; email: string | null; nationality: string | null; residency: 'RESIDENT' | 'NON_RESIDENT'; vip: boolean; doNotRent?: boolean; stays?: number; matchedById?: boolean }
 const SOURCES = ['PHONE', 'WHATSAPP', 'WEBSITE', 'CORPORATE', 'TRAVEL_AGENT', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'OTHER'] as const;
 const CHANNEL: Record<string, string> = { PHONE: 'PHONE', WHATSAPP: 'DIRECT', WEBSITE: 'DIRECT', CORPORATE: 'CORPORATE', TRAVEL_AGENT: 'AGENT', OTA_BOOKING_COM: 'OTA', OTA_AIRBNB: 'OTA', OTA_AGODA: 'OTA', OTA_OTHER: 'OTA', OTHER: 'DIRECT' };
 
@@ -37,7 +37,7 @@ const CHANNEL: Record<string, string> = { PHONE: 'PHONE', WHATSAPP: 'DIRECT', WE
 export interface CopyOf { id: string; confirmationNo: string; guest: GuestHit; source: string; companyId: string | null; agentId?: string | null; marketSegment: string | null; nights: number; adults: number; children: number; notes: string | null; lines: Array<{ roomTypeId: string; ratePlanId: string }> }
 
 /** Quote → guest → book. The price shown is the one the server signed; the booking is refused if it changed. */
-export function NewBooking({ initial, businessDate, today = businessDate, onClose, onOpenReservation, groupId, copyOf }: { initial: { arrival: string; roomTypeId?: string }; businessDate: string; /** the day a guest who arrives now is booked from, when that is not the business date */ today?: string; onClose: () => void; onOpenReservation: (id: string) => void; groupId?: string; copyOf?: CopyOf }) {
+export function NewBooking({ initial, businessDate, today = businessDate, onClose, onOpenReservation, groupId, copyOf, forGuest }: { initial: { arrival: string; roomTypeId?: string }; businessDate: string; /** the day a guest who arrives now is booked from, when that is not the business date */ today?: string; onClose: () => void; onOpenReservation: (id: string) => void; groupId?: string; copyOf?: CopyOf; /** the guest the booking was started for */ forGuest?: GuestHit }) {
   const { t, locale } = useT();
   const { property, can } = useAuth();
   const base = `/v1/properties/${property!.id}`;
@@ -47,7 +47,7 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
   const [showIn, setShowIn] = useState('');
   const companies = useLive<{ items: Array<{ id: string; name: string; status: string }> }>(can('company.view') ? '/v1/companies' : null, 300_000);
   const [companyId, setCompanyId] = useState(copyOf?.companyId ?? ''); const [agentId, setAgentId] = useState(copyOf?.agentId ?? ''); const [eta, setEta] = useState('');      // D5: the agent it comes through
-  const [foreign, setForeign] = useState(copyOf?.guest.residency === 'NON_RESIDENT'); const [source, setSource] = useState<(typeof SOURCES)[number]>((SOURCES as readonly string[]).includes(copyOf?.source ?? '') ? copyOf!.source as (typeof SOURCES)[number] : 'PHONE');
+  const [foreign, setForeign] = useState((copyOf?.guest ?? forGuest)?.residency === 'NON_RESIDENT'); const [source, setSource] = useState<(typeof SOURCES)[number]>((SOURCES as readonly string[]).includes(copyOf?.source ?? '') ? copyOf!.source as (typeof SOURCES)[number] : 'PHONE');
   const isOta = source.startsWith('OTA_');                                        // an OTA takes its own commission: no agent beside it
   const segments = useSegments(); const [segment, setSegment] = useState(copyOf?.marketSegment ?? '');        // '' = automatic: the server fills it in from the source, company or group
   const autoSeg = segments.data?.items.find((s) => s.code === autoSegment({ source, companyId: companyId || null, group: !!groupId }));
@@ -228,7 +228,8 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
           onClick={() => { setGuest({ id: member.guestId, fullName: member.name, phone: null, email: null, nationality: null, residency: member.residency, vip: false }); setStep('confirm'); clear(); }}>{t('nb.bookMember', { name: member.name, no: member.memberNo })}</button></div>}
         {copyOf && (copyOf.guest.residency === 'NON_RESIDENT') === foreign && <div className="actions"><button className="primary" onClick={() => { setGuest(copyOf.guest); setStep('confirm'); clear(); }}>{t('copy.sameGuest', { name: copyOf.guest.fullName })}</button></div>}
         {copyOf && <h3>{t('copy.otherGuest')}</h3>}
-        <label>{t('bk.findGuest')}<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('bk.findGuestHint')} autoFocus={!copyOf} /></label>
+        {forGuest && <><div className="actions"><button className="primary" disabled={(forGuest.residency === 'NON_RESIDENT') !== foreign} title={(forGuest.residency === 'NON_RESIDENT') !== foreign ? t('bk.residencyMismatch') : undefined} onClick={() => { setGuest(forGuest); setStep('confirm'); clear(); }}>{t('nwg.bookFor', { name: forGuest.fullName })}</button></div><h3>{t('nwg.otherGuest')}</h3></>}
+        <label>{t('bk.findGuest')}<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('bk.findGuestHint')} autoFocus={!copyOf && !forGuest} /></label>
         {hits.length > 0 && <ul className="plain">{hits.map((h) => <li key={h.id}><button className="wide pick" disabled={(h.residency === 'NON_RESIDENT') !== foreign} title={(h.residency === 'NON_RESIDENT') !== foreign ? t('bk.residencyMismatch') : undefined} onClick={() => { setGuest(h); setStep('confirm'); clear(); }}><strong>{h.fullName}{h.vip ? ' ★' : ''}</strong> <span className="muted small">{h.phone ?? ''} {h.nationality ?? ''}</span>{h.matchedById && <> <Badge tone="neutral">{t('wi.byId')}</Badge></>}{!!h.stays && <span className="muted small"> · {t('wi.stays', { n: h.stays })}</span>}</button></li>)}</ul>}
         <h3>{t('bk.newGuest')}</h3>
         <label>{t('ci.name')}<input value={nf.fullName} onChange={(e) => setNf({ ...nf, fullName: e.target.value })} /></label>

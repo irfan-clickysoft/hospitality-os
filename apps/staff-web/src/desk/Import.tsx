@@ -8,7 +8,7 @@ import { FIELDS, parseTable, tableToRows, templateCsv, type Kind } from '../lib/
 import { useStepUp } from '../lib/stepup.js';
 import { Badge, ErrorLine } from '../ui/kit.js';
 
-interface RowResult { row: number; status: 'NEW' | 'EXISTS' | 'DUPLICATE_IN_FILE' | 'INVALID'; errors: string[]; existing?: { id: string; name: string }; action?: string }
+interface RowResult { row: number; status: 'NEW' | 'EXISTS' | 'DUPLICATE_IN_FILE' | 'INVALID'; errors: string[]; existing?: { id: string; name: string }; sharedWith?: string; action?: string }
 interface Result { summary: { total: number; new: number; exists: number; duplicateInFile: number; invalid: number; created?: number; filled?: number }; rows: RowResult[]; replayed?: boolean }
 const tone = (s: string) => (s === 'NEW' ? 'clean' : s === 'EXISTS' ? 'warn' : s === 'INVALID' ? 'dirty' : 'neutral') as 'clean' | 'warn' | 'dirty' | 'neutral';
 
@@ -45,8 +45,8 @@ export function Import() {
       {res && (<div className="card stack small">
         {done ? <strong className="ok">✓ {t('imp.done', { n: done.summary.created ?? 0 })}{done.summary.filled ? ` · ${t('imp.filled', { n: done.summary.filled })}` : ''}</strong> : <strong>{t('imp.willDo', { n: res.summary.new })}</strong>}
         <div className="row"><Badge tone="clean">{t('imp.s.NEW')} {res.summary.new}</Badge><Badge tone="warn">{t('imp.s.EXISTS')} {res.summary.exists}</Badge><Badge tone="neutral">{t('imp.s.DUPLICATE_IN_FILE')} {res.summary.duplicateInFile}</Badge><Badge tone="dirty">{t('imp.s.INVALID')} {res.summary.invalid}</Badge></div>
-        <ul className="plain">{res.rows.filter((r) => r.status !== 'NEW').slice(0, 100).map((r) => (
-          <li key={r.row} className="row between"><span>{t('imp.row', { n: r.row })}{r.existing ? ` · ${r.existing.name}` : ''}</span><span className="row"><span className="muted">{label(r)}</span><Badge tone={tone(r.status)}>{t(`imp.s.${r.status}` as Key)}</Badge></span></li>))}</ul>
+        <ul className="plain">{res.rows.filter((r) => r.status !== 'NEW' || r.sharedWith).slice(0, 100).map((r) => (
+          <li key={r.row} className="row between"><span>{t('imp.row', { n: r.row })}{r.existing ? ` · ${r.existing.name}` : ''}</span><span className="row"><span className="muted">{r.sharedWith ? t('rlp.shared', { name: r.sharedWith }) : label(r)}</span><Badge tone={tone(r.status)}>{t(`imp.s.${r.status}` as Key)}</Badge></span></li>))}</ul>
       </div>)}
     </section>
   );

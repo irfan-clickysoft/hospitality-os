@@ -6,7 +6,8 @@ import { homeCountry } from '../common/home-country.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CompaniesService, type NewCompanyInput, type Trx } from '../companies/companies.service.js';
 import { TenantDb } from '../db/tenant-db.js';
-import { normalizePhone } from '../guests/phone.js';
+import { guestsOnFile, matchEarlier, matchOnFile } from '../guests/match.js';
+import { normalizePhone, phoneFromSheet } from '../guests/phone.js';
 import { GuestsService } from '../guests/guests.service.js';
 import { residencyOf } from '../guests/schemas.js';
 import { IdempotencyService, hashRequest } from '../idempotency/idempotency.service.js';
@@ -17,11 +18,9 @@ import type * as S from './schemas.js';
 
 const fail = (status: number, code: string, message: string, extra: object = {}) => new HttpException({ code, message, ...extra }, status);
 export type RowStatus = 'NEW' | 'EXISTS' | 'DUPLICATE_IN_FILE' | 'INVALID';
-export interface RowResult { row: number; status: RowStatus; errors: string[]; existing?: { id: string; name: string }; action?: 'CREATED' | 'FILLED' | 'SKIPPED' }
+export interface RowResult { row: number; status: RowStatus; errors: string[]; existing?: { id: string; name: string }; /** someone else with this phone or email: this row is not them */ sharedWith?: string; action?: 'CREATED' | 'FILLED' | 'SKIPPED' }
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TRUE = /^(1|y|yes|true|vip|x|✓)$/i;
-/** Excel strips the leading zero of 0300-1234567. */
-function cleanPhone(raw: string): string { const d = raw.replace(/[^\d+]/g, ''); return /^3\d{9}$/.test(d) ? `0${d}` : raw; }
 
 @Injectable()
 export class ImportsService {
@@ -36,14 +35,14 @@ export class ImportsService {
   // ───────────── guests ─────────────
   private async classifyGuests(trx: Trx, rows: z.infer<typeof S.GuestImport>['rows']) {
     const out: Array<RowResult & { clean?: { fullName: string; phone: string | null; email: string | null; nationality: string | null; vip: boolean; notes: string | null; norm: string | null } }> = [];
-    const seenPhone = new Map<string, number>(), seenEmail = new Map<string, number>();
+    const seen: Array<{ row: number; name: string; norm: string | null; email: string | null }> = []; const home = await homeCountry(trx);
     const norms = new Set<string>(), emails = new Set<string>();
     const parsed = rows.map((r, i) => {
       const errors: string[] = [];
       const name = r.fullName.replace(/\s+/g, ' ');
       if (name.length < 2) errors.push('NAME_REQUIRED'); else if (name.length > 160) errors.push('NAME_TOO_LONG');
-      const phoneRaw = r.phone ? cleanPhone(r.phone) : '';
-      const norm = phoneRaw ? normalizePhone(phoneRaw) : null;
+      const phoneRaw = r.phone ? phoneFromSheet(r.phone, home) : '';
+      const norm = phoneRaw ? normalizePhone(phoneRaw, home) : null;
       if (phoneRaw && !norm) errors.push('PHONE_INVALID');
       const email = r.email.toLowerCase();
       if (email && (!EMAIL.test(email) || email.length > 254)) errors.push('EMAIL_INVALID');
@@ -54,16 +53,15 @@ export class ImportsService {
       if (email) emails.add(email);
       return { i, errors, name, phone: phoneRaw || null, norm, email: email || null, nat: nat ?? null, vip: TRUE.test(r.vip), notes: r.notes || null };
     });
-    const existing = norms.size || emails.size ? await trx.selectFrom('guest').select(['id', 'full_name', 'phone_norm', 'email', 'nationality', 'notes'])
-      .where((eb) => eb.or([...(norms.size ? [eb('phone_norm', 'in', [...norms])] : []), ...(emails.size ? [eb('email', 'in', [...emails])] : [])])).execute() : [];
+    const existing = await guestsOnFile(trx, norms, emails);
     for (const p of parsed) {
       if (p.errors.length) { out.push({ row: p.i + 1, status: 'INVALID', errors: p.errors }); continue; }
-      const ex = existing.find((g) => (p.norm && g.phone_norm === p.norm) || (p.email && g.email === p.email));
-      const dupAt = (p.norm && seenPhone.get(p.norm)) || (p.email && seenEmail.get(p.email)) || 0;
+      // the same person only when the name agrees as well as the phone or email: a family or an office shares a number
+      const { same: ex, other } = matchOnFile(existing, p); const { same: before, other: otherRow } = matchEarlier(seen, p); const dupAt = before?.row ?? 0;
       if (dupAt) { out.push({ row: p.i + 1, status: 'DUPLICATE_IN_FILE', errors: [`SAME_AS_ROW_${dupAt}`] }); continue; }
-      if (p.norm) seenPhone.set(p.norm, p.i + 1); if (p.email) seenEmail.set(p.email, p.i + 1);
+      seen.push({ row: p.i + 1, name: p.name, norm: p.norm, email: p.email }); const sharedWith = other?.full_name ?? otherRow?.name;
       const clean = { fullName: p.name, phone: p.phone, email: p.email, nationality: p.nat, vip: p.vip, notes: p.notes, norm: p.norm };
-      out.push(ex ? { row: p.i + 1, status: 'EXISTS', errors: [], existing: { id: ex.id, name: ex.full_name }, clean } : { row: p.i + 1, status: 'NEW', errors: [], clean });
+      out.push(ex ? { row: p.i + 1, status: 'EXISTS', errors: [], existing: { id: ex.id, name: ex.full_name }, clean } : { row: p.i + 1, status: 'NEW', errors: [], ...(sharedWith ? { sharedWith } : {}), clean });
     }
     return { out, existing };
   }

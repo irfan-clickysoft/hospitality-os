@@ -16,6 +16,7 @@ import { TenantDb } from '../db/tenant-db.js';
 import { fmt } from '../folio/folio.service.js';
 import { NOT_SPEND, SPEND } from './spend.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
+import { sameName } from './match.js';
 import { residencyOf } from './schemas.js';
 
 type Trx = Transaction<DB>;
@@ -135,6 +136,10 @@ export async function followVipArrival(trx: Trx, reservationId: string) {
 /** Bookings, bills and records that belong to a guest, by table: all of them move to the profile kept in a merge. */
 const OWNED = ['reservation', 'folio', 'quotation', 'case_record', 'damage_case', 'gate_visit', 'lost_found', 'waitlist_entry', 'room_share'] as const;   // room_share: a room they shared (D4)
 
+/** What two profiles of the same name have in common. */
+const alike = (a: { phone_norm: string | null; email: string | null }, b: { phone_norm: string | null; email: string | null }): string[] =>
+  ['NAME', ...(a.phone_norm && a.phone_norm === b.phone_norm ? ['PHONE'] : []), ...(a.email && a.email.toLowerCase() === b.email?.toLowerCase() ? ['EMAIL'] : [])];
+
 @Injectable()
 export class GuestProfileService {
   constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(AuditService) private readonly audit: AuditService, @Inject(CLOCK) private readonly clock: ClockLike,
@@ -242,11 +247,12 @@ export class GuestProfileService {
         items: last.rows.map((x) => ({ on: x.on, name: x.name, variant: x.variant_name, quantity: x.quantity, extras: (x.modifiers ?? []).map((m) => m.name), without: x.removed, note: [x.note, x.order_note].filter(Boolean).join(' · ') || null })) },
     };
   }
-  private async duplicatesOf(trx: Trx, g: { id: string; phone_norm: string | null; email: string | null; full_name: string; nationality: string | null }) {
-    const rows = await trx.selectFrom('guest').select(['id', 'full_name', 'phone', 'email', 'nationality', 'phone_norm']).where('id', '<>', g.id).where('merged_into', 'is', null)
-      .where((e) => e.or([...(g.phone_norm ? [e('phone_norm', '=', g.phone_norm)] : []), ...(g.email ? [e('email', '=', g.email)] : []), e.and([e(sql`lower(btrim(full_name))`, '=', g.full_name.trim().toLowerCase()), e('nationality', 'is not distinct from', g.nationality)])]))
-      .limit(10).execute();
-    return rows.map((d) => ({ id: d.id, fullName: d.full_name, phone: d.phone, email: d.email, reasons: [...(g.phone_norm && d.phone_norm === g.phone_norm ? ['PHONE'] : []), ...(g.email && d.email?.toLowerCase() === g.email.toLowerCase() ? ['EMAIL'] : []), ...(d.full_name.trim().toLowerCase() === g.full_name.trim().toLowerCase() ? ['NAME'] : [])] }));
+  /** Who may be this same person: a name that agrees and the same phone or e-mail. A shared phone alone is a family or an office, a name alone is a namesake. */
+  private async duplicatesOf(trx: Trx, g: { id: string; phone_norm: string | null; email: string | null; full_name: string }) {
+    if (!g.phone_norm && !g.email) return [];
+    const rows = await trx.selectFrom('guest').select(['id', 'full_name', 'phone', 'email', 'phone_norm']).where('id', '<>', g.id).where('merged_into', 'is', null)
+      .where((e) => e.or([...(g.phone_norm ? [e('phone_norm', '=', g.phone_norm)] : []), ...(g.email ? [e(sql`lower(email)`, '=', g.email.toLowerCase())] : [])])).orderBy('full_name').execute();
+    return rows.filter((d) => sameName(d.full_name, g.full_name)).slice(0, 10).map((d) => ({ id: d.id, fullName: d.full_name, phone: d.phone, email: d.email, reasons: alike(d, g) }));
   }
   profile(id: string) {
     return this.tdb.tx(async (trx) => {
@@ -310,19 +316,24 @@ export class GuestProfileService {
   }
 
   // ───────────── duplicates and merging ─────────────
-  /** Possible duplicates across the whole business: the same phone, the same e-mail, or the same name and nationality. */
+  /** Possible duplicates across the whole business: a name that agrees and the same phone or the same e-mail. */
   duplicates() {
     return this.tdb.tx(async (trx) => {
-      const rows = await sql<{ a: string; b: string; a_name: string; b_name: string; a_phone: string | null; b_phone: string | null; phone: boolean; email: boolean; name: boolean }>`
-        SELECT a.id AS a, b.id AS b, a.full_name AS a_name, b.full_name AS b_name, a.phone AS a_phone, b.phone AS b_phone,
-               (a.phone_norm IS NOT NULL AND a.phone_norm = b.phone_norm) AS phone, (a.email IS NOT NULL AND a.email = b.email) AS email,
-               (lower(btrim(a.full_name)) = lower(btrim(b.full_name)) AND a.nationality IS NOT DISTINCT FROM b.nationality) AS name
-        FROM guest a JOIN guest b ON b.tenant_id = a.tenant_id AND a.id < b.id
-        WHERE a.tenant_id = ${currentTenant().tenantId} AND a.merged_into IS NULL AND b.merged_into IS NULL
-          AND ((a.phone_norm IS NOT NULL AND a.phone_norm = b.phone_norm) OR (a.email IS NOT NULL AND a.email = b.email) OR (lower(btrim(a.full_name)) = lower(btrim(b.full_name)) AND a.nationality IS NOT DISTINCT FROM b.nationality))
-          AND NOT EXISTS (SELECT 1 FROM guest_merge m WHERE m.tenant_id = a.tenant_id AND m.status = 'REJECTED' AND ((m.keep_id = a.id AND m.merge_id = b.id) OR (m.keep_id = b.id AND m.merge_id = a.id)))
-        ORDER BY a.full_name LIMIT 200`.execute(trx);
-      return { items: rows.rows.map((r) => ({ a: { id: r.a, fullName: r.a_name, phone: r.a_phone }, b: { id: r.b, fullName: r.b_name, phone: r.b_phone }, reasons: [...(r.phone ? ['PHONE'] : []), ...(r.email ? ['EMAIL'] : []), ...(r.name ? ['NAME'] : [])] })) };
+      const rows = (await sql<{ id: string; full_name: string; phone: string | null; phone_norm: string | null; email: string | null }>`
+        SELECT id, full_name, phone, phone_norm, email FROM guest g WHERE tenant_id = ${currentTenant().tenantId} AND merged_into IS NULL AND (
+          phone_norm IN (SELECT phone_norm FROM guest WHERE tenant_id = ${currentTenant().tenantId} AND merged_into IS NULL AND phone_norm IS NOT NULL GROUP BY 1 HAVING count(*) > 1)
+          OR lower(email) IN (SELECT lower(email) FROM guest WHERE tenant_id = ${currentTenant().tenantId} AND merged_into IS NULL AND email IS NOT NULL GROUP BY 1 HAVING count(*) > 1))
+        ORDER BY full_name, id`.execute(trx)).rows;
+      const no = await trx.selectFrom('guest_merge').select(['keep_id', 'merge_id']).where('status', '=', 'REJECTED').execute();
+      const pairOf = (a: string, b: string) => [a, b].sort().join(); const done = new Set(no.map((m) => pairOf(m.keep_id, m.merge_id)));      // turned down once: two people
+      const groups = new Map<string, typeof rows>(); for (const r of rows) for (const k of [r.phone_norm && `p${r.phone_norm}`, r.email && `e${r.email.toLowerCase()}`]) if (k) groups.set(k, [...(groups.get(k) ?? []), r]);
+      const items: Array<{ a: object; b: object; reasons: string[]; name: string }> = [];
+      for (const g of groups.values()) for (const [i, a] of g.entries()) for (const b of g.slice(i + 1)) {
+        if (!sameName(a.full_name, b.full_name) || done.has(pairOf(a.id, b.id))) continue;
+        done.add(pairOf(a.id, b.id)); const card = (x: typeof a) => ({ id: x.id, fullName: x.full_name, phone: x.phone });
+        items.push({ a: card(a), b: card(b), reasons: alike(a, b), name: a.full_name });
+      }
+      return { items: items.sort((x, y) => x.name.localeCompare(y.name)).slice(0, 200).map(({ name, ...x }) => (void name, x)) };
     });
   }
   private mergeView = async (trx: Trx, id: string) => {
@@ -382,6 +393,7 @@ export class GuestProfileService {
         phone: keep.phone ?? gone.phone, phone_norm: keep.phone_norm ?? gone.phone_norm, email: keep.email ?? gone.email, nationality: keep.nationality ?? gone.nationality,
         residency: keep.nationality ? keep.residency : gone.nationality ? residencyOf(gone.nationality, await homeCountry(trx)) : keep.residency,            // set with the nationality, as everywhere else
         company_id: keep.company_id ?? gone.company_id, designation: keep.company_id || !gone.company_id ? keep.designation ?? gone.designation : gone.designation ?? keep.designation,
+        ...(['address_line', 'address_city', 'address_region', 'address_postal_code', 'address_country'] as const).some((c) => keep[c]) ? {} : { address_line: gone.address_line, address_city: gone.address_city, address_region: gone.address_region, address_postal_code: gone.address_postal_code, address_country: gone.address_country },
         notes: [keep.notes, gone.notes].filter(Boolean).join('\n').slice(0, 2000) || null, vip_level_id: top, vip: keep.vip || gone.vip || !!top, do_not_rent: keep.do_not_rent || gone.do_not_rent, version: sql`version + 1`,
       } as never).where('id', '=', keep.id).execute();
       if (top !== keep.vip_level_id || top !== gone.vip_level_id) await followVipLevel(trx, keep.id, me(), new Date(this.clock.now()));       // bookings of either profile are prepared for the level kept

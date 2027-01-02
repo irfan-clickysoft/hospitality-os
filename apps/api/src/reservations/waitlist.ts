@@ -8,6 +8,7 @@ import { CLOCK, type ClockLike } from '../common/clock.js';
 import { parse } from '../common/validate.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { CreateGuest } from '../guests/schemas.js';
+import { guestsOnFile, sameName } from '../guests/match.js';
 import { normalizePhone } from '../guests/phone.js';
 import { IdempotencyService, hashRequest } from '../idempotency/idempotency.service.js';
 import { InventoryService } from '../inventory/inventory.service.js';
@@ -138,10 +139,10 @@ export class WaitlistService {
           throw fail(422, 'WAITLIST_MISMATCH', 'The room offered must be for the dates, guests and room type the guest is waiting for');
         }
         if (!w.guest_id && !i.guest && w.residency === 'NON_RESIDENT') throw fail(422, 'GUEST_DETAILS_NEEDED', 'Give the foreign guest’s nationality to make the booking');
-        // a guest whose phone the hotel already knows books under that profile, rather than as a second one
-        const norm = !w.guest_id && !i.guest ? normalizePhone(w.phone) : null;
-        const known = norm ? await trx.selectFrom('guest').select('id').where('phone_norm', '=', norm).where('merged_into', 'is', null).where('residency', '=', w.residency).orderBy('created_at').executeTakeFirst() : undefined;
-        const who = w.guest_id ? { guestId: w.guest_id } : known ? { guestId: known.id } : { guest: i.guest ?? { fullName: w.guest_name, phone: w.phone ?? undefined, nationality: await homeCountry(trx), vip: false, allowDuplicate: false } };
+        // a guest whose phone the hotel already knows books under that profile, rather than as a second one; someone else with the same phone (a family, an office) does not
+        const home = await homeCountry(trx); const norm = !w.guest_id && !i.guest ? normalizePhone(w.phone, home) : null;
+        const mine = norm ? (await guestsOnFile(trx, [norm], [])).filter((g) => g.names.some((x) => sameName(x, w.guest_name))) : []; const known = mine.find((g) => g.residency === w.residency);
+        const who = w.guest_id ? { guestId: w.guest_id } : known ? { guestId: known.id } : { guest: i.guest ?? { fullName: w.guest_name, phone: w.phone ?? undefined, nationality: home, vip: false, allowDuplicate: !mine.length } };
         const made = await this.res.createIn(trx, propertyId, me(), { ...who, source: i.source, lines: [{ quoteToken: i.quoteToken }], notesInternal: w.note ?? undefined, holdIds: i.holdIds } as never);
         const resId = (made as { id: string }).id; const conf = (made as { confirmationNo: string }).confirmationNo;
         await trx.updateTable('waitlist_entry').set({ status: 'BOOKED', reservation_id: resId, updated_at: sql`now()` as never }).where('id', '=', id).execute();

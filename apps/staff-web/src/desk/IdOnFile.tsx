@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { useT } from '../i18n/index.js';
-import type { Key } from '../i18n/en.js';
+import { idName } from '../lib/home.js';
 import { useAuth } from '../state.js';
 
 export interface OnFile { found: boolean; fullName?: string; idType?: string; masked?: string; expiry?: string | null; nationality?: string | null }
@@ -22,7 +22,7 @@ export function IdOnFileOffer({ info, onUse }: { info: OnFile; onUse: () => void
   const { t } = useT();
   return (
     <div className="card inner row between wrap" role="group" aria-label={t('ci.onFileTitle')}>
-      <span><strong>{t('ci.onFileTitle')}</strong><br /><span className="small">{t('ci.onFileText', { name: info.fullName ?? '', type: t(`ci.id.${info.idType}` as Key), masked: info.masked ?? '' })}{info.expiry ? ` · ${t('ci.onFileUntil', { d: info.expiry })}` : ''}</span></span>
+      <span><strong>{t('ci.onFileTitle')}</strong><br /><span className="small">{t('ci.onFileText', { name: info.fullName ?? '', type: t(idName(info.idType ?? 'OTHER')), masked: info.masked ?? '' })}{info.expiry ? ` · ${t('ci.onFileUntil', { d: info.expiry })}` : ''}</span></span>
       <button type="button" className="primary" onClick={onUse}>{t('ci.useOnFile')}</button>
     </div>
   );
@@ -31,5 +31,5 @@ export function IdOnFileOffer({ info, onUse }: { info: OnFile; onUse: () => void
 /** What replaces the ID fields once the ID on file is used. */
 export function IdOnFileUsed({ type, masked, onClear }: { type: string; masked: string; onClear: () => void }) {
   const { t } = useT();
-  return <p className="row between wrap" role="status"><span>✓ {t('ci.onFileUsed', { type: t(`ci.id.${type}` as Key), masked })}</span><button type="button" className="link" onClick={onClear}>{t('ci.enterOther')}</button></p>;
+  return <p className="row between wrap" role="status"><span>✓ {t('ci.onFileUsed', { type: t(idName(type)), masked })}</span><button type="button" className="link" onClick={onClear}>{t('ci.enterOther')}</button></p>;
 }

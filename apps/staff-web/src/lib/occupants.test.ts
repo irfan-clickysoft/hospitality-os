@@ -37,7 +37,7 @@ describe('who must have an ID', () => {
 
 describe('a hotel outside Pakistan', () => {
   it('asks a local guest for a driving licence and a foreign one for a passport, and never for a CNIC', () => {
-    expect(idTypes('US')).toEqual(['DRIVING_LICENSE', 'PASSPORT', 'OTHER']); expect(usualId(false, 'US')).toBe('DRIVING_LICENSE'); expect(usualId(true, 'US')).toBe('PASSPORT');
+    expect(idTypes('US')).toEqual(['DRIVING_LICENSE', 'STATE_ID', 'PASSPORT', 'OTHER']); expect(usualId(false, 'US')).toBe('DRIVING_LICENSE'); expect(usualId(true, 'US')).toBe('PASSPORT');
     expect(idTypes('PK')[0]).toBe('CNIC'); expect(usualId(false)).toBe('CNIC');
     expect(checkOccupant(adult({ idType: 'DRIVING_LICENSE', idNumber: 'D400-1234-5678', nationality: 'US' }), 0, false, BD)).toEqual({});
   });

@@ -1,6 +1,6 @@
 # US review 1: profiles and walk-in check-in
 
-**Source:** Logicon's review of 30 December 2026, on the Larkmont demo. **Checked against the code on 2 January 2027. Status: a plan; nothing here is built yet.**
+**Source:** Logicon's review of 30 December 2026, on the Larkmont demo. **Checked against the code on 2 January 2027. Status: step 1 is built (2 January 2027); steps 2 to 5 are a plan.**
 
 Logicon asks for two things: a guest profile that can be made without a booking, and a walk-in checked in from one screen. Both are fair. About half of the other gaps they list are already built, but the front desk sign-in cannot see some of them, or the demo has no data to show them.
 
@@ -39,6 +39,14 @@ The first three were reproduced on a test database; the fourth was read in the c
 Sizes: S small, M medium, L large.
 
 ### Step 1: fix what is wrong, and New guest
+
+**Built 2 January 2027** (migration 0203). Not live until it is merged and released. Notes on how it works:
+
+- **Same person** means the name agrees and the phone or email is the same. A middle name may be missing, a last name may be cut to its initial, and "Russell, Abigail" is read as "Abigail Russell". "J Smith" is not taken for "John Smith", and "Jr" is kept apart from the father.
+- The saved phone numbers of hotels outside Pakistan are read again once from what was typed. Hotels in Pakistan are not touched.
+- A date that cannot exist the way the country writes it is refused, never turned round.
+- A guest made with a phone or email that is on file already is still asked about before saving, whatever the name.
+- State ID is a new ID type, offered at US hotels only.
 
 | # | Work | Size | Done when |
 |---|---|---|---|

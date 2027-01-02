@@ -8,9 +8,12 @@ import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { idSearchHashes } from '../front-desk/id-documents.js';
 import { normalizePhone } from './phone.js';
-import { residencyOf, type CreateGuest, type UpdateGuest } from './schemas.js';
+import { residencyOf, type Address, type CreateGuest, type UpdateGuest } from './schemas.js';
 
-const dto = (g: any) => ({ id: g.id, fullName: g.full_name, phone: g.phone, email: g.email, nationality: g.nationality, residency: g.residency, vip: g.vip, doNotRent: g.do_not_rent, notes: g.notes, version: g.version, vipLevelId: g.vip_level_id ?? null, mergedInto: g.merged_into ?? null, companyId: g.company_id ?? null, designation: g.designation ?? null });
+/** The address as one object, null when none of it is known. */
+const addressOf = (g: any) => (g.address_line || g.address_city || g.address_region || g.address_postal_code || g.address_country ? { line: g.address_line ?? null, city: g.address_city ?? null, region: g.address_region ?? null, postalCode: g.address_postal_code ?? null, country: g.address_country ?? null } : null);
+const addressColumns = (a: z.infer<typeof Address> | null) => ({ address_line: a?.line || null, address_city: a?.city || null, address_region: a?.region || null, address_postal_code: a?.postalCode || null, address_country: a?.country || null });
+const dto = (g: any) => ({ id: g.id, fullName: g.full_name, phone: g.phone, email: g.email, nationality: g.nationality, residency: g.residency, vip: g.vip, doNotRent: g.do_not_rent, notes: g.notes, version: g.version, vipLevelId: g.vip_level_id ?? null, mergedInto: g.merged_into ?? null, companyId: g.company_id ?? null, designation: g.designation ?? null, address: addressOf(g) });
 
 @Injectable()
 export class GuestsService {
@@ -21,16 +24,22 @@ export class GuestsService {
   /** Same as create, inside the caller's transaction (a booking creates its guest atomically). */
   async createIn(trx: Transaction<DB>, i: z.infer<typeof CreateGuest>) {
     {
-      const norm = normalizePhone(i.phone);
+      const home = await homeCountry(trx); const norm = normalizePhone(i.phone, home);
       if (!i.allowDuplicate && (norm || i.email)) {
         const dup = await trx.selectFrom('guest').selectAll().where('merged_into', 'is', null).where((eb) => eb.or([...(norm ? [eb('phone_norm', '=', norm)] : []), ...(i.email ? [eb('email', '=', i.email)] : [])])).limit(5).execute();
         if (dup.length) throw new HttpException({ code: 'DUPLICATE_GUEST', message: 'A guest with this phone number or email already exists. Use the existing profile or confirm it is a different person.', candidates: dup.map(dto) }, 409);
       }
+      if (i.companyId) await this.companyInUse(trx, i.companyId);
       const g = await trx.insertInto('guest').values({ tenant_id: currentTenant().tenantId, full_name: i.fullName.trim(), phone: i.phone ?? null, phone_norm: norm, email: i.email ?? null,
-        nationality: i.nationality ?? null, residency: residencyOf(i.nationality, await homeCountry(trx)), vip: i.vip, notes: i.notes ?? null }).returningAll().executeTakeFirstOrThrow();
+        nationality: i.nationality ?? null, residency: residencyOf(i.nationality, home), vip: i.vip, notes: i.notes ?? null, company_id: i.companyId ?? null, designation: i.designation ?? null, ...addressColumns(i.address ?? null) }).returningAll().executeTakeFirstOrThrow();
       await this.audit.record(trx, { action: 'guest.create', resourceType: 'guest', resourceId: g.id, after: { fullName: g.full_name, nationality: g.nationality, vip: g.vip } });
       return dto(g);
     }
+  }
+
+  private async companyInUse(trx: Transaction<DB>, id: string) {
+    const c = await trx.selectFrom('company').select('status').where('id', '=', id).executeTakeFirst();
+    if (!c || c.status === 'ARCHIVED') throw new HttpException({ code: 'COMPANY_UNKNOWN', message: 'Choose a company that is in use' }, 422);
   }
 
   async get(id: string) {
@@ -46,10 +55,10 @@ export class GuestsService {
   async search(q: string, limit = 20) {
     const text = q.trim();
     if (text.length < 2) return [];
-    const norm = normalizePhone(text);
     const tokens = text.split(/\s+/).map((t) => t.replace(/[%_]/g, '')).filter((t) => t.length >= 2).slice(0, 5);
     const hashes = idSearchHashes(text);
     const out = await this.tdb.tx(async (trx) => {
+      const norm = normalizePhone(text, await homeCountry(trx));
       const rows = await trx.selectFrom('guest').selectAll().where('merged_into', 'is', null).where((eb) => eb.or([
         sql<boolean>`full_name % ${text}`,
         ...(tokens.length ? [eb.and(tokens.map((t) => sql<boolean>`full_name ILIKE ${'%' + t + '%'}`))] : []),
@@ -73,18 +82,16 @@ export class GuestsService {
       if (!before) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Guest not found' });
       const m: Record<string, unknown> = { version: sql`version + 1` };
       if (i.fullName !== undefined) m.full_name = i.fullName.trim();
-      if (i.phone !== undefined) { m.phone = i.phone; m.phone_norm = normalizePhone(i.phone); }
+      if (i.phone !== undefined) { m.phone = i.phone; m.phone_norm = normalizePhone(i.phone, await homeCountry(trx)); }
       if (i.email !== undefined) m.email = i.email;
       if (i.nationality !== undefined) { m.nationality = i.nationality; m.residency = residencyOf(i.nationality, await homeCountry(trx)); }
       if (i.vip !== undefined) m.vip = i.vip;
       if (i.doNotRent !== undefined) m.do_not_rent = i.doNotRent;
       if (i.notes !== undefined) m.notes = i.notes;
+      if (i.address !== undefined) Object.assign(m, addressColumns(i.address));
       if (i.designation !== undefined) m.designation = i.designation;
       if (i.companyId !== undefined) {
-        if (i.companyId && i.companyId !== before.company_id) {
-          const c = await trx.selectFrom('company').select('status').where('id', '=', i.companyId).executeTakeFirst();
-          if (!c || c.status === 'ARCHIVED') throw new HttpException({ code: 'COMPANY_UNKNOWN', message: 'Choose a company that is in use' }, 422);
-        }
+        if (i.companyId && i.companyId !== before.company_id) await this.companyInUse(trx, i.companyId);
         m.company_id = i.companyId;
       }
       const after = await trx.updateTable('guest').set(m as never).where('id', '=', id).where('version', '=', i.version).returningAll().executeTakeFirst();

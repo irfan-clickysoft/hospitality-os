@@ -12,7 +12,8 @@ export const CreateRequest = z.object({ amount: z.string().regex(/^\d{1,10}(\.\d
 /** What the guest adds before paying, where the booking has none and the gateway insists. */
 export const PayContact = z.object({
   email: z.string().trim().email().max(254).optional(),
-  phone: z.string().max(40).transform((v, ctx) => normalizePhone(v) ?? (ctx.addIssue({ code: 'custom', message: 'a phone number' }), z.NEVER)).optional(),
+  // PayFast is Pakistan's gateway and takes its mobile numbers
+  phone: z.string().max(40).transform((v, ctx) => normalizePhone(v, 'PK') ?? (ctx.addIssue({ code: 'custom', message: 'a phone number' }), z.NEVER)).optional(),
 }).strict();
 export const Reviewed = z.object({ note: z.string().trim().min(3).max(500) }).strict();
 /** Where a booking can come from for its guest to be asked by itself. Not walk-ins (they are at the desk) and not company bookings (the company pays). */

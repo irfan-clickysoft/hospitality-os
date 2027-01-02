@@ -2,7 +2,7 @@ import { stay360LogoSvg } from '../common/stay360-logo.js';
 
 /** Printable guest registration card: a self-contained HTML page (print to paper or PDF) with lines for the guest's and the clerk's signatures. Every dynamic value is escaped. */
 const esc = (v: unknown): string => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-const ID: Record<string, string> = { CNIC: 'CNIC', NICOP: 'NICOP', PASSPORT: 'Passport', DRIVING_LICENSE: 'Driving licence', OTHER: 'Other ID' };
+const ID: Record<string, string> = { CNIC: 'CNIC', NICOP: 'NICOP', PASSPORT: 'Passport', DRIVING_LICENSE: 'Driving licence', STATE_ID: 'State ID', OTHER: 'Other ID' };
 
 const TYPE: Record<string, string> = { PAKISTANI_ADULT: 'Pakistani adult', OVERSEAS_PAKISTANI: 'Overseas Pakistani', POC_HOLDER: 'POC holder', FOREIGN_ADULT: 'Foreign adult', PAKISTANI_MINOR: 'Pakistani minor', FOREIGN_MINOR: 'Foreign minor' };
 const DOC: Record<string, string> = { CNIC_OR_PASSPORT: 'CNIC or passport', NICOP: 'NICOP', PASSPORT: 'Passport', FOREIGN_PASSPORT: 'Passport', PASSPORT_BIO_COPY: 'Passport bio-page copy', POC: 'POC', ENTRY_STATUS_EVIDENCE: 'Entry-status evidence', VISA_BASIS: 'Visa / eVisa / ETA / exemption',
@@ -36,11 +36,12 @@ export interface CardView {
   rent?: { currency: string; nights: number; bands: Array<{ nights: number; rateMinor: string }>; subtotalMinor: string; discountMinor: string; totalMinor: string; advanceMinor: string };
   signature?: { image: string; signedAt: string | null; name: string | null } | null;
   guests: Array<{ fullName: string; isPrimary: boolean; ageGroup: string; relationship?: string | null; idType: string | null; idNumber: string | null; nationality: string | null; idExpiry: string | null; guestType?: string | null; documents?: Record<string, { state: string; note?: string | null }>; foreign?: Record<string, unknown> | null }>;
+  /** The hotel's country, for what its ID cards are called. */ home?: string;
   /** Whether every required document was seen. */ complete?: boolean;
 }
 
 export function renderRegistrationCard(v: CardView): string {
-  const rows = v.guests.map((g, i) => `<tr><td>${i + 1}</td><td>${esc(g.fullName)}${g.isPrimary ? ' <span class="muted">(main guest)</span>' : g.relationship ? `<br><span class="muted">${esc(g.relationship)} of main guest</span>` : ''}</td><td>${g.ageGroup === 'CHILD' ? 'Child' : 'Adult'}${g.guestType ? `<br><span class="muted">${esc(TYPE[g.guestType] ?? g.guestType)}</span>` : ''}</td><td>${esc(g.nationality ?? '')}</td><td>${g.idType ? `${esc(ID[g.idType] ?? g.idType)} ${esc(g.idNumber ?? '')}` : g.ageGroup === 'CHILD' ? '<span class="muted">Child — no ID</span>' : '<span class="muted">Covered by the main guest’s ID</span>'}${g.idExpiry ? `<br><span class="muted">expires ${esc(g.idExpiry)}</span>` : ''}</td></tr>${(g.documents && Object.keys(g.documents).length) || g.foreign ? `<tr class="sub"><td></td><td colspan="4" class="muted">${[docLine(g) && `Documents — ${docLine(g)}`, foreignLine(g) && `Foreign guest record — ${foreignLine(g)}`].filter(Boolean).join('<br>')}</td></tr>` : ''}`).join('');
+  const rows = v.guests.map((g, i) => `<tr><td>${i + 1}</td><td>${esc(g.fullName)}${g.isPrimary ? ' <span class="muted">(main guest)</span>' : g.relationship ? `<br><span class="muted">${esc(g.relationship)} of main guest</span>` : ''}</td><td>${g.ageGroup === 'CHILD' ? 'Child' : 'Adult'}${g.guestType ? `<br><span class="muted">${esc(TYPE[g.guestType] ?? g.guestType)}</span>` : ''}</td><td>${esc(g.nationality ?? '')}</td><td>${g.idType ? `${esc(g.idType === 'DRIVING_LICENSE' && v.home === 'US' ? 'Driver’s license' : ID[g.idType] ?? g.idType)} ${esc(g.idNumber ?? '')}` : g.ageGroup === 'CHILD' ? '<span class="muted">Child — no ID</span>' : '<span class="muted">Covered by the main guest’s ID</span>'}${g.idExpiry ? `<br><span class="muted">expires ${esc(g.idExpiry)}</span>` : ''}</td></tr>${(g.documents && Object.keys(g.documents).length) || g.foreign ? `<tr class="sub"><td></td><td colspan="4" class="muted">${[docLine(g) && `Documents — ${docLine(g)}`, foreignLine(g) && `Foreign guest record — ${foreignLine(g)}`].filter(Boolean).join('<br>')}</td></tr>` : ''}`).join('');
   const rules = (v.rules ?? DEFAULT_RULES).split('\n').map((l) => l.trim()).filter(Boolean).map((l) => `<div>${esc(l)}</div>`).join('');
   // a card with many guests or foreign-guest records gets a smaller type size, so it still prints on one page
   const dense = v.guests.length > 3 || v.guests.some((g) => g.foreign);

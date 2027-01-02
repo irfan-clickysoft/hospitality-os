@@ -63,5 +63,7 @@ export const ListQuery = z.object({
   arrivalFrom: businessDate.optional(), arrivalTo: businessDate.optional(), q: z.string().max(80).optional(), source: z.enum(SOURCES).optional(), segment: z.string().trim().min(1).max(30).optional(), atRisk: z.enum(['true', 'false']).optional(),
   /** Only the bookings a travel agent brought (D5). */
   agentId: uuid.optional(),
+  /** Only this guest's bookings, the latest first. */
+  guestId: uuid.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25), cursor: z.string().max(200).optional(),
 });

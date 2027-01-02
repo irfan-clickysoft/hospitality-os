@@ -75,7 +75,7 @@ describe('importing guests', () => {
     const existing = await ok(call('POST', '/v1/guests', O, { fullName: 'Existing Person', phone: '0300 7770001', nationality: 'PK' }), 201);
     const rows = [
       g({ fullName: 'Ali Raza', phone: '3001234501', nationality: 'Pakistan', vip: 'yes' }),          // 10 digits: leading 0 lost
-      g({ fullName: 'Existing Again', phone: '+92 300 7770001' }),                                      // same person as an existing guest
+      g({ fullName: 'Existing P', phone: '+92 300 7770001' }),                                      // same person as an existing guest
       g({ fullName: 'Sara Khan', email: 'Sara@Example.com', nationality: 'British' }),
       g({ fullName: 'Sara K', email: 'sara@example.com' }),                                              // same email again
       g({ fullName: '', phone: '12345' }),                                                               // no name, short phone
