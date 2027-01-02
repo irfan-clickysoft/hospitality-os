@@ -388,3 +388,19 @@ html[data-contrast="high"] .navitem.on { border: 2px solid var(--brand); }
 /* the branch's no-show rates (D8): the same columns in both tables, figures under their headings */
 .rvp-rates { table-layout: fixed; } .rvp-rates th { text-align: start; padding: 6px 4px; font-weight: 600; } .rvp-rates th:first-child { width: 34%; } .rvp-rates td:not(:first-child), .rvp-rates th:not(:first-child) { font-variant-numeric: tabular-nums; }
 @media (max-width: 599px) { .rvp-kv { grid-template-columns: 1fr; } .rvp-kv dd { margin-bottom: 6px; } }
+
+/* ── the one-screen walk-in (US review, step 3): guest, stay, payment side by side; two columns on a tablet, one on a phone ── */
+@media (min-width: 700px) { .sheet.wide:has(.wk-cols) { max-width: min(1360px, 96vw); } }
+.wk-cols { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); align-items: start; } .wk-cols > section > h3 { margin: 0; }
+@media (min-width: 760px) { .wk-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .wk-cols > section:first-child { grid-row: span 2; } }
+@media (min-width: 1160px) { .wk-cols { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; align-items: stretch; } .wk-cols > section { align-content: start; } .wk-cols > section:first-child { grid-row: auto; } .wk-cols > section + section { border-inline-start: 1px solid var(--line); padding-inline-start: 28px; margin-inline-start: -14px; } }
+.wk-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; max-height: 420px; overflow: auto; padding: 3px; }
+.wk-tile { position: relative; display: flex; flex-direction: column; gap: 2px; min-height: 72px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); cursor: pointer; margin: 0; color: var(--ink); }
+.wk-tile input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; cursor: inherit; } .wk-tile.any { grid-column: 1 / -1; min-height: 44px; justify-content: center; }
+.wk-no { font-size: 1.15rem; font-variant-numeric: tabular-nums; } .wk-tile.ready .wk-why { color: var(--ok-fg); }
+.wk-tile.on { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); background: var(--tint); } .wk-tile:focus-within { outline: 3px solid var(--brand); outline-offset: 2px; }
+.wk-tile.off { background: var(--tonal); color: var(--muted); cursor: not-allowed; } .wk-tile.off .wk-no { text-decoration: line-through; }
+.wk-price { gap: 6px; } .wk-total { border-top: 1px solid var(--line); padding-top: 8px; font-size: 1.1rem; } .wk-chips { flex-wrap: wrap; overflow: visible; }
+.sheet.wide:has(.wk-cols) { padding-bottom: 0; } .wk-cols :is(p, h4), .wk-done p { margin: 0; } .wk-cols label::first-letter { text-transform: uppercase; }
+.wk-cols fieldset:not(.guestcard) { border: 1px solid var(--line); border-radius: 18px; padding: 12px 16px 16px; margin: 0; min-width: 0; } .wk-cols fieldset > legend { font-weight: 700; padding: 0 6px; }
+.wk-foot { position: sticky; bottom: 0; z-index: 2; background: var(--card); padding: 12px 0 16px; margin-top: 16px; border-top: 1px solid var(--line); } .wk-foot .actions { margin: 0; }

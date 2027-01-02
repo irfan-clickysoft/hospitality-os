@@ -38,7 +38,7 @@ export function RelationshipField({ id, value, onChange }: { id: string; value: 
 }
 
 /** A box to sign in with a finger, stylus or mouse. Reports a PNG picture of it, or null while it is empty. */
-function Pad({ onChange }: { onChange: (png: string | null) => void }) {
+export function Pad({ onChange }: { onChange: (png: string | null) => void }) {
   const { t } = useT();
   const cv = useRef<HTMLCanvasElement>(null); const drawing = useRef(false); const inked = useRef(false);
   const at = (e: React.PointerEvent) => { const c = cv.current!, r = c.getBoundingClientRect(); return [((e.clientX - r.left) * c.width) / r.width, ((e.clientY - r.top) * c.height) / r.height] as const; };

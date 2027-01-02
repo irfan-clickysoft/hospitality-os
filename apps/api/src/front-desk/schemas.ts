@@ -1,8 +1,8 @@
 import { DiscountReason } from '../discounts/schemas.js';
 import { z } from 'zod';
-import { money } from '../folio/schemas.js';
+import { RecordPayment, money } from '../folio/schemas.js';
 import { DOCUMENT_KEYS, GUEST_TYPES } from '../registration/rules.js';
-import { CreateGuest } from '../guests/schemas.js';
+import { Address, CreateGuest } from '../guests/schemas.js';
 import { businessDate, uuid } from '../property-setup/schemas.js';
 
 export const Occupant = z.object({
@@ -87,6 +87,8 @@ export const MoveRoom = z.object({ roomId: uuid, reason: z.string().min(3).max(3
 export const StayDiscount = z.object({
   from: businessDate, kind: z.enum(['PCT', 'PRICE', 'RAISE_PCT', 'OFF', 'ADD', 'LESS', 'NEW_RATE', 'NEW_RATE_OFF']), value: z.string().trim().regex(/^\d{1,9}(\.\d{1,2})?$/, 'a number'), reason: DiscountReason,
 }).strict();
+/** The guest's signature drawn on screen: a small PNG as a data address. */
+export const SignCard = z.object({ name: z.string().trim().min(2).max(160), accepted: z.literal(true), signature: z.string().max(250_000).regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/, 'a PNG picture') }).strict();
 export const WalkIn = z.object({
   guestId: uuid.optional(), guest: CreateGuest.optional(),
   roomTypeId: uuid, nights: z.number().int().min(1).max(60).default(1),
@@ -101,10 +103,11 @@ export const WalkIn = z.object({
   quoteToken: z.string().max(2000).optional(), discountReason: DiscountReason.optional(),
   allowNotReady: z.boolean().default(false), complianceApproval: z.object({ reason: z.string().trim().min(3).max(300) }).optional(),
   notesInternal: z.string().max(2000).nullish(), specialRequests: z.string().max(2000).nullish(),
-}).refine((v) => (v.guestId ? 1 : 0) + (v.guest ? 1 : 0) === 1, { message: 'provide either guestId or guest' });
+  /** Where a guest already on file lives now. A new guest's address is given with the guest. */
+  guestAddress: Address.optional(),
+  /** The registration card signed on the screen, and what the guest pays now. Each is part of the same step: if one cannot be done, nothing is. */
+  signature: SignCard.optional(), payment: RecordPayment.optional(),
+}).refine((v) => !v.guestAddress || !!v.guestId, { message: 'give a new guest\'s address with the guest', path: ['guestAddress'] }).refine((v) => (v.guestId ? 1 : 0) + (v.guest ? 1 : 0) === 1, { message: 'provide either guestId or guest' });
 export const HousekeepingStatus = z.object({ status: z.enum(['CLEAN', 'DIRTY', 'INSPECTED']) });
 export const RackQuery = z.object({ from: businessDate.optional(), days: z.coerce.number().int().min(1).max(62).default(14) });
 export const OccupantsQuery = z.object({ reveal: z.enum(['true', 'false']).default('false') });
-
-/** The guest's signature drawn on screen: a small PNG as a data address. */
-export const SignCard = z.object({ name: z.string().trim().min(2).max(160), accepted: z.literal(true), signature: z.string().max(250_000).regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/, 'a PNG picture') }).strict();

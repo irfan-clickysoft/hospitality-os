@@ -83,7 +83,8 @@ export class PaymentsService {
       return { ...r.body, replayed: r.replayed };
     });
   }
-  private async recordIn(trx: Trx, propertyId: string, reservationId: string, userId: string, i: z.infer<typeof S.RecordPayment>) {
+  /** The same inside the caller's transaction (a walk-in is booked, checked in and paid as one step). The caller has checked the right to take payments. */
+  async recordIn(trx: Trx, propertyId: string, reservationId: string, userId: string, i: z.infer<typeof S.RecordPayment>) {
     return this.recordOnFolioIn(trx, propertyId, await this.folios.ensureGuestFolio(trx, propertyId, reservationId), userId, i);
   }
   private async recordOnFolioIn(trx: Trx, propertyId: string, folio: { id: string; status: string; currency: string }, userId: string, i: z.infer<typeof S.RecordPayment>) {

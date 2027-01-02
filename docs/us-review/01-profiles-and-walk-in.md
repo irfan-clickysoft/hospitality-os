@@ -1,6 +1,6 @@
 # US review 1: profiles and walk-in check-in
 
-**Source:** Logicon's review of 30 December 2026, on the Larkmont demo. **Checked against the code on 2 January 2027. Status: step 1 is built (2 January 2027); steps 2 to 5 are a plan.**
+**Source:** Logicon's review of 30 December 2026, on the Larkmont demo. **Checked against the code on 2 January 2027. Status: steps 1 to 3 are built (2 January 2027); steps 4 and 5 are a plan.**
 
 Logicon asks for two things: a guest profile that can be made without a booking, and a walk-in checked in from one screen. Both are fair. About half of the other gaps they list are already built, but the front desk sign-in cannot see some of them, or the demo has no data to show them.
 
@@ -89,6 +89,17 @@ Needs steps 1 and 2. Size L. Three panels (guest, stay, payment) replacing today
 - works by keyboard alone.
 
 **Done when** a new guest is checked in within two minutes without leaving the screen.
+
+**Built 2 January 2027** (no migration). Not live until it is merged and released. Notes on how it works:
+
+- **All or nothing.** One button books, checks in, records the payment, and saves the address and the signed card. If one part cannot be done (no cash drawer open, for example), nothing is saved and the screen says why. Pressing it twice does it once.
+- **Rooms.** The rooms of the chosen type are tiles, ready ones first. The others say why not: a guest in it, booked from a date, out of order, or to be cleaned. A room still to be cleaned can be given only by someone with the override right.
+- **Booked already.** The warning looks for a booking due today, or a stay under way, at this branch, by profile, phone, email or name. It offers to open that booking; it does not stop the desk.
+- **Shared phone.** When the phone or email is on another profile, the desk picks that guest or says "a different person". Before this, the walk-in stopped there.
+- **Payment.** Cash, card slip, wallet or bank transfer, starting at the whole stay with tax. When a company may pay for the room the amount starts empty. Foreign cash and loyalty points are taken after check-in, as before.
+- **Signature.** Optional; otherwise the card is signed on paper. If the name, the stay or the price changes after signing, it is signed again.
+- **Keyboard.** Tab, the arrow keys for rooms, and Ctrl + Enter to finish. Only the signature needs a finger, pen or mouse.
+- **Not included.** Card holds and door keys have a note where they will go; each waits for an outside provider. One room at a time: several rooms are a new booking or a group.
 
 ### Step 4: US formats
 

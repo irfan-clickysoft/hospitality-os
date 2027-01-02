@@ -37,6 +37,15 @@ export class GuestsService {
     }
   }
 
+  /** Where the guest lives, as they said at check-in; inside the caller's transaction. Nothing is written when it is what the profile has. */
+  async setAddressIn(trx: Transaction<DB>, id: string, address: z.infer<typeof Address>) {
+    const before = await trx.selectFrom('guest').selectAll().where('id', '=', id).forUpdate().executeTakeFirstOrThrow();
+    const cols = addressColumns(address);
+    if (Object.entries(cols).every(([k, v]) => ((before as Record<string, unknown>)[k] ?? null) === v)) return;
+    const after = await trx.updateTable('guest').set({ ...cols, version: sql`version + 1` } as never).where('id', '=', id).returningAll().executeTakeFirstOrThrow();
+    await this.audit.record(trx, { action: 'guest.update', resourceType: 'guest', resourceId: id, before: dto(before), after: dto(after) });
+  }
+
   private async companyInUse(trx: Transaction<DB>, id: string) {
     const c = await trx.selectFrom('company').select('status').where('id', '=', id).executeTakeFirst();
     if (!c || c.status === 'ARCHIVED') throw new HttpException({ code: 'COMPANY_UNKNOWN', message: 'Choose a company that is in use' }, 422);

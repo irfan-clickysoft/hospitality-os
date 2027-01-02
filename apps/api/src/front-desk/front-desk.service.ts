@@ -12,6 +12,8 @@ import { SecretBox } from '../common/secret-box.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { residencyOf } from '../guests/schemas.js';
 import { FolioService, fmt } from '../folio/folio.service.js';
+import { PaymentsService } from '../folio/payments.service.js';
+import { GuestsService } from '../guests/guests.service.js';
 import { foodChangesRoom, foodFollows, foodList, openFood } from '../fnb/open-food.js';
 import { laundryFollows, laundryList, openLaundry } from '../housekeeping/guest-laundry.js';
 import { arrivalDay, chargedUntil, datedByCalendar, leavingChoices, leavingDates, openFrom } from '../folio/leaving-date.js';
@@ -69,6 +71,8 @@ export class FrontDeskService {
     @Inject(CLOCK) private readonly clock: ClockLike,
     @Inject(AuthorizationService) private readonly authz: AuthorizationService,
     @Inject(PreCheckinService) private readonly pre: PreCheckinService,
+    @Inject(GuestsService) private readonly guests: GuestsService,
+    @Inject(PaymentsService) private readonly payments: PaymentsService,
   ) {}
 
   /** The day a guest who arrives now is booked from: today, also while last night's audit has not been run. */
@@ -545,6 +549,8 @@ export class FrontDeskService {
   async walkIn(propertyId: string, userId: string, key: string, i: z.infer<typeof S.WalkIn>) {
     await this.res.requirePermission(userId, 'reservation.create', propertyId);
     if (i.companyId) await this.authz.requireCompanyChoice(userId);
+    if (i.payment) await this.res.requirePermission(userId, 'payment.take', propertyId);
+    if (i.guestAddress && !(await this.authz.holdsAnywhere(userId, 'guest.manage'))) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'You may not change a guest\'s profile', permission: 'guest.manage' });
     const hash = hashRequest('POST', `/v1/properties/${propertyId}/front-desk/walk-ins`, i);
     return this.tdb.tx(async (trx) => {
       const r = await this.idem.run(trx, key, hash, async () => ({ statusCode: 201, body: await this.walkInIn(trx, propertyId, userId, i) }));
@@ -588,7 +594,10 @@ export class FrontDeskService {
     }
     const created = await this.res.createIn(trx, propertyId, userId, { guestId: i.guestId, guest: i.guest, lines: [{ quoteToken: token }], source: 'WALK_IN', discountReason: i.discountReason, complianceApproval: i.complianceApproval, notesInternal: i.notesInternal, specialRequests: i.specialRequests, companyId: i.companyId ?? undefined, agentId: i.agentId } as never);
     const flags = await this.checkInIn(trx, propertyId, created.id, created.lines[0]!.id, userId, { roomId, occupants: i.occupants, purposeOfVisit: i.purposeOfVisit, allowNotReady: i.allowNotReady, complianceApproval: i.complianceApproval, walkIn: true });
-    return { ...(await this.res.detail(trx, propertyId, created.id)), checkIn: flags };
+    if (i.guestAddress) await this.guests.setAddressIn(trx, created.guest.id, i.guestAddress);
+    if (i.signature) await this.signIn(trx, propertyId, created.id, created.lines[0]!.id, userId, i.signature);
+    const paid = i.payment ? (await this.payments.recordIn(trx, propertyId, created.id, userId, i.payment)).payment : null;
+    return { ...(await this.res.detail(trx, propertyId, created.id)), checkIn: flags, signed: !!i.signature, payment: paid };
   }
 
   // ───────────── discount for the rest of a stay ─────────────
@@ -1072,16 +1081,17 @@ export class FrontDeskService {
 
   /** Stores the guest's on-screen signature with the rules they accepted (a snapshot, so later edits to the rules do not change what was signed). */
   async signCard(propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.SignCard>) {
-    return this.tdb.tx(async (trx) => {
-      const tenantId = currentTenant().tenantId;
-      const p = await trx.selectFrom('property').select('registration_rules').where('id', '=', propertyId).executeTakeFirstOrThrow();
-      const rules = p.registration_rules?.trim() || DEFAULT_RULES;
-      const r = await trx.updateTable('reservation_room').set({ reg_signature: i.signature, reg_signed_at: sql`now()`, reg_signed_name: i.name, reg_signed_by: userId, reg_rules: rules })
-        .where('tenant_id', '=', tenantId).where('property_id', '=', propertyId).where('reservation_id', '=', id).where('id', '=', lineId).where('status', 'in', ['CONFIRMED', 'CHECKED_IN']).returning('id').executeTakeFirst();
-      if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This room line is not waiting for arrival or in house' });
-      await this.audit.record(trx, { action: 'frontdesk.registration_signed', resourceType: 'reservation', resourceId: id, propertyId, after: { lineId, name: i.name } });
-      return { signed: true };
-    });
+    return this.tdb.tx((trx) => this.signIn(trx, propertyId, id, lineId, userId, i));
+  }
+  private async signIn(trx: Trx, propertyId: string, id: string, lineId: string, userId: string, i: z.infer<typeof S.SignCard>) {
+    const tenantId = currentTenant().tenantId;
+    const p = await trx.selectFrom('property').select('registration_rules').where('id', '=', propertyId).executeTakeFirstOrThrow();
+    const rules = p.registration_rules?.trim() || DEFAULT_RULES;
+    const r = await trx.updateTable('reservation_room').set({ reg_signature: i.signature, reg_signed_at: sql`now()`, reg_signed_name: i.name, reg_signed_by: userId, reg_rules: rules })
+      .where('tenant_id', '=', tenantId).where('property_id', '=', propertyId).where('reservation_id', '=', id).where('id', '=', lineId).where('status', 'in', ['CONFIRMED', 'CHECKED_IN']).returning('id').executeTakeFirst();
+    if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'This room line is not waiting for arrival or in house' });
+    await this.audit.record(trx, { action: 'frontdesk.registration_signed', resourceType: 'reservation', resourceId: id, propertyId, after: { lineId, name: i.name } });
+    return { signed: true };
   }
 
   async clearSignature(propertyId: string, id: string, lineId: string, userId: string) {
