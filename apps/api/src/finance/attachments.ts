@@ -105,13 +105,13 @@ export class AttachmentsService {
 }
 
 /** The one file of an upload, read no further than the most a kept paper may be. */
-const file = async (req: FastifyRequest) => { const { name, data } = await readUpload(req); return { name, data }; };
+export const file = async (req: FastifyRequest) => { const { name, data } = await readUpload(req); return { name, data }; };
 const uuid = () => new ParseUUIDPipe();
 
 /** Sends a kept file inline, never cached, and never read as anything but what it is. */
-function sendFile(f: Awaited<ReturnType<AttachmentsService['open']>>, reply: FastifyReply) {
+export function sendFile(f: { type: string; name: string; stream: () => NodeJS.ReadableStream }, reply: FastifyReply) {
   reply.header('Content-Type', f.type).header('Content-Disposition', `inline; filename="${f.name.replace(/[^A-Za-z0-9._-]/g, '_')}"`).header('Cache-Control', 'private, no-store').header('X-Content-Type-Options', 'nosniff');
-  return new StreamableFile(f.stream());
+  return new StreamableFile(f.stream() as never);
 }
 
 @Controller('v1/finance')

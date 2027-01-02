@@ -21,6 +21,7 @@ import { SalesCard, type Sales } from '../insights/SalesCard.js';
 import { personaOf } from '../shell/sections.js';
 import { Chip, Empty } from '../ui/kit.js';
 import type { Amount, ListItem } from '../desk/types.js';
+import { AutoCheckOutCard } from '../desk/DeskExtras.js';
 import { Waiting } from '../ui/Waiting.js';
 
 const MyRooms = lazy(() => import('../screens/MyRooms.js').then((m) => ({ default: m.MyRooms })));
@@ -215,6 +216,7 @@ function DeskToday() {
                 <ul className="plain queue">{rows.map(arrivalRow)}</ul></li>))}</ol>
           )}
         </>))}
+        {view === 'departures' && <AutoCheckOutCard />}
         {view === 'departures' && (departures.length === 0 ? <Empty text={q ? t('d.nothing') : t('today.noDepartures')} /> : (
           <Grouped rows={departures} group={(x) => (x.status === 'CHECKED_OUT' ? 'done' : worst(x.blockers) < 2 ? 'attention' : 'ready')} render={(x) => (
             <QueueRow key={x.lineId} to={bookingLink(x.reservationId, x.lineId, x.status === 'CHECKED_IN' ? '/check-out' : '')} name={x.guest.name} vip={x.guest.vip} done={x.status === 'CHECKED_OUT'} status={x.status} blockers={x.blockers} next={nextOut(x)} room={x.room}

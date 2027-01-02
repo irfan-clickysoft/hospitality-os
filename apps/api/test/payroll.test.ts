@@ -75,6 +75,40 @@ describe('payroll: employees and what they are paid', () => {
     expect((await ok(call('GET', E, O2))).items).toEqual([]); await code(call('GET', `${E}/${mine.id}/salaries`, O2), 404, 'NOT_FOUND'); await code(call('POST', E, O2, person({ salary: '1000' })), 400, 'BRANCH_UNKNOWN');
   });
 
+  it('keeps the rest of a person: identity card, address, how they are employed, who to call, and three pictures', async () => {
+    const cnic = '35202-1234567-1'; const full = { fatherName: 'Gul Khan', dateOfBirth: '1990-03-05', gender: 'MALE', maritalStatus: 'MARRIED', bloodGroup: 'B+', cnic, cnicExpiry: '2026-10-01', email: 'rashid@example.com', address: 'House 4, Street 2', city: 'Lahore', district: 'Lahore', village: 'Kot Lakhpat',
+      department: 'Security', employmentType: 'CONTRACT', contractEndsOn: '2027-08-09', workingDays: 6, emergencyContacts: [{ name: 'Gul Khan', relationship: 'Father', phone: '0300 1112223' }, { name: 'Amna', relationship: 'Wife', phone: '0301 4445556' }] };
+    const { id } = await ok(call('POST', E, O, person({ fullName: 'Full Record', salary: '40000', ...full })), 201);
+    const d = await ok(call('GET', `${E}/${id}`, O)); expect(d).toMatchObject({ ...full, cnic: '3520212345671', files: [] });
+    expect(await find(id)).toMatchObject({ department: 'Security', employmentType: 'CONTRACT', contractEndsOn: '2027-08-09', cardExpired: true, photo: false });
+    // the card number is encrypted, and neither it nor the address reaches the list or the audit trail
+    const row = await adminDb.selectFrom('payroll_employee').select(['cnic_sealed', 'cnic_last4']).where('id', '=', id).executeTakeFirstOrThrow(); expect(row.cnic_sealed).toMatch(/^v1:/); expect(row.cnic_last4).toBe('5671');
+    expect((await call('GET', E, O)).body).not.toContain('3520212345671');
+    // an older form that does not know these details leaves them alone; an empty one clears it; the list of people to call is replaced whole
+    await ok(call('PUT', `${E}/${id}`, O, person({ fullName: 'Full Record' }))); expect(await ok(call('GET', `${E}/${id}`, O))).toMatchObject({ ...full, cnic: '3520212345671' });
+    await ok(call('PUT', `${E}/${id}`, O, person({ fullName: 'Full Record', cnic: '', village: '', workingDays: null, employmentType: 'PERMANENT', emergencyContacts: [{ name: 'Amna', phone: '0301 4445556' }] })));
+    expect(await ok(call('GET', `${E}/${id}`, O))).toMatchObject({ cnic: null, village: null, workingDays: null, employmentType: 'PERMANENT', city: 'Lahore', emergencyContacts: [{ name: 'Amna', relationship: null, phone: '0301 4445556' }] });
+    const log = await sql<{ t: string }>`SELECT coalesce(string_agg(coalesce(before::text, '') || coalesce(after::text, ''), ' '), '') AS t FROM audit_log WHERE tenant_id = ${T.tenantId} AND resource_id = ${id}`.execute(adminDb);
+    for (const secret of ['3520212345671', 'Street 2', '1112223']) expect(log.rows[0]!.t, secret).not.toContain(secret);
+    for (const bad of [{ dateOfBirth: '2026-08-10' }, { workingDays: 8 }, { email: 'not-an-email' }, { cnic: '12' }, { gender: 'X' }, { emergencyContacts: [{ name: 'A', phone: '1' }] }, { emergencyContacts: Array.from({ length: 6 }, () => ({ name: 'Someone', phone: '0300 0000000' })) }])
+      expect((await call('PUT', `${E}/${id}`, O, person({ fullName: 'Full Record', ...bad }))).statusCode, JSON.stringify(bad)).toBe(400);
+
+    // pictures: one of each kind, a new one replaces the old one, and the person's picture is a picture
+    const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 1)]); const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 2)]); const pdf = Buffer.from('%PDF-1.4 a scanned card');
+    const up = (kind: string, data: Buffer, h = O, who = id) => { const b = '----hosboundary'; return app.inject({ method: 'POST', url: `/v1/${E}/${who}/files/${kind}`, headers: { ...h, 'content-type': `multipart/form-data; boundary=${b}` }, payload: Buffer.concat([Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="x"\r\nContent-Type: application/octet-stream\r\n\r\n`), data, Buffer.from(`\r\n--${b}--\r\n`)]) }); };
+    await ok(up('PHOTO', jpg), 201); await ok(up('CNIC_FRONT', jpg), 201); await ok(up('CNIC_BACK', pdf), 201); await ok(up('PHOTO', png), 201);
+    await code(up('PHOTO', pdf), 400, 'MEDIA_TYPE_UNSUPPORTED'); await code(up('PHOTO', Buffer.from('just some text, not a picture')), 400, 'MEDIA_TYPE_UNSUPPORTED'); expect((await up('SELFIE', jpg)).statusCode).toBe(404);
+    expect((await ok(call('GET', `${E}/${id}`, O))).files).toEqual(['PHOTO', 'CNIC_FRONT', 'CNIC_BACK']); expect((await find(id)).photo).toBe(true);
+    const got = await call('GET', `${E}/${id}/files/PHOTO`, O); expect(got.statusCode).toBe(200); expect(got.headers['content-type']).toBe('image/png'); expect(got.headers['cache-control']).toContain('no-store'); expect(got.rawPayload.equals(png)).toBe(true);
+    expect(await adminDb.selectFrom('payroll_employee_file').select(['kind']).where('employee_id', '=', id).where('removed_at', 'is', null).execute()).toHaveLength(3);
+    // only with the payroll right, and only at the person's branch
+    const other = await who('files-b', 'accountant', B), gm = await who('files-gm', 'general_manager');
+    await code(call('GET', `${E}/${id}`, other), 404, 'NOT_FOUND'); await code(call('GET', `${E}/${id}/files/PHOTO`, other), 404, 'NOT_FOUND'); await code(up('PHOTO', jpg, other), 404, 'NOT_FOUND');
+    await code(call('GET', `${E}/${id}`, gm), 403, 'PERMISSION_DENIED'); await code(call('GET', `${E}/${id}/files/CNIC_FRONT`, gm), 403, 'PERMISSION_DENIED');
+    await ok(app.inject({ method: 'DELETE', url: `/v1/${E}/${id}/files/CNIC_BACK`, headers: O })); await code(call('GET', `${E}/${id}/files/CNIC_BACK`, O), 404, 'NOT_FOUND');
+    expect((await ok(call('GET', `${E}/${id}`, O))).files).toEqual(['PHOTO', 'CNIC_FRONT']);
+  });
+
   it('adds the accounts payroll needs to books that began without them, and says when a code is taken by something else', async () => {
     await code(call('POST', 'payroll/accounts', OM), 409, 'NO_CHART'); await ok(call('POST', 'finance/accounts/starter', OM));
     expect(await ok(call('GET', 'payroll/accounts', O))).toMatchObject({ ready: true });           // a new list has them

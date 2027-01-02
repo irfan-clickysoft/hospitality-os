@@ -23,6 +23,7 @@ import { EditBookingSheet } from '../desk/EditBooking.js';
 import { OtaReference } from '../desk/OtaReference.js';
 import { AlertsBlock } from '../desk/Alerts.js';
 import { FilesBlock, MessagesBlock, TracesBlock, WakeUpBlock } from '../desk/DeskServices.js';
+import { CallsBlock, KeepFromAuto, RepeatButton, SeriesBlock } from '../desk/DeskExtras.js';
 import { PreCheckinBlock } from '../desk/PreCheckinDesk.js';
 import { AgentLine } from '../desk/AgentPicker.js';
 import { CompanyLine } from '../desk/CompanyPicker.js';
@@ -131,6 +132,7 @@ function ContextRail({ stay }: { stay: Stay }) {
         {r.group && <p className="small"><StatusBadge tone="info" icon="info">{t('ln.group', { code: r.group.code })}</StatusBadge> {r.group.name}</p>}
         {r.lines.length > 1 && <p className="small muted">{t('ws.lineOf', { n: line.lineNo, total: r.lines.length })}</p>}
         {can('reservation.create') && !r.group && <p><button className="small" onClick={() => setCopying(true)}><Icon name="calendar" size={14} /> {t('copy.copy')}</button></p>}
+        <RepeatButton r={r} onDone={stay.refresh} />
         {mayMove(r, can, properties.length) && <p><button className="small" onClick={() => setMoving(true)}><Icon name="chevron" size={14} /> {t('mb.open')}</button></p>}
         {moving && <MoveBranchSheet r={r} onClose={() => setMoving(false)} />}
         <CreditBadge reservationId={r.id} />
@@ -234,7 +236,7 @@ function Timeline({ r }: { r: ReservationDetail }) {
       <ol className="timeline plain">{[...r.history].reverse().map((h, i) => (
         <li key={i}><span className="tl-dot" aria-hidden="true" />
           <div><strong>{t(`hist.${h.action}` as Key) === `hist.${h.action}` ? h.action.replace(/_/g, ' ').toLowerCase() : t(`hist.${h.action}` as Key)}{h.to ? ` → ${t(`rs.${h.to}` as Key)}` : ''}</strong>
-            {(h.action === 'COPIED_FROM' || h.action === 'COPIED_TO') && h.details?.reservationId && <> <Link to={`/reservations/${h.details.reservationId}`} dir="ltr">{h.details.confirmationNo}</Link></>}
+            {(h.action === 'COPIED_FROM' || h.action === 'COPIED_TO' || h.action === 'REPEATED_FROM') && h.details?.reservationId && <> <Link to={`/reservations/${h.details.reservationId}`} dir="ltr">{h.details.confirmationNo}</Link></>}
             {(h.action === 'MOVED_TO_BRANCH' || h.action === 'MOVED_FROM_BRANCH') && h.details?.reservationId && <> {String(h.details.branch ?? '')} · <button className="link" dir="ltr" onClick={() => openAt(String(h.details!.propertyId), String(h.details!.reservationId))}>{String(h.details.confirmationNo)}</button>{h.details.deposit ? ` · ${t('mb.deposit', { amount: String(h.details.deposit) })}` : ''}</>}
             {h.reason && <p className="small">{h.reason}</p>}
             <p className="muted small">{new Date(h.at).toLocaleString(intlTag(locale), { dateStyle: 'medium', timeStyle: 'short' })}</p></div></li>))}</ol>
@@ -385,7 +387,10 @@ export function Workspace({ id, flow }: { id: string; flow?: string }) {
                   <StayOffers r={r} onChanged={stay.refresh} />
                   <StayExtras r={r} onChanged={stay.refresh} />
                   <AlertsBlock r={r} onChanged={stay.refresh} />
+                  <KeepFromAuto r={r} onChanged={stay.refresh} />
+                  <SeriesBlock r={r} onChanged={stay.refresh} />
                   <MessagesBlock r={r} />
+                  <CallsBlock r={r} />
                   <WakeUpBlock r={r} businessDate={stay.businessDate} />
                   <TracesBlock r={r} businessDate={stay.businessDate} />
                   <FilesBlock r={r} />
