@@ -131,6 +131,7 @@ export const SECTIONS: Section[] = [
     { id: 'recurring', label: 'fin.recurring', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinRecurring') },
     { id: 'assets', label: 'fin.assets', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinAssets') },
     { id: 'interbranch', label: 'fin.interbranch', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinInterBranch') },
+    { id: 'setup', label: 'su.nav', show: any('finance.view'), Page: L(() => import('../finance/SetupCheck.js'), 'SetupCheck') },
     { id: 'posting', label: 'fin.posting', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinPosting') },
     { id: 'periods', label: 'fin.periods', show: any('finance.view'), Page: L(() => import('../finance/Finance.js'), 'FinPeriods') },
   ] },

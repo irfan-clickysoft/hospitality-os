@@ -29,7 +29,7 @@ export const DEFAULT_MAP: Record<string, { code: string; label: string }> = {
   'REV:MISC': { code: '4080', label: 'Miscellaneous' }, 'REV:HALL': { code: '4080', label: 'Conference room hire' }, 'REV:CANCEL_FEE': { code: '4090', label: 'Late cancellation fees' }, 'REV:NOSHOW_FEE': { code: '4090', label: 'No-show fees' }, 'REV:DEFAULT': { code: '4080', label: 'Any other charge' },
 };
 /** Accounts the standard chart does not have, made the first time a posting needs them (a credit note account counts against revenue). */
-const MADE_ON_USE: Record<string, { name: string; type: 'EXPENSE' | 'REVENUE'; parent: string }> = {
+export const MADE_ON_USE: Record<string, { name: string; type: 'EXPENSE' | 'REVENUE'; parent: string }> = {
   BAD_DEBT: { name: 'Bad Debts Written Off', type: 'EXPENSE', parent: '5000' }, LOYALTY: { name: 'Loyalty Points Redeemed', type: 'EXPENSE', parent: '5000' }, CREDIT_NOTE: { name: 'Credit Notes and Allowances', type: 'REVENUE', parent: '4000' },
 };
 const KEY = /^(GUEST_LEDGER|ADVANCE|DUE_FROM|DUE_TO|SECURITY_DEPOSIT|LOYALTY|COMMISSION_EXPENSE|COMMISSION_PAYABLE|CARD_FEE|CASH|PETTY|SHORTOVER|CARD|WALLET|BANK_TRANSFER|AR|BAD_DEBT|CREDIT_NOTE|OTA|TAX|WHT|REV:[A-Z_]+|PAYACC:[0-9a-f-]{36})$/;
