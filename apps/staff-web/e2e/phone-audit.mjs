@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 import { BASE, PASSWORD, session } from './lib.mjs';
 
-const W = Number(process.argv[2] ?? 440), H = Number(process.argv[3] ?? 956);
+const W = Number(process.argv[2]) || 440, H = Number(process.argv[3]) || 956;      // e2e-browser.sh passes its screenshot folder here
 const SHOTS = process.env.SHOTS ?? '/tmp/phone-audit'; mkdirSync(SHOTS, { recursive: true });
 const ONLY = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
 const DARK = process.env.DARK === '1'; const UR = process.env.UR === '1';

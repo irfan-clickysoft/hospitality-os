@@ -403,4 +403,4 @@ html[data-contrast="high"] .navitem.on { border: 2px solid var(--brand); }
 .wk-price { gap: 6px; } .wk-total { border-top: 1px solid var(--line); padding-top: 8px; font-size: 1.1rem; } .wk-chips { flex-wrap: wrap; overflow: visible; }
 .sheet.wide:has(.wk-cols) { padding-bottom: 0; } .wk-cols :is(p, h4), .wk-done p { margin: 0; } .wk-cols label::first-letter { text-transform: uppercase; }
 .wk-cols fieldset:not(.guestcard) { border: 1px solid var(--line); border-radius: 18px; padding: 12px 16px 16px; margin: 0; min-width: 0; } .wk-cols fieldset > legend { font-weight: 700; padding: 0 6px; }
-.wk-foot { position: sticky; bottom: 0; z-index: 2; background: var(--card); padding: 12px 0 16px; margin-top: 16px; border-top: 1px solid var(--line); } .wk-foot .actions { margin: 0; }
+.wk-foot { position: sticky; bottom: 0; z-index: 2; background: var(--card); padding: 12px 0 calc(16px + env(safe-area-inset-bottom, 0px)); margin-top: 16px; border-top: 1px solid var(--line); } .wk-foot .actions { margin: 0; }
