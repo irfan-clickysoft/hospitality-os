@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Put, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
@@ -69,10 +69,10 @@ export class PayrollService {
     return this.tdb.tx(async (trx) => {
       const cur = (await this.fin.settings(trx)).base_currency; const f = (v: string | null) => (v === null ? null : Money.ofMinor(BigInt(v), cur).toDecimalString());
       // the salary in force this month at the person's branch, and the next change if one is already entered
-      const rows = await sql<{ id: string; seq: number; full_name: string; job_title: string; property_id: string; branch: string; joined_on: string; left_on: string | null; left: boolean; phone: string | null; pay_method: 'CASH' | 'BANK'; bank_name: string | null; account_title: string | null; account_last4: string | null; note: string | null; department: string | null; employment_type: string; contract_ends_on: string | null; card_expired: boolean; photo: boolean; salary: string | null; next_month: string | null; next_amount: string | null; user_id: string | null; login: string | null }>`
+      const rows = await sql<{ id: string; seq: number; full_name: string; job_title: string; property_id: string; branch: string; joined_on: string; left_on: string | null; left: boolean; phone: string | null; pay_method: 'CASH' | 'BANK'; bank_name: string | null; account_title: string | null; account_last4: string | null; note: string | null; department: string | null; employment_type: string; contract_ends_on: string | null; card_expired: boolean; photo: string | null; salary: string | null; next_month: string | null; next_amount: string | null; user_id: string | null; login: string | null }>`
         SELECT e.id, e.seq, e.full_name, e.job_title, e.property_id, p.name AS branch, e.joined_on::text, e.left_on::text, coalesce(e.left_on < p.business_date, false) AS left, e.phone, e.pay_method, e.bank_name, e.account_title, e.account_last4, e.note, e.user_id, u.full_name AS login,
           e.department, e.employment_type, e.contract_ends_on::text, coalesce(e.cnic_expiry < p.business_date, false) AS card_expired,
-          EXISTS (SELECT 1 FROM payroll_employee_file pf WHERE pf.tenant_id = e.tenant_id AND pf.employee_id = e.id AND pf.kind = 'PHOTO' AND pf.removed_at IS NULL) AS photo,
+          (SELECT pf.id::text FROM payroll_employee_file pf WHERE pf.tenant_id = e.tenant_id AND pf.employee_id = e.id AND pf.kind = 'PHOTO' AND pf.removed_at IS NULL) AS photo,
           now_.amount_minor::text AS salary, to_char(next_.from_month, 'YYYY-MM') AS next_month, next_.amount_minor::text AS next_amount
         FROM payroll_employee e JOIN property p ON p.tenant_id = e.tenant_id AND p.id = e.property_id LEFT JOIN staff_user u ON u.tenant_id = e.tenant_id AND u.id = e.user_id
         LEFT JOIN LATERAL (SELECT s.amount_minor FROM payroll_salary s WHERE s.tenant_id = e.tenant_id AND s.employee_id = e.id AND s.from_month <= p.business_date ORDER BY s.from_month DESC, s.id DESC LIMIT 1) now_ ON true
@@ -176,13 +176,14 @@ export class PayrollService {
     });
   }
 
-  /** Everything on one person's record, for the form: the identity card number in full, who to call, and which pictures are kept. */
+  /** Everything on one person's record, for the form: the identity card number in full, who to call, and which pictures are kept. That the number was shown is kept in the audit trail. */
   async detail(id: string) {
     const sc = await this.scope.of('payroll.view');
     return this.tdb.tx(async (trx) => {
       const e = await trx.selectFrom('payroll_employee').select(['id', 'property_id', 'father_name', sql<string | null>`date_of_birth::text`.as('date_of_birth'), 'gender', 'marital_status', 'blood_group', 'cnic_sealed', sql<string | null>`cnic_expiry::text`.as('cnic_expiry'), 'email', 'address', 'city', 'district', 'village', 'department', 'employment_type', sql<string | null>`contract_ends_on::text`.as('contract_ends_on'), 'working_days']).where('id', '=', id).executeTakeFirst();
       if (!e || !this.scope.allows(sc, e.property_id)) throw err(404, 'NOT_FOUND', 'No such employee');
       const contacts = await trx.selectFrom('payroll_emergency_contact').select(['name', 'relationship', 'phone']).where('employee_id', '=', id).orderBy('position').execute();
+      if (e.cnic_sealed) await this.audit.record(trx, { action: 'payroll.employee.card.reveal', resourceType: 'payroll_employee', resourceId: id, propertyId: e.property_id, after: { shown: 'NUMBER' } });
       const files = new Set((await trx.selectFrom('payroll_employee_file').select('kind').where('employee_id', '=', id).where('removed_at', 'is', null).execute()).map((x) => x.kind));
       return {
         id, fatherName: e.father_name, dateOfBirth: e.date_of_birth, gender: e.gender, maritalStatus: e.marital_status, bloodGroup: e.blood_group, cnic: e.cnic_sealed ? this.box.open(e.cnic_sealed, this.aad(`${id}:cnic`)) : null, cnicExpiry: e.cnic_expiry,
@@ -208,14 +209,17 @@ export class PayrollService {
     await this.media.removePrivate(old);
     return { saved: true };
   }
-  async openFile(id: string, kind: FileKind) {
+  /** One kept picture. `small` is the face in the list: a few kilobytes in place of the picture as it was sent. Who opened a side of the identity card is kept in the audit trail. */
+  async openFile(id: string, kind: FileKind, small = false) {
     const sc = await this.scope.of('payroll.view');
     const f = await this.tdb.tx(async (trx) => {
       const e = await trx.selectFrom('payroll_employee').select(['property_id']).where('id', '=', id).executeTakeFirst(); if (!e || !this.scope.allows(sc, e.property_id)) throw err(404, 'NOT_FOUND', 'No such employee');
       const row = await trx.selectFrom('payroll_employee_file').select('file_name').where('employee_id', '=', id).where('kind', '=', kind).where('removed_at', 'is', null).executeTakeFirst(); if (!row) throw err(404, 'NOT_FOUND', 'No such file');
+      if (kind !== 'PHOTO') await this.audit.record(trx, { action: 'payroll.employee.card.reveal', resourceType: 'payroll_employee', resourceId: id, propertyId: e.property_id, after: { shown: kind } });
       return row.file_name;
     });
-    return { ...(await this.media.openPrivate(f)), name: `${kind.toLowerCase()}.${f.split('.')[1]}` };
+    const kept = await this.media.openPrivate(f, small && kind === 'PHOTO');
+    return { ...kept, name: `${kind.toLowerCase()}.${kept.type === 'image/webp' ? 'webp' : f.split('.')[1]}` };
   }
   async removeFile(userId: string, id: string, kind: FileKind) {
     const gone = await this.tdb.tx(async (trx) => {
@@ -283,7 +287,7 @@ export class PayrollController {
   @Put('employees/:id') @RequirePermission('payroll.prepare', ANY) edit(@Param('id', new ParseUUIDPipe()) id: string, @Body() b: unknown) { return this.svc.edit(this.me(), id, parse(EmployeeEdit, b)); }
   @Get('logins') @RequirePermission('payroll.prepare', ANY) logins() { return this.svc.logins(); }
   @Get('employees/:id') @RequirePermission('payroll.view', ANY) detail(@Param('id', new ParseUUIDPipe()) id: string) { return this.svc.detail(id); }
-  @Get('employees/:id/files/:kind') @RequirePermission('payroll.view', ANY) async getFile(@Param('id', new ParseUUIDPipe()) id: string, @Param('kind') kind: string, @Res({ passthrough: true }) reply: FastifyReply) { return sendFile(await this.svc.openFile(id, fileKind(kind)), reply); }
+  @Get('employees/:id/files/:kind') @RequirePermission('payroll.view', ANY) async getFile(@Param('id', new ParseUUIDPipe()) id: string, @Param('kind') kind: string, @Query('size') size: unknown, @Res({ passthrough: true }) reply: FastifyReply) { return sendFile(await this.svc.openFile(id, fileKind(kind), size === 'small'), reply); }
   @Post('employees/:id/files/:kind') @RequirePermission('payroll.prepare', ANY) async addFile(@Param('id', new ParseUUIDPipe()) id: string, @Param('kind') kind: string, @Req() req: FastifyRequest) { const k = fileKind(kind); return this.svc.addFile(this.me(), id, k, (await file(req)).data); }
   @Delete('employees/:id/files/:kind') @HttpCode(200) @RequirePermission('payroll.prepare', ANY) delFile(@Param('id', new ParseUUIDPipe()) id: string, @Param('kind') kind: string) { return this.svc.removeFile(this.me(), id, fileKind(kind)); }
   @Get('employees/:id/salaries') @RequirePermission('payroll.view', ANY) salaries(@Param('id', new ParseUUIDPipe()) id: string) { return this.svc.salaries(id); }

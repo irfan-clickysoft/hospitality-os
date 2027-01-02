@@ -1,7 +1,13 @@
+import { mkdtempSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { sql } from 'kysely';
 import { addUser, adminDb, as, assignRole, createTestApp, provision } from './harness.js';
+
+const MEDIA = process.env.MEDIA_DIR = mkdtempSync(join(tmpdir(), 'hos-payroll-'));
 
 let app: NestFastifyApplication; let T: Awaited<ReturnType<typeof provision>>; let O: Record<string, string>; let OM: Record<string, string>; let A: string; let B: string;
 const call = (method: 'GET' | 'POST' | 'PUT', url: string, headers: Record<string, string>, body?: unknown) => app.inject({ method, url: `/v1/${url}`, headers, payload: body as object | undefined });
@@ -80,7 +86,7 @@ describe('payroll: employees and what they are paid', () => {
       department: 'Security', employmentType: 'CONTRACT', contractEndsOn: '2027-08-09', workingDays: 6, emergencyContacts: [{ name: 'Gul Khan', relationship: 'Father', phone: '0300 1112223' }, { name: 'Amna', relationship: 'Wife', phone: '0301 4445556' }] };
     const { id } = await ok(call('POST', E, O, person({ fullName: 'Full Record', salary: '40000', ...full })), 201);
     const d = await ok(call('GET', `${E}/${id}`, O)); expect(d).toMatchObject({ ...full, cnic: '3520212345671', files: [] });
-    expect(await find(id)).toMatchObject({ department: 'Security', employmentType: 'CONTRACT', contractEndsOn: '2027-08-09', cardExpired: true, photo: false });
+    expect(await find(id)).toMatchObject({ department: 'Security', employmentType: 'CONTRACT', contractEndsOn: '2027-08-09', cardExpired: true, photo: null });
     // the card number is encrypted, and neither it nor the address reaches the list or the audit trail
     const row = await adminDb.selectFrom('payroll_employee').select(['cnic_sealed', 'cnic_last4']).where('id', '=', id).executeTakeFirstOrThrow(); expect(row.cnic_sealed).toMatch(/^v1:/); expect(row.cnic_last4).toBe('5671');
     expect((await call('GET', E, O)).body).not.toContain('3520212345671');
@@ -98,7 +104,7 @@ describe('payroll: employees and what they are paid', () => {
     const up = (kind: string, data: Buffer, h = O, who = id) => { const b = '----hosboundary'; return app.inject({ method: 'POST', url: `/v1/${E}/${who}/files/${kind}`, headers: { ...h, 'content-type': `multipart/form-data; boundary=${b}` }, payload: Buffer.concat([Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="x"\r\nContent-Type: application/octet-stream\r\n\r\n`), data, Buffer.from(`\r\n--${b}--\r\n`)]) }); };
     await ok(up('PHOTO', jpg), 201); await ok(up('CNIC_FRONT', jpg), 201); await ok(up('CNIC_BACK', pdf), 201); await ok(up('PHOTO', png), 201);
     await code(up('PHOTO', pdf), 400, 'MEDIA_TYPE_UNSUPPORTED'); await code(up('PHOTO', Buffer.from('just some text, not a picture')), 400, 'MEDIA_TYPE_UNSUPPORTED'); expect((await up('SELFIE', jpg)).statusCode).toBe(404);
-    expect((await ok(call('GET', `${E}/${id}`, O))).files).toEqual(['PHOTO', 'CNIC_FRONT', 'CNIC_BACK']); expect((await find(id)).photo).toBe(true);
+    expect((await ok(call('GET', `${E}/${id}`, O))).files).toEqual(['PHOTO', 'CNIC_FRONT', 'CNIC_BACK']); expect((await find(id)).photo).toMatch(/^[0-9a-f-]{36}$/);
     const got = await call('GET', `${E}/${id}/files/PHOTO`, O); expect(got.statusCode).toBe(200); expect(got.headers['content-type']).toBe('image/png'); expect(got.headers['cache-control']).toContain('no-store'); expect(got.rawPayload.equals(png)).toBe(true);
     expect(await adminDb.selectFrom('payroll_employee_file').select(['kind']).where('employee_id', '=', id).where('removed_at', 'is', null).execute()).toHaveLength(3);
     // only with the payroll right, and only at the person's branch
@@ -107,6 +113,25 @@ describe('payroll: employees and what they are paid', () => {
     await code(call('GET', `${E}/${id}`, gm), 403, 'PERMISSION_DENIED'); await code(call('GET', `${E}/${id}/files/CNIC_FRONT`, gm), 403, 'PERMISSION_DENIED');
     await ok(app.inject({ method: 'DELETE', url: `/v1/${E}/${id}/files/CNIC_BACK`, headers: O })); await code(call('GET', `${E}/${id}/files/CNIC_BACK`, O), 404, 'NOT_FOUND');
     expect((await ok(call('GET', `${E}/${id}`, O))).files).toEqual(['PHOTO', 'CNIC_FRONT']);
+
+    // the list asks for a small face, and a new picture has a new id, so the browser does not go on showing the old one
+    const real = (c: string) => sharp({ create: { width: 1200, height: 900, channels: 3, background: c } }).jpeg().toBuffer(); const was = (await find(id)).photo;
+    await ok(up('PHOTO', await real('#a33')), 201); const now = (await find(id)).photo; expect(now).toMatch(/^[0-9a-f-]{36}$/); expect(now).not.toBe(was);
+    const face = await call('GET', `${E}/${id}/files/PHOTO?size=small&v=${now}`, O); expect(face.headers['content-type']).toBe('image/webp'); expect(face.headers['cache-control']).toContain('no-store'); expect(await sharp(face.rawPayload).metadata()).toMatchObject({ width: 128, height: 128 });
+    expect((await call('GET', `${E}/${id}/files/PHOTO?size=small`, O)).rawPayload.equals(face.rawPayload)).toBe(true); expect((await call('GET', `${E}/${id}/files/PHOTO`, O)).headers['content-type']).toBe('image/jpeg');
+    await code(call('GET', `${E}/${id}/files/PHOTO?size=small`, other), 404, 'NOT_FOUND');
+    const faces = () => readdirSync(join(MEDIA, T.tenantId, 'private')).filter((n) => n.startsWith('.face-')); expect(faces()).toHaveLength(1);
+    await ok(app.inject({ method: 'DELETE', url: `/v1/${E}/${id}/files/PHOTO`, headers: O })); expect(faces()).toEqual([]); expect((await find(id)).photo).toBeNull();
+  });
+
+  it('keeps who was shown an identity card number or a side of the card, and not when only the face was seen', async () => {
+    const { id } = await ok(call('POST', E, O, person({ fullName: 'Card Seen', salary: '30000', cnic: '35202-7654321-1' })), 201); const plain = await ok(call('POST', E, O, person({ fullName: 'No Card', salary: '30000' })), 201);
+    const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 1)]); const b = '----hosboundary';
+    for (const kind of ['PHOTO', 'CNIC_FRONT']) await ok(app.inject({ method: 'POST', url: `/v1/${E}/${id}/files/${kind}`, headers: { ...O, 'content-type': `multipart/form-data; boundary=${b}` }, payload: Buffer.concat([Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="x"\r\nContent-Type: image/jpeg\r\n\r\n`), jpg, Buffer.from(`\r\n--${b}--\r\n`)]) }), 201);
+    const seen = async (who: string) => (await adminDb.selectFrom('audit_log').select(['after', 'actor_id']).where('tenant_id', '=', T.tenantId).where('action', '=', 'payroll.employee.card.reveal').where('resource_id', '=', who).orderBy('occurred_at').execute());
+    await call('GET', E, O); await call('GET', `${E}/${id}/files/PHOTO`, O); expect(await seen(id)).toEqual([]);
+    await ok(call('GET', `${E}/${id}`, O)); expect((await call('GET', `${E}/${id}/files/CNIC_FRONT`, O)).statusCode).toBe(200); await ok(call('GET', `${E}/${plain.id}`, O));
+    const log = await seen(id); expect(log.map((r) => r.after)).toEqual([{ shown: 'NUMBER' }, { shown: 'CNIC_FRONT' }]); expect(log.every((r) => !!r.actor_id)).toBe(true); expect(await seen(plain.id)).toEqual([]);
   });
 
   it('adds the accounts payroll needs to books that began without them, and says when a code is taken by something else', async () => {

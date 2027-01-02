@@ -144,9 +144,10 @@
 			# and a computer in the staff app (docs/booking-page.md, step 6), which may therefore frame this site. Its addresses are above; this is the file.
 			@book path /book.html
 			@notbook not path /book.html
+			# blob: in img-src is a picture someone has just chosen, shown to them before it is sent (payroll, lost and found)
 			header @notbook {
 				X-Frame-Options DENY
-				Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self' https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' {$BOOK_ORIGIN} https://*.apps.net.pk"
+				Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self' https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' {$BOOK_ORIGIN} https://*.apps.net.pk"
 			}
 			header @book {
 				X-Frame-Options SAMEORIGIN

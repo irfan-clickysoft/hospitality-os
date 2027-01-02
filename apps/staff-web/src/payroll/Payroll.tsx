@@ -10,7 +10,7 @@ import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 
 interface Employee {
   id: string; number: string; fullName: string; jobTitle: string; branchId: string; branch: string; joinedOn: string; leftOn: string | null; left: boolean; phone: string | null;
-  payMethod: 'CASH' | 'BANK'; bankName: string | null; accountTitle: string | null; accountLast4: string | null; note: string | null; userId: string | null; login: string | null; department: string | null; employmentType: Employment; contractEndsOn: string | null; cardExpired: boolean; photo: boolean; salary: string | null; next: { fromMonth: string; amount: string } | null;
+  payMethod: 'CASH' | 'BANK'; bankName: string | null; accountTitle: string | null; accountLast4: string | null; note: string | null; userId: string | null; login: string | null; department: string | null; employmentType: Employment; contractEndsOn: string | null; cardExpired: boolean; /** the picture now kept: a new picture has a new id */ photo: string | null; salary: string | null; next: { fromMonth: string; amount: string } | null;
 }
 type Employment = 'PERMANENT' | 'CONTRACT' | 'PROBATION' | 'DAILY_WAGE';
 const KINDS = ['PHOTO', 'CNIC_FRONT', 'CNIC_BACK'] as const; type Kind = (typeof KINDS)[number];
@@ -59,7 +59,7 @@ export function Employees() {
       </div>
       <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('pr.no')}</th><th scope="col">{t('pr.name')}</th><th scope="col">{t('pr.branch')}</th><th scope="col">{t('pr.joined')}</th><th scope="col">{t('pr.paidBy')}</th><th scope="col">{t('pr.salary')}</th><th scope="col"><span className="sr-only">{t('fin.actions')}</span></th></tr></thead>
         <tbody>{rows.length === 0 && <tr><td colSpan={7} className="muted">{d.items.length ? t('pr.noMatch') : t('pr.none')}</td></tr>}{rows.map((e) => (
-          <tr key={e.id}><td dir="ltr">{e.number}</td><th scope="row"><span className="pr-who">{e.photo && <img className="pr-face" src={fileUrl(e.id, 'PHOTO')} alt="" loading="lazy" />}<span><bdi>{e.fullName}</bdi><br /><span className="muted"><bdi>{e.jobTitle}</bdi>{e.department && <> · <bdi>{e.department}</bdi></>}</span></span></span>{e.employmentType !== 'PERMANENT' && <> <Badge tone="neutral">{t(`pr.et.${e.employmentType}`)}</Badge></>}{e.cardExpired && !e.left && <> <Badge tone="warn">{t('pr.cardExpired', { id: homeCountry() === 'PK' ? 'CNIC' : t('pr.idCard') })}</Badge></>}{e.leftOn && <> <Badge tone={e.left ? 'neutral' : 'warn'}>{t(e.left ? 'pr.leftOn' : 'pr.leavesOn', { d: e.leftOn })}</Badge></>}</th><td><bdi>{e.branch}</bdi></td><td dir="ltr">{e.joinedOn}</td>
+          <tr key={e.id}><td dir="ltr">{e.number}</td><th scope="row"><span className="pr-who">{e.photo && <img className="pr-face" src={`${fileUrl(e.id, 'PHOTO')}?size=small&v=${e.photo}`} alt="" loading="lazy" />}<span><bdi>{e.fullName}</bdi><br /><span className="muted"><bdi>{e.jobTitle}</bdi>{e.department && <> · <bdi>{e.department}</bdi></>}</span></span></span>{e.employmentType !== 'PERMANENT' && <> <Badge tone="neutral">{t(`pr.et.${e.employmentType}`)}</Badge></>}{e.cardExpired && !e.left && <> <Badge tone="warn">{t('pr.cardExpired', { id: homeCountry() === 'PK' ? 'CNIC' : t('pr.idCard') })}</Badge></>}{e.leftOn && <> <Badge tone={e.left ? 'neutral' : 'warn'}>{t(e.left ? 'pr.leftOn' : 'pr.leavesOn', { d: e.leftOn })}</Badge></>}</th><td><bdi>{e.branch}</bdi></td><td dir="ltr">{e.joinedOn}</td>
             <td>{e.payMethod === 'CASH' ? t('pr.CASH') : <><bdi>{e.bankName}</bdi> <span dir="ltr">••{e.accountLast4}</span></>}</td>
             <td><span dir="ltr">{e.salary ? money(e.salary) : '—'}</span>{e.next && <><br /><span className="muted">{t('pr.nextPay', { a: money(e.next.amount), m: e.next.fromMonth })}</span></>}</td>
             <td><button className="link" aria-label={t('pr.salaryOf', { name: e.fullName })} onClick={() => setPay(e)}>{t('pr.salary')}</button>{prep && <> <button className="link" aria-label={t('pr.editOf', { name: e.fullName })} onClick={() => setForm(e)}>{t('pr.edit')}</button></>}</td></tr>))}</tbody></table></div>
@@ -99,6 +99,7 @@ function EmployeeSheet({ of, currency, onClose, onDone }: { of: Employee | null;
   useEffect(() => { void api<{ items: Array<{ id: string; name: string; employeeId: string | null }> }>('GET', '/v1/payroll/logins').then((r) => setLogins(r.items), () => undefined); }, []);
   const [contacts, setContacts] = useState<Contact[]>([blank()]); const [has, setHas] = useState<Kind[]>([]); const [pics, setPics] = useState<Record<Kind, File | 'remove' | null>>({ PHOTO: null, CNIC_FRONT: null, CNIC_BACK: null });
   const [ready, setReady] = useState(!of); const [made, setMade] = useState<string | null>(null);        // a new person whose record is saved but whose pictures are not yet
+  const [saved, setSaved] = useState(false); const [picFailed, setPicFailed] = useState(false); const close = saved ? onDone : onClose;        // once the record is saved, closing the form reads the list again
   useEffect(() => {
     if (!of) return;
     void run(() => api<Detail>('GET', `/v1/payroll/employees/${of.id}`)).then((d) => {
@@ -119,20 +120,21 @@ function EmployeeSheet({ of, currency, onClose, onDone }: { of: Employee | null;
   const save = async () => {
     const { salary, leftOn, accountNumber, userId, workingDays, contractEndsOn, ...rest } = f;
     const body = { ...rest, ...(logins ? { userId: userId || null } : {}), ...(bank && accountNumber.trim() ? { accountNumber } : {}), workingDays: workingDays ? Number(workingDays) : null, contractEndsOn: ends ? contractEndsOn : '', emergencyContacts: called.map((c) => ({ name: c.name.trim(), relationship: c.relationship.trim() || null, phone: c.phone.trim() })) };
-    let to = id;
+    let to = id; setPicFailed(false);
     if (to) { if (!(await run(() => api('PUT', `/v1/payroll/employees/${to}`, { ...body, leftOn: leftOn || null })))) return; }
     else { const r = await run(() => api<{ id: string }>('POST', '/v1/payroll/employees', { ...body, salary })); if (!r) return; to = r.id; setMade(r.id); }
+    setSaved(true);
     // the pictures go after the record: if one fails, the record stays and the form says which
     for (const k of KINDS) {
       const p = pics[k]; if (!p) continue;
       const sent = await run(() => { if (p === 'remove') return api('DELETE', fileUrl(to!, k)); const fd = new FormData(); fd.append('file', p); return api('POST', fileUrl(to!, k), fd); });
-      if (!sent) return; setPics((x) => ({ ...x, [k]: null })); setHas((h) => (p === 'remove' ? h.filter((x) => x !== k) : [...new Set([...h, k])]));
+      if (!sent) { setPicFailed(true); return; } setPics((x) => ({ ...x, [k]: null })); setHas((h) => (p === 'remove' ? h.filter((x) => x !== k) : [...new Set([...h, k])]));
     }
     onDone();
   };
   const pic = (k: Kind, label: string) => <Picture label={label} kind={k} id={id} has={has.includes(k)} value={pics[k]} onChange={(v) => setPics({ ...pics, [k]: v })} />;
   return (
-    <Sheet sticky title={of ? `${of.number} · ${of.fullName}` : t('pr.add')} onClose={made ? onDone : onClose}>
+    <Sheet sticky title={of ? `${of.number} · ${of.fullName}` : t('pr.add')} onClose={close}>
       {!ready ? (problem ? <ErrorLine code={problem.code} detail={problem.detail} /> : <Spinner />) : <form className="stack" onSubmit={(e) => { e.preventDefault(); if (ok) void save(); }}>
         <fieldset className="guestcard"><legend>{t('pr.sec.person')}</legend>
           <div className="grid2"><label>{t('pr.fullName')}<input value={f.fullName} onChange={set('fullName')} maxLength={120} autoComplete="off" /></label><label>{t('pr.father')}<input value={f.fatherName} onChange={set('fatherName')} maxLength={120} autoComplete="off" /></label></div>
@@ -189,9 +191,9 @@ function EmployeeSheet({ of, currency, onClose, onDone }: { of: Employee | null;
             {of?.accountLast4 && <p className="muted small">{t('pr.accKeep')}</p>}{badIban && <p className="error" role="alert">{t('pr.badIban')}</p>}</>}
           <label>{t('pr.note')}<input value={f.note} onChange={set('note')} maxLength={300} /></label>
         </fieldset>
-        {made && <p className="muted" role="status">{t('pr.madeNoPics')}</p>}
+        {picFailed && <p className="muted" role="status">{t('pr.madeNoPics')}</p>}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
-        <div className="actions"><button type="button" onClick={made ? onDone : onClose}>{t('common.cancel')}</button><button className="primary" type="submit" disabled={busy || !ok}>{t('pr.save')}</button></div>
+        <div className="actions"><button type="button" onClick={close}>{t('common.cancel')}</button><button className="primary" type="submit" disabled={busy || !ok}>{t('pr.save')}</button></div>
       </form>}
     </Sheet>
   );
