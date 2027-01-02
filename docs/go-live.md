@@ -1,5 +1,18 @@
 # Go-live runbook: Sunset BnB (Creek, Boulevard, Ramna) on the new AWS account
 
+> **How Sunset's live system is actually deployed.** Production is at `https://stay360.sunsetbb.com` and is deployed by the GitHub pipeline in `.github/workflows`, not by hand on a server. Sections 1 to 4 below describe setting up a *new* server from nothing (for example another customer, or rebuilding); for Sunset use "Releasing an update" first, and treat the rest as the checklist of what the environment must contain (settings, first-time setup, email, backups).
+
+## Releasing an update (how new work reaches production)
+1. **Merge to `main`.** Every push to `main` runs the tests, builds one release (API and web images, pinned by digest in Amazon ECR) and deploys it to **AWS staging**, a test copy with no real guests and no email. The run's summary shows the **release id** (12 characters).
+2. **Check it on staging.** Open the new screens on staging and try them.
+3. **Promote to production.** In GitHub: Actions, "Deploy to AWS production", "Run workflow" on `main`, and paste the release id from the green staging run. Production never builds: it runs exactly the images staging ran, and refuses a release that did not succeed on staging.
+4. **Approval.** The run waits in the `aws-production` environment for the named reviewer to approve it; the approver is recorded. Until someone approves, the run shows "waiting" and nothing changes on production.
+5. **After it deploys,** the API image applies any new database migrations and syncs roles and permissions by itself when it starts (unless the deployment sets `RUN_MIGRATIONS=0`; I have not seen the platform's settings, so confirm). Check `https://stay360.sunsetbb.com/healthz`.
+6. **Rolling back:** run "Deploy to AWS staging" manually with an earlier release id to test it, then promote that older release the same way.
+
+Things to know: a "waiting" production run for a release that is already live can simply be cancelled; the ids to use are the ones from staging runs, not commit hashes; settings such as email (SES), `PUBLIC_BASE_URL` and the second-factor switch are environment settings kept with the deployment, so check them there, not in this repository.
+
+
 Owners: Irfan A. Rehman (`irfan@sunsetbb.com`, created by the seed) and Farooq Saleh (`farooq@sunsetbb.com`, invited by Irfan as Group Owner): equal partners, no extra approval rules.
 Domain: `stay360.sunsetbb.com`. One server, one business ("sunset"), three properties.
 Do the steps in order. Nothing here uses the demo seed: `HOS_TEST_COPY` stays `0`.
