@@ -34,6 +34,7 @@ import { agEn } from './ag.js';
 import { a8En } from './a8.js';
 import { bpEn } from './bp.js';
 import { prEn } from './pr.js';
+import { suEn } from './su.js';
 /** English strings. Urdu (ur.ts) must define exactly the same keys — the compiler and a test enforce it. */
 export const en = {
   'app.name': 'Stay360',
@@ -630,6 +631,7 @@ export const en = {
   ...a8En,
   ...bpEn,
   ...prEn,
+  ...suEn,
   ...d1En,
   ...d2En,
   ...d3En,

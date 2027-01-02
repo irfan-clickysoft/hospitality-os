@@ -247,3 +247,9 @@ html[data-contrast="high"] .chq-add { border: 2px solid var(--line-strong); }
 .pr-pic input[type="file"] { inline-size: 100%; min-inline-size: 0; }
 .pr-contact { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 10px; align-items: end; } .pr-contact + .pr-contact { border-block-start: 1px solid var(--line); padding-block-start: 10px; }
 @media (max-width: 640px) { .pr-contact { grid-template-columns: 1fr; } }
+
+/* Accounts setup check: the status, what it is about, and the way to the page that puts it right */
+.card > h4:has(+ .setup-list) { margin: 0; }
+.setup-list { list-style: none; margin: 0; padding: 0; } .setup-list > li { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); } .setup-list > li:first-child { border-top: 0; }
+.setup-list > li > .badge { justify-self: start; } .setup-list p { margin: 2px 0 0; } .setup-list ul { margin: 4px 0 0; padding-inline-start: 18px; }
+@media (max-width: 600px) { .setup-list > li { grid-template-columns: minmax(0, 1fr) auto; } .setup-list > li > div { grid-column: 1 / -1; grid-row: 2; } }

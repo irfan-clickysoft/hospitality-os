@@ -11,6 +11,7 @@ import { a7Ur } from './a7.js';
 import { a8Ur } from './a8.js';
 import { bpUr } from './bp.js';
 import { prUr } from './pr.js';
+import { suUr } from './su.js';
 import { d1Ur } from './d1.js';
 import { d2Ur } from './d2.js';
 import { d3Ur } from './d3.js';
@@ -632,6 +633,7 @@ export const ur: Record<Key, string> = {
   ...a8Ur,
   ...bpUr,
   ...prUr,
+  ...suUr,
   ...d1Ur,
   ...d2Ur,
   ...d3Ur,
