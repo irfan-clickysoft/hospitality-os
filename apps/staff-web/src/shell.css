@@ -240,3 +240,10 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 html[data-contrast="high"] .chq-add { border: 2px solid var(--line-strong); }
 .chq-step { padding: 12px; border-radius: 12px; background: var(--tonal); }
 .chq-where { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; min-width: 0; } .chq-where legend { padding: 0; margin-bottom: 6px; font-size: .9rem; color: var(--muted); }
+/* payroll: a person's picture in the list and on the form, and the row of one emergency contact */
+.pr-who { display: inline-flex; align-items: center; gap: 10px; } .pr-face { inline-size: 40px; block-size: 40px; border-radius: 50%; object-fit: cover; flex: none; background: var(--tonal); }
+.pr-pic { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 4px 12px; align-items: center; min-width: 0; } .pr-pic > .row { grid-column: 2; }
+.pr-pic-frame { grid-row: span 2; inline-size: 72px; block-size: 72px; border-radius: 12px; background: var(--tonal); display: grid; place-items: center; overflow: hidden; } .pr-pic-frame img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.pr-pic input[type="file"] { inline-size: 100%; min-inline-size: 0; }
+.pr-contact { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 10px; align-items: end; } .pr-contact + .pr-contact { border-block-start: 1px solid var(--line); padding-block-start: 10px; }
+@media (max-width: 640px) { .pr-contact { grid-template-columns: 1fr; } }
