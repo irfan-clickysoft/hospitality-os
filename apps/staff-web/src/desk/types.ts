@@ -19,6 +19,8 @@ export interface ReservationDetail {
   guest: { id: string; fullName: string; phone: string | null; email: string | null; nationality: string | null; vip: boolean };
   guarantee: { type: string; atRisk: boolean; deadline: string | null; depositRequired: Amount; depositPaid: Amount };
   optionExpiresAt: string | null; penalty: { amount: Amount; reason: string | null; waived: boolean; waivedAmount?: Amount; charged?: Amount; /** what is still charged for it on the bill, with tax */ onBill?: Amount }; notes: { internal: string | null; guest: string | null; specialRequests: string | null }; expectedArrival?: string | null; totalExTax: Amount; lines: Line[];
+  /** the repeat stays it belongs to, and whether the desk keeps its check-out from running by itself (track J) */
+  seriesId?: string | null; noAutoCheckOut?: boolean;
   /** the group this booking was made for, if any */
   group?: { id: string; code: string; name: string } | null;
   /** the market segment's code, and its name in both languages (null for an older booking that never had one) */

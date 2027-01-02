@@ -15,6 +15,7 @@ import { GuestNoticesScheduler } from '../guest-portal/notices.js';
 import { HousekeepingEveningScheduler } from '../housekeeping/evening.js';
 import { LoyaltyScheduler } from '../loyalty/earning.js';
 import { InventoryService } from '../inventory/inventory.service.js';
+import { AutoCheckOutScheduler } from '../front-desk/auto-check-out.js';
 import { AutomaticNightRunScheduler } from '../night-audit/automatic.js';
 import { OnlinePaymentScheduler } from '../online-payments/scheduler.js';
 import { RevenueProtectScheduler } from '../revenue-protect/followup.service.js';
@@ -48,7 +49,7 @@ export class PlatformJobs {
     @Inject(HousekeepingEveningScheduler) evening: HousekeepingEveningScheduler,
     @Inject(LoyaltyScheduler) loyalty: LoyaltyScheduler,
     @Inject(BookingHoldService) private readonly webHolds: BookingHoldService, @Inject(BookingEmails) bookingEmails: BookingEmails, @Inject(AutomaticNightRunScheduler) nightRun: AutomaticNightRunScheduler,
-    @Inject(BookingAddresses) private readonly addresses: BookingAddresses,
+    @Inject(BookingAddresses) private readonly addresses: BookingAddresses, @Inject(AutoCheckOutScheduler) autoOut: AutoCheckOutScheduler,
   ) {
     runner.add({ name: 'event-relay', everyMs: 5 * SECOND, run: async () => ({ ...(await this.relay.drain()) }) });
     runner.add({ name: 'expire-holds', everyMs: 30 * SECOND, run: () => this.expireAllHolds() });   // options, and rooms held while a booking was made (A7)
@@ -58,6 +59,7 @@ export class PlatformJobs {
     if (process.env.ONLINE_PAYMENT_SCHEDULER !== '0') runner.add({ name: 'online-payments', everyMs: 5 * MINUTE, run: () => online.round() });
     if (process.env.REVENUE_PROTECT_SCHEDULER !== '0') runner.add({ name: 'revenue-protect', everyMs: 5 * MINUTE, run: () => rp.round() });
     if (process.env.NIGHT_RUN_SCHEDULER !== '0') runner.add({ name: 'night-run', everyMs: 5 * MINUTE, run: () => nightRun.round() });   // the night audit, at the branches where it runs by itself
+    if (process.env.AUTO_CHECKOUT_SCHEDULER !== '0') runner.add({ name: 'auto-check-out', everyMs: 5 * MINUTE, run: () => autoOut.round() });   // guests leaving today whose bill is settled, at the branches that switched it on (J3)
     if (process.env.DIGEST_SCHEDULER !== '0') runner.add({ name: 'owner-digest', everyMs: 10 * MINUTE, run: () => digest.round() });
     if (process.env.AR_REMINDER_SCHEDULER !== '0') runner.add({ name: 'ar-reminders', everyMs: 30 * MINUTE, run: () => reminders.round() });   // payment reminders to companies, in the morning
     if (process.env.GUEST_NOTICES_SCHEDULER !== '0') runner.add({ name: 'guest-notices', everyMs: 30 * MINUTE, run: () => notices.round() });   // special-occasion reminders to the desk; departure emails in the evening
