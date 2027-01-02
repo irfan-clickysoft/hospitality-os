@@ -16,8 +16,8 @@ import { bookingLink } from '../lib/booking-link.js';
 import { Waiting } from '../ui/Waiting.js';
 import { BulkChange, RecentRuns } from '../desk/BulkChange.js';
 import { segName, useSegments } from '../desk/Segments.js';
+import { useSourceCodes } from '../lib/sources.js';
 
-const SOURCES = ['PHONE', 'WHATSAPP', 'WEBSITE', 'WALK_IN', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'CORPORATE', 'TRAVEL_AGENT', 'OTHER'] as const;
 const MAX_PICK = 100;
 
 const VIEWS = ['upcoming', 'arrivals', 'inhouse', 'departures', 'atrisk', 'cancelled'] as const;
@@ -38,7 +38,7 @@ export function ReservationsList() {
   useEffect(() => { const n = route.query.get('new'); if (n === '1' || n === 'walkin') { setDlg(n === 'walkin' ? 'walkin' : 'new'); setQuery({ new: null }); } }, [route.query, setQuery]);
   const searching = q.trim().length >= 2;
   // where the booking came from and its market segment narrow any view (D4 slice 4: the list many bookings are picked from)
-  const source = SOURCES.find((x) => x === route.query.get('source')) ?? '';
+  const sourceCodes = useSourceCodes({ drop: ['CRS'], all: true }); const source = sourceCodes.find((x) => x === route.query.get('source')) ?? '';
   const segment = route.query.get('segment') ?? '';
   const segs = useSegments();
   const narrow = `${source ? `&source=${source}` : ''}${segment ? `&segment=${encodeURIComponent(segment)}` : ''}`;
@@ -67,7 +67,7 @@ export function ReservationsList() {
       <div className="toolbar">
         <div className="chips" role="group" aria-label={t('rl.show')}>{VIEWS.map((v) => <Chip key={v} active={view === v && !searching} onClick={() => setQuery({ view: v === 'upcoming' ? null : v, q: null })}>{t(`rl.v.${v}` as Key)}</Chip>)}</div>
         <input type="search" className="filter" value={q} onChange={(e) => setQuery({ q: e.target.value || null })} placeholder={t('d.searchPlaceholder')} aria-label={t('d.search')} />
-        <select className="filter" value={source} aria-label={t('rl.source')} onChange={(e) => setQuery({ source: e.target.value || null })}><option value="">{t('rl.anySource')}</option>{SOURCES.map((x) => <option key={x} value={x}>{t(`src.${x}` as Key)}</option>)}</select>
+        <select className="filter" value={source} aria-label={t('rl.source')} onChange={(e) => setQuery({ source: e.target.value || null })}><option value="">{t('rl.anySource')}</option>{sourceCodes.map((x) => <option key={x} value={x}>{t(`src.${x}` as Key)}</option>)}</select>
         <select className="filter" value={segment} aria-label={t('rl.segment')} onChange={(e) => setQuery({ segment: e.target.value || null })}><option value="">{t('rl.anySegment')}</option>{(segs.data?.items ?? []).map((x) => <option key={x.code} value={x.code}>{segName(x, locale)}</option>)}</select>
       </div>
       {picking && <p className="muted small">{t('bu.pickHelp', { max: MAX_PICK })}</p>}

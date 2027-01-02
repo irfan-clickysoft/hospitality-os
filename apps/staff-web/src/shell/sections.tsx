@@ -33,6 +33,7 @@ export const SECTIONS: Section[] = [
     { id: 'bookings', label: 'nav.bookings', show: any('reservation.view'), Page: L(() => import('../pages/ReservationsList.js'), 'ReservationsList') },
     { id: 'groups', label: 'grp.nav', show: any('reservation.view'), Page: L(() => import('../desk/Groups.js'), 'Groups') },
     { id: 'waitlist', label: 'wl.nav', show: any('reservation.view'), Page: L(() => import('../desk/Waitlist.js'), 'Waitlist') },
+    { id: 'oversold', label: 'ovs.nav', show: any('reservation.view'), Page: L(() => import('../desk/Oversold.js'), 'Oversold') },
     { id: 'branches', label: 'crs.nav', show: any('reservation.create'), Page: L(() => import('../desk/Branches.js'), 'AllBranches') },
     { id: 'deposits', label: 'sd.nav', show: any('folio.view'), Page: L(() => import('../desk/SecurityDeposits.js'), 'SecurityDepositsTab') },
     { id: 'cashier', label: 'nav.cashier', show: any('cashier.operate', 'payment.verify'), Page: L(() => import('../desk/Cashier.js'), 'Cashier') },
@@ -145,6 +146,7 @@ export const SECTIONS: Section[] = [
   { id: 'admin', path: '/admin', label: 'nav.admin', icon: 'admin', show: exceptKitchen(any('loyalty.manage', 'property.manage', 'property.guest_info', 'integration.manage', 'rate.manage', 'tax.configure', 'tax.approve', 'paymentaccount.view', 'management.view', 'user.manage', 'data.import', 'fnb.manage', 'booking_page.manage', 'attendance.view', 'attendance.mark')), tabs: [
     { id: 'properties', label: 'nav.properties', show: any('property.manage'), Page: L(() => import('../pages/PropertyAdmin.js'), 'PropertiesTab') },
     { id: 'rooms', label: 'nav.rooms', show: any('property.manage'), Page: L(() => import('../desk/Rooms.js'), 'Rooms') },
+    { id: 'sources', label: 'bs.nav', show: any('property.manage'), Page: L(() => import('../desk/Sources.js'), 'Sources') },
     { id: 'segments', label: 'seg.nav', show: any('property.manage'), Page: L(() => import('../desk/Segments.js'), 'Segments') },
     { id: 'group-statuses', label: 'gst.nav', show: any('property.manage'), Page: L(() => import('../desk/GroupSales.js'), 'GroupStatuses') },
     { id: 'group-letters', label: 'glt.nav', show: any('property.manage'), Page: L(() => import('../desk/GroupSales.js'), 'GroupLetterTemplates') },

@@ -8,6 +8,7 @@ import { AuthorizationService } from '../authz/authorization.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { RatesService } from '../rates/rates.service.js';
+import { sourceParents } from '../reservations/sources.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { RevenueProtectService } from './revenue-protect.service.js';
 import type * as S from './schemas.js';
@@ -141,6 +142,7 @@ export class PoliciesService {
         rateDepositMinor: quote.depositDueMinor, rateDueWithinHours: quote.policy.depositRule?.dueWithinHours ?? null, cancellation: (quote.policy.cancellationRule as CancellationRule | null) ?? null,
         noShowFeeMinor: noShowFee({ nights: quote.nights, subtotalMinor: quote.subtotalMinor, policy: quote.policy }) };
       const facts = this.terms.facts(p, { propertyId, source: i.source, channel: i.channel, companyId: i.companyId ?? null, guestClasses: i.guestClasses, bookedAtMs: this.clock.now() }, Array.from({ length: i.rooms }, () => line));
+      facts.reportsAs = (await sourceParents(trx)).get(i.source);
       const features = await this.terms.features(trx);
       // the risk such a booking would carry: its guest's record as the classes say, with the branch's own no-show rates for its source and lead time
       if (features.has('RP_RISK')) facts.risk = await this.terms.bookingRisk(trx, p, { propertyId, source: i.source, leadDays: facts.leadDays, overlapping: 0,

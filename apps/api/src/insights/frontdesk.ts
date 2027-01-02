@@ -1,3 +1,4 @@
+import { sourceNames } from '../reservations/sources.js';
 import { sql } from 'kysely';
 import type { Def, Result, Row } from './types.js';
 import { ROOM_OF, dec, pctOf } from './util.js';
@@ -24,7 +25,8 @@ export const checkins: Def = {
         floor(extract(epoch FROM (${c.prop.checkIn}::time - (l.checked_in_at AT TIME ZONE ${c.prop.timezone})::time)) / 60)::int AS early_min,
         r.deposit_paid_minor::text AS dep, coalesce(${BAL}, 0)::text AS bal, ${REG} AS people, ${REG_ID} AS ids, ${BY('CHECKED_IN')} AS by
       FROM ${FROM_JOIN} WHERE l.tenant_id = ${c.tenantId} AND l.property_id = ${c.propertyId} AND l.checked_in_at IS NOT NULL AND ${col} BETWEEN ${c.from}::date AND ${c.to}::date ORDER BY l.checked_in_at DESC`.execute(c.trx);
-    const rows: Row[] = r.rows.map((x) => ({ _res: x.rid, at: x.at, conf: x.conf, guest: x.guest, room: x.room, type: x.type, arrival: x.arrival, departure: x.departure, eta: x.eta, adults: x.adults, children: x.children, source: x.source, segment: x.seg, plan: x.plan,
+    const names = await sourceNames(c.trx);
+    const rows: Row[] = r.rows.map((x) => ({ _res: x.rid, at: x.at, conf: x.conf, guest: x.guest, room: x.room, type: x.type, arrival: x.arrival, departure: x.departure, eta: x.eta, adults: x.adults, children: x.children, source: names.get(x.source) ?? x.source, segment: x.seg, plan: x.plan,
       deposit: x.dep, balance: x.bal, registration: regState(Number(x.people), Number(x.ids)), early: x.early ? `Early (${Math.max(0, x.early_min)} min)` : '', by: x.by, bd: x.bd }));
     const early = rows.filter((x) => x.early).length; const noId = rows.filter((x) => x.registration !== 'ID recorded').length; const owing = rows.filter((x) => BigInt(x.balance as string) > 0n).length;
     return { kpis: [{ key: 'n', label: 'Checked in', value: rows.length, type: 'int', definition: 'Room lines checked in within the period.' }, { key: 'early', label: 'Early check-ins', value: early, type: 'int', definition: 'Before the standard check-in time on the arrival date.' },
@@ -45,7 +47,8 @@ export const expectedArrivals: Def = {
     const r = await sql<Record<string, any>>`SELECT r.id AS rid, r.confirmation_no AS conf, g.full_name AS guest, g.vip, ${ROOM_OF} AS room, rt.name AS type, rp.name AS plan, l.arrival::text AS arrival, l.departure::text AS departure, l.adults, l.children, r.source, coalesce((SELECT ms.name FROM market_segment ms WHERE ms.tenant_id = r.tenant_id AND ms.code = r.market_segment), r.market_segment) AS seg,
         to_char(r.expected_arrival, 'HH24:MI') AS eta, r.deposit_required_minor::text AS dep_req, r.deposit_paid_minor::text AS dep, r.at_risk, l.status
       FROM ${FROM_JOIN} WHERE l.tenant_id = ${c.tenantId} AND l.property_id = ${c.propertyId} AND l.status IN ('CONFIRMED','OPTION') AND l.arrival BETWEEN ${c.from}::date AND ${c.to}::date ORDER BY l.arrival, r.expected_arrival NULLS LAST, g.full_name`.execute(c.trx);
-    const rows: Row[] = r.rows.map((x) => ({ _res: x.rid, arrival: x.arrival, eta: x.eta, conf: x.conf, guest: `${x.guest}${x.vip ? ' ★' : ''}`, room: x.room ?? '', type: x.type, departure: x.departure, adults: x.adults, children: x.children, source: x.source, segment: x.seg, plan: x.plan,
+    const names = await sourceNames(c.trx);
+    const rows: Row[] = r.rows.map((x) => ({ _res: x.rid, arrival: x.arrival, eta: x.eta, conf: x.conf, guest: `${x.guest}${x.vip ? ' ★' : ''}`, room: x.room ?? '', type: x.type, departure: x.departure, adults: x.adults, children: x.children, source: names.get(x.source) ?? x.source, segment: x.seg, plan: x.plan,
       depositDue: x.dep_req, deposit: x.dep, flag: x.status === 'OPTION' ? 'Tentative' : x.at_risk ? 'Guarantee at risk' : BigInt(x.dep_req) > BigInt(x.dep) ? 'Deposit gap' : !x.room ? 'No room' : '' }));
     return { kpis: [{ key: 'n', label: 'Expected', value: rows.length, type: 'int', definition: 'Confirmed and tentative lines arriving in the period, not yet checked in.' }, { key: 'noroom', label: 'No room yet', value: rows.filter((x) => !x.room).length, type: 'int', tone: rows.some((x) => !x.room) ? 'warn' : 'ok', definition: 'Lines with no room assigned.' },
         { key: 'risk', label: 'Guarantee at risk', value: r.rows.filter((x) => x.at_risk).length, type: 'int', definition: 'Bookings flagged at risk because the deposit or guarantee is missing.' }],
@@ -104,7 +107,8 @@ export const cancellations: Def = {
         r.penalty_minor::text AS fee, r.penalty_waived_minor::text AS waived_amt, r.penalty_waived AS waived, r.penalty_reason, u.full_name AS by
       FROM ${FROM_JOIN} LEFT JOIN LATERAL (SELECT hh.occurred_at, hh.reason, hh.actor_id FROM reservation_history hh WHERE hh.reservation_room_id = l.id AND hh.to_status IN ('CANCELLED','NO_SHOW') ORDER BY hh.occurred_at DESC LIMIT 1) h ON true LEFT JOIN staff_user u ON u.id = h.actor_id
       WHERE l.tenant_id = ${c.tenantId} AND l.property_id = ${c.propertyId} AND l.status IN (${sql.join(status)}) AND ${col} BETWEEN ${c.from}::date AND ${c.to}::date ORDER BY coalesce(h.occurred_at, r.cancelled_at) DESC NULLS LAST`.execute(c.trx);
-    const rows: Row[] = r.rows.map((x) => { const charged = BigInt(x.fee) - BigInt(x.waived_amt); return { _res: x.rid, at: x.at, conf: x.conf, guest: x.guest, type: x.status === 'NO_SHOW' ? 'No-show' : 'Cancelled', created: x.created, arrival: x.arrival, departure: x.departure, source: x.source, channel: x.channel, room: x.type, plan: x.plan, segment: x.seg,
+    const names = await sourceNames(c.trx);
+    const rows: Row[] = r.rows.map((x) => { const charged = BigInt(x.fee) - BigInt(x.waived_amt); return { _res: x.rid, at: x.at, conf: x.conf, guest: x.guest, type: x.status === 'NO_SHOW' ? 'No-show' : 'Cancelled', created: x.created, arrival: x.arrival, departure: x.departure, source: names.get(x.source) ?? x.source, channel: x.channel, room: x.type, plan: x.plan, segment: x.seg,
       why: x.why, reason: x.code ? (LABELS[x.code as CancelCode] ?? x.code) : 'Not recorded', initiator: x.init ? INIT[x.init] ?? x.init : 'Not recorded', expected: x.total, deposit: x.dep, fee: x.fee, feeStatus: BigInt(x.fee) === 0n ? '' : x.waived ? 'Waived' : BigInt(x.waived_amt) > 0n ? 'Partly waived' : 'Charged', lost: (BigInt(x.total) - charged).toString(), by: x.by }; });
     const sum = (k: string) => rows.reduce((s, x) => s + BigInt(x[k] as string), 0n);
     const out: Result = { kpis: [{ key: 'c', label: 'Cancelled', value: rows.filter((x) => x.type === 'Cancelled').length, type: 'int', definition: 'Room lines cancelled in the period.' }, { key: 'n', label: 'No-shows', value: rows.filter((x) => x.type === 'No-show').length, type: 'int', definition: 'Room lines marked no-show in the period.' },

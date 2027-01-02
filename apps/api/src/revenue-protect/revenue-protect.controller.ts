@@ -62,7 +62,7 @@ export class RevenueProtectController {
   @Put('settings') @RequirePermission('revenue_protect.manage', P)
   saveSettings(@Param('propertyId', uuid()) p: string, @Body() b: unknown) { return this.svc.saveSettings(p, me(), read(S.Settings, b)); }
   @Put('channels/:source') @RequirePermission('revenue_protect.manage', P)
-  saveChannel(@Param('propertyId', uuid()) p: string, @Param('source') source: string, @Body() b: unknown) { return this.svc.saveChannel(p, parse(z.enum(S.OTA_SOURCES), source), me(), read(S.ChannelProfile, b)); }
+  saveChannel(@Param('propertyId', uuid()) p: string, @Param('source') source: string, @Body() b: unknown) { return this.svc.saveChannel(p, parse(S.OtaSource, source), me(), read(S.ChannelProfile, b)); }
 
   // payment policies
   @Get('policies') @RequirePermission('revenue_protect.view', P)

@@ -4,6 +4,7 @@ import { Money } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
+import { SourceCode, checkSource, listSources } from '../reservations/sources.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 
@@ -39,8 +40,6 @@ export class BudgetsService {
   }
 }
 
-export const SOURCES = ['WALK_IN', 'PHONE', 'WHATSAPP', 'WEBSITE', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'CORPORATE', 'TRAVEL_AGENT', 'CRS', 'OTHER'] as const;
-const Source = z.enum(SOURCES);
 const Commission = z.object({ pct: z.number().min(0).max(100) }).strict();
 
 /** The share of room revenue each booking source keeps (online travel agents, travel agents). A source with no entry is 0%. */
@@ -52,12 +51,14 @@ export class CommissionsService {
     return this.tdb.tx(async (trx) => {
       const rows = await trx.selectFrom('source_commission').select(['source', 'pct']).where('property_id', '=', propertyId).execute();
       const by = new Map(rows.map((r) => [r.source, Number(r.pct)]));
-      return { items: SOURCES.map((s) => ({ source: s, pct: by.get(s) ?? 0, set: by.has(s) })) };
+      // a source the business added follows the rate of the built-in one it counts as, until it has its own
+      return { items: (await listSources(trx)).map((s) => ({ source: s.code, pct: by.get(s.code) ?? by.get(s.reportsAs) ?? 0, set: by.has(s.code), ...(!s.builtIn && !by.has(s.code) && by.has(s.reportsAs) ? { follows: s.reportsAs } : {}) })) };
     });
   }
 
   async save(propertyId: string, source: string, userId: string, pct: number) {
     return this.tdb.tx(async (trx) => {
+      await checkSource(trx, source);
       const v = { pct: String(pct), updated_by: userId, updated_at: new Date() };
       await trx.insertInto('source_commission').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, source, ...v } as never).onConflict((oc) => oc.columns(['tenant_id', 'property_id', 'source']).doUpdateSet(v as never)).execute();
       await this.audit.record(trx, { action: 'commission.save', resourceType: 'source_commission', resourceId: `${propertyId}:${source}`, propertyId, after: { source, pct } });
@@ -72,7 +73,7 @@ export class CommissionsController {
   @Get() @RequirePermission('report.view', P)
   list(@Param('propertyId', new ParseUUIDPipe()) pid: string) { return this.svc.list(pid); }
   @Put(':source') @RequirePermission('rate.manage', P)
-  save(@Param('propertyId', new ParseUUIDPipe()) pid: string, @Param('source') source: string, @Body() b: unknown) { return this.svc.save(pid, parse(Source, source), currentTenant().actorId!, parse(Commission, b).pct); }
+  save(@Param('propertyId', new ParseUUIDPipe()) pid: string, @Param('source') source: string, @Body() b: unknown) { return this.svc.save(pid, parse(SourceCode, source), currentTenant().actorId!, parse(Commission, b).pct); }
 }
 
 @Controller('v1/properties/:propertyId/budgets')

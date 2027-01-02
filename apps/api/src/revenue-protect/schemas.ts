@@ -1,8 +1,8 @@
 import { z } from 'zod';
+import { SourceCode, isOta } from '../reservations/sources.js';
 import { CARD_FAILURES, RISK_FACTORS, SEGMENTS, VALIDATED_VIA } from '@hos/revenue-protect';
 
-const SOURCES = ['WALK_IN', 'PHONE', 'WHATSAPP', 'WEBSITE', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'CORPORATE', 'TRAVEL_AGENT', 'CRS', 'OTHER'] as const;
-export const OTA_SOURCES = ['OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER'] as const;
+export const OtaSource = SourceCode.refine(isOta, 'an online travel agency from the list');
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'a date like 2026-12-31');
 const instant = z.string().datetime({ offset: true });
 const minor = z.string().regex(/^\d{1,13}$/, 'an amount in the smallest unit (paisa)');
@@ -61,7 +61,7 @@ export const Requirement = z.object({
   due: Due, lateBookingHours: z.number().int().min(1).max(72).optional(),
 }).strict();
 export const Conditions = z.object({
-  sources: z.array(z.enum(SOURCES)).max(SOURCES.length).optional(), roomTypeIds: z.array(z.string().uuid()).max(50).optional(), ratePlanIds: z.array(z.string().uuid()).max(50).optional(),
+  sources: z.array(SourceCode).max(60).optional(), roomTypeIds: z.array(z.string().uuid()).max(50).optional(), ratePlanIds: z.array(z.string().uuid()).max(50).optional(),
   refundability: z.enum(['NON_REFUNDABLE', 'FLEXIBLE']).optional(),
   minNights: z.number().int().min(1).max(365).optional(), maxNights: z.number().int().min(1).max(365).optional(),
   minRooms: z.number().int().min(1).max(100).optional(), maxRooms: z.number().int().min(1).max(100).optional(),
@@ -80,7 +80,7 @@ export const Policy = z.object({
 export const PolicyEdit = Policy.omit({ key: true, allBranches: true });
 export const Simulate = z.object({
   roomTypeId: z.string().uuid(), ratePlanId: z.string().uuid(), arrival: date, departure: date, adults: z.number().int().min(1).max(20).default(2), rooms: z.number().int().min(1).max(10).default(1),
-  source: z.enum(SOURCES), channel: z.enum(['DIRECT', 'PHONE', 'WALKIN', 'OTA', 'CORPORATE', 'AGENT']), residency: z.enum(['RESIDENT', 'NON_RESIDENT']).default('RESIDENT'),
+  source: SourceCode, channel: z.enum(['DIRECT', 'PHONE', 'WALKIN', 'OTA', 'CORPORATE', 'AGENT']), residency: z.enum(['RESIDENT', 'NON_RESIDENT']).default('RESIDENT'),
   companyId: z.string().uuid().nullish(), guestClasses: z.array(z.enum(['NEW', 'RETURNING', 'VIP', 'CORPORATE', 'PRIOR_NO_SHOW'])).max(5).default(['NEW']),
   /** A draft to try alongside the published policies. */ draftId: z.string().uuid().optional(),
 }).strict();

@@ -9,7 +9,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { renderCommissionStatementHtml, type CommissionStatement } from '../invoices/commission-statement.js';
 import { toCsv } from '../reports/csv.js';
-import { SOURCES } from '../budgets/budgets.js';
+import { SourceCode, checkSource, listSources, sourceNames, sourceParents } from '../reservations/sources.js';
 import { agentView } from '../reservations/agents.js';
 import { parse } from '../common/validate.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -25,8 +25,8 @@ const me = () => currentTenant().actorId!;
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-11-20');
 const amount = z.string().trim().regex(/^\d{1,12}(\.\d{1,2})?$/, 'Use an amount like 15000');
 const Rate = z.object({ pct: z.number().min(0).max(100), effectiveFrom: date.optional(), settlement: z.enum(['WE_PAY', 'THEY_DEDUCT']), base: z.enum(['ROOM', 'ROOM_EXTRAS']).default('ROOM'), onFees: z.boolean().default(false) }).strict();
-const ListQ = z.object({ status: z.enum(['ACCRUED', 'SETTLED', 'CANCELLED']).optional(), month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(), source: z.enum(SOURCES).optional(), agentId: z.string().uuid().optional() });
-const StatementQ = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-11'), source: z.enum(SOURCES).optional(), agentId: z.string().uuid().optional() });
+const ListQ = z.object({ status: z.enum(['ACCRUED', 'SETTLED', 'CANCELLED']).optional(), month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(), source: SourceCode.optional(), agentId: z.string().uuid().optional() });
+const StatementQ = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-11'), source: SourceCode.optional(), agentId: z.string().uuid().optional() });
 const Adjust = z.object({ amount, reason: z.string().trim().min(3).max(300) }).strict();
 const Settle = z.object({ ids: z.array(z.string().uuid()).min(1).max(500), how: z.enum(['PAID', 'DEDUCTED']), actual: amount.optional(), method: z.enum(['CASH', 'BANK_TRANSFER', 'CARD_SLIP', 'WALLET']).optional(), paymentAccountId: z.string().uuid().nullish(), reference: z.string().trim().min(2).max(80), date: date.optional() }).strict();
 /** How a commission was worked out, in words: 10%, or 1,500.00 per booking. */
@@ -51,12 +51,13 @@ export class CommissionAccrualService {
     return this.tdb.tx(async (trx) => {
       const rows = await trx.selectFrom('commission_rate').selectAll().where('property_id', '=', propertyId).orderBy('source').orderBy('effective_from', 'desc').execute();
       const bd = await this.businessDate(trx, propertyId);
-      return { items: SOURCES.map((s) => { const mine = rows.filter((r) => r.source === s); const now = mine.find((r) => String(r.effective_from).slice(0, 10) <= bd) ?? null;
-        return { source: s, current: now ? { pct: Number(now.pct), settlement: now.settlement, base: now.base, onFees: now.on_fees, from: String(now.effective_from).slice(0, 10) } : null, history: mine.map((r) => ({ from: String(r.effective_from).slice(0, 10), pct: Number(r.pct), settlement: r.settlement, base: r.base })) }; }) };
+      return { items: (await listSources(trx)).map(({ code: s, reportsAs, builtIn }) => { const mine = rows.filter((r) => r.source === s); const now = mine.find((r) => String(r.effective_from).slice(0, 10) <= bd) ?? null;
+        return { source: s, ...(!builtIn && !mine.length && rows.some((r) => r.source === reportsAs) ? { follows: reportsAs } : {}), current: now ? { pct: Number(now.pct), settlement: now.settlement, base: now.base, onFees: now.on_fees, from: String(now.effective_from).slice(0, 10) } : null, history: mine.map((r) => ({ from: String(r.effective_from).slice(0, 10), pct: Number(r.pct), settlement: r.settlement, base: r.base })) }; }) };
     });
   }
   async setRate(propertyId: string, source: string, userId: string, i: z.infer<typeof Rate>) {
     return this.tdb.tx(async (trx) => {
+      await checkSource(trx, source);
       const bd = await this.businessDate(trx, propertyId); const from = i.effectiveFrom ?? bd;
       const v = { pct: String(i.pct), settlement: i.settlement, base: i.base, on_fees: i.onFees, created_by: userId };
       await trx.insertInto('commission_rate').values({ tenant_id: currentTenant().tenantId, property_id: propertyId, source, effective_from: from, ...v } as never).onConflict((oc) => oc.columns(['tenant_id', 'property_id', 'source', 'effective_from']).doUpdateSet(v as never)).execute();
@@ -73,12 +74,13 @@ export class CommissionAccrualService {
     const r = [...sorted].reverse().find((x) => String(x.effective_from).slice(0, 10) <= arrival) ?? sorted[0]!; return { pct: Number(r.pct), settlement: r.settlement, base: r.base, onFees: r.on_fees };
   }
   /** Where a booking's commission comes from (D5): a rate plan that earns none stops it; the booking's agent, on the terms the booking keeps, comes first,
-   *  then the booking source's rate; a rate plan with its own percentage puts that in place of a percentage from either (an agent paid a fixed amount keeps it). */
-  private pick(o: { source: string; arrival: string; terms: Terms; plan: Plan | null }, rateRows: RateRow[]): Found | null {
+   *  then the booking source's rate (or that of the source it counts as); a rate plan with its own percentage puts that in place of a percentage from either (an agent paid a fixed amount keeps it). */
+  private pick(o: { source: string; arrival: string; terms: Terms; plan: Plan | null }, rateRows: RateRow[], parents: Map<string, string>): Found | null {
     if (o.plan && !o.plan.commissionable) return null;
     const t = o.terms; let r: Found | null = null;
     if (t.agent) r = { pct: Number(t.apct ?? 0), settlement: t.asettle ?? 'WE_PAY', base: t.abase ?? 'ROOM', onFees: !!t.afees, kind: t.kind ?? 'PERCENT', from: 'AGENT' };
-    else { const s = this.ruleFor(rateRows.filter((x) => x.source === o.source), o.arrival); if (s) r = { ...s, kind: 'PERCENT', from: 'SOURCE' }; }
+    else { const rowsOf = (src: string | undefined) => rateRows.filter((x) => x.source === src); const own = rowsOf(o.source); const s = this.ruleFor(own.length ? own : rowsOf(parents.get(o.source)), o.arrival);       // a source the business added, with no rate of its own, follows the one it counts as
+      if (s) r = { ...s, kind: 'PERCENT', from: 'SOURCE' }; }
     if (r && r.kind === 'PERCENT' && o.plan?.commission_pct != null) r = { ...r, pct: Number(o.plan.commission_pct), from: 'RATE_PLAN' };
     return r;
   }
@@ -93,6 +95,7 @@ export class CommissionAccrualService {
       if (!from) return { accrued: 0, total: '0.00' };
       const cur = (await trx.selectFrom('property').select('currency').where('id', '=', propertyId).executeTakeFirstOrThrow()).currency;
       const rateRows = (await trx.selectFrom('commission_rate').selectAll().where('property_id', '=', propertyId).execute()) as unknown as RateRow[];
+      const parents = await sourceParents(trx);
       const plans = new Map((await trx.selectFrom('rate_plan').select(['id', 'commissionable', 'commission_pct']).where('property_id', '=', propertyId).execute()).map((x) => [x.id, x as Plan]));
       const lines = await sql<Terms & { line: string; res: string; source: string; plan: string; arrival: string; checkout: string; room: string; total: string; conf: string; fixed: string | null; nights: number }>`
         SELECT ra.agent_id AS agent, ra.kind, ra.pct::text AS apct, ra.amount_minor::text AS fixed, ra.base AS abase, ra.settlement AS asettle, ra.on_fees AS afees,
@@ -123,7 +126,7 @@ export class CommissionAccrualService {
         await this.pms.onCommissionAccrual(trx, { propertyId, eventId: a.id, amount: o.amt, date: o.checkout, description: `Commission ${rateText(o.rule.kind, String(o.rule.pct), o.fixed, cur)} on ${o.on === 'FEE' ? 'the fee of ' : ''}${o.conf}`, reference: o.conf }); n++; sum += o.amt;
       };
       for (const l of lines.rows) {
-        const rule = this.pick({ source: l.source, arrival: l.arrival, terms: l, plan: plans.get(l.plan) ?? null }, rateRows); if (!rule) continue;
+        const rule = this.pick({ source: l.source, arrival: l.arrival, terms: l, plan: plans.get(l.plan) ?? null }, rateRows, parents); if (!rule) continue;
         const base = BigInt(rule.base === 'ROOM' ? l.room : l.total);
         if (rule.kind === 'PER_BOOKING') { if (paidOnce.has(l.res)) continue; paidOnce.add(l.res); }
         const amt = rule.kind === 'PERCENT' ? pctOf(base, rule.pct) : BigInt(l.fixed!) * (rule.kind === 'PER_NIGHT' ? BigInt(l.nights) : 1n);
@@ -134,7 +137,7 @@ export class CommissionAccrualService {
         // the rate plan of the rooms that were cancelled or did not come: none of them earning commission stops it; one plan of their own with a percentage gives it
         const ps = (f.plans ?? []).map((id) => plans.get(id)).filter((x): x is Plan => !!x); const live = ps.filter((x) => x.commissionable);
         const plan: Plan | null = ps.length && !live.length ? { commissionable: false, commission_pct: null } : live.length && live.every((x) => x.commission_pct !== null && x.commission_pct === live[0]!.commission_pct) ? live[0]! : null;
-        const rule = this.pick({ source: f.source, arrival: f.arrival, terms: f, plan }, rateRows); if (!rule || rule.kind !== 'PERCENT' || !rule.onFees) continue;     // a fixed amount is for a stay, never for a fee
+        const rule = this.pick({ source: f.source, arrival: f.arrival, terms: f, plan }, rateRows, parents); if (!rule || rule.kind !== 'PERCENT' || !rule.onFees) continue;     // a fixed amount is for a stay, never for a fee
         const base = BigInt(f.fee) - BigInt(f.done); const amt = pctOf(base, rule.pct); if (amt <= 0n) continue;
         await accrue({ res: f.res, line: null, on: 'FEE', source: f.source, agent: f.agent, rule, base, amt, fixed: null, arrival: f.arrival, checkout: bd, conf: f.conf });
       }
@@ -163,7 +166,7 @@ export class CommissionAccrualService {
         agent: r.agent_id ? { id: r.agent_id, name: r.agent! } : null, kind: r.kind, rate: r.rate === null ? null : Money.ofMinor(BigInt(r.rate), cur).toDecimalString(),
         earnedOn: r.earned_on, ruleFrom: r.rule_from, cancelledReason: r.cancelled }));
       const tot = (pred: (x: (typeof rows.rows)[number]) => boolean) => Money.ofMinor(rows.rows.filter(pred).reduce((s, x) => s + BigInt(x.amount), 0n), cur).toDecimalString();
-      const bySource = SOURCES.map((s) => ({ source: s, owed: tot((x) => x.source === s && x.status === 'ACCRUED'), settled: tot((x) => x.source === s && x.status === 'SETTLED') })).filter((x) => x.owed !== '0.00' || x.settled !== '0.00');
+      const bySource = (await listSources(trx)).map(({ code: s }) => ({ source: s, owed: tot((x) => x.source === s && x.status === 'ACCRUED'), settled: tot((x) => x.source === s && x.status === 'SETTLED') })).filter((x) => x.owed !== '0.00' || x.settled !== '0.00');
       const agentIds = [...new Set(rows.rows.map((x) => x.agent_id).filter((x): x is string => !!x))];
       const byAgent = agentIds.map((id) => ({ agent: { id, name: rows.rows.find((x) => x.agent_id === id)!.agent ?? '' }, owed: tot((x) => x.agent_id === id && x.status === 'ACCRUED'), settled: tot((x) => x.agent_id === id && x.status === 'SETTLED') })).sort((a, b) => a.agent.name.localeCompare(b.agent.name));
       return { items, totalOwed: tot((x) => x.status === 'ACCRUED'), totalSettled: tot((x) => x.status === 'SETTLED'), bySource, byAgent };
@@ -195,7 +198,7 @@ export class CommissionAccrualService {
         WHERE a.tenant_id = ${currentTenant().tenantId} AND a.property_id = ${propertyId} AND a.status <> 'CANCELLED' AND to_char(a.checkout_date, 'YYYY-MM') = ${q.month} ${q.source ? sql`AND a.source = ${q.source}` : sql``} ${q.agentId ? sql`AND a.agent_id = ${q.agentId}` : sql``} ORDER BY ag.name NULLS FIRST, a.source, a.checkout_date, r.confirmation_no`.execute(trx);
       const sids = [...new Set(rows.rows.map((r) => r.sid).filter((x): x is string => !!x))];
       const sets = sids.length ? await sql<{ id: string; reference: string; how: string; settled_on: string; accrued: string; actual: string }>`SELECT id::text, reference, how, settled_on::text, accrued_minor::text AS accrued, actual_minor::text AS actual FROM commission_settlement WHERE tenant_id = ${currentTenant().tenantId} AND id = ANY(${sids}::uuid[]) ORDER BY settled_on, reference`.execute(trx) : { rows: [] };
-      const M = (n: bigint) => Money.ofMinor(n, cur).toDecimalString(); const LABEL: Record<string, string> = { OTA_BOOKING_COM: 'Booking.com', OTA_AIRBNB: 'Airbnb', OTA_AGODA: 'Agoda', OTA_OTHER: 'Other OTA', TRAVEL_AGENT: 'Travel agents', CORPORATE: 'Corporate', CRS: 'Reservations office', OTHER: 'Other' };
+      const M = (n: bigint) => Money.ofMinor(n, cur).toDecimalString(); const names = await sourceNames(trx); const LABEL: Record<string, string> = { ...Object.fromEntries(names), TRAVEL_AGENT: 'Travel agents', CRS: 'Reservations office' };
       const keyOf = (r: (typeof rows.rows)[number]) => r.agent_id ?? r.source;                 // an agent has a section of their own, whatever the source of the bookings
       const sections = [...new Set(rows.rows.map(keyOf))].map((key) => {
         const mine = rows.rows.filter((r) => keyOf(r) === key); const src = mine[0]!.source, agent = mine[0]!.agent_id ? { id: mine[0]!.agent_id, name: mine[0]!.agent ?? '', iataCode: mine[0]!.iata } : null; const sum = (f: (r: (typeof mine)[number]) => boolean, k: 'amount' | 'base') => mine.filter(f).reduce((a, r) => a + BigInt(r[k]), 0n);
@@ -259,7 +262,7 @@ export class CommissionAccrualService {
 export class CommissionAccrualController {
   constructor(@Inject(CommissionAccrualService) private readonly svc: CommissionAccrualService) {}
   @Get('rates') @RequirePermission('finance.view', P) rates(@Param('propertyId', uuid()) pid: string) { return this.svc.rates(pid); }
-  @Put('rates/:source') @RequirePermission('rate.manage', P) setRate(@Param('propertyId', uuid()) pid: string, @Param('source') source: string, @Body() b: unknown) { return this.svc.setRate(pid, parse(z.enum(SOURCES), source), me(), parse(Rate, b)); }
+  @Put('rates/:source') @RequirePermission('rate.manage', P) setRate(@Param('propertyId', uuid()) pid: string, @Param('source') source: string, @Body() b: unknown) { return this.svc.setRate(pid, parse(SourceCode, source), me(), parse(Rate, b)); }
   @Get('accruals') @RequirePermission('finance.view', P) list(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { return this.svc.list(pid, parse(ListQ, q)); }
   @Get('agents') @RequirePermission('finance.view', P) agents(@Param('propertyId', uuid()) pid: string) { return this.svc.agents(pid); }
   @Get('statement') @RequirePermission('finance.view', P) statement(@Param('propertyId', uuid()) pid: string, @Query() q: unknown) { return this.svc.statement(pid, parse(StatementQ, q)); }

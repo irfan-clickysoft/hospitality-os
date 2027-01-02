@@ -11,13 +11,13 @@ import { StatusBadge } from '../ui/ds.js';
 import { ErrorLine, Sheet } from '../ui/kit.js';
 import type { ReservationDetail } from './types.js';
 import { homeCountry } from '../lib/home.js';
+import { useSourceCodes } from '../lib/sources.js';
 
 /** Phase 1, work package A6: one screen that prices a stay at every branch and books any of them, and moving a booking to another branch (docs/opera-gap-analysis/01-phase-1-plan.md). */
 interface Amount { amount: string; currency: string }
 interface Option { roomType: { id: string; code: string; name: string }; plan: { id: string; code: string; name: string }; roomsLeft: number; bookable: boolean; totalExTax: Amount; quoteToken?: string; reasons: Array<{ code: string; message: string }> }
 interface Branch { id: string; code: string; name: string; currency: string; businessDate: string; options: Option[]; problem: { code: string; message: string } | null }
 interface GuestHit { id: string; fullName: string; phone: string | null }
-const SOURCES = ['PHONE', 'WHATSAPP', 'WEBSITE', 'CORPORATE', 'TRAVEL_AGENT', 'OTHER'] as const;
 const ik = () => ({ 'idempotency-key': `crs-${Math.random().toString(36).slice(2)}${Date.now()}` });
 
 /** Open a booking at another branch: the app switches to that branch first, so the booking page reads from it. */
@@ -78,7 +78,7 @@ export function AllBranches() {
 function BookHere({ branch, option, onClose, onDone }: { branch: Branch; option: Option; onClose: () => void; onDone: (id: string, conf: string) => void }) {
   const { t } = useT();
   const [q, setQ] = useState(''); const [hits, setHits] = useState<GuestHit[]>([]); const [guest, setGuest] = useState<GuestHit | null>(null);
-  const [name, setName] = useState(''); const [phone, setPhone] = useState(''); const [source, setSource] = useState<(typeof SOURCES)[number]>('PHONE');
+  const [name, setName] = useState(''); const [phone, setPhone] = useState(''); const [source, setSource] = useState('PHONE'); const sourceCodes = useSourceCodes({ drop: ['WALK_IN', 'CRS'], ota: false });
   const a = useAction();
   useEffect(() => { if (q.trim().length < 3) { setHits([]); return; } const h = setTimeout(() => { api<{ items: GuestHit[] }>('GET', `/v1/guests/search?q=${encodeURIComponent(q.trim())}`).then((r) => setHits(r.items.slice(0, 5))).catch(() => setHits([])); }, 300); return () => clearTimeout(h); }, [q]);
   const ready = !!guest || name.trim().length >= 2;
@@ -92,7 +92,7 @@ function BookHere({ branch, option, onClose, onDone }: { branch: Branch; option:
           <label>{t('crs.name')}<input value={name} maxLength={120} onChange={(e) => setName(e.target.value)} /></label>
           <label>{t('crs.phone')}<input value={phone} inputMode="tel" dir="ltr" maxLength={20} onChange={(e) => setPhone(e.target.value)} /></label>
         </div></>)}
-      <label>{t('crs.source')}<select value={source} onChange={(e) => setSource(e.target.value as typeof source)}>{SOURCES.map((s) => <option key={s} value={s}>{t(`src.${s}` as Key)}</option>)}</select></label>
+      <label>{t('crs.source')}<select value={source} onChange={(e) => setSource(e.target.value)}>{sourceCodes.map((s) => <option key={s} value={s}>{t(`src.${s}` as Key)}</option>)}</select></label>
       <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
       <div className="actions"><button className="primary" disabled={!ready || a.busy} onClick={async () => {
         const who = guest ? { guestId: guest.id } : { guest: { fullName: name.trim(), ...(phone.trim() ? { phone: phone.trim() } : {}), nationality: homeCountry() } };
@@ -109,12 +109,12 @@ export function mayMove(r: ReservationDetail, can: (p: string) => boolean, branc
 }
 
 /** Move a booking to another branch: each room is priced there for the same dates and guests, the deposit goes along, and the booking here ends without a fee. */
-export function MoveBranchSheet({ r, onClose }: { r: ReservationDetail; onClose: () => void }) {
+export function MoveBranchSheet({ r, ours, onClose }: { r: ReservationDetail; /** The hotel has no room for the guest and moves them itself (05.09): no fee, and they pay no more than booked. */ ours?: boolean; onClose: () => void }) {
   const { t } = useT(); const { property, properties } = useAuth(); const openAt = useOpenAt();
   const others = properties.filter((p) => p.id !== property!.id && p.status === 'LIVE');
   const live = r.lines.filter((l) => l.status === 'CONFIRMED' || l.status === 'OPTION');
   const [to, setTo] = useState(others[0]?.id ?? ''); const [opts, setOpts] = useState<Record<string, Option[]>>({}); const [pick, setPick] = useState<Record<string, string>>({});
-  const [reason, setReason] = useState(''); const [done, setDone] = useState<{ id: string; conf: string; deposit: Amount | null; agentLeft: { name: string; amount: Amount } | null } | null>(null);
+  const [reason, setReason] = useState(ours ? t('ovs.reason0') : ''); const [done, setDone] = useState<{ id: string; conf: string; deposit: Amount | null; agentLeft: { name: string; amount: Amount } | null } | null>(null);
   const load = useAction(); const a = useAction(); const withStepUp = useStepUp();
   useEffect(() => {
     if (!to) return; setOpts({}); setPick({});
@@ -142,7 +142,7 @@ export function MoveBranchSheet({ r, onClose }: { r: ReservationDetail; onClose:
         </div>
       ) : others.length === 0 ? <p className="muted">{t('mb.noBranch')}</p> : (
         <div className="stack">
-          <p className="muted small">{t('mb.help')}</p>
+          <p className="muted small">{t('mb.help')}</p>{ours && <p className="warnbox small">{t('ovs.branchHelp')}</p>}
           <label>{t('mb.to')}<select value={to} onChange={(e) => setTo(e.target.value)}>{others.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
           <ErrorLine code={load.problem?.code} detail={load.problem?.detail} />
           {live.map((l) => (
@@ -150,12 +150,12 @@ export function MoveBranchSheet({ r, onClose }: { r: ReservationDetail; onClose:
               <select value={pick[l.id] ?? ''} onChange={(e) => setPick({ ...pick, [l.id]: e.target.value })}>
                 <option value="">{load.busy ? t('mb.pricing') : (opts[l.id]?.length ? '—' : t('mb.noRoom'))}</option>
                 {(opts[l.id] ?? []).map((o) => <option key={`${o.roomType.id}:${o.plan.id}`} value={`${o.roomType.id}:${o.plan.id}`}>{o.roomType.name} · {o.plan.name} · {money(o.totalExTax)}</option>)}
-              </select></label>))}
+              </select>{ours && (() => { const o = (opts[l.id] ?? []).find((x) => `${x.roomType.id}:${x.plan.id}` === pick[l.id]); return o ? <span className="small">{t('ovs.bookedAt', { amount: money(l.total) })}{Number(o.totalExTax.amount) > Number(l.total.amount) ? ` ${t('ovs.takeOff', { amount: money({ amount: (Number(o.totalExTax.amount) - Number(l.total.amount)).toFixed(2), currency: l.total.currency }) })}` : ''}</span> : null; })()}</label>))}
           <label>{t('common.reason')}<input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder={t('mb.reasonHint')} /></label>
           <ErrorLine code={a.problem?.code} detail={a.problem?.detail} />
           <div className="actions"><button className="primary" disabled={!ready || a.busy || load.busy} onClick={async () => {
             const lines = live.map((l) => ({ lineId: l.id, quoteToken: (opts[l.id] ?? []).find((o) => `${o.roomType.id}:${o.plan.id}` === pick[l.id])!.quoteToken! }));
-            const x = await a.run(() => withStepUp(() => api<{ to: { reservationId: string; confirmationNo: string }; deposit: Amount | null; agentLeft: { name: string; amount: Amount } | null }>('POST', `/v1/properties/${property!.id}/reservations/${r.id}/move-branch`, { toPropertyId: to, lines, reason: reason.trim() }, ik())));
+            const x = await a.run(() => withStepUp(() => api<{ to: { reservationId: string; confirmationNo: string }; deposit: Amount | null; agentLeft: { name: string; amount: Amount } | null }>('POST', `/v1/properties/${property!.id}/reservations/${r.id}/move-branch`, { toPropertyId: to, lines, reason: reason.trim(), ...(ours ? { initiator: 'PROPERTY' } : {}) }, ik())));
             if (x) setDone({ id: x.to.reservationId, conf: x.to.confirmationNo, deposit: x.deposit, agentLeft: x.agentLeft ?? null });
           }}>{t('mb.move', { branch: branch?.name ?? '' })}</button><button onClick={onClose}>{t('common.cancel')}</button></div>
         </div>)}

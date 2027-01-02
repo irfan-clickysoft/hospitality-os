@@ -30,7 +30,7 @@ export function checkConditions(c: PolicyConditions, f: BookingFacts): Array<{ c
   const t = (condition: ConditionKey, met: boolean) => out.push({ condition, met });
   const nights = f.lines.reduce((a, l) => Math.max(a, l.nights.length), 0);
   const value = f.lines.reduce((a, l) => a + l.totalMinor, ZERO);
-  if (c.sources?.length) t('sources', c.sources.includes(f.source));
+  if (c.sources?.length) t('sources', c.sources.includes(f.source) || (!!f.reportsAs && c.sources.includes(f.reportsAs)));
   if (c.roomTypeIds?.length) t('roomTypeIds', f.lines.some((l) => c.roomTypeIds!.includes(l.roomTypeId)));
   if (c.ratePlanIds?.length) t('ratePlanIds', f.lines.some((l) => c.ratePlanIds!.includes(l.ratePlanId)));
   if (c.refundability) t('refundability', refundability(f) === c.refundability);

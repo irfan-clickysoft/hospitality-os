@@ -1,3 +1,4 @@
+import { sourceNames } from '../reservations/sources.js';
 import { sql } from 'kysely';
 import type { Def, Row } from './types.js';
 import { dec, local, pctOf } from './util.js';
@@ -5,7 +6,6 @@ import { dec, local, pctOf } from './util.js';
 const ROOM = sql.raw(`(SELECT rm.number FROM room_assignment a JOIN room rm ON rm.id = a.room_id WHERE a.assignment_ref = l.id AND a.status IN ('IN_HOUSE','ASSIGNED') ORDER BY a.created_at DESC LIMIT 1)`);
 /** The last room the line had, even after the guest left. */
 const ROOM_EVER = sql.raw(`(SELECT rm.number FROM room_assignment a JOIN room rm ON rm.id = a.room_id WHERE a.assignment_ref = l.id ORDER BY a.created_at DESC LIMIT 1)`);
-const SRC: Record<string, string> = { WALK_IN: 'Walk-in', PHONE: 'Phone', WHATSAPP: 'WhatsApp', WEBSITE: 'Website', OTA_BOOKING_COM: 'Booking.com', OTA_AIRBNB: 'Airbnb', OTA_AGODA: 'Agoda', OTA_OTHER: 'Other OTA', CORPORATE: 'Corporate', TRAVEL_AGENT: 'Travel agent', CRS: 'Reservation system', OTHER: 'Other' };
 const dayDiff = (a: string, b: string) => Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000);
 
 export const inHouse: Def = {
@@ -105,7 +105,8 @@ export const guarantees: Def = {
       FROM reservation r JOIN reservation_room l ON l.tenant_id = r.tenant_id AND l.reservation_id = r.id JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id
       WHERE r.tenant_id = ${c.tenantId} AND r.property_id = ${c.propertyId} AND l.status = 'CONFIRMED' AND (r.deposit_paid_minor < r.deposit_required_minor OR r.at_risk) GROUP BY r.tenant_id, r.id, g.full_name HAVING min(l.arrival) BETWEEN ${c.from}::date AND ${c.to}::date ORDER BY min(l.arrival)`.execute(c.trx);
     const G: Record<string, string> = { NONE: 'None', DEPOSIT: 'Deposit', CARD: 'Card', COMPANY: 'Company', OTA_PREPAID: 'OTA prepaid' };
-    const rows: Row[] = r.rows.map((x): Row => ({ _res: x.rid, arrival: x.arrival, days: dayDiff(x.arrival, bd), guest: x.guest, conf: x.conf, source: SRC[x.source] ?? x.source, guar: G[x.gt] ?? x.gt, req: x.req, paid: x.paid, due: (BigInt(x.req) - BigInt(x.paid)).toString(), dl: x.dl ?? '', risk: x.risk ? 'At risk' : '' }));
+    const names = await sourceNames(c.trx);
+    const rows: Row[] = r.rows.map((x): Row => ({ _res: x.rid, arrival: x.arrival, days: dayDiff(x.arrival, bd), guest: x.guest, conf: x.conf, source: names.get(x.source) ?? x.source, guar: G[x.gt] ?? x.gt, req: x.req, paid: x.paid, due: (BigInt(x.req) - BigInt(x.paid)).toString(), dl: x.dl ?? '', risk: x.risk ? 'At risk' : '' }));
     return { kpis: [{ key: 'n', label: 'Bookings', value: rows.length, type: 'int', definition: 'Bookings missing a deposit or guarantee.' }, { key: 'due', label: 'Deposits due', value: dec(rows.reduce((s, x) => s + (BigInt(x.due as string) > 0n ? BigInt(x.due as string) : 0n), 0n)), type: 'money', definition: 'Required minus paid.' }, { key: 'risk', label: 'At risk', value: rows.filter((x) => x.risk).length, type: 'int', tone: rows.some((x) => x.risk) ? 'warn' : 'ok', definition: 'May be released.' }],
       columns: [{ key: 'arrival', label: 'Arrival', type: 'date' }, { key: 'days', label: 'Days to arrival', type: 'int' }, { key: 'guest', label: 'Guest' }, { key: 'conf', label: 'Booking' }, { key: 'source', label: 'Source', hidden: true }, { key: 'guar', label: 'Guarantee' }, { key: 'req', label: 'Deposit required', type: 'money', total: true }, { key: 'paid', label: 'Paid', type: 'money', total: true }, { key: 'due', label: 'Still due', type: 'money', total: true }, { key: 'dl', label: 'Deadline', type: 'datetime' }, { key: 'risk', label: '', type: 'badge' }], rows };
   },

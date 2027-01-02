@@ -12,7 +12,7 @@ import { OTA_MAY_NOT_ASK } from '../revenue-protect/terms.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { GatewayMerchantsService } from './merchants.service.js';
 import { OnlinePaymentsService, PAYING_MS } from './online-payments.service.js';
-import { OTAS } from './schemas.js';
+import { checkSource, isOta } from '../reservations/sources.js';
 import type * as S from './schemas.js';
 
 const fail = (status: number, code: string, message: string) => new HttpException({ code, message }, status);
@@ -21,7 +21,6 @@ const MINUTE = 60_000;
 export const SETTLE_MS = 10 * MINUTE;
 /** Too little time left to ask for, or remind of, a payment. */
 const MIN_LEFT_MS = 30 * MINUTE;
-const isOta = (s: string) => (OTAS as readonly string[]).includes(s);
 interface Due { id: string; property_id: string; user_id: string; remind_hours: number | null }
 
 /**
@@ -55,6 +54,7 @@ export class DepositRuleService {
       const old = await trx.selectFrom('online_deposit_rule').selectAll().where('property_id', '=', propertyId).forUpdate().executeTakeFirst();
       const since: Record<string, string> = old?.active ? old.sources : {};
       if (i.active && !i.otaTermsRead && i.sources.some((s) => isOta(s) && !since[s])) throw fail(422, 'OTA_TERMS_UNREAD', 'Read the terms of this booking site first: some forbid asking their guests for a payment directly');
+      for (const s of i.sources) if (!since[s]) await checkSource(trx, s);
       // the database's own clock, because it also stamps the bookings this is compared with
       const now = (await sql<{ now: Date }>`SELECT now() AS now`.execute(trx)).rows[0]!.now.toISOString();
       const row = { active: i.active, sources: JSON.stringify(Object.fromEntries(i.sources.map((s) => [s, since[s] ?? now]))), email: i.email, remind_hours: i.remindHours, updated_by: userId, updated_at: sql`now()` as never };

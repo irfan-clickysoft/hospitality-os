@@ -24,7 +24,15 @@ export function errorText(locale: Locale, code: string | undefined): string {
   return key in en ? translate(locale, key) : translate(locale, 'err.generic');
 }
 
-interface Ctx { locale: Locale; setLocale: (l: Locale) => void; suggest: (l: Locale | null | undefined) => void; t: (k: Key, v?: Record<string, string | number>) => string; err: (code?: string) => string }
+/** A booking source as its name is needed: the business's own ones are in no dictionary (lib/sources.tsx loads them). */
+interface NamedSource { code: string; name: string; nameUr: string | null; builtIn: boolean; ota: boolean; reportsAs: string; active: boolean; canSwitchOff: boolean }
+/** The name of a source the business added; before the list is in, its code made readable. */
+export function sourceName(locale: Locale, code: string, sources: NamedSource[]): string {
+  const s = sources.find((x) => x.code === code); if (s) return locale === 'ur' && s.nameUr ? s.nameUr : s.name;
+  const words = code.replace(/^(OTA|DIRECT)_/, '').replace(/_/g, ' ').toLowerCase(); return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+interface Ctx { sources: NamedSource[]; setSources: (s: NamedSource[]) => void; locale: Locale; setLocale: (l: Locale) => void; suggest: (l: Locale | null | undefined) => void; t: (k: Key, v?: Record<string, string | number>) => string; err: (code?: string) => string }
 const LocaleCtx = createContext<Ctx | null>(null);
 const STORE = 'hos.locale';
 const read = (): Locale | null => { try { const v = localStorage.getItem(STORE); return isLocale(v) ? v : null; } catch { return null; } };
@@ -35,7 +43,8 @@ export function LocaleProvider({ initial, onChange, children }: { initial?: Loca
   const setLocale = useCallback((l: Locale) => { setLoc(l); try { localStorage.setItem(STORE, l); } catch { /* private mode */ } onChange?.(l); }, [onChange]);
   // A branch's default language (D7, 03.16): used only while the person has not chosen one on this device, and not remembered as their choice.
   const suggest = useCallback((l: Locale | null | undefined) => { if (isLocale(l) && !read()) setLoc(l); }, []);
-  const value = useMemo<Ctx>(() => ({ locale, setLocale, suggest, t: (k, v) => translate(locale, k, v), err: (c) => errorText(locale, c) }), [locale, setLocale, suggest]);
+  const [sources, setSources] = useState<NamedSource[]>([]);
+  const value = useMemo<Ctx>(() => ({ sources, setSources, locale, setLocale, suggest, t: (k, v) => (k.startsWith('src.') && !(k in en) ? sourceName(locale, k.slice(4), sources) : translate(locale, k, v)), err: (c) => errorText(locale, c) }), [locale, setLocale, suggest, sources]);
   return <LocaleCtx.Provider value={value}>{children}</LocaleCtx.Provider>;
 }
 export function useT(): Ctx { const c = useContext(LocaleCtx); if (!c) throw new Error('LocaleProvider missing'); return c; }

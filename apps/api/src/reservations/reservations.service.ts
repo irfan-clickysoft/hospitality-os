@@ -35,6 +35,7 @@ import { TermsService } from '../revenue-protect/terms.service.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { resolveHolds } from '../night-audit/late-arrivals.js';
 import { followVipArrival, matchRoom, prepareVip, roomFactsAt, roomWantsOf } from '../guests/profile.js';
+import { checkSource } from './sources.js';
 import type * as S from './schemas.js';
 import { allowedActions, deriveStatus, holdsInventory, isActive, nextStatus, type ResAction } from './state-machine.js';
 import { callOffMoves } from '../front-desk/move-calloff.js';
@@ -160,7 +161,7 @@ export class ReservationsService {
   async create(propertyId: string, userId: string, key: string, i: z.infer<typeof S.CreateReservation>) {
     const hash = hashRequest('POST', `/v1/properties/${propertyId}/reservations`, i);
     return this.tdb.tx(async (trx) => {
-      const r = await this.idem.run(trx, key, hash, async () => ({ statusCode: 201, body: await this.createIn(trx, propertyId, userId, i) }));
+      const r = await this.idem.run(trx, key, hash, async () => { await checkSource(trx, i.source, { pick: true }); return { statusCode: 201, body: await this.createIn(trx, propertyId, userId, i) }; });
       return { ...r.body, replayed: r.replayed };
     });
   }
@@ -173,6 +174,7 @@ export class ReservationsService {
     const p = await this.prop(trx, propertyId);
     if (p.status !== 'LIVE') throw new UnprocessableEntityException({ code: 'PROPERTY_NOT_LIVE', message: 'This property is not live yet' });
     const now = this.clock.now();
+    await checkSource(trx, i.source);
     await this.otaReferenceFree(trx, propertyId, i.source, i.externalRef ?? null);
 
     // 1. verify every signed quote and re-price it with today's rates — the client can never choose a price
@@ -420,6 +422,7 @@ export class ReservationsService {
       if (i.source !== undefined && i.source !== res.source) {           // correcting where a booking came from (an old "Other OTA" that was really Airbnb): not once money or commission rests on it
         const used = await sql<{ n: number }>`SELECT ((SELECT count(*) FROM commission_accrual WHERE tenant_id = ${currentTenant().tenantId} AND reservation_id = ${id}) + (SELECT count(*) FROM ota_receivable WHERE tenant_id = ${currentTenant().tenantId} AND reservation_id = ${id}))::int AS n`.execute(trx);
         if (used.rows[0]!.n > 0) throw new HttpException({ code: 'SOURCE_LOCKED', message: 'Commission has already been worked out for this stay, or an OTA fee has been claimed, so its source can no longer be changed' }, 409);
+        await checkSource(trx, i.source, { pick: true });
         m.source = i.source;
       }
       const agentBefore = await this.agents.onBooking(trx, id);

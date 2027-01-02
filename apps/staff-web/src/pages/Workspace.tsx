@@ -50,6 +50,7 @@ import type { Blocker } from './Today.js';
 import { useStay, type Changed, type Stay } from './useStay.js';
 import { bookingLink } from '../lib/booking-link.js';
 import { arrivesNow, type HotelDay } from '../lib/hotel-day.js';
+import { useSourceCodes } from '../lib/sources.js';
 
 const minorOf = (a: { amount: string }) => Math.round(parseFloat(a.amount) * 100);
 type Dialog = null | { kind: 'pay' | 'deposit' | 'charge' | 'void' | 'refund' | 'cancel' | 'noshow' | 'staydiscount' | 'extend' | 'stayon' | 'changeover' | 'edit' | 'pdiscount' | 'waive' | 'askonline' | 'cameback'; request?: OnlineRequest; paymentId?: string; postingId?: string; lineId?: string };
@@ -104,6 +105,7 @@ function ContextRail({ stay }: { stay: Stay }) {
   const { can, property, properties } = useAuth();
   const { r, line, room, folio } = stay;
   const [srcMsg, setSrcMsg] = useState<string | null>(null); const [copying, setCopying] = useState(false); const [moving, setMoving] = useState(false);
+  const sourceCodes = useSourceCodes({ keep: r?.source });
   if (!r || !line) return <section className="rail-ctx" aria-label={t('ws.context')}><Skeleton rows={4} /></section>;
   const bal = folio.data?.folio?.balance;
   const phone = r.guest.phone; const wa = whatsappNumber(phone);
@@ -113,7 +115,7 @@ function ContextRail({ stay }: { stay: Stay }) {
         <p><strong>{r.guest.fullName}</strong>{r.guest.vip && <> <StatusBadge tone="info" icon="info">{t('q.vip')}</StatusBadge></>} <MemberBadge guestId={r.guest.id} /></p>
         <p className="small muted">{r.guest.nationality ?? ''}{r.guest.nationality ? ' · ' : ''}{can('reservation.modify')
           ? <select aria-label={t('ws.source')} value={r.source} onChange={async (e) => { setSrcMsg(null); try { await api('PATCH', `/v1/properties/${property!.id}/reservations/${r.id}`, { source: e.target.value, version: r.version }); stay.refresh(); } catch (err) { setSrcMsg(err instanceof ApiError ? t(`err.${err.code}` as Key) : t('err.network')); } }}>
-            {['WALK_IN', 'PHONE', 'WHATSAPP', 'WEBSITE', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'CORPORATE', 'TRAVEL_AGENT', 'CRS', 'OTHER'].map((x) => <option key={x} value={x}>{t(`src.${x}` as Key)}</option>)}</select>
+            {sourceCodes.map((x) => <option key={x} value={x}>{t(`src.${x}` as Key)}</option>)}</select>
           : t(`src.${r.source}` as Key)}</p>
         {srcMsg && <p className="small" role="alert">{srcMsg}</p>}
         <SegmentLine r={r} onChanged={stay.refresh} />

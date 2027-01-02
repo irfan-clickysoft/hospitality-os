@@ -28,8 +28,8 @@ The score is the one in the register: each feature counts 100 when completed, 75
 | After Track A | 70% | 82% |
 | After Tracks A and C | 71% | 82% |
 | After all of Phase 1 | **74%** | **87%** |
-| Now, 29 December 2026: Track A, Phase 2's Track D and F1, and the booking page (B2) built | 86% | 90% |
-| After the rest of Phase 1 (B1, B3, B4, C1, C2), from now | 89% | 94% |
+| 2 January 2027: Track A, Phase 2's Track D and F1, the booking page (B2), and B1's booking sources and oversold nights built | 86% | 91% |
+| After the rest of Phase 1 (what is left of B1, B3, B4, C1, C2), from now | 89% | 94% |
 
 Measured over 538 features. On 26 December 2026 the [review of Oracle's data sheet](02-property-management-datasheet-review.md) added 25, so the percentages are lower although nothing got worse; four of them then joined Phase 1. Over the earlier 513 features the same steps read 67% and 76% at the start, and 76% and 89% after Phase 1.
 
@@ -245,6 +245,13 @@ The weeks of Track A count from 4 January 2027 for a team of two backend enginee
 - Connections, credentials and per-OTA settings are kept per property (blueprint F.3).
 - A worklist of oversold nights, with the walk procedure, exists before any OTA booking is imported.
 
+**Partly built, 2 January 2027.** The two parts that wait for no decision are done; migration 0205.
+
+- **Booking sources (04.17, 11.14).** One list per business, under Administration. The built-in sources are always there, and the ones a hotel does not use can be switched off. A hotel adds its own: a booking site (Expedia, Trip.com and Vrbo in one press) or a way guests come directly. Each of them counts as a built-in source in totals, and a new booking site follows the commission rate and payment policies of "Other OTA" until it has its own. Two things are *not* followed, on purpose: who collects the guest's money for that site, and asking its guests for a deposit by itself. Both start as unknown or off. This closes AUD-D06.
+- **Oversold nights (05.09).** A list under Reservations of the nights with more bookings than rooms, with the steps of the hotel's own procedure ([H.8](../channel-manager/H-integration-workflows.md)), what is free in the hotel and at the other branches, and the bookings in the order to ask. A guest can be moved to a sister branch or to another hotel without a cancellation fee, and what it cost is kept. A guest with children, a VIP, a returning guest or one with a special request needs a manager. The list shows only what is on the booking and says what it cannot know. Nights nobody has dealt with are in the inbox.
+
+Still waiting for N-01, N-07 and N-15: connections, credentials and per-OTA settings (10.01, 10.17).
+
 ### B2
 
 **Booking page.** Track B. Starts when: N-03, N-04 and N-05 answered.
@@ -367,7 +374,8 @@ A feature counts as completed in the register only when all of these hold:
 | A8 | Done | [251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) | Housekeeping share-out by credits, floor and skill; room discrepancies (12.05, 12.14); migration 0135 |
 | M (01.01) | Done, closed with A1–A8 | [251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) | Stay360 PMS roll-up |
 | B2 | Built; not yet live | [258](https://github.com/irfan-clickysoft/hospitality-os/pull/258), [259](https://github.com/irfan-clickysoft/hospitality-os/pull/259), [260](https://github.com/irfan-clickysoft/hospitality-os/pull/260) | The booking page, built on main under its own plan (docs/booking-page.md) after N-03 and N-05 were answered: 10.04 and 30.03 completed. Off for every branch until a manager turns it on; live at one property once the pilot at Creek has passed (docs/booking-page-pilot.md) |
-| B1, B3, B4 | Waiting for gate | – | Founder's channel decisions (N-01, N-07, N-15) and a signed provider contract |
+| B1 | Partly done | – | Booking sources and oversold nights (04.17, 11.14, 05.09); migration 0205. 10.01 and 10.17 wait for N-01, N-07, N-15 |
+| B3, B4 | Waiting for gate | – | Founder's channel decisions (N-01, N-07, N-15) and a signed provider contract |
 | C1 | Waiting for gate | – | Owner signs off PayFast testing |
 | C2 | Waiting for gate | – | Meta business verification |
 

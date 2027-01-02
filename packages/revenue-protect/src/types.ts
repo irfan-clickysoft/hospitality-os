@@ -1,7 +1,8 @@
 /** Plain data for the Revenue Protect engine. The API loads it; nothing here touches I/O. Money is bigint minor units; in stored JSON, decimal strings of minor units. */
 import type { Risk, RiskLevel } from './risk.js';
 
-export type Source = 'WALK_IN' | 'PHONE' | 'WHATSAPP' | 'WEBSITE' | 'OTA_BOOKING_COM' | 'OTA_AIRBNB' | 'OTA_AGODA' | 'OTA_OTHER' | 'CORPORATE' | 'TRAVEL_AGENT' | 'CRS' | 'OTHER';
+/** A code from the business's list of booking sources: OTA_… for an online travel agency. */
+export type Source = string;
 export type Channel = 'DIRECT' | 'PHONE' | 'WALKIN' | 'OTA' | 'CORPORATE' | 'AGENT';
 /** How the hotel knows the guest. Never nationality, residency or any personal characteristic. */
 export type GuestClass = 'NEW' | 'RETURNING' | 'VIP' | 'CORPORATE' | 'PRIOR_NO_SHOW';
@@ -84,7 +85,9 @@ export interface LineFacts {
   checkInMs: number;
 }
 export interface BookingFacts {
-  propertyId: string; source: Source; channel: Channel; companyId: string | null; guestClasses: GuestClass[];
+  propertyId: string; source: Source;
+  /** The built-in source that one the business added counts as: a policy for it is for this one too. */ reportsAs?: Source;
+  channel: Channel; companyId: string | null; guestClasses: GuestClass[];
   currency: string;
   /** The hotel's business date when booked, and the instant. */
   bookedOn: string; bookedAtMs: number;

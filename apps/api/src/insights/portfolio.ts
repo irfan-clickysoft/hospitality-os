@@ -1,3 +1,4 @@
+import { sourceNames } from '../reservations/sources.js';
 import { sql } from 'kysely';
 import type { Col, Kpi, Result, Row, Trx } from './types.js';
 import { dec, pctOf } from './util.js';
@@ -98,7 +99,6 @@ export const mix: PDef = {
   },
 };
 
-const SRC: Record<string, string> = { WALK_IN: 'Walk-in', PHONE: 'Phone', WHATSAPP: 'WhatsApp', WEBSITE: 'Website', OTA_BOOKING_COM: 'Booking.com', OTA_AIRBNB: 'Airbnb', OTA_AGODA: 'Agoda', OTA_OTHER: 'Other OTA', CORPORATE: 'Corporate', TRAVEL_AGENT: 'Travel agent', CRS: 'Reservation system', OTHER: 'Other' };
 export const channels: PDef = {
   id: 'portfolio-channels', name: 'Cross-property channel and corporate performance', kind: 'analytical', range: 'month',
   params: [{ key: 'group', label: 'Show', default: 'source', options: [{ value: 'source', label: 'Booking source' }, { value: 'company', label: 'Company' }, { value: 'agent', label: 'Travel agent' }] }],
@@ -110,7 +110,8 @@ export const channels: PDef = {
       FROM stay_night n JOIN reservation_room l ON l.tenant_id = n.tenant_id AND l.id = n.reservation_room_id JOIN reservation r ON r.tenant_id = l.tenant_id AND r.id = l.reservation_id LEFT JOIN company co ON co.tenant_id = r.tenant_id AND co.id = r.company_id LEFT JOIN reservation_agent ra ON ra.tenant_id = r.tenant_id AND ra.reservation_id = r.id LEFT JOIN booking_agent ag ON ag.tenant_id = ra.tenant_id AND ag.id = ra.agent_id
       WHERE n.tenant_id = ${c.tenantId} AND n.property_id = ANY(${c.ids}::uuid[]) AND n.business_date BETWEEN ${c.from}::date AND ${c.to}::date AND l.status IN ('CONFIRMED','CHECKED_IN','CHECKED_OUT') GROUP BY 1, 2`.execute(c.trx);
     const company = c.params.group === 'company' || c.params.group === 'agent'; const agent = c.params.group === 'agent'; const map = new Map<string, { nights: number; rev: bigint; by: Map<string, bigint> }>();
-    for (const x of r.rows) { const k = company ? x.k : SRC[x.k] ?? x.k; const e = map.get(k) ?? { nights: 0, rev: 0n, by: new Map() }; e.nights += x.nights; e.rev += BigInt(x.rev); e.by.set(x.pid, (e.by.get(x.pid) ?? 0n) + BigInt(x.rev)); map.set(k, e); }
+    const names = await sourceNames(c.trx);
+    for (const x of r.rows) { const k = company ? x.k : names.get(x.k) ?? x.k; const e = map.get(k) ?? { nights: 0, rev: 0n, by: new Map() }; e.nights += x.nights; e.rev += BigInt(x.rev); e.by.set(x.pid, (e.by.get(x.pid) ?? 0n) + BigInt(x.rev)); map.set(k, e); }
     const total = [...map.values()].reduce((t, e) => t + e.rev, 0n);
     const rows: Row[] = [...map.entries()].sort((a, b) => (a[1].rev < b[1].rev ? 1 : -1)).map(([k, e]) => { const best = [...e.by.entries()].sort((a, b) => (a[1] < b[1] ? 1 : -1))[0]; return { what: k, props: e.by.size, nights: e.nights, rev: e.rev.toString(), adr: e.nights ? (e.rev / BigInt(e.nights)).toString() : '0', share: total > 0n ? Math.round(Number((e.rev * 1000n) / total)) / 10 : 0, top: best ? name(c, best[0]) : '' }; });
     const tn = rows.reduce((t, x) => t + num(x.nights), 0);

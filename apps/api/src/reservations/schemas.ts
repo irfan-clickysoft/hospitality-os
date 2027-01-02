@@ -3,10 +3,10 @@ import { DiscountReason } from '../discounts/schemas.js';
 import { z } from 'zod';
 import { businessDate, uuid } from '../property-setup/schemas.js';
 import { CreateGuest } from '../guests/schemas.js';
+import { SourceCode } from './sources.js';
 
 /** A time of day, 24-hour, as in the property's own clock. */
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 14:30');
-export const SOURCES = ['WALK_IN', 'PHONE', 'WHATSAPP', 'WEBSITE', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'CORPORATE', 'TRAVEL_AGENT', 'CRS', 'OTHER'] as const;
 const text = (n: number) => z.string().max(n).nullish();
 /** A reference from outside (an OTA's booking number). Spaces around it do not count, and an empty one is none. */
 const reference = z.string().trim().max(80).transform((v) => v || null).nullish();
@@ -16,7 +16,7 @@ export const CreateReservation = z.object({
   guestId: uuid.optional(),
   guest: CreateGuest.optional(),
   lines: z.array(z.object({ quoteToken: z.string().min(40).max(4000) })).min(1).max(10),
-  source: z.enum(SOURCES),
+  source: SourceCode,
   /** Why a discount on any of the rooms was given. Required when a room carries a discount (an approved discount brings its own). */
   discountReason: DiscountReason.optional(),
   /** A code from the business's market segments. Left out, it is filled in from the source, company or group. */
@@ -40,7 +40,7 @@ export const CreateReservation = z.object({
   holdIds: z.array(uuid).max(10).optional(),
 }).refine((v) => (v.guestId ? 1 : 0) + (v.guest ? 1 : 0) === 1, { message: 'provide either guestId or guest' });
 
-export const UpdateReservation = z.object({ source: z.enum(SOURCES).optional(), expectedArrival: z.union([hhmm, z.literal(''), z.null()]).optional(), notesInternal: text(2000), notesGuest: text(2000), specialRequests: text(2000), externalRef: reference, marketSegment: z.string().trim().min(1).max(30).optional(), /** null takes the agent off */ agentId: uuid.nullable().optional(), version: z.number().int() });
+export const UpdateReservation = z.object({ source: SourceCode.optional(), expectedArrival: z.union([hhmm, z.literal(''), z.null()]).optional(), notesInternal: text(2000), notesGuest: text(2000), specialRequests: text(2000), externalRef: reference, marketSegment: z.string().trim().min(1).max(30).optional(), /** null takes the agent off */ agentId: uuid.nullable().optional(), version: z.number().int() });
 export const ModifyLine = z.object({
   arrival: businessDate.optional(), departure: businessDate.optional(), roomTypeId: uuid.optional(),
   adults: z.number().int().min(1).max(20).optional(), children: z.number().int().min(0).max(20).optional(), extraBeds: z.number().int().min(0).max(5).optional(),
@@ -60,7 +60,7 @@ export const AssignRoom = z.object({ roomId: uuid });
 export const AvailableRoomsQuery = z.object({ roomTypeId: uuid.optional(), arrival: businessDate, departure: businessDate, guestId: uuid.optional(), bedWish: z.enum(['TWIN', 'DOUBLE']).optional() });
 export const ListQuery = z.object({
   status: z.enum(['OPTION', 'CONFIRMED', 'CHECKED_IN', 'CHECKED_OUT', 'CANCELLED', 'NO_SHOW']).optional(), view: z.enum(['arrivals', 'departures', 'in-house']).optional(), date: businessDate.optional(),
-  arrivalFrom: businessDate.optional(), arrivalTo: businessDate.optional(), q: z.string().max(80).optional(), source: z.enum(SOURCES).optional(), segment: z.string().trim().min(1).max(30).optional(), atRisk: z.enum(['true', 'false']).optional(),
+  arrivalFrom: businessDate.optional(), arrivalTo: businessDate.optional(), q: z.string().max(80).optional(), source: SourceCode.optional(), segment: z.string().trim().min(1).max(30).optional(), atRisk: z.enum(['true', 'false']).optional(),
   /** Only the bookings a travel agent brought (D5). */
   agentId: uuid.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25), cursor: z.string().max(200).optional(),

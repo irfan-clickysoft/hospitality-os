@@ -9,6 +9,7 @@ import { useRoute, useSetQuery } from '../shell/router.js';
 import { useAuth, useLive } from '../state.js';
 import { CashAccounts } from './CashAccounts.js';
 import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
+import { useSourceCodes } from '../lib/sources.js';
 
 const fmt = (v: string) => { const [i, d] = v.split('.'); return `${i!.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${d ? `.${d}` : ''}`; };
 const today = (bd: string) => bd;
@@ -944,9 +945,8 @@ export function FinFiles({ kind, id }: { kind: 'vouchers' | 'requests' | 'books'
   );
 }
 
-interface CRate { source: string; current: { pct: number; settlement: 'WE_PAY' | 'THEY_DEDUCT'; base: 'ROOM' | 'ROOM_EXTRAS'; onFees?: boolean; from: string } | null; history: Array<{ from: string; pct: number; settlement: string; base: string }> }
+interface CRate { source: string; follows?: string; current: { pct: number; settlement: 'WE_PAY' | 'THEY_DEDUCT'; base: 'ROOM' | 'ROOM_EXTRAS'; onFees?: boolean; from: string } | null; history: Array<{ from: string; pct: number; settlement: string; base: string }> }
 interface CAcc { id: string; confirmationNo: string; guest: string; source: string; settlement: 'WE_PAY' | 'THEY_DEDUCT'; base: string; pct: number; amount: string; arrival: string; checkout: string; status: 'ACCRUED' | 'SETTLED' | 'CANCELLED'; reason: string | null; earnedOn?: 'STAY' | 'FEE'; ruleFrom?: 'SOURCE' | 'AGENT' | 'RATE_PLAN'; cancelledReason?: string | null; agent: { id: string; name: string } | null; kind: 'PERCENT' | 'PER_BOOKING' | 'PER_NIGHT'; rate: string | null }
-const COMMISSIONABLE = ['OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'TRAVEL_AGENT', 'CORPORATE', 'CRS', 'OTHER'];
 
 /** What online travel agents and agents earn: the rate for each source (it changes over time), the commission on every completed stay, and clearing it — paid against their invoice, or kept by them out of what they pay us. */
 export function FinCommissions() {
@@ -954,7 +954,7 @@ export function FinCommissions() {
   const query = useRoute().query; const asked = query.get('branch');            // "See and pay" on the agents list opens one agent at one branch
   const [pid, setPid] = useState(asked && branches.some((b) => b.id === asked) ? asked : property!.id); const [agent, setAgent] = useState(query.get('agent') ?? ''); const [agents, setAgents] = useState<Array<{ id: string; name: string }>>([]);
   const base = `/v1/properties/${pid}/commission`; const [matching, setMatching] = useState(false); const [smonth, setSmonth] = useState(property!.businessDate.slice(0, 7)); const [ssource, setSsource] = useState('');
-  const [rates, setRates] = useState<CRate[] | null>(null); const [acc, setAcc] = useState<{ items: CAcc[]; totalOwed: string; totalSettled: string; bySource: Array<{ source: string; owed: string; settled: string }>; byAgent?: Array<{ agent: { id: string; name: string }; owed: string; settled: string }> } | null>(null);
+  const commissionable = useSourceCodes({ drop: ['WALK_IN', 'PHONE', 'WHATSAPP', 'WEBSITE'], all: true }); const [rates, setRates] = useState<CRate[] | null>(null); const [acc, setAcc] = useState<{ items: CAcc[]; totalOwed: string; totalSettled: string; bySource: Array<{ source: string; owed: string; settled: string }>; byAgent?: Array<{ agent: { id: string; name: string }; owed: string; settled: string }> } | null>(null);
   const [status, setStatus] = useState<'ACCRUED' | 'SETTLED' | 'CANCELLED' | ''>('ACCRUED'); const [month, setMonth] = useState(''); const [sel, setSel] = useState<Record<string, boolean>>({}); const [msg, setMsg] = useState<string | null>(null);
   const [rf, setRf] = useState({ source: 'OTA_BOOKING_COM', pct: '', from: property!.businessDate, settlement: 'WE_PAY', base: 'ROOM', onFees: false });
   const [settling, setSettling] = useState<{ how: 'PAID' | 'DEDUCTED'; ids: string[]; accrued: string } | null>(null); const [sf, setSf] = useState({ method: 'BANK_TRANSFER', actual: '', reference: '' });
@@ -971,12 +971,12 @@ export function FinCommissions() {
       <ErrorLine code={problem?.code} detail={problem?.detail} />{msg && <p className="okbox" role="status">{msg}</p>}
       <h3>{t('cm.rates')}</h3>
       <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('cm.otaSource')}</th><th scope="col">{t('cm.rate')}</th><th scope="col">{t('cm.settledBy')}</th><th scope="col">{t('cm.history')}</th></tr></thead>
-        <tbody>{rates.filter((r) => COMMISSIONABLE.includes(r.source) && (r.current || r.history.length > 0)).length === 0 && <tr><td colSpan={4} className="muted">{t('fin.none')}</td></tr>}
-          {rates.filter((r) => COMMISSIONABLE.includes(r.source) && r.history.length > 0).map((r) => <tr key={r.source}><th scope="row">{t(`src.${r.source}` as never)}</th><td dir="ltr">{r.current ? `${r.current.pct}%` : '—'}{r.current?.onFees ? <span className="muted small"> · {t('ag.onFeesShort')}</span> : null}</td><td>{r.current ? t(`cm.st.${r.current.settlement}` as never) : '—'}</td><td className="small" dir="ltr">{r.history.map((h) => `${h.from}: ${h.pct}%`).join(' · ')}</td></tr>)}</tbody></table></div>
+        <tbody>{rates.filter((r) => commissionable.includes(r.source) && (r.current || r.history.length > 0)).length === 0 && <tr><td colSpan={4} className="muted">{t('fin.none')}</td></tr>}
+          {rates.filter((r) => commissionable.includes(r.source) && (r.history.length > 0 || r.follows)).map((r) => <tr key={r.source}><th scope="row">{t(`src.${r.source}` as never)}{r.follows && <span className="muted small"> · {t('bs.follows', { name: t(`src.${r.follows}` as never) })}</span>}</th><td dir="ltr">{r.current ? `${r.current.pct}%` : '—'}{r.current?.onFees ? <span className="muted small"> · {t('ag.onFeesShort')}</span> : null}</td><td>{r.current ? t(`cm.st.${r.current.settlement}` as never) : '—'}</td><td className="small" dir="ltr">{r.history.map((h) => `${h.from}: ${h.pct}%`).join(' · ')}</td></tr>)}</tbody></table></div>
       {can('rate.manage') && (
         <form className="card inner stack" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('PUT', `${base}/rates/${rf.source}`, { pct: Number(rf.pct), effectiveFrom: rf.from, settlement: rf.settlement, base: rf.base, onFees: rf.onFees }))) { setRf({ ...rf, pct: '' }); void load(); } }}>
           <h4>{t('cm.setRate')}</h4>
-          <div className="grid2"><label>{t('cm.otaSource')}<select value={rf.source} onChange={(e) => setRf({ ...rf, source: e.target.value })}>{COMMISSIONABLE.map((s) => <option key={s} value={s}>{t(`src.${s}` as never)}</option>)}</select></label><label>{t('cm.rate')} (%)<input inputMode="decimal" value={rf.pct} onChange={(e) => setRf({ ...rf, pct: clean(e.target.value) })} dir="ltr" /></label></div>
+          <div className="grid2"><label>{t('cm.otaSource')}<select value={rf.source} onChange={(e) => setRf({ ...rf, source: e.target.value })}>{commissionable.map((s) => <option key={s} value={s}>{t(`src.${s}` as never)}</option>)}</select></label><label>{t('cm.rate')} (%)<input inputMode="decimal" value={rf.pct} onChange={(e) => setRf({ ...rf, pct: clean(e.target.value) })} dir="ltr" /></label></div>
           <div className="grid2"><label>{t('cm.from')}<input type="date" value={rf.from} onChange={(e) => setRf({ ...rf, from: e.target.value })} dir="ltr" /></label><label>{t('cm.settledBy')}<select value={rf.settlement} onChange={(e) => setRf({ ...rf, settlement: e.target.value })}><option value="WE_PAY">{t('cm.st.WE_PAY')}</option><option value="THEY_DEDUCT">{t('cm.st.THEY_DEDUCT')}</option></select></label></div>
           <label>{t('cm.base')}<select value={rf.base} onChange={(e) => setRf({ ...rf, base: e.target.value })}><option value="ROOM">{t('cm.base.ROOM')}</option><option value="ROOM_EXTRAS">{t('cm.base.ROOM_EXTRAS')}</option></select></label>
           <label className="check"><input type="checkbox" checked={rf.onFees} onChange={(e) => setRf({ ...rf, onFees: e.target.checked })} /> {t('ag.onFees')}</label>
@@ -988,7 +988,7 @@ export function FinCommissions() {
       <h3>{t('cm.statementTitle')}</h3>
       <p className="muted small">{t('cm.statementHelp')}</p>
       <div className="row"><label>{t('fin.month')}<input type="month" value={smonth} onChange={(e) => setSmonth(e.target.value)} dir="ltr" /></label>
-        <label>{t('cm.otaSource')}<select value={ssource} onChange={(e) => setSsource(e.target.value)}><option value="">{t('fin.all')}</option>{COMMISSIONABLE.map((x) => <option key={x} value={x}>{t(`src.${x}` as never)}</option>)}</select></label>{agentPick}
+        <label>{t('cm.otaSource')}<select value={ssource} onChange={(e) => setSsource(e.target.value)}><option value="">{t('fin.all')}</option>{commissionable.map((x) => <option key={x} value={x}>{t(`src.${x}` as never)}</option>)}</select></label>{agentPick}
         <a className="button" href={`${base}/statement/print?${new URLSearchParams({ month: smonth, ...(ssource ? { source: ssource } : {}), ...(agent ? { agentId: agent } : {}) })}`} target="_blank" rel="noreferrer">{t('cm.printStatement')}</a>
         <a className="button" href={`${base}/statement/csv?${new URLSearchParams({ month: smonth, ...(ssource ? { source: ssource } : {}), ...(agent ? { agentId: agent } : {}) })}`} download>{t('cm.downloadCsv')}</a></div>
       <h3>{t('cm.stays')}</h3>
@@ -1016,12 +1016,11 @@ export function FinCommissions() {
 
 interface OmRow { row: number; ref: string; guest: string; status: string; errors: string[]; confirmationNo: string | null; commission: string | null; accrued: string | null; difference: string | null; outcome?: string }
 interface OmResult { summary: { total: number; matched: number; differs: number; notFound: number; notAccrued: number; alreadySettled: number; invalid: number; how: 'PAID' | 'DEDUCTED' | null; willSettle: number; statementTotal: string; accruedTotal: string }; rows: OmRow[]; settled?: number; difference?: string }
-const OM_SOURCES = ['OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'TRAVEL_AGENT'];
 
 /** Match what an OTA sent (a payout statement, or its commission invoice) to our bookings and to the commission already worked out: exact rows are settled, the rest are shown with their difference. */
 function OtaMatch({ base, bd, onClose, onDone }: { base: string; bd: string; onClose: () => void; onDone: () => void }) {
   const { t } = useT(); const withStepUp = useStepUp(); const { busy, problem, run, clear } = useAction();
-  const [f, setF] = useState({ source: 'OTA_AIRBNB', reference: '', date: bd, method: 'BANK_TRANSFER', adjust: false }); const [text, setText] = useState('');
+  const omSources = [...useSourceCodes({ ota: true, all: true }), 'TRAVEL_AGENT']; const [f, setF] = useState({ source: 'OTA_AIRBNB', reference: '', date: bd, method: 'BANK_TRANSFER', adjust: false }); const [text, setText] = useState('');
   const [pv, setPv] = useState<OmResult | null>(null); const [done, setDone] = useState<OmResult | null>(null);
   const parsed = tableToRows('otastmt', parseTable(text)); const reset = () => { setPv(null); setDone(null); clear(); };
   const body = () => ({ source: f.source, reference: f.reference.trim(), date: f.date, rows: parsed.rows, adjust: f.adjust, ...(pv?.summary.how === 'PAID' ? { method: f.method } : {}) });
@@ -1031,7 +1030,7 @@ function OtaMatch({ base, bd, onClose, onDone }: { base: string; bd: string; onC
   return (
     <Sheet title={t('om.title')} onClose={onClose} wide>
       <p className="muted small">{t('om.help')}</p><p className="muted small" dir="ltr">{FIELDS.otastmt.join(' · ')}</p>
-      <div className="grid2"><label>{t('cm.otaSource')}<select value={f.source} onChange={(e) => { setF({ ...f, source: e.target.value }); reset(); }}>{OM_SOURCES.map((x) => <option key={x} value={x}>{t(`src.${x}` as never)}</option>)}</select></label>
+      <div className="grid2"><label>{t('cm.otaSource')}<select value={f.source} onChange={(e) => { setF({ ...f, source: e.target.value }); reset(); }}>{omSources.map((x) => <option key={x} value={x}>{t(`src.${x}` as never)}</option>)}</select></label>
         <label>{t('om.reference')}<input value={f.reference} onChange={(e) => { setF({ ...f, reference: e.target.value }); reset(); }} maxLength={80} dir="ltr" /></label></div>
       <div className="grid2"><label>{t('om.date')}<input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} dir="ltr" /></label>
         {pv?.summary.how === 'PAID' && <label>{t('cm.method')}<select value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}>{['BANK_TRANSFER', 'CARD_SLIP', 'WALLET', 'CASH'].map((m) => <option key={m} value={m}>{t(`pay.m.${m}` as never)}</option>)}</select></label>}</div>

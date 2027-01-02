@@ -4,6 +4,7 @@ import type { DB } from '@hos/db';
 import { Money, addDays, diffDays, nightsOf, zonedToUtcMs } from '@hos/domain-types';
 import { FEATURES, LEAD_BANDS, TIERS, bookingRisk, decideTerms, freeCancelEndsMs, isOtaSource, leadBand, reapplyTerms, refundability, riskSettings, type BookingFacts, type History, type LeadBand, type Risk, type RiskSettings, type ChannelProfile, type Feature, type GuestClass, type PaymentPolicy, type PolicyRequirement, type TermsSnapshot } from '@hos/revenue-protect';
 import { CLOCK, type ClockLike } from '../common/clock.js';
+import { sourceParents } from '../reservations/sources.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 
 type Trx = Transaction<DB>;
@@ -125,6 +126,7 @@ export class TermsService {
     const features = await this.features(trx);
     const record = await this.guestRecord(trx, o.propertyId, o.guestId);
     const facts = this.facts(p, { ...o, guestClasses: classesOf(record, o.vip, o.companyId), bookedAtMs: this.clock.now() }, lines);
+    facts.reportsAs = (await sourceParents(trx)).get(o.source);
     // its risk when made (with risk levels in the plan): a policy may be aimed at it, and the follow-up is run more closely for a high one
     if (features.has('RP_RISK')) facts.risk = await this.bookingRisk(trx, p, { propertyId: o.propertyId, source: o.source, leadDays: facts.leadDays, record, overlapping: await this.overlapping(trx, o.propertyId, o.guestId, lines) });
     const policies = features.has('RP_POLICIES') ? await this.publishedPolicies(trx, o.propertyId) : [];

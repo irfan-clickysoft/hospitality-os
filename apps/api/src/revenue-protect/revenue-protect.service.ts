@@ -11,6 +11,7 @@ import { AuthorizationService } from '../authz/authorization.service.js';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { GatewayMerchantsService } from '../online-payments/merchants.service.js';
+import { checkSource } from '../reservations/sources.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import type * as S from './schemas.js';
 import { TermsService, type NoShowHistory } from './terms.service.js';
@@ -353,7 +354,7 @@ export class RevenueProtectService {
   /** How an OTA's guests pay at this branch. Allowing payment requests records who read the contract and where. */
   async saveChannel(propertyId: string, source: string, userId: string, i: z.infer<typeof S.ChannelProfile>) {
     await this.tdb.tx(async (trx) => {
-      await this.prop(trx, propertyId);
+      await this.prop(trx, propertyId); await checkSource(trx, source);
       const old = await trx.selectFrom('channel_payment_profile').selectAll().where('property_id', '=', propertyId).where('source', '=', source).forUpdate().executeTakeFirst();
       const allowed = i.offPlatformRequests === 'ALLOWED';
       const sameCheck = allowed && old?.off_platform_requests === 'ALLOWED' && old.terms_note === (i.termsNote ?? null);

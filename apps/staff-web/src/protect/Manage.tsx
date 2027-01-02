@@ -10,6 +10,7 @@ import { StatusBadge } from '../ui/ds.js';
 import { Empty, ErrorLine, Sheet } from '../ui/kit.js';
 import { Waiting } from '../ui/Waiting.js';
 import { type Amount, type Factor, Factors, RiskBadge, useWhen, whyText } from './Work.js';
+import { useSourceCodes } from '../lib/sources.js';
 
 /** "12000.50" → "1200050" (paisa); null when it is not an amount. */
 export const toMinor = (v: string): string | null => { const m = /^\s*(\d{1,11})(?:\.(\d{1,2}))?\s*$/.exec(v); return m ? (BigInt(m[1]!) * 100n + BigInt((m[2] ?? '0').padEnd(2, '0'))).toString() : null; };
@@ -106,7 +107,6 @@ export function Capabilities() {
 interface Requirement { method: string; nights?: number; amountMinor?: string; percentBp?: number; due: { at: 'BOOKING'; withinHours: number } | { at: 'FREE_CANCEL_END'; withinHours?: number } | { at: 'BEFORE_ARRIVAL'; days: number } }
 interface Policy { id: string; key: string; version: number; allBranches: boolean; name: string; priority: number; conditions: Record<string, unknown>; requirement: Requirement; status: 'DRAFT' | 'PUBLISHED' | 'RETIRED'; note: string | null;
   createdBy: string | null; createdAt: string; editedBy?: string[]; publishedBy: string | null; publishedAt: string | null; mine: boolean; bookings: number }
-const SOURCES = ['PHONE', 'WHATSAPP', 'WEBSITE', 'WALK_IN', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'CORPORATE', 'TRAVEL_AGENT', 'OTHER'];
 const METHODS = ['NONE', 'FIRST_NIGHT', 'NIGHTS', 'PERCENT', 'FIXED', 'PER_ROOM', 'FULL', 'CORPORATE_CREDIT'];
 const CLASSES = ['NEW', 'RETURNING', 'VIP', 'CORPORATE', 'PRIOR_NO_SHOW'];
 const RISK_LEVELS = ['MEDIUM', 'HIGH', 'CRITICAL'];
@@ -162,7 +162,7 @@ function PolicySheet({ base, from, onDone, onClose }: { base: string; from?: Pol
   const c = (from?.conditions ?? {}) as { sources?: string[]; refundability?: string; minNights?: number; minRooms?: number; minValueMinor?: string; minLeadDays?: number; maxLeadDays?: number; guestClasses?: string[]; riskLevels?: string[] };
   const r = from?.requirement;
   const [key, setKey] = useState(from?.key ?? ''); const [name, setName] = useState(from?.name ?? ''); const [priority, setPriority] = useState(String(from?.priority ?? 0)); const [allBranches, setAll] = useState(from?.allBranches ?? false);
-  const [sources, setSources] = useState<string[]>(c.sources ?? []); const [refund, setRefund] = useState(c.refundability ?? ''); const [minNights, setMinNights] = useState(c.minNights ? String(c.minNights) : '');
+  const sourceCodes = useSourceCodes({ drop: ['CRS'], all: true }); const [sources, setSources] = useState<string[]>(c.sources ?? []); const [refund, setRefund] = useState(c.refundability ?? ''); const [minNights, setMinNights] = useState(c.minNights ? String(c.minNights) : '');
   const [minRooms, setMinRooms] = useState(c.minRooms ? String(c.minRooms) : ''); const [minValue, setMinValue] = useState(c.minValueMinor ? fromMinor(c.minValueMinor) : ''); const [classes, setClasses] = useState<string[]>(c.guestClasses ?? []);
   const [levels, setLevels] = useState<string[]>(c.riskLevels ?? []);
   const [minLead, setMinLead] = useState(c.minLeadDays !== undefined ? String(c.minLeadDays) : ''); const [maxLead, setMaxLead] = useState(c.maxLeadDays !== undefined ? String(c.maxLeadDays) : '');
@@ -191,7 +191,7 @@ function PolicySheet({ base, from, onDone, onClose }: { base: string; from?: Pol
       </div>
       {!from && <label className="row"><input type="checkbox" checked={allBranches} onChange={(e) => setAll(e.target.checked)} />{t('rvp.pol.allBranches')}</label>}
       <fieldset><legend>{t('rvp.pol.when')}</legend>
-        <div className="row wrap">{SOURCES.map((s) => <label key={s} className="row small"><input type="checkbox" checked={sources.includes(s)} onChange={() => toggle(sources, setSources, s)} />{t(`src.${s}` as Key)}</label>)}</div>
+        <div className="row wrap">{sourceCodes.map((s) => <label key={s} className="row small"><input type="checkbox" checked={sources.includes(s)} onChange={() => toggle(sources, setSources, s)} />{t(`src.${s}` as Key)}</label>)}</div>
         <div className="row wrap">
           <label>{t('rvp.pol.refund')}<select value={refund} onChange={(e) => setRefund(e.target.value)}><option value="">{t('rvp.pol.any')}</option><option value="NON_REFUNDABLE">{t('rvp.ref.NON_REFUNDABLE')}</option><option value="FLEXIBLE">{t('rvp.ref.FLEXIBLE')}</option></select></label>
           <label>{t('rvp.pol.minNights')}<input type="number" min={1} value={minNights} onChange={(e) => setMinNights(e.target.value)} /></label>
@@ -231,7 +231,7 @@ function SimulateSheet({ base, drafts, onClose }: { base: string; drafts: Policy
   const types = useLive<{ items: Array<{ id: string; name: string }> }>(`${pb}/room-types`, 300_000); const plans = useLive<{ items: Array<{ id: string; name: string }> }>(`${pb}/rate-plans`, 300_000);
   const today = property!.businessDate;
   const [roomTypeId, setType] = useState(''); const [ratePlanId, setPlan] = useState(''); const [arrival, setArrival] = useState(today); const [departure, setDeparture] = useState(today);
-  const [source, setSource] = useState('PHONE'); const [rooms, setRooms] = useState('1'); const [draftId, setDraft] = useState(''); const [classes, setClasses] = useState<string[]>(['NEW']);
+  const sourceCodes = useSourceCodes({ drop: ['CRS'] }); const [source, setSource] = useState('PHONE'); const [rooms, setRooms] = useState('1'); const [draftId, setDraft] = useState(''); const [classes, setClasses] = useState<string[]>(['NEW']);
   const [res, setRes] = useState<SimResult | null>(null);
   const { busy, problem, run } = useAction();
   useEffect(() => { if (!roomTypeId && types.data?.items[0]) setType(types.data.items[0].id); if (!ratePlanId && plans.data?.items[0]) setPlan(plans.data.items[0].id); }, [types.data, plans.data, roomTypeId, ratePlanId]);
@@ -245,7 +245,7 @@ function SimulateSheet({ base, drafts, onClose }: { base: string; drafts: Policy
         <label>{t('rvp.sim.ratePlan')}<select value={ratePlanId} onChange={(e) => setPlan(e.target.value)}>{plans.data?.items.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
         <label>{t('rvp.sim.arrival')}<input type="date" value={arrival} onChange={(e) => setArrival(e.target.value)} /></label>
         <label>{t('rvp.sim.departure')}<input type="date" value={departure} onChange={(e) => setDeparture(e.target.value)} /></label>
-        <label>{t('rvp.sim.source')}<select value={source} onChange={(e) => setSource(e.target.value)}>{SOURCES.map((s) => <option key={s} value={s}>{t(`src.${s}` as Key)}</option>)}</select></label>
+        <label>{t('rvp.sim.source')}<select value={source} onChange={(e) => setSource(e.target.value)}>{sourceCodes.map((s) => <option key={s} value={s}>{t(`src.${s}` as Key)}</option>)}</select></label>
         <label>{t('rvp.sim.rooms')}<input type="number" min={1} max={10} value={rooms} onChange={(e) => setRooms(e.target.value)} /></label>
         {drafts.length > 0 && <label>{t('rvp.sim.draft')}<select value={draftId} onChange={(e) => setDraft(e.target.value)}><option value="">—</option>{drafts.map((d) => <option key={d.id} value={d.id}>{d.name} v{d.version}</option>)}</select></label>}
       </div>
@@ -272,7 +272,6 @@ interface RiskS { weights: Record<string, number>; thresholds: { medium: number;
 interface Channel { source: string; collection: string; offPlatformRequests: string; cardReplacementHours: number; noShowReportHours: number; termsNote: string | null; termsCheckedBy: string | null; termsCheckedAt: string | null }
 interface SettingsData { followUp: FollowUpS; risk: RiskS; noShow: { cutoffTime: string; graceMinutes: number }; defaults: { workflows: Record<string, Step[]> }; channels: Channel[]; plan: { tier: string | null; features: string[] } }
 const SEGMENTS = ['SAME_DAY', 'NEXT_DAY', 'HIGH_RISK', 'HIGH_VALUE', 'MULTI_ROOM', 'EXTENDED_STAY', 'PEAK', 'CORPORATE', 'FUTURE'];
-const OTAS = ['OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER'];
 
 /** The branch's Revenue Protect settings: follow-up, no-show times, risk weights and each OTA's payment terms. */
 export function Settings() {
@@ -346,11 +345,11 @@ function FollowUpForm({ base, data, may, onSaved }: { base: string; data: Settin
 }
 
 function ChannelForms({ base, channels, may, onSaved }: { base: string; channels: Channel[]; may: boolean; onSaved: () => void }) {
-  const { t } = useT(); const when = useWhen();
+  const { t } = useT(); const when = useWhen(); const otas = useSourceCodes({ ota: true });
   return (
     <fieldset disabled={!may}><legend>{t('rvp.set.channels')}</legend>
       <p className="muted small">{t('rvp.set.channelsHelp')}</p>
-      {OTAS.map((src) => { const c = channels.find((x) => x.source === src); return <ChannelRow key={`${src}-${c?.termsCheckedAt ?? ''}-${c?.collection ?? ''}`} base={base} source={src} c={c} when={when} onSaved={onSaved} />; })}
+      {otas.map((src) => { const c = channels.find((x) => x.source === src); return <ChannelRow key={`${src}-${c?.termsCheckedAt ?? ''}-${c?.collection ?? ''}`} base={base} source={src} c={c} when={when} onSaved={onSaved} />; })}
     </fieldset>
   );
 }

@@ -1,3 +1,4 @@
+import type { Key } from '../i18n/en.js';
 import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { useT, intlTag } from '../i18n/index.js';
@@ -9,8 +10,7 @@ interface Item { month: string; roomRevenue: string; fnbRevenue: string; occupan
 interface Year { currency: string; year: number; items: Item[] }
 const clean = (v: string) => v.replace(/[^\d.]/g, '');
 
-interface Com { source: string; pct: number; set: boolean }
-const SRC_LABEL: Record<string, string> = { WALK_IN: 'Walk-in', PHONE: 'Phone', WHATSAPP: 'WhatsApp', WEBSITE: 'Website', OTA_BOOKING_COM: 'Booking.com', OTA_AIRBNB: 'Airbnb', OTA_AGODA: 'Agoda', OTA_OTHER: 'Other online travel agent', CORPORATE: 'Corporate', TRAVEL_AGENT: 'Travel agent', CRS: 'Reservation system', OTHER: 'Other' };
+interface Com { source: string; pct: number; set: boolean; follows?: string }
 
 /** The share of room revenue each booking source keeps. The commission and net revenue report uses it. */
 function Commissions() {
@@ -27,8 +27,8 @@ function Commissions() {
       <ErrorLine code={problem?.code} detail={problem?.detail} />
       <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('cm.source')}</th><th scope="col">{t('cm.pct')}</th><th scope="col"><span className="sr-only">{t('common.save')}</span></th></tr></thead>
         <tbody>{rows.map((x) => (
-          <tr key={x.source}><th scope="row">{SRC_LABEL[x.source] ?? x.source}</th>
-            <td><input aria-label={`${SRC_LABEL[x.source] ?? x.source}: ${t('cm.pct')}`} inputMode="decimal" value={String(x.pct)} disabled={!editable} onChange={(e) => { setSaved(null); const v = clean(e.target.value); setRows(rows.map((y) => (y.source === x.source ? { ...y, pct: v === '' ? 0 : Math.min(100, Number(v)) } : y))); }} dir="ltr" /></td>
+          <tr key={x.source}><th scope="row">{t(`src.${x.source}` as Key)}{x.follows && <span className="muted small"> · {t('bs.follows', { name: t(`src.${x.follows}` as Key) })}</span>}</th>
+            <td><input aria-label={`${t(`src.${x.source}` as Key)}: ${t('cm.pct')}`} inputMode="decimal" value={String(x.pct)} disabled={!editable} onChange={(e) => { setSaved(null); const v = clean(e.target.value); setRows(rows.map((y) => (y.source === x.source ? { ...y, pct: v === '' ? 0 : Math.min(100, Number(v)) } : y))); }} dir="ltr" /></td>
             <td>{editable && <button type="button" disabled={busy} onClick={() => void save(x)}>{saved === x.source ? `✓ ${t('bg.saved')}` : t('common.save')}</button>}</td></tr>))}</tbody></table></div>
     </section>
   );

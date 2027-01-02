@@ -15,7 +15,7 @@ import { businessDate, uuid } from '../property-setup/schemas.js';
 import { QuoteSigner } from '../rates/quote-signer.js';
 import { SalesControlsService } from '../rates/sales-controls.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
-import { SOURCES } from './schemas.js';
+import { SourceCode, checkSource } from './sources.js';
 import { ReservationsService } from './reservations.service.js';
 
 /**
@@ -33,7 +33,7 @@ export const AddWaiting = z.object({
 }).strict().refine((v) => v.departure > v.arrival, 'departure must be after arrival').refine((v) => !!v.guestId || !!v.guestName, 'Give a guest or a name');
 export const Offer = z.object({ note: z.string().trim().max(300).optional() }).strict();
 export const Close = z.object({ reason: z.string().trim().min(3).max(300) }).strict();
-export const BookWaiting = z.object({ quoteToken: z.string().min(40).max(4000), source: z.enum(SOURCES).default('PHONE'), holdIds: z.array(uuid).max(10).optional(),
+export const BookWaiting = z.object({ quoteToken: z.string().min(40).max(4000), source: SourceCode.default('PHONE'), holdIds: z.array(uuid).max(10).optional(),
   guest: CreateGuest.optional() }).strict();
 
 @Injectable()
@@ -132,7 +132,7 @@ export class WaitlistService {
     const hash = hashRequest('POST', `/v1/properties/${propertyId}/waitlist/${id}/book`, i);
     return this.tdb.tx(async (trx) => {
       const r = await this.idem.run(trx, key, hash, async () => {
-        const w = await this.open(trx, propertyId, id);
+        const w = await this.open(trx, propertyId, id); await checkSource(trx, i.source, { pick: true });
         const c = this.signer.verify(i.quoteToken, this.clock.now());
         if (c.arrival !== w.arrival || c.departure !== w.departure || c.adults !== w.adults || c.children !== w.children || (w.room_type_id && c.roomTypeId !== w.room_type_id)) {
           throw fail(422, 'WAITLIST_MISMATCH', 'The room offered must be for the dates, guests and room type the guest is waiting for');

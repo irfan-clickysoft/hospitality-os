@@ -18,6 +18,7 @@ import { AgentField } from './AgentPicker.js';
 import { autoSegment, segName, useSegments } from './Segments.js';
 import { WaitlistForm } from './Waitlist.js';
 import { homeCountry } from '../lib/home.js';
+import { channelOf, useSourceCodes } from '../lib/sources.js';
 
 interface Option {
   inCurrency?: { currency: string; rate: string; base: string; date: string; totalExTax: string; totalIncTax: string; depositDue: string };
@@ -30,8 +31,6 @@ const MAX_ROOMS = 10;
 /** The member a quote was made for (D9): rates sold to members only open to them, and the booking is made for them. */
 interface QuotedMember { id: string; memberNo: string; guestId: string; name: string; residency: 'RESIDENT' | 'NON_RESIDENT'; tier: { name: string; nameUr: string | null } }
 interface GuestHit { id: string; fullName: string; phone: string | null; email: string | null; nationality: string | null; residency: 'RESIDENT' | 'NON_RESIDENT'; vip: boolean; stays?: number; matchedById?: boolean }
-const SOURCES = ['PHONE', 'WHATSAPP', 'WEBSITE', 'CORPORATE', 'TRAVEL_AGENT', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'OTHER'] as const;
-const CHANNEL: Record<string, string> = { PHONE: 'PHONE', WHATSAPP: 'DIRECT', WEBSITE: 'DIRECT', CORPORATE: 'CORPORATE', TRAVEL_AGENT: 'AGENT', OTA_BOOKING_COM: 'OTA', OTA_AIRBNB: 'OTA', OTA_AGODA: 'OTA', OTA_OTHER: 'OTA', OTHER: 'DIRECT' };
 
 /** A booking to copy: the new one starts from its guest, rooms, source, company, segment and notes, with dates the desk chooses. */
 export interface CopyOf { id: string; confirmationNo: string; guest: GuestHit; source: string; companyId: string | null; agentId?: string | null; marketSegment: string | null; nights: number; adults: number; children: number; notes: string | null; lines: Array<{ roomTypeId: string; ratePlanId: string }> }
@@ -47,7 +46,7 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
   const [showIn, setShowIn] = useState('');
   const companies = useLive<{ items: Array<{ id: string; name: string; status: string }> }>(can('company.view') ? '/v1/companies' : null, 300_000);
   const [companyId, setCompanyId] = useState(copyOf?.companyId ?? ''); const [agentId, setAgentId] = useState(copyOf?.agentId ?? ''); const [eta, setEta] = useState('');      // D5: the agent it comes through
-  const [foreign, setForeign] = useState(copyOf?.guest.residency === 'NON_RESIDENT'); const [source, setSource] = useState<(typeof SOURCES)[number]>((SOURCES as readonly string[]).includes(copyOf?.source ?? '') ? copyOf!.source as (typeof SOURCES)[number] : 'PHONE');
+  const [foreign, setForeign] = useState(copyOf?.guest.residency === 'NON_RESIDENT'); const sourceCodes = useSourceCodes({ drop: ['WALK_IN', 'CRS'] }); const [source, setSource] = useState(() => (copyOf && sourceCodes.includes(copyOf.source) ? copyOf.source : 'PHONE'));
   const isOta = source.startsWith('OTA_');                                        // an OTA takes its own commission: no agent beside it
   const segments = useSegments(); const [segment, setSegment] = useState(copyOf?.marketSegment ?? '');        // '' = automatic: the server fills it in from the source, company or group
   const autoSeg = segments.data?.items.find((s) => s.code === autoSegment({ source, companyId: companyId || null, group: !!groupId }));
@@ -78,7 +77,7 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
   const bump = (o: Option, d: number) => setPicks((p) => { const k = optKey(o); const next = Math.max(0, Math.min(o.roomsLeft, (p[k] ?? 0) + d)); const total = Object.values({ ...p, [k]: next }).reduce((a, b) => a + b, 0); return total > MAX_ROOMS ? p : { ...p, [k]: next }; });
 
   const pct = (v: string) => Math.min(100, Math.max(0, Number(v) || 0));
-  const quoteCore = () => ({ arrival, departure, adults, children, channel: CHANNEL[source], residency: foreign ? 'NON_RESIDENT' : 'RESIDENT', ...(companyId ? { companyId } : {}), ...(agentId && !isOta ? { agentId } : {}), ...(showIn ? { currency: showIn } : {}), ...(initial.roomTypeId ? { roomTypeId: initial.roomTypeId } : {}), ...(groupId ? { groupId } : {}),
+  const quoteCore = () => ({ arrival, departure, adults, children, channel: channelOf(source), residency: foreign ? 'NON_RESIDENT' : 'RESIDENT', ...(companyId ? { companyId } : {}), ...(agentId && !isOta ? { agentId } : {}), ...(showIn ? { currency: showIn } : {}), ...(initial.roomTypeId ? { roomTypeId: initial.roomTypeId } : {}), ...(groupId ? { groupId } : {}),
     ...(promo.trim() ? { promoCode: promo.trim().toUpperCase() } : {}), ...(memberOk && !groupId ? { memberNo: memberNo.trim().toUpperCase() } : {}), ...agreedBody() });
   const quoteBody = () => ({ ...quoteCore(), ...(discApproval?.status === 'APPROVED' ? { approvalId: discApproval.id } : {}) });
   const negActive = Object.keys(negotiationParams(neg, arrival)).length > 0;
@@ -156,7 +155,7 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
           <label>{t('bk.groupRooms')}<input type="number" min={1} max={MAX_ROOMS} value={roomsWanted} onChange={(e) => setRoomsWanted(Math.max(1, Math.min(MAX_ROOMS, Number(e.target.value) || 1)))} dir="ltr" /></label>
           <p className="muted small">{t('bk.groupHelp', { max: MAX_ROOMS })}</p></fieldset>
         <div className="grid2"><label>{t('d.adults')}<input type="number" min={1} max={10} value={adults} onChange={(e) => setAdults(Math.max(1, Number(e.target.value) || 1))} dir="ltr" /></label><label>{t('d.children')}<input type="number" min={0} max={10} value={children} onChange={(e) => setChildren(Math.max(0, Number(e.target.value) || 0))} dir="ltr" /></label></div>
-        <label>{t('bk.source')}<select value={source} onChange={(e) => setSource(e.target.value as typeof source)}>{SOURCES.map((s) => <option key={s} value={s}>{t(`src.${s}` as Key)}</option>)}</select></label>
+        <label>{t('bk.source')}<select value={source} onChange={(e) => setSource(e.target.value)}>{sourceCodes.map((s) => <option key={s} value={s}>{t(`src.${s}` as Key)}</option>)}</select></label>
         {companies.data && companies.data.items.length > 0 && <label>{t('ar.company')} ({t('common.optional')})<select value={companyId} onChange={(e) => setCompanyId(e.target.value)}><option value="">—</option>{companies.data.items.filter((c) => c.status !== 'ARCHIVED').map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
         {!isOta && <AgentField value={agentId} onChange={setAgentId} />}
         {segments.data && segments.data.items.length > 0 && <label>{t('seg.label')}<select value={segment} onChange={(e) => setSegment(e.target.value)}>

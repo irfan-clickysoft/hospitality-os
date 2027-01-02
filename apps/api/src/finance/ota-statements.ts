@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, HttpException, Inject, Injectable, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
+import { SourceCode, isOta } from '../reservations/sources.js';
 import type { DB } from '@hos/db';
 import { Money } from '@hos/domain-types';
 import { AuditService } from '../audit/audit.service.js';
@@ -18,7 +19,7 @@ const me = () => currentTenant().actorId!;
 const cell = z.union([z.string(), z.number()]).nullish().transform((v) => (v === null || v === undefined ? '' : String(v).trim()));
 const Row = z.object({ ref: cell, guest: cell, gross: cell, commission: cell, net: cell });
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const In = z.object({ source: z.enum(['OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'TRAVEL_AGENT']), reference: z.string().trim().min(2).max(80), date: date.optional(), rows: z.array(Row).min(1).max(500),
+const In = z.object({ source: SourceCode.refine((s) => isOta(s) || s === 'TRAVEL_AGENT', 'an online travel agency or travel agents'), reference: z.string().trim().min(2).max(80), date: date.optional(), rows: z.array(Row).min(1).max(500),
   method: z.enum(['CASH', 'BANK_TRANSFER', 'CARD_SLIP', 'WALLET']).optional(), paymentAccountId: z.string().uuid().nullish(), adjust: z.boolean().default(false) }).strict();
 type Status = 'MATCHED' | 'DIFFERS' | 'NOT_FOUND' | 'AMBIGUOUS' | 'NOT_ACCRUED' | 'ALREADY_SETTLED' | 'WRONG_KIND' | 'OTHER_AGENT' | 'DUPLICATE_IN_FILE' | 'INVALID';
 interface Line { row: number; ref: string; guest: string; status: Status; errors: string[]; gross: bigint | null; commission: bigint | null; net: bigint | null; reservationId?: string; confirmationNo?: string; accrued?: bigint; difference?: bigint; accrualIds?: string[]; how?: 'PAID' | 'DEDUCTED' }

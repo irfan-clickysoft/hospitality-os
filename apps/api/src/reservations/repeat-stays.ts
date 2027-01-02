@@ -69,7 +69,7 @@ export class RepeatStaysService {
     const first = lines.map((l) => String(l.arrival)).sort()[0]!, last = lines.map((l) => String(l.departure)).sort().slice(-1)[0]!;
     return { r, lines, first, nights: diffDays(last, first), currency: p.currency, businessDate: String(p.business_date), memberNo: m?.member_no ?? null, agentId: agent?.agent_id ?? null };
   }
-  private comesFrom(r: Res) { return KEEPS.includes(r.source) ? { source: r.source, channel: r.channel } : { source: 'PHONE', channel: 'PHONE' }; }
+  private comesFrom(r: Res) { return KEEPS.includes(r.source) || r.source.startsWith('DIRECT_') ? { source: r.source, channel: r.channel } : { source: 'PHONE', channel: 'PHONE' }; }
 
   /** The same rooms from another day, at the prices in force now. */
   private async price(propertyId: string, userId: string, s: Source, arrival: string): Promise<Priced> {

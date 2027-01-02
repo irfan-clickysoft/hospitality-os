@@ -1,3 +1,4 @@
+import { oversoldWaiting } from '../reservations/oversold.js';
 import { dayIn, followUpsDue } from '../sales/sales.js';
 import { renewalsDue } from '../sales/contracts.js';
 import { HttpException, Inject, Injectable } from '@nestjs/common';
@@ -259,6 +260,8 @@ export class WorkdayService {
           SELECT q.id, q.kind, q.created_at, q.reservation_id, g.full_name AS guest FROM guest_request q JOIN reservation r ON r.tenant_id = q.tenant_id AND r.id = q.reservation_id
           LEFT JOIN guest g ON g.tenant_id = r.tenant_id AND g.id = r.guest_id WHERE q.tenant_id = ${t} AND q.property_id = ${propertyId} AND q.status = 'NEW' AND ${requestNeeded(bd)} ORDER BY q.created_at LIMIT 30`.execute(trx);
         for (const q of reqs.rows) items.push({ id: `GUEST_REQUEST:${q.id}`, kind: `GUEST_REQUEST_${q.kind}`, level: 'ACTION', at: q.created_at.toISOString(), reservationId: q.reservation_id, guest: q.guest ?? undefined });
+        const over = await oversoldWaiting(trx, propertyId);          // more bookings than rooms (05.09): tonight's cannot wait
+        if (over.nights) items.push({ id: 'OVERSOLD', kind: 'OVERSOLD', level: over.first! <= addDays(bd, 1) ? 'BLOCKER' : 'ACTION', at: null, count: over.nights, title: over.first! });
         if (today.summary.noShowCandidates > 0) items.push({ id: 'NO_SHOWS', kind: 'NO_SHOW_CANDIDATES', level: 'ACTION', at: null, count: today.summary.noShowCandidates });
       }
       if (verify) {

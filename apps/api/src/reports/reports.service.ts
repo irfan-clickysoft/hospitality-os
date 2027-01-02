@@ -6,6 +6,7 @@ import { ArService } from '../companies/ar.service.js';
 import { TenantDb } from '../db/tenant-db.js';
 import { PaymentAccountsService } from '../payment-accounts/payment-accounts.service.js';
 import { TaxService } from '../tax/tax.service.js';
+import { sourceNames } from '../reservations/sources.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { toCsv, type Cell } from './csv.js';
 
@@ -58,7 +59,8 @@ export class ReportsService {
         case 'revenue-by-code': {
           const r = await sql<{ d: string; code: string; type: string | null; source: string | null; n: number; amt: string }>`SELECT l.business_date::text AS d, l.txn_code AS code, rt.name AS type, l.source, l.posting_count AS n, l.amount_minor::text AS amt
             FROM daily_revenue_line l LEFT JOIN room_type rt ON rt.tenant_id = l.tenant_id AND rt.id = l.room_type_id WHERE l.tenant_id = ${t} AND l.property_id = ${propertyId} AND l.business_date BETWEEN ${start}::date AND ${end}::date ORDER BY l.business_date, l.txn_code, rt.name, l.source`.execute(trx);
-          return { filename: file('revenue-by-code'), csv: toCsv(['Date', 'Code', 'Room type', 'Source', 'Postings', 'Amount (excl. tax)'], r.rows.map((x) => [x.d, x.code, x.type, x.source, x.n, dec(x.amt, cur)])) };
+          const names = await sourceNames(trx);
+          return { filename: file('revenue-by-code'), csv: toCsv(['Date', 'Code', 'Room type', 'Source', 'Postings', 'Amount (excl. tax)'], r.rows.map((x) => [x.d, x.code, x.type, x.source && (names.get(x.source) ?? x.source), x.n, dec(x.amt, cur)])) };
         }
         case 'payments': {
           const r = await sql<{ d: string; folio: string; conf: string | null; kind: string; method: string; status: string; amt: string; ref: string | null; cp: string | null; acct: string | null; owner: string | null; by: string | null }>`

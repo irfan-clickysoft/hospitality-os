@@ -19,6 +19,7 @@ import * as RS from '../rates/schemas.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { AgentsService } from './agents.js';
 import { INITIATORS } from './cancel-reasons.js';
+import { onOversoldNight } from './oversold.js';
 import { ReservationsService } from './reservations.service.js';
 
 /**
@@ -127,7 +128,9 @@ export class BranchesService {
     // waives that fee, so it needs what waiving it on a cancellation needs: the right to waive fees here, with a fresh code
     const pFrom = await this.res.prop(trx, fromPid);
     let fee = 0n; for (const l of live) fee += (await this.res.lineFee(trx, pFrom, l, 'CANCEL', now)).fee;
-    if (fee > 0n) {
+    // the hotel moves the guest because it has no room for them: nobody pays a fee for that, and no right is needed to say so (05.09)
+    const ours = fee > 0n && i.initiator === 'PROPERTY' && await onOversoldNight(trx, fromPid, live.map((l) => ({ room_type_id: l.room_type_id, arrival: String(l.arrival).slice(0, 10), departure: String(l.departure).slice(0, 10) })));
+    if (fee > 0n && !ours) {
       if ((await this.authz.check(userId, { permission: 'reservation.waive_fee', scope: { propertyId: fromPid } })).effect !== 'ALLOW') {
         throw fail(403, 'MOVE_WAIVES_FEE', `Cancelling this booking here now carries a fee of ${fmt(fee, res.currency).amount}. Moving it waives that fee, so it needs someone who may waive fees.`, { fee: fmt(fee, res.currency), permission: 'reservation.waive_fee' });
       }

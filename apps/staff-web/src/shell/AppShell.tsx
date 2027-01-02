@@ -26,11 +26,12 @@ import { SectionPage, Guests, RoomsLive } from '../pages/Section.js';
 import { LAUNDRY_TARGET, LEAVE_TARGET, LINEN_TARGET, UTILITY_TARGET, payrollTarget, pettyTarget, purchaseTarget, incentiveTarget } from '../lib/petty-link.js';
 import { bookingLink } from '../lib/booking-link.js';
 import { Waiting } from '../ui/Waiting.js';
+import { SourcesLoader } from '../lib/sources.js';
 
 const COLLAPSE = 'hos.nav.collapsed';
 
 export function AppShell() {
-  return <CommandsProvider><Frame /></CommandsProvider>;
+  return <CommandsProvider><SourcesLoader /><Frame /></CommandsProvider>;
 }
 
 function Popover({ label, icon, badge, children, align = 'end' }: { label: string; icon: 'bell' | 'user'; badge?: number; children: (close: () => void) => ReactNode; align?: 'end' | 'start' }) {
