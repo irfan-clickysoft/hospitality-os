@@ -1,4 +1,4 @@
--- 0203 Front desk extras (Phase 3 track J, docs/opera-gap-analysis/04-phase-3-plan.md):
+-- 0204 Front desk extras (Phase 3 track J, docs/opera-gap-analysis/04-phase-3-plan.md):
 --   booking_call              calls on a booking: who, when and what was agreed (04.31). A call back asked of the voice agent can be put on its booking.
 --   reservation_series        a booking repeated every so many weeks (04.09). Each stay is a booking of its own; the series only says they belong together.
 --   auto_checkout_setting     a branch where guests are checked out by themselves at a set time, once their bill is settled (06.27). Off unless switched on.
