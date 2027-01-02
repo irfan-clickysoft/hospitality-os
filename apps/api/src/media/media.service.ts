@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -12,6 +13,9 @@ export const MAX_VIDEO = 40 * 1024 * 1024;
 export const MAX_PER_ROOM_TYPE = 12;
 /** The widths a picture can be asked for in: a phone, a tablet or a wide phone, a computer. */
 export const WIDTHS = [480, 960, 1600];
+/** The side of a person's picture made small for a list, sharp on a phone's screen too. */
+const FACE = 128;
+const faceName = (fileName: string) => `.face-${fileName.split('.')[0]}.webp`;
 const TYPES = { jpg: { type: 'image/jpeg', kind: 'IMAGE' }, png: { type: 'image/png', kind: 'IMAGE' }, webp: { type: 'image/webp', kind: 'IMAGE' }, mp4: { type: 'video/mp4', kind: 'VIDEO' }, webm: { type: 'video/webm', kind: 'VIDEO' } } as const;
 type Ext = keyof typeof TYPES;
 
@@ -159,7 +163,6 @@ export class MediaService {
   }
   async readPrivate(fileName: string) {
     if (!/^[0-9a-f]{32}\.(jpg|png|webp)$/.test(fileName)) throw new NotFoundException();
-    const { readFile } = await import('node:fs/promises');
     const data = await readFile(join(dir(), currentTenant().tenantId, 'private', fileName)).catch(() => null);
     if (!data) throw new NotFoundException();
     return { data, type: TYPES[fileName.split('.')[1] as Ext].type };
@@ -177,13 +180,29 @@ export class MediaService {
     await writeFile(join(folder, fileName), data, { flag: 'wx' });
     return { fileName, contentType: ext === 'pdf' ? 'application/pdf' : TYPES[ext].type, size: data.length };
   }
-  async openPrivate(fileName: string) {
+  async openPrivate(fileName: string, small = false) {
     if (!/^[0-9a-f]{32}\.(pdf|jpg|png|webp)$/.test(fileName)) throw new NotFoundException();
     const path = join(dir(), currentTenant().tenantId, 'private', fileName);
     const st = await stat(path).catch(() => null);
     if (!st?.isFile()) throw new NotFoundException();
     const ext = fileName.split('.')[1]!;
+    if (small && ext !== 'pdf') { const f = await this.face(path, join(dir(), currentTenant().tenantId, 'private', faceName(fileName))); if (f) return { size: f.length, type: 'image/webp', stream: () => Readable.from([f]) }; }
     return { size: st.size, type: ext === 'pdf' ? 'application/pdf' : TYPES[ext as Ext].type, stream: () => createReadStream(path) };
   }
-  async removePrivate(fileName: string | null) { if (fileName && /^[0-9a-f]{32}\.(pdf|jpg|png|webp)$/.test(fileName)) await rm(join(dir(), currentTenant().tenantId, 'private', fileName), { force: true }); }
+  /** A small square copy of a private picture, made on first use and kept beside it. Null when it cannot be made: the picture itself is sent. */
+  private async face(path: string, out: string): Promise<Buffer | null> {
+    const had = await readFile(out).catch(() => null); if (had) return had;
+    try {
+      const { default: sharp } = await import('sharp');
+      const data = await sharp(path, { limitInputPixels: 60_000_000 }).rotate().resize({ width: FACE, height: FACE, fit: 'cover' }).webp({ quality: 78 }).toBuffer();
+      const tmp = `${out}.${randomBytes(6).toString('hex')}`; await writeFile(tmp, data); await rename(tmp, out);
+      if (!(await stat(path).catch(() => null))) await rm(out, { force: true });      // the picture was removed meanwhile: no copy of it stays
+      return data;
+    } catch { return null; }
+  }
+  /** Removes a private file and the small copy made from it: the file first, so a copy being made just then sees that it is gone. */
+  async removePrivate(fileName: string | null) {
+    if (!fileName || !/^[0-9a-f]{32}\.(pdf|jpg|png|webp)$/.test(fileName)) return;
+    for (const n of [fileName, faceName(fileName)]) await rm(join(dir(), currentTenant().tenantId, 'private', n), { force: true });
+  }
 }
