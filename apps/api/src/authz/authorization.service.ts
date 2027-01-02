@@ -50,11 +50,19 @@ export class AuthorizationService {
   }
 
   /**
-   * Naming a company on a quote, quotation, walk-in, group or room hire is for people who may see companies: the company then gets its rates and can
-   * be billed for the stay. The desk still bills the company a booking already has (see the bill-to-company rule), but does not choose one.
+   * Naming a company on a quote, a booking, a walk-in or a guest: the company then gets its rates and its billing instructions. The desk may do it by
+   * the company's name alone (company.choose); whoever may see companies may too.
    */
   async requireCompanyChoice(userId: string): Promise<void> {
-    if (!(await this.holdsAnywhere(userId, 'company.view'))) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Only someone who may see companies can choose a company for a booking', permission: 'company.view' });
+    const grants = await this.loadGrants(userId);
+    if (!holdsAnywhere(grants, 'company.choose') && !holdsAnywhere(grants, 'company.view')) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'You may not choose a company for a booking', permission: 'company.choose' });
+  }
+  /**
+   * Naming a company that will owe money for more than one guest's stay, or as the payer of a bill window chosen by hand: a group, a quotation, a room
+   * hire, a window. That is for people who may see companies. The desk still bills the company a booking already has.
+   */
+  async requireCompanyView(userId: string): Promise<void> {
+    if (!(await this.holdsAnywhere(userId, 'company.view'))) throw new ForbiddenException({ code: 'PERMISSION_DENIED', message: 'Only someone who may see companies can choose the company here', permission: 'company.view' });
   }
 
   async check(userId: string, req: AuthzRequest): Promise<Decision> {

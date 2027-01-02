@@ -46,7 +46,7 @@ type Trx = Transaction<DB>;
 const packagesView = (snap: PackageSnap | null, cur: string) => (snap?.packages ?? []).map((p) => ({ name: p.name, exclusions: p.exclusions,
   parts: snap!.parts.filter((x) => x.packageId === p.id).map((x) => ({ name: x.name, price: Money.ofMinor(BigInt(x.priceMinor), cur).toDecimalString(), basis: x.basis, rhythm: x.rhythm })) }));
 const fmt = (m: bigint | string | number, cur: string) => ({ amount: Money.ofMinor(BigInt(m), cur).toDecimalString(), currency: cur });
-class PreviewDone { constructor(readonly result: unknown) {} }
+export class PreviewDone { constructor(readonly result: unknown) {} }
 const stale = () => new HttpException({ code: 'VERSION_CONFLICT', message: 'This reservation was changed by someone else. Reload and try again.' }, 412);
 const FRESH_MFA_MS = 15 * 60_000;
 
@@ -124,7 +124,7 @@ export class ReservationsService {
     return status;
   }
   /** The advance a booking needs is the sum over the rooms still to arrive. Kept only where one was asked for. */
-  private async syncDeposit(trx: Trx, res: { id: string; at_risk: boolean; guarantee_type: string; confirm_on_payment?: boolean }) {
+  async syncDeposit(trx: Trx, res: { id: string; at_risk: boolean; guarantee_type: string; confirm_on_payment?: boolean }) {
     if (!res.at_risk && res.guarantee_type !== 'COMPANY' && !res.confirm_on_payment) return;
     const total = await trx.selectFrom('reservation_room').select(sql<string>`coalesce(sum(deposit_due_minor),0)`.as('d')).where('reservation_id', '=', res.id).where('status', 'in', ['OPTION', 'CONFIRMED']).executeTakeFirstOrThrow();
     await trx.updateTable('reservation').set({ deposit_required_minor: total.d }).where('id', '=', res.id).execute();
@@ -341,7 +341,7 @@ export class ReservationsService {
     const link = (lineId: string, dir: 'NEXT' | 'PREV') => { const x = links.rows.find((r) => r.line_id === lineId && r.dir === dir); return x ? { reservationId: x.reservation_id, lineId: x.other_line, confirmationNo: x.confirmation_no, status: x.status, arrival: x.arrival, departure: x.departure } : null; };
     return {
       group: group ? { id: group.id, code: `GRP-${String(group.seq).padStart(4, '0')}`, name: group.name } : null,
-      id: res.id, confirmationNo: res.confirmation_no, status: res.status, source: res.source, channel: res.channel, marketSegment: res.market_segment, segment: await this.segments.nameIn(trx, res.market_segment), externalRef: res.external_ref, companyId: res.company_id,
+      id: res.id, confirmationNo: res.confirmation_no, status: res.status, source: res.source, channel: res.channel, marketSegment: res.market_segment, segment: await this.segments.nameIn(trx, res.market_segment), externalRef: res.external_ref, companyId: res.company_id, company: res.company_id ? (await trx.selectFrom('company').select(['id', 'name']).where('id', '=', res.company_id).executeTakeFirst()) ?? null : null,
       agent: await this.agents.onBooking(trx, id),
       alerts: await this.alerts.openIn(trx, id),
       residency: res.residency, guest: { id: guest.id, fullName: guest.full_name, phone: guest.phone, email: guest.email, nationality: guest.nationality, vip: guest.vip },

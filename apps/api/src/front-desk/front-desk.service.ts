@@ -567,9 +567,10 @@ export class FrontDeskService {
       if (c.propertyId !== propertyId || c.roomTypeId !== i.roomTypeId || c.arrival !== arrival || c.departure !== departure || c.adults !== i.adults || c.children !== i.children || c.extraBeds !== i.extraBeds || c.channel !== 'WALKIN' || (c.companyId ?? null) !== (i.companyId ?? null) || c.residency !== residency) throw fail(422, 'QUOTE_MISMATCH', 'That price was for different dates, guests or room. Price it again.');
       negotiated = i.quoteToken; planId = c.planId;
     }
-    if (!planId) {                                                                         // the walk-in rack rate: the cheapest-sorted public plan that matches the guest's residency
-      const plans = await trx.selectFrom('rate_plan').select(['id', 'residency', 'audience', 'channels']).where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').where('promo_only', '=', false).orderBy('sort_order').orderBy('code').execute();   // never a plan only a promotion code opens
-      planId = plans.find((x) => x.audience === 'PUBLIC' && (x.residency === 'ANY' || x.residency === residency) && x.channels.includes('WALKIN'))?.id;
+    if (!planId) {                                                                         // the company's own rate where it has one for these nights; otherwise the walk-in rack rate: the first public plan that matches the guest's residency
+      if (i.companyId) planId = (await this.rates.firstPlan(trx, propertyId, 'COMPANY', { roomTypeId: i.roomTypeId, arrival, departure, adults: i.adults, children: i.children, extraBeds: i.extraBeds, channel: 'WALKIN', residency, companyId: i.companyId }))?.id;
+      const plans = planId ? [] : await trx.selectFrom('rate_plan').select(['id', 'residency', 'audience', 'channels']).where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').where('promo_only', '=', false).orderBy('sort_order').orderBy('code').execute();   // never a plan only a promotion code opens
+      planId ??= plans.find((x) => x.audience === 'PUBLIC' && (x.residency === 'ANY' || x.residency === residency) && x.channels.includes('WALKIN'))?.id;
       if (!planId) throw fail(422, 'NO_RATE_PLAN', 'No public rate plan is set up for walk-ins');
     }
     const token = negotiated ?? await this.rates.issueQuoteToken(trx, propertyId, planId, { roomTypeId: i.roomTypeId, arrival, departure, adults: i.adults, children: i.children, extraBeds: i.extraBeds, channel: 'WALKIN', residency, companyId: i.companyId ?? null });

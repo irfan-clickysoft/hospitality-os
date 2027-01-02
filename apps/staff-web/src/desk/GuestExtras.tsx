@@ -111,7 +111,7 @@ export function GuestExtras({ id, saves = 0, editable, onChanged, onOpen }: { id
             {L.vipLevels.filter((l) => l.active || l.id === d.vipLevel?.id).map((l) => <option key={l.id} value={l.id}>{nameIn(l, locale)}</option>)}
           </select>
         </label>
-        {d.company && !can('company.view') && <p className="small">{t('gp.company')}: {d.company.name}</p>}   {/* the list of companies is not theirs to see, so there is no box to choose from */}
+        {d.company && !can('company.view') && !can('company.choose') && <p className="small">{t('gp.company')}: {d.company.name}</p>}   {/* the list of companies is not theirs to see, so there is no box to choose from */}
         {!d.vipLevel && d.designation && TOP_JOB.test(d.designation) && <p className="small"><StatusBadge tone="info" icon="info">{t('gx.topJob', { job: d.designation })}</StatusBadge></p>}
         {d.vipLevel && <p className="muted small">{[d.vipLevel.amenity && t('gx.amenity', { what: d.vipLevel.amenity }), d.vipLevel.arrivalAlert && t('gx.alert', { what: d.vipLevel.arrivalAlert })].filter(Boolean).join(' · ')}</p>}
       </section>

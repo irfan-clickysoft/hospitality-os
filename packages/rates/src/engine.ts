@@ -94,6 +94,18 @@ export function depositFor(rule: DepositRule | null, nights: NightPrice[], total
   return v > total ? total : v < ZERO ? ZERO : v;
 }
 
+/** The ways a guest books with the hotel itself. */
+const DESK: readonly string[] = ['DIRECT', 'PHONE', 'WALKIN'];
+/** The plan is a rate contracted with this company. */
+export const isCompanyRate = (plan: Pick<RatePlanDef, 'audience' | 'companyIds'>, companyId: string | null | undefined): boolean => plan.audience === 'CORPORATE' && !!companyId && plan.companyIds.includes(companyId);
+/**
+ * May the plan be sold this way? A rate set to be sold as "Corporate" only is its company's rate however their guest reaches the hotel: by phone, at the
+ * desk or on the hotel's own page. A plan that names one of those ways is sold by the ones it names. OTAs and agents never get a company's rate by this.
+ */
+export const soldThrough = (plan: Pick<RatePlanDef, 'audience' | 'companyIds' | 'channels'>, channel: string, companyId: string | null | undefined): boolean =>
+  (plan.channels as readonly string[]).includes(channel)
+  || (DESK.includes(channel) && isCompanyRate(plan, companyId) && (plan.channels as readonly string[]).includes('CORPORATE') && !plan.channels.some((c) => DESK.includes(c)));
+
 /** Prices one stay on one plan for one room type and evaluates every eligibility rule, returning reasons instead of throwing. */
 export function priceStay(args: {
   plan: RatePlanDef; book: PriceBook; restrictions: Restriction[]; limits: RoomTypeLimits; req: StayRequest;
@@ -108,7 +120,7 @@ export function priceStay(args: {
 
   if (plan.status !== 'ACTIVE') bad('PLAN_INACTIVE', 'This rate plan is not active');
   if (nightDates.some((d) => (plan.validFrom && d < plan.validFrom) || (plan.validTo && d > plan.validTo))) bad('OUTSIDE_VALIDITY', 'The stay falls outside this rate plan\'s validity dates');
-  if (!plan.channels.includes(req.channel)) bad('CHANNEL_NOT_ALLOWED', `Not sold through ${req.channel}`);
+  if (!soldThrough(plan, req.channel, req.companyId)) bad('CHANNEL_NOT_ALLOWED', `Not sold through ${req.channel}`);
   if (plan.residency !== 'ANY' && plan.residency !== req.residency) bad('RESIDENCY_MISMATCH', plan.residency === 'RESIDENT' ? 'Rate is for resident (local) guests' : 'Rate is for non-resident (foreign) guests');
   if ((plan.audience === 'CORPORATE' || plan.audience === 'AGENT') && ![req.companyId, req.agentId].some((id) => id && plan.companyIds.includes(id))) bad('COMPANY_REQUIRED', 'This rate is available only to the contracted company or agent');
   if (plan.audience === 'MEMBER' && !req.member) bad('MEMBERS_ONLY', 'This rate is for members of the loyalty programme only');

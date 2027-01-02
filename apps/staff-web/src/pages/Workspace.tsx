@@ -25,6 +25,7 @@ import { AlertsBlock } from '../desk/Alerts.js';
 import { FilesBlock, MessagesBlock, TracesBlock, WakeUpBlock } from '../desk/DeskServices.js';
 import { PreCheckinBlock } from '../desk/PreCheckinDesk.js';
 import { AgentLine } from '../desk/AgentPicker.js';
+import { CompanyLine } from '../desk/CompanyPicker.js';
 import { segName, useSegments } from '../desk/Segments.js';
 import { NewBooking } from '../desk/NewBooking.js';
 import { UndoCheckOut } from '../desk/StayBatch.js';
@@ -116,6 +117,7 @@ function ContextRail({ stay }: { stay: Stay }) {
           : t(`src.${r.source}` as Key)}</p>
         {srcMsg && <p className="small" role="alert">{srcMsg}</p>}
         <SegmentLine r={r} onChanged={stay.refresh} />
+        <CompanyLine r={r} onChanged={() => stay.settle()} />
         <AgentLine r={r} onChanged={stay.refresh} />
         <BookingCurrency r={r} onChanged={stay.refresh} />
         {phone ? <p className="small"><a href={`tel:${phone}`} dir="ltr">{phone}</a>{wa && <> · <a href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer">{t('wa.open')}</a></>}</p> : <p className="small"><StatusBadge tone="warn" icon="alert">{t('ws.noPhone')}</StatusBadge></p>}

@@ -83,7 +83,7 @@ export class BillWindowsService {
    */
   private async payerFields(trx: Trx, p: z.infer<typeof Payer>, r: { guest_id: string; company_id: string | null }, current: string | null = null) {
     if (p.kind === 'COMPANY') {
-      if (p.companyId !== r.company_id && p.companyId !== current) await this.authz.requireCompanyChoice(me());
+      if (p.companyId !== r.company_id && p.companyId !== current) await this.authz.requireCompanyView(me());
       const c = await trx.selectFrom('company').select(['id', 'status']).where('id', '=', p.companyId).executeTakeFirst();
       if (!c || c.status === 'ARCHIVED') throw fail(422, 'COMPANY_UNKNOWN', 'Choose a company that is in use', { field: 'payer' });
       return { guest_id: null, company_id: c.id, payer_name: null };

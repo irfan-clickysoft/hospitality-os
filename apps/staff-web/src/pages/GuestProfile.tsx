@@ -1,3 +1,4 @@
+import { CompanyOptions, useCompanyNames } from '../desk/CompanyPicker.js';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, NetworkError } from '../api/client.js';
 import { useT } from '../i18n/index.js';
@@ -23,7 +24,8 @@ export function GuestProfile({ id, stays, onClose, onOpen }: { id: string; stays
   const work = useWork();
   const g = useLive<Guest>(`/v1/guests/${id}`, 60_000);
   const editable = can('guest.manage');
-  const companies = useLive<{ items: Array<{ id: string; name: string; status: string }> }>(can('company.view') ? '/v1/companies' : null, 300_000);
+  const companies = useCompanyNames();
+  const gone = g.data?.companyId && companies && !companies.some((c) => c.id === g.data!.companyId) ? { id: g.data.companyId, name: t('bkc.gone') } : null;      // archived since: kept, not offered
   const [saves, setSaves] = useState(0);      // the rest of the profile shows the designation too: it is read again once a change is saved
   const [f, setF] = useState<Form | null>(null); const [save, setSave] = useState<SaveStatus>({ kind: 'idle' }); const [err, setErr] = useState<string>();
   const version = useRef(0); const dirty = useRef(false); const timer = useRef<number>(); const latest = useRef<Form | null>(null); latest.current = f;
@@ -55,10 +57,10 @@ export function GuestProfile({ id, stays, onClose, onOpen }: { id: string; stays
         <Field label={t('ci.phone')}>{(p) => <input {...p} type="tel" dir="ltr" value={f.phone} disabled={!editable} onChange={(e) => edit({ phone: e.target.value })} />}</Field>
         <Field label={t('gp.email')}>{(p) => <input {...p} type="email" dir="ltr" value={f.email} disabled={!editable} onChange={(e) => edit({ email: e.target.value })} />}</Field>
         <AddressFields value={f.address} disabled={!editable} onChange={(a) => edit({ address: { ...f.address, ...a } })} />
-        {companies.data && <Field label={t('gp.company')} hint={t('gp.companyHint')}>{(p) => (
+        {companies && (companies.length > 0 || gone) && <Field label={t('gp.company')} hint={t('gp.companyHint')}>{(p) => (
           <select {...p} value={f.companyId} disabled={!editable} onChange={(e) => edit({ companyId: e.target.value }, true)}>
             <option value="">{t('gp.noCompany')}</option>
-            {companies.data!.items.filter((c) => c.status !== 'ARCHIVED' || c.id === f.companyId).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            <CompanyOptions items={companies} current={gone} />
           </select>)}</Field>}
         <Field label={t('gp.designation')}>{(p) => <input {...p} list="gp-jobs" value={f.designation} maxLength={80} disabled={!editable} onChange={(e) => edit({ designation: e.target.value })} />}</Field>
         <datalist id="gp-jobs">{JOBS.map((j) => <option key={j} value={j} />)}</datalist>

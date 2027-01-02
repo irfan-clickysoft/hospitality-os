@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Headers, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query, Res } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
+import { AuthorizationService } from '../authz/authorization.service.js';
 import { RequirePermission } from '../authz/decorators.js';
 import { parse } from '../common/validate.js';
 import { TenantDb } from '../db/tenant-db.js';
@@ -21,8 +22,13 @@ export class CompaniesController {
   constructor(
     @Inject(CompaniesService) private readonly companies: CompaniesService,
     @Inject(ArService) private readonly ar: ArService,
+    @Inject(AuthorizationService) private readonly authz: AuthorizationService,
     @Inject(TenantDb) private readonly tdb: TenantDb,
   ) {}
+
+  /** Names only, for the company boxes of the desk: nothing about what a company owes or may owe. */
+  @Get('company-names') @RequirePermission('guest.view', ANY)
+  async names() { await this.authz.requireCompanyChoice(me()); return this.companies.names(); }
 
   // ── accounts ──
   @Get('companies') @RequirePermission('company.view', ANY)

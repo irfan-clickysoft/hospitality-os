@@ -126,6 +126,10 @@ export class CompaniesService {
   }
 
   /** Booking for a company: it must exist and not be archived. (A company on hold can still be booked; billing it is what needs a manager.) */
+  /** The companies a booking may name, by name and nothing else. */
+  async names() {
+    return this.tdb.tx(async (trx) => ({ items: await trx.selectFrom('company').select(['id', 'name']).where('status', '<>', 'ARCHIVED').orderBy('name').execute() }));
+  }
   async assertBookable(trx: Trx, id: string) {
     const c = await trx.selectFrom('company').select(['id', 'status']).where('id', '=', id).executeTakeFirst();
     if (!c) throw fail(422, 'COMPANY_NOT_FOUND', 'That company does not exist');

@@ -5,7 +5,7 @@ import type { z } from 'zod';
 import { decide } from '@hos/auth';
 import type { DB } from '@hos/db';
 import { Money, addDays, nightsOf } from '@hos/domain-types';
-import { calendarNight, priceStay, type PriceBook, type RatePlanDef, type Restriction, type RoomTypeLimits } from '@hos/rates';
+import { calendarNight, isCompanyRate, priceStay, soldThrough, type PriceBook, type RatePlanDef, type Restriction, type RoomTypeLimits } from '@hos/rates';
 import { CLOCK, type ClockLike } from '../common/clock.js';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthorizationService } from '../authz/authorization.service.js';
@@ -350,6 +350,24 @@ export class RatesService {
     return { quote, currency: p.currency, businessDate: p.business_date };
   }
 
+  /**
+   * The plan a stay goes on when none was chosen: the first one of its kind, in the house order, that can be sold for these nights. 'COMPANY' looks at the
+   * rates contracted with the company, 'PUBLIC' at those anyone may have. `ignore` names rules that do not apply (a guest already in the house), and a
+   * plan with the meals the stay has now comes first. Null when none can be sold.
+   */
+  async firstPlan(trx: Trx, propertyId: string, kind: 'COMPANY' | 'PUBLIC', r: Parameters<RatesService['priceOne']>[3], o: { ignore?: readonly string[]; meal?: string } = {}) {
+    const rows = await trx.selectFrom('rate_plan').select(['id', 'name', 'meal_plan', 'audience', 'residency', 'channels', 'company_ids']).where('property_id', '=', propertyId).where('status', '=', 'ACTIVE').where('promo_only', '=', false)
+      .where('audience', '=', kind === 'COMPANY' ? 'CORPORATE' : 'PUBLIC').orderBy('sort_order').orderBy('code').execute();                 // never a plan only a promotion code opens
+    const fits = rows.filter((x) => (kind === 'PUBLIC' || (!!r.companyId && x.company_ids.includes(r.companyId))) && (x.residency === 'ANY' || x.residency === r.residency)
+      && soldThrough({ audience: x.audience, companyIds: x.company_ids, channels: x.channels as never }, r.channel, r.companyId));
+    if (o.meal) fits.sort((a, b) => Number(b.meal_plan === o.meal) - Number(a.meal_plan === o.meal));
+    for (const x of fits) {
+      const { quote } = await this.priceOne(trx, propertyId, x.id, r);
+      if (!quote.reasons.some((y) => !o.ignore?.includes(y.code))) return { id: x.id, name: x.name, mealPlan: x.meal_plan, quote };
+    }
+    return null;
+  }
+
   /** The claims of a signed quote (its signature and expiry are checked). */
   verifyQuote(token: string) { return this.signer.verify(token, this.clock.now()); }
 
@@ -603,7 +621,7 @@ export class RatesService {
           const { byCode: taxes, total: taxTotal } = await this.taxOfStay(trx, propertyId, i.residency, q.nights, shares, { snap: snaps.get(pr.id), adults: i.adults, children: i.children, arrival: i.arrival });
           options.push({
             sortKey: discounted, roomOrder: types.indexOf(t),
-            roomType: { id: t.id, code: t.code, name: t.name }, plan: { id: pr.id, code: pr.code, name: pr.name, mealPlan: pr.meal_plan, ...(snaps.get(pr.id) ? { includes: [...new Set(snaps.get(pr.id)!.parts.map((x) => x.name))], excludes: snaps.get(pr.id)!.packages.flatMap((x) => x.exclusions) } : {}) },
+            roomType: { id: t.id, code: t.code, name: t.name }, plan: { id: pr.id, code: pr.code, name: pr.name, mealPlan: pr.meal_plan, ...(isCompanyRate({ audience: pr.audience, companyIds: pr.company_ids }, i.companyId) ? { companyRate: true } : {}), ...(snaps.get(pr.id) ? { includes: [...new Set(snaps.get(pr.id)!.parts.map((x) => x.name))], excludes: snaps.get(pr.id)!.packages.flatMap((x) => x.exclusions) } : {}) },
             sellable: eligible, available: rooms >= 1, roomsLeft: Math.max(0, rooms), bookable, reasons: reasons.map((r) => ({ code: r.code, message: r.message })),
             nights: q.nights.map((n, k) => ({ date: n.date, source: n.source, ...(n.rules ? { rules: n.rules.map((x) => ({ name: x.name, kind: x.kind, change: `${x.deltaMinor < 0n ? '-' : ''}${fmt(x.deltaMinor < 0n ? -x.deltaMinor : x.deltaMinor, cur).amount}`, ...(x.kind === 'OCCUPANCY' && occ ? { occupancyPct: Math.floor((occ[n.date] ?? 0) / 100) } : {}) })) } : {}), room: fmt(n.roomMinor, cur).amount, extras: fmt(n.totalMinor - n.roomMinor, cur).amount, total: fmt(n.totalMinor, cur).amount,
               discountPct: exactCuts ? (n.totalMinor > 0n ? Number((shares[k]! * 10000n) / n.totalMinor) / 100 : 0) : promoHere ? pctHere : (nightBp[k] ?? 0) / 100, discount: fmt(shares[k]!, cur).amount, payable: fmt(n.totalMinor - shares[k]!, cur).amount })),

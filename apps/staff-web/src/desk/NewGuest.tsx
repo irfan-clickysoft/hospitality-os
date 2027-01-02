@@ -5,10 +5,11 @@ import type { Key } from '../i18n/en.js';
 import { useAction } from '../lib/action.js';
 import { homeCountry } from '../lib/home.js';
 import { navigate } from '../shell/router.js';
-import { useAuth, useLive } from '../state.js';
+import { useAuth } from '../state.js';
 import { Banner, Field, SidePanel } from '../ui/ds.js';
 import { ErrorLine } from '../ui/kit.js';
 import { AddressFields, addressBody, addressForm } from './AddressFields.js';
+import { CompanyOptions, useCompanyNames } from './CompanyPicker.js';
 import { nameIn, useGuestLists } from './GuestExtras.js';
 
 interface Hit { id: string; fullName: string; phone: string | null; email: string | null; vip: boolean; stays?: number }
@@ -27,7 +28,7 @@ export function NewGuest({ initial, onOpen, onClose }: { initial: string; onOpen
   const [f, setF] = useState({ fullName: '', phone: '', email: '', nationality: homeCountry(), companyId: '', address: addressForm(null) });
   const [prefs, setPrefs] = useState<Set<string>>(new Set()); const [tried, setTried] = useState(false);
   const [shared, setShared] = useState<Hit[] | null>(null); const [saved, setSaved] = useState<{ id: string; fullName: string; prefsFailed: boolean } | null>(null);
-  const companies = useLive<{ items: Array<{ id: string; name: string; status: string }> }>(can('company.view') ? '/v1/companies' : null, 300_000);
+  const companies = useCompanyNames();
   const lists = useGuestLists();
   const text = q.trim();
   useEffect(() => {
@@ -73,7 +74,7 @@ export function NewGuest({ initial, onOpen, onClose }: { initial: string; onOpen
         <Field label={t('ci.nationality')}>{(p) => <input {...p} dir="ltr" value={f.nationality} maxLength={2} autoComplete="off" onChange={(e) => edit({ nationality: e.target.value.toUpperCase() })} />}</Field>
         <details><summary>{t('nwg.more')}</summary><div className="stack">
           <AddressFields value={f.address} onChange={(a) => edit({ address: { ...f.address, ...a } })} />
-          {companies.data && <Field label={t('gp.company')} hint={t('gp.companyHint')}>{(p) => <select {...p} value={f.companyId} onChange={(e) => edit({ companyId: e.target.value })}><option value="">{t('gp.noCompany')}</option>{companies.data!.items.filter((c) => c.status !== 'ARCHIVED').map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}</Field>}
+          {!!companies?.length && <Field label={t('gp.company')} hint={t('gp.companyHint')}>{(p) => <select {...p} value={f.companyId} onChange={(e) => edit({ companyId: e.target.value })}><option value="">{t('gp.noCompany')}</option><CompanyOptions items={companies} /></select>}</Field>}
           {options.length > 0 && <fieldset className="stack"><legend>{t('gx.prefs')}</legend>{[...new Set(options.map((o) => o.category))].map((c) => (
             <div key={c}><strong className="small">{t(`gx.c.${c}` as Key)}</strong><div className="row wrap">{options.filter((o) => o.category === c).map((o) => <label key={o.id} className="check"><input type="checkbox" checked={prefs.has(o.id)} onChange={(e) => setPrefs((s) => { const n = new Set(s); if (e.target.checked) n.add(o.id); else n.delete(o.id); return n; })} /> {nameIn(o, locale)}</label>)}</div></div>))}</fieldset>}
         </div></details>

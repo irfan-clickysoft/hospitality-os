@@ -60,6 +60,16 @@ Sizes: S small, M medium, L large.
 
 ### Step 2: company at the desk
 
+**Built 2 January 2027** (migration 0204). Not live until it is merged and released. Notes on how it works:
+
+- **Names only.** Picking a company is a right of its own (`company.choose`). The front desk and reservation agents have it, and so does every role that already sees companies. It shows names, never a credit limit, a balance or a contact. Groups, quotations, room hire and choosing another payer for a bill window still need `company.view`.
+- **The rate rule.** A contracted rate that is sold only as "Corporate" is now open to that company's guests by phone, direct and at the desk. A rate that names one of those ways itself is sold only by the ways it names. OTAs and agents never get it this way.
+- **New booking.** A booking started for a guest opens with their company. If the guest is picked later, the desk is offered that company's prices; nothing changes by itself.
+- **Walk-in.** The company's own rate is taken first. If it cannot be sold for those nights, the public rate is.
+- **Existing booking.** The new total is shown before anything is saved. The contract's price replaces a discount on the nights it covers, even when the discount was better, so "Keep the price" changes only the company and who pays. If the company has several rates, the one with the same meals comes first. The cancellation terms stay as booked.
+- **The old company.** Nothing more goes to its bill window. What is on it stays, and the desk is told how much.
+- **Not included.** Bookings of a group follow their group.
+
 | # | Work | Size | Done when |
 |---|---|---|---|
 | 2.1 | The desk can pick a company by name, without its credit limit or balance (decision 1) | S | Front desk links a guest to Northwind |

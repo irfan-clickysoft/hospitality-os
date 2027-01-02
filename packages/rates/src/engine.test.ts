@@ -289,3 +289,18 @@ describe('pricing rules (D6)', () => {
     expect(priced([], {}).nights[0]!.rules).toBeUndefined();
   });
 });
+
+describe('a company\'s rate at the desk', () => {
+  const corp = (o: Partial<RatePlanDef> = {}) => basePlan({ audience: 'CORPORATE', channels: ['CORPORATE'], companyIds: ['co-1'], ...o });
+  it('sold as Corporate only, is open to its company\'s guest by phone, at the desk and direct, and to nobody else', () => {
+    for (const channel of ['PHONE', 'WALKIN', 'DIRECT', 'CORPORATE'] as const) expect(codes(price({ plan: corp(), req: { channel, companyId: 'co-1' } }))).toEqual([]);
+    for (const channel of ['OTA', 'AGENT'] as const) expect(codes(price({ plan: corp(), req: { channel, companyId: 'co-1' } }))).toEqual(['CHANNEL_NOT_ALLOWED']);
+    expect(codes(price({ plan: corp(), req: { channel: 'WALKIN', companyId: 'co-2' } }))).toEqual(['CHANNEL_NOT_ALLOWED', 'COMPANY_REQUIRED']);
+    expect(codes(price({ plan: corp(), req: { channel: 'WALKIN' } }))).toEqual(['CHANNEL_NOT_ALLOWED', 'COMPANY_REQUIRED']);
+  });
+  it('that names a way to book with the hotel is sold only by the ways it names; a public rate is never opened by a company', () => {
+    expect(codes(price({ plan: corp({ channels: ['CORPORATE', 'PHONE'] }), req: { channel: 'WALKIN', companyId: 'co-1' } }))).toEqual(['CHANNEL_NOT_ALLOWED']);
+    expect(codes(price({ plan: corp({ channels: ['OTA'] }), req: { channel: 'WALKIN', companyId: 'co-1' } }))).toEqual(['CHANNEL_NOT_ALLOWED']);
+    expect(codes(price({ plan: basePlan({ channels: ['CORPORATE'], companyIds: ['co-1'] }), req: { channel: 'WALKIN', companyId: 'co-1' } }))).toEqual(['CHANNEL_NOT_ALLOWED']);
+  });
+});

@@ -10,6 +10,7 @@ import { ErrorLine, Sheet, hkNotReady } from '../ui/kit.js';
 import { useStepUp } from '../lib/stepup.js';
 import { ApprovalBox } from './ComplianceBits.js';
 import { AgentField } from './AgentPicker.js';
+import { CompanyField, useCompanyNames } from './CompanyPicker.js';
 import { PurposeField } from './RegExtras.js';
 import { ApprovalAsk, DiscountReasonField, noWhy, whyBody, type Approval, type DiscountWhy } from './DiscountApproval.js';
 import { NegotiateBox, negotiationParams, noNegotiation, type Negotiation } from './Negotiate.js';
@@ -19,8 +20,8 @@ import type { Matrix } from '../lib/occupants.js';
 import type { Amount, RackData } from './types.js';
 import { homeCountry, usualId } from '../lib/home.js';
 
-interface PlanOption { roomType: { id: string }; plan: { id: string; name: string; mealPlan: string }; totalExTax: Amount; subtotal: Amount; bookable: boolean; quoteToken: string | null; discount: { pct: number; amount: string } | null }
-interface Known { id: string; fullName: string; phone: string | null; nationality: string | null; residency: 'RESIDENT' | 'NON_RESIDENT'; vip: boolean; doNotRent: boolean; stays?: number; lastStay: string | null; matchedById: boolean }
+interface PlanOption { roomType: { id: string }; plan: { id: string; name: string; mealPlan: string; companyRate?: boolean }; totalExTax: Amount; subtotal: Amount; bookable: boolean; quoteToken: string | null; discount: { pct: number; amount: string } | null }
+interface Known { id: string; fullName: string; phone: string | null; nationality: string | null; residency: 'RESIDENT' | 'NON_RESIDENT'; vip: boolean; doNotRent: boolean; stays?: number; lastStay: string | null; matchedById: boolean; companyId?: string | null }
 
 /** A guest at the desk with no booking: find them if they have stayed before, price it, book it and check them in as one step. */
 export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation, forGuest }: { /** the guest it was started for, from Guests */ forGuest?: Omit<Known, 'stays' | 'lastStay' | 'matchedById' | 'doNotRent'> & { doNotRent?: boolean }; businessDate: string; /** the day a guest who arrives now is booked from: today, also while last night's night audit has not been run */ arrivalDate: string; onClose: () => void; onOpenReservation: (id: string) => void }) {
@@ -37,6 +38,10 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation, 
   const key = useMemo(newKey, []);
   const [typeId, setTypeId] = useState(''); const [nights, setNights] = useState(1); const [adults, setAdults] = useState(2); const [children, setChildren] = useState(0); const [extraBeds, setExtraBeds] = useState(0); const [foreign, setForeign] = useState(false);
   const [planId, setPlanId] = useState(''); const [neg, setNeg] = useState<Negotiation>(noNegotiation); const [why, setWhy] = useState<DiscountWhy>(noWhy); const [approval, setApproval] = useState<Approval | null>(null);
+  const names = useCompanyNames(); const [companyId, setCompanyId] = useState('');
+  const company = names?.find((c) => c.id === companyId) ?? null;      // one archived since, or no right to choose one: none
+  /** Another company has other rates: its own is taken first, and an approval given for the old price no longer counts. */
+  const forCompany = (id: string) => { setCompanyId(id); setPlanId(''); setApproval(null); };
   const [purpose, setPurpose] = useState(''); const [agentId, setAgentId] = useState('');
   const [room, setRoom] = useState<{ id: string; hk: string } | null>(null); const [override, setOverride] = useState(false);   // no choice: the first clean, free room of the type
   const [name, setName] = useState(''); const [phone, setPhone] = useState(''); const [occ, setOcc] = useState<Occupant[]>([blankOccupant('', false)]);
@@ -60,23 +65,24 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation, 
     const h = setTimeout(() => { api<{ items: Known[] }>('GET', `/v1/guests/search?q=${encodeURIComponent(text)}`).then((r) => { if (!dead) { setHits(r.items); setSearched(true); } }).catch(() => { if (!dead) { setHits([]); setSearched(true); } }); }, 300);
     return () => { dead = true; clearTimeout(h); };
   }, [q, known]);
-  const pick = (g: Known) => { setKnown(g); setName(g.fullName); setPhone(g.phone ?? ''); setForeign(g.residency === 'NON_RESIDENT'); setQ(''); setHits([]); if (g.nationality) setOcc((o) => o.map((x, i) => (i === 0 ? { ...x, nationality: g.nationality! } : x))); };
+  const pick = (g: Known) => { setKnown(g); setName(g.fullName); setPhone(g.phone ?? ''); setForeign(g.residency === 'NON_RESIDENT'); setQ(''); setHits([]); forCompany(g.companyId ?? ''); if (g.nationality) setOcc((o) => o.map((x, i) => (i === 0 ? { ...x, nationality: g.nationality! } : x))); };
   useEffect(() => { if (forGuest) pick({ ...forGuest, doNotRent: forGuest.doNotRent ?? false, lastStay: null, matchedById: false }); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
-  const clearKnown = () => { setKnown(null); };
+  const clearKnown = () => { if (known?.companyId && known.companyId === companyId) forCompany(''); setKnown(null); };
 
   const negQ = JSON.stringify(negotiationParams(neg, arrival));
-  const quoteCore = () => ({ arrival, departure: addDays(arrival, nights), adults, children, extraBeds, channel: 'WALKIN', residency: foreign ? 'NON_RESIDENT' : 'RESIDENT', roomTypeId: typeId, ...(JSON.parse(negQ) as object) });
+  const quoteCore = () => ({ arrival, departure: addDays(arrival, nights), adults, children, extraBeds, channel: 'WALKIN', residency: foreign ? 'NON_RESIDENT' : 'RESIDENT', roomTypeId: typeId, ...(company ? { companyId: company.id } : {}), ...(JSON.parse(negQ) as object) });
+  useEffect(() => { setPlanId(''); }, [company?.id]);      // the names can arrive after the first price: the company's own rate is then taken first
   const quoteBody = () => ({ ...quoteCore(), ...(approval?.status === 'APPROVED' ? { approvalId: approval.id } : {}) });
   useEffect(() => {
     if (!typeId) return;
     let dead = false;
     const h = setTimeout(() => {
       api<{ options: PlanOption[] }>('POST', `${base}/quotes`, quoteBody())
-        .then((r) => { if (dead) return; setOptions(r.options); setPlanId((cur) => (r.options.some((x) => x.plan.id === cur) ? cur : r.options.find((x) => x.bookable)?.plan.id ?? r.options[0]?.plan.id ?? '')); }).catch(() => { if (!dead) { setOptions([]); setApproval((a) => (a?.status === 'APPROVED' ? null : a)); } });
+        .then((r) => { if (dead) return; setOptions(r.options); setPlanId((cur) => (r.options.some((x) => x.plan.id === cur) ? cur : r.options.find((x) => x.bookable && x.plan.companyRate)?.plan.id ?? r.options.find((x) => x.bookable)?.plan.id ?? r.options[0]?.plan.id ?? '')); }).catch(() => { if (!dead) { setOptions([]); setApproval((a) => (a?.status === 'APPROVED' ? null : a)); } });
     }, neg.kind === 'none' ? 0 : 400);
     return () => { dead = true; clearTimeout(h); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [typeId, nights, adults, children, extraBeds, foreign, base, arrival, negQ, approval?.status === 'APPROVED' ? approval.id : '']);
+  }, [typeId, nights, adults, children, extraBeds, foreign, base, arrival, negQ, company?.id, approval?.status === 'APPROVED' ? approval.id : '']);
   const chosen = options.find((x) => x.plan.id === planId) ?? null;
   const discountOn = !!chosen && Number(chosen.discount?.amount ?? 0) > 0;
 
@@ -89,7 +95,7 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation, 
       if (name.trim().length < 2 || hasErrors(errors)) { window.setTimeout(() => (document.querySelector('.sheet [aria-invalid="true"]') as HTMLElement | null)?.focus(), 30); return; }
     }
     const body = { ...(known ? { guestId: known.id } : { guest: { fullName: name.trim(), ...(phone.trim() ? { phone: phone.trim() } : {}), nationality: foreign ? (occ[0]?.nationality || 'XX') : homeCountry() } }),
-      roomTypeId: typeId, nights, ...(arrival < arrivalDate ? { arrival } : {}), adults, children, extraBeds, ...(planId ? { ratePlanId: planId } : {}), ...(room ? { roomId: room.id, allowNotReady: notReady && override } : {}), occupants: occ.map((o, i) => occupantBody(o, i === 0)), ...(agentId ? { agentId } : {}), ...(purpose.trim() ? { purposeOfVisit: purpose.trim() } : {}), ...(approval ? { complianceApproval: { reason: approval } } : {}) };
+      roomTypeId: typeId, nights, ...(arrival < arrivalDate ? { arrival } : {}), adults, children, extraBeds, ...(planId ? { ratePlanId: planId } : {}), ...(room ? { roomId: room.id, allowNotReady: notReady && override } : {}), occupants: occ.map((o, i) => occupantBody(o, i === 0)), ...(company ? { companyId: company.id } : {}), ...(agentId ? { agentId } : {}), ...(purpose.trim() ? { purposeOfVisit: purpose.trim() } : {}), ...(approval ? { complianceApproval: { reason: approval } } : {}) };
     // a negotiated price: price it again now (the signed quote lasts only a few minutes) and book at exactly that
     const call = async () => {
       let quoteToken: string | undefined;
@@ -131,9 +137,11 @@ export function WalkIn({ businessDate, arrivalDate, onClose, onOpenReservation, 
           </Banner>}
         </div>
         <label className="check"><input type="checkbox" checked={foreign} onChange={(e) => setForeign(e.target.checked)} /> {t('bk.foreign')}</label>
+        <CompanyField names={names} value={company?.id ?? ''} onChange={forCompany} />
+        {company && options.length > 0 && !options.some((x) => x.plan.companyRate) && <p className="muted small" role="status">{t('nb.noCompanyRate', { company: company.name })}</p>}
         {options.length > 1 && <label>{t('wi.plan')}<select value={planId} onChange={(e) => setPlanId(e.target.value)}>{options.map((x) => <option key={x.plan.id} value={x.plan.id}>{x.plan.name} — {money(x.totalExTax)}</option>)}</select></label>}
         <NegotiateBox value={neg} onChange={setNeg} />
-        <div className="card inner stack"><div className="row between"><span>{t('wi.price')}{chosen ? ` · ${chosen.plan.name}` : ''}</span><strong className="big">{chosen ? money(chosen.totalExTax) : '—'}</strong></div>
+        <div className="card inner stack"><div className="row between"><span>{t('wi.price')}{chosen ? ` · ${chosen.plan.name}` : ''}{chosen?.plan.companyRate && company ? ` (${t('nb.companyRate', { company: company.name })})` : ''}</span><strong className="big">{chosen ? money(chosen.totalExTax) : '—'}</strong></div>
           {chosen && chosen.discount && Number(chosen.discount.amount) > 0 && <p className="small">{t('ng.was')}: <s dir="ltr">{money(chosen.subtotal)}</s> · {t('ng.saves', { amt: money({ amount: chosen.discount.amount, currency: chosen.totalExTax.currency }) })}</p>}
           {chosen && !chosen.bookable && discountOn && <ApprovalAsk quote={quoteCore()} roomTypeId={typeId} planId={chosen.plan.id} rooms={1} why={why} approval={approval} onChange={setApproval} />}</div>
         {discountOn && <DiscountReasonField value={why} onChange={setWhy} />}

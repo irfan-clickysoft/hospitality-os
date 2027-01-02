@@ -186,7 +186,7 @@ export class SpacesService {
   }
 
   async book(propertyId: string, userId: string, i: z.infer<typeof S.CreateBooking>) {
-    if (i.companyId) await this.authz.requireCompanyChoice(userId);       // the hire's bill can then be put on that company's account
+    if (i.companyId) await this.authz.requireCompanyView(userId);       // the hire's bill can then be put on that company's account
     return this.tdb.tx(async (trx) => this.bookIn(trx, propertyId, userId, i));
   }
   /** Books a hire inside the caller's transaction; with an event, as one of its functions, its charge going on the event's bill. */

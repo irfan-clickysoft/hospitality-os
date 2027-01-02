@@ -15,6 +15,8 @@ import { NegotiateBox, negotiationParams, noNegotiation, type Negotiation } from
 import { ApprovalAsk, DiscountReasonField, noWhy, whyBody, type Approval, type DiscountWhy } from './DiscountApproval.js';
 import type { Amount } from './types.js';
 import { AgentField } from './AgentPicker.js';
+import { CompanyField, useCompanyNames } from './CompanyPicker.js';
+import { Banner } from '../ui/ds.js';
 import { autoSegment, segName, useSegments } from './Segments.js';
 import { WaitlistForm } from './Waitlist.js';
 import { homeCountry } from '../lib/home.js';
@@ -22,14 +24,14 @@ import { homeCountry } from '../lib/home.js';
 interface Option {
   inCurrency?: { currency: string; rate: string; base: string; date: string; totalExTax: string; totalIncTax: string; depositDue: string };
   promo?: { code: string; name: string } | null;
-  roomType: { id: string; code: string; name: string }; plan: { id: string; code: string; name: string; mealPlan: string; includes?: string[]; excludes?: string[] }; roomsLeft: number; bookable: boolean; reasons: Array<{ code: string; message: string }>;
+  roomType: { id: string; code: string; name: string }; plan: { id: string; code: string; name: string; mealPlan: string; companyRate?: boolean; includes?: string[]; excludes?: string[] }; roomsLeft: number; bookable: boolean; reasons: Array<{ code: string; message: string }>;
   nights: Array<{ date: string; total: string; discountPct: number; discount: string; payable: string; rules?: Array<{ name: string; kind: string; change: string; occupancyPct?: number }> }>; totalExTax: Amount; taxes?: Array<{ code: string; ratePercent: number; tax: Amount }>; taxTotal?: Amount; totalIncTax?: Amount; pricesIncludeTax?: boolean; depositDue: Amount; policy: Parameters<typeof policyLines>[1]; quoteToken: string | null; discount: unknown;
 }
 /** Several rooms can go on one booking; a booking holds at most this many. */
 const MAX_ROOMS = 10;
 /** The member a quote was made for (D9): rates sold to members only open to them, and the booking is made for them. */
 interface QuotedMember { id: string; memberNo: string; guestId: string; name: string; residency: 'RESIDENT' | 'NON_RESIDENT'; tier: { name: string; nameUr: string | null } }
-export interface GuestHit { id: string; fullName: string; phone: string | null; email: string | null; nationality: string | null; residency: 'RESIDENT' | 'NON_RESIDENT'; vip: boolean; doNotRent?: boolean; stays?: number; matchedById?: boolean }
+export interface GuestHit { id: string; fullName: string; phone: string | null; email: string | null; nationality: string | null; residency: 'RESIDENT' | 'NON_RESIDENT'; vip: boolean; doNotRent?: boolean; stays?: number; matchedById?: boolean; companyId?: string | null }
 const SOURCES = ['PHONE', 'WHATSAPP', 'WEBSITE', 'CORPORATE', 'TRAVEL_AGENT', 'OTA_BOOKING_COM', 'OTA_AIRBNB', 'OTA_AGODA', 'OTA_OTHER', 'OTHER'] as const;
 const CHANNEL: Record<string, string> = { PHONE: 'PHONE', WHATSAPP: 'DIRECT', WEBSITE: 'DIRECT', CORPORATE: 'CORPORATE', TRAVEL_AGENT: 'AGENT', OTA_BOOKING_COM: 'OTA', OTA_AIRBNB: 'OTA', OTA_AGODA: 'OTA', OTA_OTHER: 'OTA', OTHER: 'DIRECT' };
 
@@ -45,8 +47,12 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
   const [arrival, setArrival] = useState(initial.arrival); const [nights, setNights] = useState(copyOf?.nights ?? 1); const [roomsWanted, setRoomsWanted] = useState(copyOf ? Math.min(MAX_ROOMS, copyOf.lines.length) : 1); const [adults, setAdults] = useState(copyOf?.adults ?? 2); const [children, setChildren] = useState(copyOf?.children ?? 0);
   const fxList = useLive<{ base: string; items: Array<{ currency: string; status: string; today: { rate: string } | null }> }>(`${base}/currencies`, 300_000);      // the guest's currency (D6)
   const [showIn, setShowIn] = useState('');
-  const companies = useLive<{ items: Array<{ id: string; name: string; status: string }> }>(can('company.view') ? '/v1/companies' : null, 300_000);
-  const [companyId, setCompanyId] = useState(copyOf?.companyId ?? ''); const [agentId, setAgentId] = useState(copyOf?.agentId ?? ''); const [eta, setEta] = useState('');      // D5: the agent it comes through
+  const names = useCompanyNames(); const mayChoose = can('company.choose') || can('company.view');
+  const [companyId, setCompanyId] = useState((mayChoose && (copyOf ? copyOf.companyId : groupId ? null : forGuest?.companyId)) || '');      // the guest's own company fills in, so its rate shows
+  useEffect(() => { if (names && companyId && !names.some((c) => c.id === companyId)) setCompanyId(''); }, [names, companyId]);      // archived since
+  const companyName = names?.find((c) => c.id === companyId)?.name ?? '';
+  const [meant, setMeant] = useState<GuestHit | null>(forGuest ?? null);      // the guest the prices are being looked up for
+  const [agentId, setAgentId] = useState(copyOf?.agentId ?? ''); const [eta, setEta] = useState('');      // D5: the agent it comes through
   const [foreign, setForeign] = useState((copyOf?.guest ?? forGuest)?.residency === 'NON_RESIDENT'); const [source, setSource] = useState<(typeof SOURCES)[number]>((SOURCES as readonly string[]).includes(copyOf?.source ?? '') ? copyOf!.source as (typeof SOURCES)[number] : 'PHONE');
   const isOta = source.startsWith('OTA_');                                        // an OTA takes its own commission: no agent beside it
   const segments = useSegments(); const [segment, setSegment] = useState(copyOf?.marketSegment ?? '');        // '' = automatic: the server fills it in from the source, company or group
@@ -78,7 +84,7 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
   const bump = (o: Option, d: number) => setPicks((p) => { const k = optKey(o); const next = Math.max(0, Math.min(o.roomsLeft, (p[k] ?? 0) + d)); const total = Object.values({ ...p, [k]: next }).reduce((a, b) => a + b, 0); return total > MAX_ROOMS ? p : { ...p, [k]: next }; });
 
   const pct = (v: string) => Math.min(100, Math.max(0, Number(v) || 0));
-  const quoteCore = () => ({ arrival, departure, adults, children, channel: CHANNEL[source], residency: foreign ? 'NON_RESIDENT' : 'RESIDENT', ...(companyId ? { companyId } : {}), ...(agentId && !isOta ? { agentId } : {}), ...(showIn ? { currency: showIn } : {}), ...(initial.roomTypeId ? { roomTypeId: initial.roomTypeId } : {}), ...(groupId ? { groupId } : {}),
+  const quoteCore = (company = companyId) => ({ arrival, departure, adults, children, channel: CHANNEL[source], residency: foreign ? 'NON_RESIDENT' : 'RESIDENT', ...(company ? { companyId: company } : {}), ...(agentId && !isOta ? { agentId } : {}), ...(showIn ? { currency: showIn } : {}), ...(initial.roomTypeId ? { roomTypeId: initial.roomTypeId } : {}), ...(groupId ? { groupId } : {}),
     ...(promo.trim() ? { promoCode: promo.trim().toUpperCase() } : {}), ...(memberOk && !groupId ? { memberNo: memberNo.trim().toUpperCase() } : {}), ...agreedBody() });
   const quoteBody = () => ({ ...quoteCore(), ...(discApproval?.status === 'APPROVED' ? { approvalId: discApproval.id } : {}) });
   const negActive = Object.keys(negotiationParams(neg, arrival)).length > 0;
@@ -89,9 +95,9 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
     if (Object.keys(n).length > 0) return n;
     return { discountPct: 0, nightDiscounts: Object.entries(nightPct).filter(([, v]) => v !== '').map(([date, v]) => ({ date, pct: pct(v) })) };
   };
-  const search = async () => {
+  const search = async (company?: string) => {
     setPicks({});
-    const r = await run(() => api<{ options: Option[]; member?: QuotedMember | null }>('POST', `${base}/quotes`, quoteBody()));
+    const r = await run(() => api<{ options: Option[]; member?: QuotedMember | null }>('POST', `${base}/quotes`, company === undefined ? quoteBody() : quoteCore(company)));
     if (r) {
       setOptions(r.options); setMember(r.member ?? null); setStep('options');
       if (copyOf) {                                     // a copy starts with the same rooms picked, where they are still free: same type and plan, else the same type
@@ -144,6 +150,9 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
     if (r) { setResult(r); setStep('done'); setHolds([]); }
   };
   const name = guest?.fullName ?? nf.fullName;
+  /** The guest picked works for a company whose prices were not asked for: offered, never done unasked. */
+  const theirs = guest?.companyId && guest.companyId !== companyId && !groupId && !isOta ? names?.find((c) => c.id === guest.companyId) ?? null : null;
+  const showTheirs = async () => { releaseHolds(); setCompanyId(theirs!.id); setDiscApproval(null); setMeant(guest); setStep('options'); setOptions([]); await search(theirs!.id); };
   return (
     <Sheet title={copyOf ? t('copy.title', { no: copyOf.confirmationNo }) : t('bk.new')} onClose={() => { releaseHolds(); onClose(); }} sticky>
       {step === 'search' && (<>
@@ -157,7 +166,7 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
           <p className="muted small">{t('bk.groupHelp', { max: MAX_ROOMS })}</p></fieldset>
         <div className="grid2"><label>{t('d.adults')}<input type="number" min={1} max={10} value={adults} onChange={(e) => setAdults(Math.max(1, Number(e.target.value) || 1))} dir="ltr" /></label><label>{t('d.children')}<input type="number" min={0} max={10} value={children} onChange={(e) => setChildren(Math.max(0, Number(e.target.value) || 0))} dir="ltr" /></label></div>
         <label>{t('bk.source')}<select value={source} onChange={(e) => setSource(e.target.value as typeof source)}>{SOURCES.map((s) => <option key={s} value={s}>{t(`src.${s}` as Key)}</option>)}</select></label>
-        {companies.data && companies.data.items.length > 0 && <label>{t('ar.company')} ({t('common.optional')})<select value={companyId} onChange={(e) => setCompanyId(e.target.value)}><option value="">—</option>{companies.data.items.filter((c) => c.status !== 'ARCHIVED').map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
+        <CompanyField names={names} value={companyId} onChange={setCompanyId} />
         {!isOta && <AgentField value={agentId} onChange={setAgentId} />}
         {segments.data && segments.data.items.length > 0 && <label>{t('seg.label')}<select value={segment} onChange={(e) => setSegment(e.target.value)}>
           <option value="">{autoSeg ? t('seg.auto', { name: segName(autoSeg, locale) }) : t('seg.notRecorded')}</option>
@@ -172,7 +181,7 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
         {!groupId && loyalty.data?.programme?.active && <label>{t('nb.memberNo')} ({t('common.optional')})<input value={memberNo} maxLength={11} dir="ltr" aria-describedby="nb-member-help" onChange={(e) => setMemberNo(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
           <span className="muted small" id="nb-member-help">{t('nb.memberHelp')}</span></label>}
         <ErrorLine code={problem?.code} detail={problem?.detail} />
-        <div className="actions"><button className="primary" disabled={busy} onClick={search}>{t('bk.search')}</button></div>
+        <div className="actions"><button className="primary" disabled={busy} onClick={() => void search()}>{t('bk.search')}</button></div>
       </>)}
 
       {step === 'options' && (<>
@@ -188,6 +197,7 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
           {repricing && <p className="muted small" aria-live="polite">{t('bk.repricing')}</p>}
           {(negActive || Object.values(nightPct).some((v) => v !== '')) && <DiscountReasonField value={why} onChange={setWhy} />}
         </fieldset>
+        {companyName && options.length > 0 && !options.some((o) => o.plan.companyRate) && <p className="muted small" role="status">{t('nb.noCompanyRate', { company: companyName })}</p>}
         {options.length === 0 && <p className="warnbox">{t('bk.noRooms')}</p>}
         {options.length === 0 && !groupId && (waitDone ? <p className="okbox" role="status">{t('wl.added')}</p> : waiting
           ? <WaitlistForm initial={{ arrival, nights, adults, children, foreign, roomTypeId: initial.roomTypeId }} onDone={() => { setWaiting(false); setWaitDone(true); }} onCancel={() => setWaiting(false)} />
@@ -195,7 +205,7 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
         {roomsWanted > 1 && options.length > 0 && <p className={roomCount === roomsWanted ? 'okbox' : 'warnbox'} role="status">{t('bk.groupPick', { want: roomsWanted, have: roomCount })}</p>}
         {options.map((o) => (
           <div key={`${o.roomType.id}-${o.plan.id}`} className="card inner stack">
-            <div className="row between"><strong>{o.roomType.name}</strong><span className="muted small">{o.plan.name}{o.promo ? <> · <Badge tone="neutral">{t('promo.applied', { code: o.promo.code })}</Badge></> : null}</span></div>
+            <div className="row between"><strong>{o.roomType.name}</strong><span className="muted small">{o.plan.name}{o.promo ? <> · <Badge tone="neutral">{t('promo.applied', { code: o.promo.code })}</Badge></> : null}{o.plan.companyRate && <> · <Badge tone="neutral">{t('nb.companyRate', { company: companyName })}</Badge></>}</span></div>
             <div className="row between"><span className="big">{money(o.pricesIncludeTax && o.totalIncTax ? o.totalIncTax : o.totalExTax)}</span><Badge tone="neutral">{t('bk.left', { n: o.roomsLeft })}</Badge></div>
             {o.inCurrency && <p className="small fxline"><span dir="ltr">{t('fx.about', { amount: money({ amount: o.pricesIncludeTax ? o.inCurrency.totalIncTax : o.inCurrency.totalExTax, currency: o.inCurrency.currency }) })}</span> <span className="muted">{t('fx.at', { rate: o.inCurrency.rate, base: o.inCurrency.base, cur: o.inCurrency.currency, date: shortDate(o.inCurrency.date, locale) })}</span></p>}
             {o.pricesIncludeTax && <p className="small muted">{t('tx.inclQuote')}</p>}
@@ -228,8 +238,8 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
           onClick={() => { setGuest({ id: member.guestId, fullName: member.name, phone: null, email: null, nationality: null, residency: member.residency, vip: false }); setStep('confirm'); clear(); }}>{t('nb.bookMember', { name: member.name, no: member.memberNo })}</button></div>}
         {copyOf && (copyOf.guest.residency === 'NON_RESIDENT') === foreign && <div className="actions"><button className="primary" onClick={() => { setGuest(copyOf.guest); setStep('confirm'); clear(); }}>{t('copy.sameGuest', { name: copyOf.guest.fullName })}</button></div>}
         {copyOf && <h3>{t('copy.otherGuest')}</h3>}
-        {forGuest && <><div className="actions"><button className="primary" disabled={(forGuest.residency === 'NON_RESIDENT') !== foreign} title={(forGuest.residency === 'NON_RESIDENT') !== foreign ? t('bk.residencyMismatch') : undefined} onClick={() => { setGuest(forGuest); setStep('confirm'); clear(); }}>{t('nwg.bookFor', { name: forGuest.fullName })}</button></div><h3>{t('nwg.otherGuest')}</h3></>}
-        <label>{t('bk.findGuest')}<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('bk.findGuestHint')} autoFocus={!copyOf && !forGuest} /></label>
+        {meant && <><div className="actions"><button className="primary" disabled={(meant.residency === 'NON_RESIDENT') !== foreign} title={(meant.residency === 'NON_RESIDENT') !== foreign ? t('bk.residencyMismatch') : undefined} onClick={() => { setGuest(meant); setStep('confirm'); clear(); }}>{t('nwg.bookFor', { name: meant.fullName })}</button></div><h3>{t('nwg.otherGuest')}</h3></>}
+        <label>{t('bk.findGuest')}<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('bk.findGuestHint')} autoFocus={!copyOf && !meant} /></label>
         {hits.length > 0 && <ul className="plain">{hits.map((h) => <li key={h.id}><button className="wide pick" disabled={(h.residency === 'NON_RESIDENT') !== foreign} title={(h.residency === 'NON_RESIDENT') !== foreign ? t('bk.residencyMismatch') : undefined} onClick={() => { setGuest(h); setStep('confirm'); clear(); }}><strong>{h.fullName}{h.vip ? ' ★' : ''}</strong> <span className="muted small">{h.phone ?? ''} {h.nationality ?? ''}</span>{h.matchedById && <> <Badge tone="neutral">{t('wi.byId')}</Badge></>}{!!h.stays && <span className="muted small"> · {t('wi.stays', { n: h.stays })}</span>}</button></li>)}</ul>}
         <h3>{t('bk.newGuest')}</h3>
         <label>{t('ci.name')}<input value={nf.fullName} onChange={(e) => setNf({ ...nf, fullName: e.target.value })} /></label>
@@ -241,6 +251,7 @@ export function NewBooking({ initial, businessDate, today = businessDate, onClos
       {step === 'confirm' && roomCount > 0 && (<>
         {heldNote}
         <div className="card inner"><strong>{guest ? guest.fullName : nf.fullName}</strong><p className="muted small">{roomsLabel} · {shortDate(arrival, locale)} → {shortDate(departure, locale)} · <strong>{money(totalMoney)}</strong> {t('d.exTax')}</p></div>
+        {theirs && <Banner level="INFO" title={t('nb.worksFor', { name: guest!.fullName, company: theirs.name })} action={<button onClick={() => void showTheirs()}>{t('nb.showCompany', { company: theirs.name })}</button>}>{t('nb.worksForText')}</Banner>}
         <label className="check"><input type="checkbox" checked={hold} onChange={(e) => setHold(e.target.checked)} /> {t('bk.hold')}</label>
         {hold && (
           <div className="grid2">

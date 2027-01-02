@@ -106,7 +106,7 @@ export class GroupsService {
     return id;
   }
   async create(propertyId: string, userId: string, i: z.infer<typeof GroupIn>) {
-    if (i.companyId) await this.authz.requireCompanyChoice(userId);       // the group's company is billed for it and gets its rates
+    if (i.companyId) await this.authz.requireCompanyView(userId);       // the group's company is billed for it and gets its rates
     return this.tdb.tx(async (trx) => {
       const p = await this.res.prop(trx, propertyId); const first = i.blocks.map((b) => planOf(b).arrival).sort()[0]!;
       if (i.cutoffDate < p.business_date) throw err(422, 'GROUP_CUTOFF_PAST', 'The cutoff date cannot be in the past');
