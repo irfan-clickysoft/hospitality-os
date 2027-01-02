@@ -5,9 +5,9 @@ PayFast **Pakistan** (gopayfast.com, run by APPS). Not PayFast South Africa: mos
 **Where it stands:** the connection is written (`apps/api/src/online-payments/payfast.ts`) from PayFast's *Merchant Integration Guide*, *IPN Integration Guide v1.2*, *Status Check via Basket_ID 1.3* and its support's answers, and was tried in PayFast's sandbox on 24 and 25 December 2026 (see *What the sandbox showed*). PayFast's own message reached the staging server on 25 December 2026 and put the deposit on the bill. **Not tried yet:**
 
 - A finished payment by bank account, wallet, Raast, QR code or 1-Click. The sandbox has test details for cards only (see *Ways to pay*).
-- Asking PayFast about an order. PayFast has this for the live system only (see *The first live payment*).
+- Asking PayFast about an order. PayFast has this for the live system only (see *The first live payment*). It can now be tried there, and no result is recorded here yet.
 
-A branch sees nothing of this until its PayFast keys are entered. A live system takes no keys until whoever runs its server opens online payment (`ONLINE_PAYMENT_LIVE=1`). **For now it stays closed there, and PayFast is used on staging only** (the owner's decision, 26 December 2026).
+A branch sees nothing of this until its PayFast keys are entered. A live system takes no keys until whoever runs its server opens online payment (`ONLINE_PAYMENT_LIVE=1`). **The live system (Sunset BnB) has been open since 2 January 2027**: the owner had it opened, entered the live keys, and the first deposit paid there came onto the bill. Staging stays on PayFast's sandbox.
 
 ## How it works
 
@@ -140,11 +140,16 @@ The contract every gateway follows is in `provider.ts`, beside the adapter.
 
 ## The first live payment
 
+For Sunset BnB, steps 1 to 3 were done on 2 January 2027. Steps 4 and 5 are not recorded as done yet. The steps are the same for any other live system.
+
 1. Open online payment on the live server: set `ONLINE_PAYMENT_LIVE=1` for the API and its worker, and start both again. On AWS it goes into the production settings of the `clickysoft-platform` repository, and takes effect with the next live release.
 2. Enter the live merchant ID and secured key, and ask for a small deposit on a booking of your own.
 3. Pay it. It should be on the bill within a minute.
 4. Ask for another, open the payment page but do not pay, and press **Ask PayFast now**. *PayFast has no payment for this request* means that asking works. *The payment company did not answer* means that it does not: look for `no status` in the server's log.
 5. Refund the payment in PayFast's portal, and record the refund here.
+6. Make one small payment with each other way to pay that the live page shows, before guests are told about it.
+
+**To stop online payment:** open the gateway account, untick *Guests can pay online into this account* and save. New payments stop at once, and one already under way is still recorded. To close the whole system instead, take `ONLINE_PAYMENT_LIVE` out of the production settings; that takes effect with the next live release.
 
 ## Setting it up for a hotel
 
