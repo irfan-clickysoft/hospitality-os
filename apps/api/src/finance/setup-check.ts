@@ -89,7 +89,7 @@ export class SetupCheckService {
     // cash that is not at a branch: head office's, and what others keep
     const cash: CheckPlace[] = [];
     if (setup?.headOffice && sc.all) { const h = setup.headOffice;
-      cash.push({ id: 'HEAD_OFFICE', name: '', items: [opens('cashbook', h.opening, h.currency, FIX.cashbook), ...await compare(places.cashAcc, h.currency, h.opening, null, async () => minor((await this.books.cash({ headOffice: true, from: start, to: start })).opening, h.currency))] }); }
+      cash.push({ id: 'HEAD_OFFICE', name: '', items: [opens('cashbook', h.opening, h.currency, FIX.cashbook), ...await compare(places.cashAcc, h.currency, h.opening, null, async () => minor((await this.books.cash({ headOffice: 'true', from: start, to: start })).opening, h.currency))] }); }
     for (const a of setup?.cashAccounts.filter((x) => !x.closed) ?? []) cash.push({ id: a.id, name: a.name, items: [opens('cashbook', a.opening, a.currency, FIX.cashbook),
       ...await compare(places.cashAccounts.find((x) => x.id === a.id)?.gl ?? null, a.currency, a.opening, undefined, async () => minor((await this.books.cash({ cashAccountId: a.id, from: start, to: start })).opening, a.currency))] });
 
