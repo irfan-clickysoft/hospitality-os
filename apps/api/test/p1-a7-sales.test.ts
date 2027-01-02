@@ -115,7 +115,8 @@ describe('rooms held while a booking is made, and the waiting list', () => {
   it('keeps guests waiting for full dates, says when a room frees up, and books it for them', async () => {
     const w = await hotel({ rate: '10000', rooms: 1 }); await setBd(w, '2026-11-05'); at('2026-11-05', '10:00');
     const taken = await ok(bookWith(w, (await quoteAll(w, { arrival: '2026-11-10', departure: '2026-11-12' })).options[0].quoteToken), 201);
-    const known = await guest({ fullName: 'Known Guest', phone: '03001112233' });          // the hotel already has a profile with this phone
+    const relative = await guest({ fullName: 'Known Guest', phone: '03001112233', allowDuplicate: true });      // someone else on the same phone
+    const known = await guest({ fullName: 'Waiting M. Guest', phone: '03001112233', allowDuplicate: true });      // the hotel already has this person's profile
     const e = await ok(call('POST', u(w, 'waitlist'), O(), { guestName: 'Waiting Guest', phone: '0300 1112233', roomTypeId: w.rt, arrival: '2026-11-10', departure: '2026-11-12', note: 'Any floor' }), 201);
     const e2 = await ok(call('POST', u(w, 'waitlist'), O(), { guestId: await guest({ fullName: 'Second Waiter' }), arrival: '2026-11-10', departure: '2026-11-11' }), 201);
     let list = (await ok(call('GET', u(w, 'waitlist'), O()))).items;
@@ -133,7 +134,7 @@ describe('rooms held while a booking is made, and the waiting list', () => {
     const b = await ok(call('POST', u(w, `waitlist/${e.id}/book`), O(), { quoteToken: right, source: 'PHONE' }, key()), 201);
     expect(b).toMatchObject({ status: 'BOOKED', reservation: { confirmationNo: expect.any(String) } });
     const d = await detail(w, b.reservation.id);
-    expect(d.guest.id).toBe(known);                                                          // booked under the profile the phone belongs to, not a second one
+    expect(d.guest.id).toBe(known); expect(d.guest.id).not.toBe(relative);                                                          // booked under their own profile: not a second one, nor the relative's
     expect(d.history.some((x: any) => x.action === 'FROM_WAITLIST')).toBe(true);
     // the other guest's dates are full again; their entry is closed with a reason, and a closed entry cannot be offered
     expect((await ok(call('GET', u(w, 'waitlist'), O()))).items.map((x: any) => [x.id, x.roomFree])).toEqual([[e2.id, false]]);
