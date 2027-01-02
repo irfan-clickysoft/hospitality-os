@@ -17,6 +17,8 @@ import { requestNeeded } from '../guest-portal/request-needed.js';
 import { currentTenant } from '../tenancy/tenant-context.js';
 import { notReady } from '../housekeeping/status.js';
 import { incomeAuditWaiting } from '../night-audit/income-audit.js';
+import { orderBills, orderNo as purchaseNo } from '../finance/purchase-match.js';
+import { JUMP_DAYS, daysBetween, dueState, steps as utilitySteps } from '../maintenance/utilities.js';
 
 export type Level = 'BLOCKER' | 'ACTION' | 'INFO';
 export interface Blocker { code: string; level: Level; amount?: { amount: string; currency: string } }
@@ -361,6 +363,81 @@ export class WorkdayService {
         else if (r.reporter_id === userId && r.status === 'NEEDS_INFO') items.push({ id: `FEEDBACK_NEEDS_INFO:${r.id}`, kind: 'FEEDBACK_NEEDS_INFO', level: 'ACTION', at: r.created_at.toISOString(), title: `${no} ${r.title}` });
         else if (r.reporter_id === userId && r.status === 'FIXED') items.push({ id: `FEEDBACK_FIXED:${r.id}`, kind: 'FEEDBACK_FIXED', level: 'INFO', at: r.created_at.toISOString(), title: `${no} ${r.title}` });
       }
+      // leave: requests waiting at the branches this person approves leave for, entered by someone else. A name, the kind and the dates only.
+      {
+        const ap = await this.authz.allowedBranches(userId, 'leave.approve');
+        const waiting = ap.all || ap.ids.length ? (await sql<{ id: string; seq: number; name: string; kind: string; f: string; t: string; property_id: string; branch: string; at: Date }>`
+          SELECT r.id, r.seq, e.full_name AS name, k.name AS kind, r.from_date::text AS f, r.to_date::text AS t, r.property_id, p.name AS branch, r.requested_at AS at
+          FROM leave_request r JOIN payroll_employee e ON e.tenant_id = r.tenant_id AND e.id = r.employee_id JOIN leave_type k ON k.tenant_id = r.tenant_id AND k.id = r.leave_type_id JOIN property p ON p.tenant_id = r.tenant_id AND p.id = r.property_id
+          WHERE r.tenant_id = ${t} AND r.status = 'REQUESTED' AND r.requested_by <> ${userId}
+            ${ap.all ? sql`` : sql`AND r.property_id IN (${sql.join(ap.ids.map((i) => sql`${i}::uuid`))})`} ORDER BY r.requested_at LIMIT 50`.execute(trx)).rows : [];     // the branch first, then the 50 oldest, so other branches' requests never crowd these out
+        for (const r of waiting) if (ap.all || ap.ids.includes(r.property_id)) items.push({ id: `LEAVE_TO_APPROVE:${r.id}`, kind: 'LEAVE_TO_APPROVE', level: 'ACTION', at: r.at.toISOString(), title: `L-${String(r.seq).padStart(4, '0')} · ${r.name} · ${r.kind} · ${r.f}${r.t === r.f ? '' : ` to ${r.t}`} · ${r.branch}` });
+      }
+      // linen: laundry batches past the day they were due back, at the branches where this person keeps the linen
+      {
+        const lm = await this.authz.allowedBranches(userId, 'linen.manage');
+        const late = lm.all || lm.ids.length ? (await sql<{ id: string; seq: number; laundry: string; due: string; out: number; property_id: string; branch: string; at: Date }>`
+          SELECT x.id, x.seq, x.laundry, x.due_on::text AS due, (SELECT coalesce(sum(l.sent - l.returned), 0)::int FROM linen_batch_line l WHERE l.tenant_id = x.tenant_id AND l.batch_id = x.id) AS out, x.property_id, p.name AS branch, x.created_at AS at
+          FROM linen_batch x JOIN property p ON p.tenant_id = x.tenant_id AND p.id = x.property_id
+          WHERE x.tenant_id = ${t} AND x.status = 'OPEN' AND x.due_on < (now() AT TIME ZONE p.timezone)::date ORDER BY x.due_on LIMIT 50`.execute(trx)).rows : [];
+        for (const r of late) if (lm.all || lm.ids.includes(r.property_id)) items.push({ id: `LINEN_BATCH_LATE:${r.id}`, kind: 'LINEN_BATCH_LATE', level: 'ACTION', at: r.at.toISOString(), title: `LB-${String(r.seq).padStart(4, '0')} · ${r.laundry} · ${r.out} out · due ${r.due} · ${r.branch}` });
+      }
+      // guest laundry (G2 slice 2): a bag that is late, or whose guest leaves today, for whoever hands the bags back. Until it is handed back it is on no bill.
+      {
+        const gm = await this.authz.allowedBranches(userId, 'laundry.manage');
+        const bags = gm.all || gm.ids.length ? (await sql<{ id: string; seq: number; room: string; due: string; leaves: string; late: boolean; property_id: string; branch: string; at: Date }>`
+          SELECT x.id, x.seq, x.due_on::text AS due, l.departure::text AS leaves, x.due_on < (now() AT TIME ZONE p.timezone)::date AS late, x.property_id, p.name AS branch, x.created_at AS at,
+            coalesce((SELECT rm.number FROM room_assignment a JOIN room rm ON rm.tenant_id = a.tenant_id AND rm.id = a.room_id
+              WHERE a.tenant_id = x.tenant_id AND a.assignment_ref = x.reservation_room_id AND a.status = 'IN_HOUSE' ORDER BY a.created_at DESC LIMIT 1), x.room_number) AS room
+          FROM laundry_ticket x JOIN property p ON p.tenant_id = x.tenant_id AND p.id = x.property_id JOIN reservation_room l ON l.tenant_id = x.tenant_id AND l.id = x.reservation_room_id
+          WHERE x.tenant_id = ${t} AND x.status = 'OPEN' AND (x.due_on < (now() AT TIME ZONE p.timezone)::date OR l.departure <= (now() AT TIME ZONE p.timezone)::date) ORDER BY x.due_on, x.seq LIMIT 50`.execute(trx)).rows : [];
+        for (const r of bags) if (gm.all || gm.ids.includes(r.property_id)) {
+          const no = `GL-${String(r.seq).padStart(4, '0')}`;
+          items.push(r.late ? { id: `LAUNDRY_TICKET_LATE:${r.id}`, kind: 'LAUNDRY_TICKET_LATE', level: 'ACTION', at: r.at.toISOString(), title: `${no} · room ${r.room} · due ${r.due} · ${r.branch}` }
+            : { id: `LAUNDRY_GUEST_LEAVING:${r.id}`, kind: 'LAUNDRY_GUEST_LEAVING', level: 'ACTION', at: r.at.toISOString(), title: `${no} · room ${r.room} · leaves ${r.leaves} · ${r.branch}` });
+        }
+      }
+      // utilities (G3): meters whose reading is late, for whoever reads them (one item a branch); and a newest reading that used much more than the
+      // meter's usual, for whoever keeps the meters and their costs. Both are worked out from the live readings, as the screen does.
+      {
+        const [rec, keep] = await Promise.all([this.authz.allowedBranches(userId, 'utility.record'), this.authz.allowedBranches(userId, 'utility.setup')]);
+        const covers = (sc: typeof rec, b: string) => sc.all || sc.ids.includes(b);
+        const meters = rec.all || rec.ids.length || keep.all || keep.ids.length ? (await sql<{ id: string; property_id: string; branch: string; name: string; mode: 'READING' | 'AMOUNT'; read_every: 'DAY' | 'WEEK' | 'MONTH'; jump_pct: number; active: boolean; made_on: string; today: string; at: Date }>`
+          SELECT m.id, m.property_id, p.name AS branch, m.name, m.mode, m.read_every, m.jump_pct, m.active, to_char(m.created_at AT TIME ZONE p.timezone, 'YYYY-MM-DD') AS made_on,
+            to_char(now() AT TIME ZONE p.timezone, 'YYYY-MM-DD') AS today, m.created_at AS at
+          FROM utility_meter m JOIN property p ON p.tenant_id = m.tenant_id AND p.id = m.property_id WHERE m.tenant_id = ${t} AND m.active ORDER BY p.name, lower(m.name) LIMIT 400`.execute(trx)).rows : [];
+        const reads = meters.length ? (await sql<{ id: string; meter_id: string; on: string; value: string; restart: boolean; at: Date }>`
+          SELECT id, meter_id, read_on::text AS on, value::text, restart, created_at AS at FROM (SELECT r.*, row_number() OVER (PARTITION BY r.meter_id ORDER BY r.read_on DESC, r.created_at DESC, r.id DESC) AS k
+            FROM utility_reading r WHERE r.tenant_id = ${t} AND r.voided_at IS NULL) x WHERE k <= 24 ORDER BY meter_id, read_on, created_at, id`.execute(trx)).rows : [];
+        const late = new Map<string, { branch: string; names: string[]; at: Date }>();
+        for (const m of meters) {
+          const mine = reads.filter((r) => r.meter_id === m.id); const last = utilitySteps(m.mode, m.jump_pct, mine.map((r) => ({ id: r.id, on: r.on, value: Number(r.value), restart: r.restart, rateMinor: null, costMinor: null }))).steps.at(-1) ?? null;
+          if (covers(rec, m.property_id) && dueState(m, last?.on ?? null, m.made_on, m.today).late) {
+            const x = late.get(m.property_id) ?? { branch: m.branch, names: [], at: mine.at(-1)?.at ?? m.at }; x.names.push(m.name); late.set(m.property_id, x);
+          }
+          if (covers(keep, m.property_id) && last?.jump && daysBetween(last.on, m.today) <= JUMP_DAYS)
+            items.push({ id: `UTILITY_JUMP:${last.id}`, kind: 'UTILITY_JUMP', level: 'INFO', at: (mine.at(-1)?.at ?? m.at).toISOString(), title: `${m.name} · +${last.over}% · ${last.on} · ${m.branch}` });
+        }
+        for (const [pid, x] of late) items.push({ id: `UTILITY_READING_DUE:${pid}`, kind: 'UTILITY_READING_DUE', level: 'ACTION', at: x.at.toISOString(), title: `${x.names.slice(0, 4).join(', ')}${x.names.length > 4 ? ` +${x.names.length - 4}` : ''} · ${x.branch}` });
+      }
+      // purchase orders (G4): orders waiting for someone who did not write them, orders that are late, and bills that do not agree with their order
+      {
+        const [ap, rc, fa] = await Promise.all([this.authz.allowedBranches(userId, 'purchase.approve'), this.authz.allowedBranches(userId, 'purchase.receive'), this.authz.allowedBranches(userId, 'finance.approve')]);
+        const any = (sc: typeof ap) => sc.all || sc.ids.length > 0; const covers = (sc: typeof ap, b: string) => sc.all || sc.ids.includes(b);
+        const orders = any(ap) || any(rc) ? (await sql<{ id: string; seq: number; status: string; supplier: string; property_id: string; branch: string; expected: string | null; mine: boolean; at: Date }>`
+          SELECT o.id, o.seq, o.status, s.name AS supplier, o.property_id, p.name AS branch, o.expected_on::text AS expected, o.raised_by = ${userId} AS mine, o.raised_at AS at
+          FROM purchase_order o JOIN supplier s ON s.tenant_id = o.tenant_id AND s.id = o.supplier_id JOIN property p ON p.tenant_id = o.tenant_id AND p.id = o.property_id
+          WHERE o.tenant_id = ${t} AND (o.status = 'PENDING' OR (o.status = 'SENT' AND o.expected_on < (now() AT TIME ZONE p.timezone)::date)) ORDER BY o.seq LIMIT 100`.execute(trx)).rows : [];
+        for (const o of orders) {
+          const what = `${purchaseNo(o.seq)} · ${o.supplier}`;
+          if (o.status === 'PENDING') { if (!o.mine && covers(ap, o.property_id)) items.push({ id: `PURCHASE_TO_APPROVE:${o.id}`, kind: 'PURCHASE_TO_APPROVE', level: 'ACTION', at: o.at.toISOString(), title: `${what} · ${o.branch}` }); }
+          else if (covers(rc, o.property_id)) items.push({ id: `PURCHASE_LATE:${o.id}`, kind: 'PURCHASE_LATE', level: 'ACTION', at: o.at.toISOString(), title: `${what} · ${o.expected} · ${o.branch}` });
+        }
+        if (any(fa)) for (const b of (await orderBills(trx, { open: true })).values()) if (b.state === 'DIFFERENT' && covers(fa, b.propertyId)) {
+          const x = (await sql<{ no: string; supplier: string; branch: string; at: Date; mine: boolean }>`SELECT s.bill_no AS no, u.name AS supplier, p.name AS branch, s.created_at AS at, s.created_by = ${userId} AS mine FROM supplier_bill s JOIN supplier u ON u.tenant_id = s.tenant_id AND u.id = s.supplier_id JOIN property p ON p.tenant_id = s.tenant_id AND p.id = s.property_id WHERE s.id = ${b.billId}`.execute(trx)).rows[0];
+          if (x && !x.mine) items.push({ id: `PURCHASE_BILL_DIFFERS:${b.orderId}:${b.billId}`, kind: 'PURCHASE_BILL_DIFFERS', level: 'ACTION', at: x.at.toISOString(), title: `${x.no} · ${b.orderNo} · ${x.supplier} · ${x.branch}` });
+        }
+      }
       // payroll: pay runs waiting for someone who had no hand in them, and the ones sent back to whoever prepared them. No amounts here.
       {
         const [ap, pre] = await Promise.all([this.authz.allowedBranches(userId, 'payroll.approve'), this.authz.allowedBranches(userId, 'payroll.prepare')]);
@@ -373,6 +450,18 @@ export class WorkdayService {
           const what = `PR-${String(r.seq).padStart(4, '0')} · ${r.title ? `${r.title}, ` : ''}${r.month}${r.branch ? ` · ${r.branch}` : ''}`;
           if (r.status === 'SUBMITTED' && !r.mine && covers(ap, r.property_id)) items.push({ id: `PAYROLL_TO_APPROVE:${r.id}`, kind: 'PAYROLL_TO_APPROVE', level: 'ACTION', at: r.at.toISOString(), title: what });
           else if (r.status === 'DRAFT' && r.prepared && covers(pre, r.property_id)) items.push({ id: `PAYROLL_RETURNED:${r.id}`, kind: 'PAYROLL_RETURNED', level: 'ACTION', at: r.at.toISOString(), title: `${what}: ${(r.note ?? '').slice(0, 160)}` });
+        }
+      }
+      // incentives: a month's statement waiting for someone who did not send it, and the last one sent back to whoever did, until a new one is sent
+      {
+        const [ap, pre] = await Promise.all([this.authz.allowedBranches(userId, 'payroll.approve'), this.authz.allowedBranches(userId, 'payroll.prepare')]); const covers = (sc: typeof ap, b: string) => sc.all || sc.ids.includes(b);
+        const rows = ap.all || ap.ids.length || pre.all || pre.ids.length ? (await sql<{ id: string; month: string; status: string; property_id: string; branch: string; mine: boolean; at: Date; note: string | null }>`
+          SELECT DISTINCT ON (s.property_id, s.month) s.id, to_char(s.month, 'YYYY-MM') AS month, s.status, s.property_id, p.name AS branch, s.submitted_by = ${userId} AS mine, coalesce(s.decided_at, s.submitted_at) AS at, s.note
+          FROM incentive_statement s JOIN property p ON p.tenant_id = s.tenant_id AND p.id = s.property_id WHERE s.tenant_id = ${t} AND (s.status = 'SUBMITTED' OR s.submitted_at > now() - interval '90 days') ORDER BY s.property_id, s.month, s.status IN ('SUBMITTED','APPROVED') DESC, s.submitted_at DESC`.execute(trx)).rows : [];
+        for (const r of rows) {
+          const id = `${r.month}:${r.property_id}`; const what = `${r.month} · ${r.branch}`;
+          if (r.status === 'SUBMITTED' && !r.mine && covers(ap, r.property_id)) items.push({ id: `INCENTIVE_TO_APPROVE:${id}:${r.id}`, kind: 'INCENTIVE_TO_APPROVE', level: 'ACTION', at: r.at.toISOString(), title: what });
+          else if (r.status === 'RETURNED' && r.mine && covers(pre, r.property_id)) items.push({ id: `INCENTIVE_RETURNED:${id}:${r.id}`, kind: 'INCENTIVE_RETURNED', level: 'ACTION', at: r.at.toISOString(), title: `${what}: ${(r.note ?? '').slice(0, 160)}` });
         }
       }
       // petty cash: the summaries waiting for approval (from every branch the approver covers), and at this branch what its keeper and finance must do next

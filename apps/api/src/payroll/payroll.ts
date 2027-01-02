@@ -41,11 +41,11 @@ const Details = {
 };
 const Fields = {
   fullName: z.string().trim().min(2).max(120), jobTitle: z.string().trim().min(2).max(80), branchId: z.string().uuid(), joinedOn: date, phone: opt(30),
-  payMethod: z.enum(['CASH', 'BANK']), bankName: opt(80), accountTitle: opt(120), accountNumber: account.optional(), note: opt(300), ...Details,
+  payMethod: z.enum(['CASH', 'BANK']), bankName: opt(80), accountTitle: opt(120), accountNumber: account.optional(), note: opt(300), userId: z.string().uuid().nullish(), ...Details,
 };
 type DetailsIn = { [K in keyof typeof Details]?: z.infer<(typeof Details)[K]> };
 const EmployeeIn = z.object({ ...Fields, salary: amount }).strict();
-/** The whole form is sent. An account number left out keeps the one on file; it is never sent back to the screen. */
+/** The whole form is sent. An account number left out keeps the one on file; it is never sent back to the screen. A login left out stays too; null takes it off. */
 const EmployeeEdit = z.object({ ...Fields, leftOn: date.nullish() }).strict();
 const SalaryIn = z.object({ fromMonth: month, amount, reason: z.string().trim().min(3).max(200) }).strict();
 
@@ -69,18 +69,18 @@ export class PayrollService {
     return this.tdb.tx(async (trx) => {
       const cur = (await this.fin.settings(trx)).base_currency; const f = (v: string | null) => (v === null ? null : Money.ofMinor(BigInt(v), cur).toDecimalString());
       // the salary in force this month at the person's branch, and the next change if one is already entered
-      const rows = await sql<{ id: string; seq: number; full_name: string; job_title: string; property_id: string; branch: string; joined_on: string; left_on: string | null; left: boolean; phone: string | null; pay_method: 'CASH' | 'BANK'; bank_name: string | null; account_title: string | null; account_last4: string | null; note: string | null; department: string | null; employment_type: string; contract_ends_on: string | null; card_expired: boolean; photo: boolean; salary: string | null; next_month: string | null; next_amount: string | null }>`
-        SELECT e.id, e.seq, e.full_name, e.job_title, e.property_id, p.name AS branch, e.joined_on::text, e.left_on::text, coalesce(e.left_on < p.business_date, false) AS left, e.phone, e.pay_method, e.bank_name, e.account_title, e.account_last4, e.note,
+      const rows = await sql<{ id: string; seq: number; full_name: string; job_title: string; property_id: string; branch: string; joined_on: string; left_on: string | null; left: boolean; phone: string | null; pay_method: 'CASH' | 'BANK'; bank_name: string | null; account_title: string | null; account_last4: string | null; note: string | null; department: string | null; employment_type: string; contract_ends_on: string | null; card_expired: boolean; photo: boolean; salary: string | null; next_month: string | null; next_amount: string | null; user_id: string | null; login: string | null }>`
+        SELECT e.id, e.seq, e.full_name, e.job_title, e.property_id, p.name AS branch, e.joined_on::text, e.left_on::text, coalesce(e.left_on < p.business_date, false) AS left, e.phone, e.pay_method, e.bank_name, e.account_title, e.account_last4, e.note, e.user_id, u.full_name AS login,
           e.department, e.employment_type, e.contract_ends_on::text, coalesce(e.cnic_expiry < p.business_date, false) AS card_expired,
           EXISTS (SELECT 1 FROM payroll_employee_file pf WHERE pf.tenant_id = e.tenant_id AND pf.employee_id = e.id AND pf.kind = 'PHOTO' AND pf.removed_at IS NULL) AS photo,
           now_.amount_minor::text AS salary, to_char(next_.from_month, 'YYYY-MM') AS next_month, next_.amount_minor::text AS next_amount
-        FROM payroll_employee e JOIN property p ON p.tenant_id = e.tenant_id AND p.id = e.property_id
+        FROM payroll_employee e JOIN property p ON p.tenant_id = e.tenant_id AND p.id = e.property_id LEFT JOIN staff_user u ON u.tenant_id = e.tenant_id AND u.id = e.user_id
         LEFT JOIN LATERAL (SELECT s.amount_minor FROM payroll_salary s WHERE s.tenant_id = e.tenant_id AND s.employee_id = e.id AND s.from_month <= p.business_date ORDER BY s.from_month DESC, s.id DESC LIMIT 1) now_ ON true
         LEFT JOIN LATERAL (SELECT s.from_month, s.amount_minor FROM payroll_salary s WHERE s.tenant_id = e.tenant_id AND s.employee_id = e.id AND s.from_month > p.business_date ORDER BY s.from_month, s.id DESC LIMIT 1) next_ ON true
         WHERE true ${this.scope.filter(sc, 'e.property_id')} ORDER BY e.full_name, e.seq`.execute(trx);
       const items = rows.rows.map((r) => ({
         id: r.id, number: `EMP-${String(r.seq).padStart(4, '0')}`, fullName: r.full_name, jobTitle: r.job_title, branchId: r.property_id, branch: r.branch, joinedOn: r.joined_on, leftOn: r.left_on, left: r.left, phone: r.phone,
-        payMethod: r.pay_method, bankName: r.bank_name, accountTitle: r.account_title, accountLast4: r.account_last4, note: r.note, department: r.department, employmentType: r.employment_type, contractEndsOn: r.contract_ends_on, cardExpired: r.card_expired, photo: r.photo, salary: f(r.salary), next: r.next_month ? { fromMonth: r.next_month, amount: f(r.next_amount)! } : null,
+        payMethod: r.pay_method, bankName: r.bank_name, accountTitle: r.account_title, accountLast4: r.account_last4, note: r.note, userId: r.user_id, login: r.login, department: r.department, employmentType: r.employment_type, contractEndsOn: r.contract_ends_on, cardExpired: r.card_expired, photo: r.photo, salary: f(r.salary), next: r.next_month ? { fromMonth: r.next_month, amount: f(r.next_amount)! } : null,
       }));
       const active = rows.rows.filter((r) => !r.left);
       return { currency: cur, items, active: active.length, monthly: f(active.reduce((t, r) => t + BigInt(r.salary ?? 0), 0n).toString())! };
@@ -90,14 +90,14 @@ export class PayrollService {
   async create(userId: string, i: z.infer<typeof EmployeeIn>) {
     await this.scope.assert('payroll.prepare', [i.branchId]);
     return this.tdb.tx(async (trx) => {
-      const { cur, value } = await this.money(trx, i.salary); await this.branch(trx, i.branchId);
+      const { cur, value } = await this.money(trx, i.salary); await this.branch(trx, i.branchId); await this.login(trx, i.userId, null);
       if (i.payMethod === 'BANK' && (!i.bankName || !i.accountNumber)) throw this.bankNeeded();
       this.born(i);
       // one person at a time takes the next number
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`payroll_employee:${currentTenant().tenantId}`}))`.execute(trx);
       const seq = (await sql<{ n: number }>`SELECT coalesce(max(seq), 0)::int + 1 AS n FROM payroll_employee`.execute(trx)).rows[0]!.n;
       const id = (await sql<{ id: string }>`SELECT gen_random_uuid() AS id`.execute(trx)).rows[0]!.id;
-      await trx.insertInto('payroll_employee').values({ tenant_id: currentTenant().tenantId, id, seq, ...this.columns(i), ...this.details(id, i), ...(i.accountNumber ? this.sealed(id, i.accountNumber) : {}), created_by: userId }).execute();
+      await trx.insertInto('payroll_employee').values({ tenant_id: currentTenant().tenantId, id, seq, ...this.columns(i), ...this.details(id, i), user_id: i.userId ?? null, ...(i.accountNumber ? this.sealed(id, i.accountNumber) : {}), created_by: userId }).execute();
       await this.contacts(trx, id, i.emergencyContacts);
       await trx.insertInto('payroll_salary').values({ tenant_id: currentTenant().tenantId, employee_id: id, from_month: `${i.joinedOn.slice(0, 7)}-01`, amount_minor: value.toString(), currency: cur, reason: 'Starting salary', created_by: userId }).execute();
       const number = `EMP-${String(seq).padStart(4, '0')}`;
@@ -110,17 +110,17 @@ export class PayrollService {
     const sc = await this.scope.of('payroll.prepare');
     return this.tdb.tx(async (trx) => {
       const e = await this.one(trx, id, sc); if (!this.scope.allows(sc, i.branchId)) throw err(403, 'BRANCH_NOT_ALLOWED', 'You do not have this permission for that branch.');
-      await this.branch(trx, i.branchId);
+      await this.branch(trx, i.branchId); await this.login(trx, i.userId, id);
       if (i.leftOn && i.leftOn < i.joinedOn) throw err(400, 'LEFT_BEFORE_JOINED', 'The last working day cannot be before the joining date');
       this.born({ ...i, dateOfBirth: i.dateOfBirth === undefined ? e.date_of_birth : i.dateOfBirth });
       if (i.payMethod === 'BANK' && (!i.bankName || (!i.accountNumber && !e.account_sealed))) throw this.bankNeeded();
       const first = (await sql<{ m: string }>`SELECT min(from_month)::text AS m FROM payroll_salary WHERE employee_id = ${id}`.execute(trx)).rows[0]!.m;
       if (i.joinedOn.slice(0, 7) < first.slice(0, 7)) throw err(409, 'SALARY_STARTS_LATER', `The salary on file starts in ${first.slice(0, 7)}. Enter a salary from ${i.joinedOn.slice(0, 7)} first.`);
       const c = this.columns(i);
-      await trx.updateTable('payroll_employee').set({ ...c, ...this.details(id, i), left_on: i.leftOn ?? null, ...(i.accountNumber ? this.sealed(id, i.accountNumber) : {}), updated_by: userId, updated_at: new Date() }).where('id', '=', id).execute();
+      await trx.updateTable('payroll_employee').set({ ...c, ...this.details(id, i), ...(i.userId === undefined ? {} : { user_id: i.userId }), left_on: i.leftOn ?? null, ...(i.accountNumber ? this.sealed(id, i.accountNumber) : {}), updated_by: userId, updated_at: new Date() }).where('id', '=', id).execute();
       await this.contacts(trx, id, i.emergencyContacts);
       const view = (x: { full_name: string; job_title: string; property_id: string; joined_on: string; pay_method: string; bank_name: string | null }, leftOn: string | null) => ({ name: x.full_name, jobTitle: x.job_title, branchId: x.property_id, joinedOn: x.joined_on, leftOn, payMethod: x.pay_method, bankName: x.bank_name });
-      await this.audit.record(trx, { action: 'payroll.employee.edit', resourceType: 'payroll_employee', resourceId: id, propertyId: i.branchId, before: view(e, e.left_on), after: { ...view(c, i.leftOn ?? null), bankAccountChanged: !!i.accountNumber } });
+      await this.audit.record(trx, { action: 'payroll.employee.edit', resourceType: 'payroll_employee', resourceId: id, propertyId: i.branchId, before: { ...view(e, e.left_on), loginId: e.user_id }, after: { ...view(c, i.leftOn ?? null), loginId: i.userId === undefined ? e.user_id : i.userId, bankAccountChanged: !!i.accountNumber } });
       return { saved: true };
     });
   }
@@ -253,10 +253,20 @@ export class PayrollService {
     const cur = (await this.fin.settings(trx)).base_currency; const value = Money.parse(v, cur).minor; if (value <= 0n) throw err(400, 'AMOUNT_INVALID', 'The salary must be more than zero');
     return { cur, value };
   }
+  /** The logins an employee can be tied to, and who has each one already. What a person sells or cleans is kept under their login. */
+  async logins() {
+    return this.tdb.tx(async (trx) => ({ items: (await sql<{ id: string; name: string; employee: string | null }>`SELECT u.id, u.full_name AS name, e.id AS employee FROM staff_user u LEFT JOIN payroll_employee e ON e.tenant_id = u.tenant_id AND e.user_id = u.id WHERE u.status = 'ACTIVE' OR e.id IS NOT NULL ORDER BY u.full_name, u.id`.execute(trx)).rows.map((u) => ({ id: u.id, name: u.name, employeeId: u.employee })) }));
+  }
+  private async login(trx: Trx, userId: string | null | undefined, employeeId: string | null) {
+    if (!userId) return;
+    await sql`SELECT pg_advisory_xact_lock(hashtext(${`payroll_login:${currentTenant().tenantId}`}))`.execute(trx);
+    if (!(await trx.selectFrom('staff_user').select('id').where('id', '=', userId).executeTakeFirst())) throw err(400, 'LOGIN_UNKNOWN', 'That login does not exist');
+    const o = await trx.selectFrom('payroll_employee').select('full_name').where('user_id', '=', userId).where('id', 'is distinct from', employeeId).executeTakeFirst(); if (o) throw err(409, 'LOGIN_TAKEN', `That login already belongs to ${o.full_name}. Take it off their record first.`);
+  }
   private async branch(trx: Trx, id: string) { if (!(await trx.selectFrom('property').select('id').where('id', '=', id).executeTakeFirst())) throw err(400, 'BRANCH_UNKNOWN', 'That branch does not exist'); }
   /** One employee, locked for the change. Someone at a branch this person may not see looks the same as nobody. */
   private async one(trx: Trx, id: string, sc: Awaited<ReturnType<FinanceScope['of']>>) {
-    const e = await trx.selectFrom('payroll_employee').select(['id', 'full_name', 'job_title', 'property_id', sql<string>`joined_on::text`.as('joined_on'), sql<string | null>`left_on::text`.as('left_on'), sql<string | null>`date_of_birth::text`.as('date_of_birth'), 'pay_method', 'bank_name', 'account_sealed']).where('id', '=', id).forUpdate().executeTakeFirst();
+    const e = await trx.selectFrom('payroll_employee').select(['id', 'full_name', 'job_title', 'property_id', sql<string>`joined_on::text`.as('joined_on'), sql<string | null>`left_on::text`.as('left_on'), sql<string | null>`date_of_birth::text`.as('date_of_birth'), 'pay_method', 'bank_name', 'account_sealed', 'user_id']).where('id', '=', id).forUpdate().executeTakeFirst();
     if (!e || !this.scope.allows(sc, e.property_id)) throw err(404, 'NOT_FOUND', 'No such employee');
     return e;
   }
@@ -271,6 +281,7 @@ export class PayrollController {
   @Get('employees') @RequirePermission('payroll.view', ANY) list() { return this.svc.list(); }
   @Post('employees') @RequirePermission('payroll.prepare', ANY) create(@Body() b: unknown) { return this.svc.create(this.me(), parse(EmployeeIn, b)); }
   @Put('employees/:id') @RequirePermission('payroll.prepare', ANY) edit(@Param('id', new ParseUUIDPipe()) id: string, @Body() b: unknown) { return this.svc.edit(this.me(), id, parse(EmployeeEdit, b)); }
+  @Get('logins') @RequirePermission('payroll.prepare', ANY) logins() { return this.svc.logins(); }
   @Get('employees/:id') @RequirePermission('payroll.view', ANY) detail(@Param('id', new ParseUUIDPipe()) id: string) { return this.svc.detail(id); }
   @Get('employees/:id/files/:kind') @RequirePermission('payroll.view', ANY) async getFile(@Param('id', new ParseUUIDPipe()) id: string, @Param('kind') kind: string, @Res({ passthrough: true }) reply: FastifyReply) { return sendFile(await this.svc.openFile(id, fileKind(kind)), reply); }
   @Post('employees/:id/files/:kind') @RequirePermission('payroll.prepare', ANY) async addFile(@Param('id', new ParseUUIDPipe()) id: string, @Param('kind') kind: string, @Req() req: FastifyRequest) { const k = fileKind(kind); return this.svc.addFile(this.me(), id, k, (await file(req)).data); }

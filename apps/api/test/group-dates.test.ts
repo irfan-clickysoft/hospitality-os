@@ -223,6 +223,22 @@ describe('a guest who stays on after their group', () => {
     expect((await ok(call('GET', u(w, 'folio-check'), O))).ok).toBe(true);
   });
 
+  it('takes a bag of laundry that is not back yet along to their own booking, and charges it there', async () => {
+    const { w, b, line } = await inGroup();
+    const own = (await ok(call('POST', line('stay-on'), O, { departure: '2026-11-14' }), 201)).reservation; const G = (tail = '') => u(w, `laundry${tail}`);
+    for (const day of ['2026-11-10', '2026-11-11']) { at(day, '23:30'); await ok(call('POST', u(w, 'night-audit/runs'), O, {})); }
+    at('2026-11-12', '10:00'); const shirt = (await ok(call('POST', G('/prices'), O, { name: 'Shirt', wash: '150' }), 201)).id; const today = (await ok(call('GET', G(), O))).today;
+    const bag = await ok(call('POST', G('/tickets'), O, { lineId: b.line, dueOn: today, lines: [{ priceId: shirt, service: 'WASH', qty: 2 }] }), 201);
+    const folio = (await ok(call('GET', u(w, `reservations/${b.id}/folio`), O))).folio; await ok(call('POST', u(w, 'cashier/sessions'), O, { openingFloat: '0' }), 201);
+    await ok(call('POST', u(w, `folios/${folio.id}/payments`), O, { method: 'CASH', amount: folio.balance.amount }, key()), 201);
+    await ok(call('POST', line('changeover'), O, {}));                                    // a plain check-out would have refused: the bag is not on the bill
+    expect((await ok(call('GET', G(), O))).open).toEqual([expect.objectContaining({ id: bag.id, room: '101', status: 'OPEN' })]);
+    await ok(call('POST', G(`/tickets/${bag.id}/deliver`), O, { total: '300.00' }));
+    const laundry = async (id: string) => (await ok(call('GET', u(w, `reservations/${id}/folio`), O))).postings.filter((p: any) => p.txnCode === 'LAUNDRY' && p.type === 'CHARGE').map((p: any) => p.amount.amount);
+    expect(await laundry(b.id)).toEqual([]); expect(await laundry(own.id)).toEqual(['300.00']);
+    expect((await ok(call('GET', u(w, 'folio-check'), O))).ok).toBe(true);
+  });
+
   it('moves onto their own booking on the last group day in one step, in the same room, with the same people', async () => {
     const { w, b, line } = await inGroup();
     const own = (await ok(call('POST', line('stay-on'), O, { departure: '2026-11-14' }), 201)).reservation;

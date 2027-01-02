@@ -11,6 +11,8 @@ import { InventoryService } from '../inventory/inventory.service.js';
 import { MailService } from '../mail/mail.service.js';
 import { currentTenant, runWithTenant } from '../tenancy/tenant-context.js';
 import { addDays } from './util.js';
+import { BriefingService, type Brief, type Line } from './briefing.js';
+import { sayBrief } from './briefing-text.js';
 import type { Kysely } from 'kysely';
 import type { DB } from '@hos/db';
 
@@ -34,13 +36,13 @@ export interface BranchDigest {
   tomorrow: { arrivals: number; departures: number; inHouse: number; sold: number; rev: bigint };
   open: string[];       // what has not been done at this branch
 }
-export interface Digest { date: string; tomorrow: string; branches: BranchDigest[]; business: string[]; allClosed: boolean; currency: string }
+export interface Digest { date: string; tomorrow: string; branches: BranchDigest[]; business: string[]; allClosed: boolean; currency: string; /** The morning account (briefing.ts); none when it could not be written, which never holds the email back. */ brief: Brief | null }
 
 /** One email for the owners covering every branch: what happened, who closed the night and when, what is still undone, and what is booked for tomorrow and the week ahead. */
 @Injectable()
 export class OwnerDigestService {
   private readonly log = new Logger('OwnerDigest');
-  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(MailService) private readonly mail: MailService, @Inject(CLOCK) private readonly clk: ClockLike, @Inject(FolioService) private readonly folios: FolioService, @Inject(InventoryService) private readonly inv: InventoryService) {}
+  constructor(@Inject(TenantDb) private readonly tdb: TenantDb, @Inject(MailService) private readonly mail: MailService, @Inject(CLOCK) private readonly clk: ClockLike, @Inject(FolioService) private readonly folios: FolioService, @Inject(InventoryService) private readonly inv: InventoryService, @Inject(BriefingService) private readonly briefing: BriefingService) {}
 
   private async owners() {
     return this.tdb.tx(async (trx) => (await sql<{ id: string; email: string; name: string }>`
@@ -51,21 +53,24 @@ export class OwnerDigestService {
 
   /** Every figure the email shows, for the business day `date`. */
   async gather(date: string): Promise<Digest> {
+    const brief = await this.tdb.tx((trx) => this.briefing.forOwners(trx, date)).catch((e: Error) => { this.log.warn(`the account of ${date} was not written: ${e.message}`); return null; });
     return this.tdb.tx(async (trx) => {
       const t = currentTenant().tenantId; const tomorrow = addDays(date, 1); const mtd = `${date.slice(0, 8)}01`; const back = addDays(date, -6); const fwd = addDays(date, 7);
       const props = (await sql<{ id: string; code: string; name: string; currency: string; timezone: string; bd: string }>`SELECT id, code, name, currency, timezone, business_date::text AS bd FROM property WHERE tenant_id = ${t} AND status = 'LIVE' ORDER BY name`.execute(trx)).rows;
+      // up to the day the email is about, only guests who stayed count, as in the day review; after it, what is booked
+      const stayed = sql`(l.status IN ('CHECKED_IN','CHECKED_OUT') OR (l.status = 'CONFIRMED' AND n.business_date > ${date}::date))`;
       const branches: BranchDigest[] = [];
       for (const p of props) {
         const P = p.id;
         const win = async (from: string, to: string) => { const x = (await sql<Record<string, any>>`SELECT
-            (SELECT count(*) FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id WHERE n.tenant_id = ${t} AND n.property_id = ${P} AND n.business_date BETWEEN ${from}::date AND ${to}::date AND l.status IN ('CONFIRMED','CHECKED_IN','CHECKED_OUT'))::int AS sold,
-            (SELECT coalesce(sum(n.total_minor), 0) FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id WHERE n.tenant_id = ${t} AND n.property_id = ${P} AND n.business_date BETWEEN ${from}::date AND ${to}::date AND l.status IN ('CONFIRMED','CHECKED_IN','CHECKED_OUT'))::text AS rev,
+            (SELECT count(*) FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id WHERE n.tenant_id = ${t} AND n.property_id = ${P} AND n.business_date BETWEEN ${from}::date AND ${to}::date AND ${stayed})::int AS sold,
+            (SELECT coalesce(sum(n.total_minor), 0) FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id WHERE n.tenant_id = ${t} AND n.property_id = ${P} AND n.business_date BETWEEN ${from}::date AND ${to}::date AND ${stayed})::text AS rev,
             (SELECT count(*) FROM room WHERE tenant_id = ${t} AND property_id = ${P} AND status = 'ACTIVE')::int AS rooms,
             (SELECT coalesce(sum(least(b.end_date, ${to}::date + 1) - greatest(b.start_date, ${from}::date)), 0) FROM room_block b WHERE b.tenant_id = ${t} AND b.property_id = ${P} AND b.cancelled_at IS NULL AND b.start_date <= ${to}::date AND b.end_date > ${from}::date)::int AS blocked`.execute(trx)).rows[0]!;
           const days = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
           return { sold: x.sold as number, rev: BigInt(x.rev), rooms: x.rooms as number, sell: Math.max(0, x.rooms * days - x.blocked) }; };
         const perDay = async (from: string, to: string) => (await sql<{ d: string; sold: number; rev: string }>`SELECT n.business_date::text AS d, count(*)::int AS sold, coalesce(sum(n.total_minor), 0)::text AS rev FROM stay_night n JOIN reservation_room l ON l.id = n.reservation_room_id
-            WHERE n.tenant_id = ${t} AND n.property_id = ${P} AND n.business_date BETWEEN ${from}::date AND ${to}::date AND l.status IN ('CONFIRMED','CHECKED_IN','CHECKED_OUT') GROUP BY 1`.execute(trx)).rows;
+            WHERE n.tenant_id = ${t} AND n.property_id = ${P} AND n.business_date BETWEEN ${from}::date AND ${to}::date AND ${stayed} GROUP BY 1`.execute(trx)).rows;
         const fill = (from: string, to: string, rows: Array<{ d: string; sold: number; rev: string }>) => { const out = []; for (let d = from; d <= to; d = addDays(d, 1)) { const r = rows.find((x) => x.d === d); out.push({ date: d, rev: BigInt(r?.rev ?? 0), sold: r?.sold ?? 0 }); } return out; };
         const [day, m] = [await win(date, date), await win(mtd, date)];
         const q = (await sql<Record<string, any>>`SELECT
@@ -111,7 +116,7 @@ export class OwnerDigestService {
       const c = num((await sql<{ n: number }>`SELECT count(*)::int AS n FROM cash_closing WHERE tenant_id = ${t} AND status = 'PENDING_APPROVAL'`.execute(trx)).rows[0]?.n); if (c > 0) business.push(`${c} cash difference(s) waiting for approval`);
       const s = (await sql<{ f: string | null }>`SELECT pms_posting_from::text AS f FROM gl_settings WHERE tenant_id = ${t} LIMIT 1`.execute(trx)).rows[0];
       if (!s?.f) business.push('Automatic posting to the finance books is OFF: sales and payments are not reaching Finance (Finance, PMS posting).');
-      return { date, tomorrow, branches, business, allClosed: branches.length > 0 && branches.every((b) => !!b.closed), currency: branches[0]?.currency ?? 'PKR' };
+      return { date, tomorrow, branches, business, allClosed: branches.length > 0 && branches.every((b) => !!b.closed), currency: branches[0]?.currency ?? 'PKR', brief };
     });
   }
 
@@ -121,6 +126,21 @@ export class OwnerDigestService {
     const rows = days.map((d) => { const tot = d.parts.reduce((s, p) => s + p.v, 0); return `<tr><td style="padding:3px 8px 3px 0;font-size:12px;color:#475569;white-space:nowrap">${esc(d.label)}</td><td style="width:100%;padding:3px 0"><table role="presentation" cellspacing="0" cellpadding="0" style="width:${Math.max(2, Math.round((tot / max) * 100))}%;border-collapse:collapse"><tr>${d.parts.filter((p) => p.v > 0).map((p) => `<td style="height:16px;background:${p.color};width:${Math.round((p.v / (tot || 1)) * 100)}%;font-size:1px;line-height:16px">&nbsp;</td>`).join('') || '<td style="height:16px;background:#e2e8f0;font-size:1px">&nbsp;</td>'}</tr></table></td><td style="padding:3px 0 3px 8px;font-size:12px;color:#0f172a;white-space:nowrap;text-align:right">${esc(d.note)}</td></tr>`; }).join('');
     return `<h3 style="margin:22px 0 6px;font-size:15px;color:#0f172a">${esc(title)}</h3><table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse">${rows}</table>
       <p style="margin:6px 0 0;font-size:11px;color:#64748b">${legend.map((l) => `<span style="display:inline-block;width:10px;height:10px;background:${l.color};margin-right:4px"></span>${esc(l.name)}&nbsp;&nbsp;`).join('')}</p>`;
+  }
+  /** The morning account: first what stands out, then each branch in a few sentences, every one opening the figures it comes from. */
+  private account(b: Brief | null, link: string): string {
+    if (!b?.branches.length) return '';
+    const say = (l: Line, cur: string, color: string) => { const s = esc(sayBrief(l.parts, cur)); return link ? `<a href="${esc(`${link}/#${l.link}`)}" style="color:${color};text-decoration:underline;text-decoration-color:#cbd5e1">${s}</a>` : s; };
+    const alerts = b.branches.flatMap((x) => x.alerts.map((l) => `<li style="margin:4px 0"><strong>${esc(x.name)}:</strong> ${say(l, x.currency, l.tone === 'GOOD' ? '#15803d' : '#b91c1c')}</li>`));
+    return `<h3 style="margin:20px 0 6px;font-size:15px">What changed</h3>${b.all ? `<p style="margin:0 0 8px;font-size:13px;line-height:1.5">${say(b.all, b.branches[0]!.currency, '#0f172a')}</p>` : ''}
+${alerts.length ? `<p style="margin:0 0 2px;font-size:13px"><strong>What stands out</strong></p><ul style="margin:0 0 10px;padding-left:20px;font-size:13px;line-height:1.5">${alerts.join('')}</ul>` : ''}
+${b.branches.filter((x) => x.lines.length).map((x) => `<p style="margin:0 0 8px;font-size:13px;line-height:1.5"><strong>${esc(x.name)}.</strong> ${x.lines.map((l) => say(l, x.currency, '#0f172a')).join(' ')}</p>`).join('')}
+${link ? '<p style="margin:0;font-size:11px;color:#64748b">Each sentence opens the figures it comes from.</p>' : ''}`;
+  }
+  private accountText(b: Brief | null, link: string): string[] {
+    if (!b?.branches.length) return [];
+    const say = (l: Line, cur: string) => `${sayBrief(l.parts, cur)}${link ? `\n    ${link}/#${l.link}` : ''}`; const alerts = b.branches.flatMap((x) => x.alerts.map((l) => `  - ${x.name}: ${say(l, x.currency)}`));
+    return ['', 'WHAT CHANGED', ...(b.all ? [`  ${say(b.all, b.branches[0]!.currency)}`] : []), ...(alerts.length ? ['  What stands out:', ...alerts] : []), ...b.branches.filter((x) => x.lines.length).flatMap((x) => [`  ${x.name}:`, ...x.lines.map((l) => `  - ${say(l, x.currency)}`)])];
   }
   html(d: Digest, business: string, link: string): string {
     const cur = d.currency; const COLORS = ['#0f766e', '#2563eb', '#d97706', '#7c3aed']; const bs = d.branches;
@@ -142,6 +162,7 @@ export class OwnerDigestService {
 <div style="font-size:13px;margin-top:4px;opacity:.9">${d.allClosed ? 'All branches have closed the night.' : `&#9888; ${bs.filter((b) => !b.closed).map((b) => esc(b.name)).join(', ')} ${bs.filter((b) => !b.closed).length === 1 ? 'has' : 'have'} not closed the night.`}</div></td></tr>
 <tr><td style="padding:18px 22px">
 <table role="presentation" cellspacing="6" cellpadding="0" style="width:100%;border-collapse:separate"><tr>${kpi('Room revenue', money(sum((b) => b.day.rev), cur), 'before tax')}${kpi('Collected', money(sum((b) => b.day.collected), cur), 'net of refunds')}${kpi('Occupancy', pct(sumN((b) => b.day.sold), sumN((b) => b.day.sell)), `${sumN((b) => b.day.sold)} of ${sumN((b) => b.day.sell)} rooms`)}${kpi('Month so far', money(sum((b) => b.mtd.rev), cur), pct(sumN((b) => b.mtd.sold), sumN((b) => b.mtd.sell)) + ' occupancy')}</tr></table>
+${this.account(d.brief, link)}
 <h3 style="margin:20px 0 6px;font-size:15px">Night closed</h3><table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;font-size:13px">${status}</table>
 <h3 style="margin:22px 0 6px;font-size:15px;color:${todo.length ? '#b91c1c' : '#15803d'}">${todo.length ? 'Not done yet: needs attention' : 'Nothing left undone'}</h3>
 ${todo.length ? `<ul style="margin:0;padding-left:20px;font-size:13px">${todo.join('')}</ul>` : '<p style="margin:0;font-size:13px;color:#475569">Every branch has closed its night and nothing is waiting.</p>'}
@@ -161,7 +182,7 @@ ${link ? `<p style="margin:26px 0 0"><a href="${esc(link)}" style="display:inlin
   }
   text(d: Digest, business: string, link: string): string {
     const cur = d.currency; const bs = d.branches; const sum = (f: (b: BranchDigest) => bigint) => bs.reduce((s, b) => s + f(b), 0n); const sumN = (f: (b: BranchDigest) => number) => bs.reduce((s, b) => s + f(b), 0);
-    const L: string[] = [`${business}: daily summary for ${longDate(d.date)}`, d.allClosed ? 'All branches have closed the night.' : `NOT CLOSED: ${bs.filter((b) => !b.closed).map((b) => b.name).join(', ')}`, ''];
+    const L: string[] = [`${business}: daily summary for ${longDate(d.date)}`, d.allClosed ? 'All branches have closed the night.' : `NOT CLOSED: ${bs.filter((b) => !b.closed).map((b) => b.name).join(', ')}`, ...this.accountText(d.brief, link), ''];
     L.push('NIGHT CLOSED'); for (const b of bs) L.push(`  ${b.name}: ${b.closed ? `closed at ${clock(b.closed.at, b.tz)} by ${b.closed.by}` : 'NOT CLOSED YET'}`);
     const todo = [...bs.flatMap((b) => b.open.map((o) => `${b.name}: ${o}`)), ...d.business.map((o) => `Finance: ${o}`)];
     L.push('', todo.length ? 'NOT DONE YET' : 'NOTHING LEFT UNDONE', ...todo.map((x) => `  - ${x}`));

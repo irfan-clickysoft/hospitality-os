@@ -19,6 +19,15 @@ import { d9En } from './d9.js';
 import { d10En } from './d10.js';
 import { f1En } from './f1.js';
 import { f1cEn } from './f1c.js';
+import { g1En } from './g1.js';
+import { g1bEn } from './g1b.js';
+import { g2En } from './g2.js';
+import { g2bEn } from './g2b.js';
+import { g3En } from './g3.js';
+import { g4En } from './g4.js';
+import { g5En } from './g5.js';
+import { g6En } from './g6.js';
+import { g7En } from './g7.js';
 import { f1bEn } from './f1b.js';
 import { agEn } from './ag.js';
 import { a8En } from './a8.js';
@@ -30,6 +39,9 @@ export const en = {
   'common.loading': 'Loading…', 'common.retry': 'Try again', 'common.cancel': 'Cancel', 'common.save': 'Save', 'common.close': 'Close', 'common.back': 'Back', 'common.optional': 'optional',
   'common.refresh': 'Refresh', 'common.none': 'Nothing here', 'common.room': 'Room', 'common.note': 'Note', 'common.reason': 'Reason', 'common.yes': 'Yes', 'common.no': 'No',
   'login.title': 'Sign in', 'login.tenant': 'Company code', 'login.email': 'Email', 'login.password': 'Password', 'login.submit': 'Sign in', 'login.mfa': 'Enter your 6-digit code', 'login.mfaSubmit': 'Verify',
+  'login.forgot': 'Forgot password?', 'login.forgotTitle': 'Get a new password', 'login.forgotHelp': 'Enter your company code and email. We will email you a link to choose a new password.', 'login.forgotSend': 'Email me a link', 'login.back': 'Back to sign in',
+  'login.forgotSent': 'If that email has an account here, a link is on its way. It works once, for 1 hour. Nothing in your inbox or spam folder? Ask a manager for a new sign-in link from Administration → Staff.',
+  'err.RESET_EMAIL_OFF': 'Password emails are not switched on. Ask a manager for a new sign-in link from Administration → Staff.',
   'nav.myRooms': 'My rooms', 'nav.board': 'Board', 'nav.issues': 'Issues', 'nav.lostFound': 'Lost & found', 'nav.logout': 'Sign out', 'nav.language': 'اردو',
   'banner.offline': 'No signal — your work is saved on this phone', 'banner.pending': '{n} waiting to send', 'banner.sent': 'Sent', 'banner.dropped': '{n} could not be sent — someone else may have changed it',
   'property.choose': 'Property', 'property.businessDate': 'Business date',
@@ -629,6 +641,15 @@ export const en = {
   ...d10En,
   ...f1En,
   ...f1cEn,
+  ...g1En,
+  ...g1bEn,
+  ...g2En,
+  ...g2bEn,
+  ...g3En,
+  ...g4En,
+  ...g5En,
+  ...g6En,
+  ...g7En,
   ...f1bEn,
   ...agEn,
 } as const;

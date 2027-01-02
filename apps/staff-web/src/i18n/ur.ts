@@ -23,6 +23,15 @@ import { d9Ur } from './d9.js';
 import { d10Ur } from './d10.js';
 import { f1Ur } from './f1.js';
 import { f1cUr } from './f1c.js';
+import { g1Ur } from './g1.js';
+import { g1bUr } from './g1b.js';
+import { g2Ur } from './g2.js';
+import { g2bUr } from './g2b.js';
+import { g3Ur } from './g3.js';
+import { g4Ur } from './g4.js';
+import { g5Ur } from './g5.js';
+import { g6Ur } from './g6.js';
+import { g7Ur } from './g7.js';
 import { f1bUr } from './f1b.js';
 import { agUr } from './ag.js';
 
@@ -32,6 +41,9 @@ export const ur: Record<Key, string> = {
   'common.loading': 'لوڈ ہو رہا ہے…', 'common.retry': 'دوبارہ کوشش کریں', 'common.cancel': 'منسوخ', 'common.save': 'محفوظ کریں', 'common.close': 'بند کریں', 'common.back': 'واپس', 'common.optional': 'اختیاری',
   'common.refresh': 'تازہ کریں', 'common.none': 'یہاں کچھ نہیں', 'common.room': 'کمرہ', 'common.note': 'نوٹ', 'common.reason': 'وجہ', 'common.yes': 'جی ہاں', 'common.no': 'نہیں',
   'login.title': 'لاگ اِن کریں', 'login.tenant': 'کمپنی کوڈ', 'login.email': 'ای میل', 'login.password': 'پاس ورڈ', 'login.submit': 'لاگ اِن', 'login.mfa': 'اپنا 6 ہندسوں کا کوڈ درج کریں', 'login.mfaSubmit': 'تصدیق کریں',
+  'login.forgot': 'پاس ورڈ بھول گئے؟', 'login.forgotTitle': 'نیا پاس ورڈ حاصل کریں', 'login.forgotHelp': 'اپنا کمپنی کوڈ اور ای میل لکھیں۔ ہم آپ کو نیا پاس ورڈ چننے کا لنک ای میل کریں گے۔', 'login.forgotSend': 'مجھے لنک ای میل کریں', 'login.back': 'لاگ اِن پر واپس جائیں',
+  'login.forgotSent': 'اگر اس ای میل کا یہاں اکاؤنٹ ہے تو لنک بھیج دیا گیا ہے۔ یہ ایک بار، 1 گھنٹے تک کام کرتا ہے۔ اِن باکس یا اسپام فولڈر میں کچھ نہیں آیا؟ مینیجر سے کہیں کہ انتظام ← Staff سے نیا سائن اِن لنک دے۔',
+  'err.RESET_EMAIL_OFF': 'پاس ورڈ کی ای میلز چالو نہیں ہیں۔ مینیجر سے کہیں کہ انتظام ← Staff سے نیا سائن اِن لنک دے۔',
   'nav.myRooms': 'میرے کمرے', 'nav.board': 'بورڈ', 'nav.issues': 'مسائل', 'nav.lostFound': 'گم شدہ سامان', 'nav.logout': 'لاگ آؤٹ', 'nav.language': 'English',
   'banner.offline': 'سگنل نہیں ہے — آپ کا کام اس فون میں محفوظ ہے', 'banner.pending': '{n} بھیجنے کے منتظر ہیں', 'banner.sent': 'بھیج دیا گیا', 'banner.dropped': '{n} نہیں بھیجے جا سکے — شاید کسی اور نے تبدیلی کی ہے',
   'property.choose': 'پراپرٹی', 'property.businessDate': 'کاروباری تاریخ',
@@ -631,6 +643,15 @@ export const ur: Record<Key, string> = {
   ...d10Ur,
   ...f1Ur,
   ...f1cUr,
+  ...g1Ur,
+  ...g1bUr,
+  ...g2Ur,
+  ...g2bUr,
+  ...g3Ur,
+  ...g4Ur,
+  ...g5Ur,
+  ...g6Ur,
+  ...g7Ur,
   ...f1bUr,
   ...agUr,
 };

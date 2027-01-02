@@ -16,7 +16,7 @@ interface Amount { amount: string; currency: string }
 interface Account { id: string; kind: string; name: string; bankName: string | null; accountTitle: string | null; last4: string | null; ownerType: string; ownerName: string | null; flagged: boolean }
 interface Item {
   id: string; source: 'GUEST' | 'COMPANY'; kind: 'PAYMENT' | 'DEPOSIT' | 'REFUND' | 'RECEIPT'; method: string; amount: Amount; date: string; reference: string | null; counterparty: string | null; senderBank: string | null; note: string | null; guestAccount?: { name: string; bankName: string | null; last4: string | null } | null;
-  branch: { id: string; code: string; name: string } | null; guest: string | null; company: string | null; confirmationNo: string | null; folioNo: string | null; withheld: Amount | null; slipCount: number; enteredBy: string | null; mine: boolean; sameRef?: string[]; cheque?: Cheque | null;
+  branch: { id: string; code: string; name: string } | null; guest: string | null; company: string | null; confirmationNo: string | null; folioNo: string | null; withheld: Amount | null; slipCount: number; enteredBy: string | null; mine: boolean; paidInByMe?: boolean; sameRef?: string[]; cheque?: Cheque | null;
 }
 interface Sums { count: number; in: Amount; inCount: number; out: Amount; outCount: number }
 /** `inHand`: cheques the hotel still holds, which are on no bank statement yet. */
@@ -140,7 +140,7 @@ function Row({ x, account, onDone }: { x: Item; account: Account | null; onDone:
       {x.note && <span className="small">{x.note}</span>}
       {x.sameRef?.length ? <p className="warnbox small" role="note">{t('tv.sameRef', { n: x.sameRef.join(', ') })}</p> : null}
       {x.source === 'COMPANY' && <ReceiptFiles id={x.id} count={x.slipCount} />}
-      {x.cheque ? <ChequeSteps id={x.id} method={x.method} cheque={x.cheque} accountId={account?.id ?? null} mine={x.mine} onDone={onDone} /> : <div className="row">
+      {x.cheque ? <ChequeSteps id={x.id} method={x.method} cheque={x.cheque} accountId={account?.id ?? null} mine={x.mine} paidInByMe={x.paidInByMe} onDone={onDone} /> : <div className="row">
         {x.source === 'GUEST' && <SlipLinks paymentId={x.id} count={x.slipCount} propertyId={x.branch?.id} />}
         {x.mine ? <span className="muted small">{t('tv.yours')}</span> : !rejecting ? (<>
           <button className="primary" disabled={a.busy} onClick={() => decide(true)}>{out ? t('tv.approveOut') : t('tv.approve')}</button>

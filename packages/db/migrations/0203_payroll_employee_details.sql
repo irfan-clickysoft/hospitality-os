@@ -1,4 +1,4 @@
--- 0192 Payroll: the rest of what a hotel keeps about the people it pays. Who they are (father's name, date of birth, identity card and when it
+-- 0203 Payroll: the rest of what a hotel keeps about the people it pays. Who they are (father's name, date of birth, identity card and when it
 -- expires), where they live, how they are employed (permanent or on a contract, department, working days a week), who to call in an emergency,
 -- and three pictures: the person, and the front and back of the identity card. All of it is optional: a guard can be added with a name and a salary.
 ALTER TABLE payroll_employee

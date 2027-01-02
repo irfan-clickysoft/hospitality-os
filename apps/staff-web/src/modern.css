@@ -296,7 +296,7 @@ label.check { align-items: flex-start; color: var(--ink); font-size: 1rem; font-
 html[data-text="large"] { font-size: 112.5%; } html[data-text="xlarge"] { font-size: 125%; }
 html[lang="ur"] body { font-size: 1.125rem; }
 /* Arabic letters join, so no spacing between them; its marks need a little more room between lines than Latin (D7) */
-html[lang="ar"] body { line-height: 1.7; } html[lang="ar"] * { letter-spacing: 0 !important; }
+html[lang="ar"] body { line-height: 1.7; } html[lang="ar"] *:not(:where(.logo-full *)) { letter-spacing: 0 !important; }   /* joined Arabic letters must not be spread; the logo is Latin and keeps its own spacing */
 html[data-text="xlarge"] .rail { --rail-w: 280px; } html[data-text="large"] .app, html[data-text="xlarge"] .app { --rail-w: 270px; }
 
 /* calmer motion, when asked for here (the device's own setting is already respected) */
@@ -336,6 +336,7 @@ html[data-contrast="high"] .navitem.on { border: 2px solid var(--brand); }
 .ins-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .ins-card { display: flex; flex-direction: column; gap: 6px; }
 .ins-link { text-decoration: none; color: inherit; }
+.bi-line { color: inherit; text-underline-offset: 4px; text-decoration-color: color-mix(in srgb, currentColor 30%, transparent); } .bi-line:hover { color: var(--brand); text-decoration-color: currentColor; }
 .ins-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 6px 20px; margin: 0; }
 .ins-meta dt { color: var(--muted, #5d6b72); font-size: 12px; } .ins-meta dd { margin: 0; }
 .ins-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }

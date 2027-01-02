@@ -57,7 +57,7 @@ This plan says how to build them on the code as it is now, in which order, and w
 | B-8 | Same-day bookings | **Allowed until 18:00 hotel time, pay at hotel only.** |
 | B-9 | Size of one online booking | **Up to 3 rooms and 30 nights.** Larger: *Ask the hotel to call you*. |
 | B-10 | When the page cannot take a booking (guest on the *do not rent* list, a compliance rule that needs a manager's approval, too large) | **The guest sees "Please call us", with the branch's number and a call-back form. The desk gets the call-back request.** The guest is never told why. |
-| B-11 | Pilot | **Creek:** first visible only to staff with a test link, then open to everyone for two weeks, then Boulevard and Ramna. |
+| B-11 | Pilot | ~~**Creek** first, then Boulevard and Ramna.~~ **Changed by the owner on 1 January 2027: Boulevard:** first visible only to staff with a test link, then open to everyone for two weeks, then Creek and Ramna. |
 
 ---
 
@@ -265,7 +265,7 @@ Each step is a pull request of its own. The page stays **off** for every branch 
     - English pays by transfer: the booking is an OPTION, the account shows in full, and the guest page opens with it. Urdu pays at the hotel: the booking is CONFIRMED;
     - a reload keeps the hold, and choosing another room gives it back;
     - a hold that ran out books nothing;
-    - a page that is OFF looks like no page at all;
+    - a page that is OFF looks like no page at all (since 29 December 2026 it names the hotel and how to call it);
     - with pictures turned off, every room still has its name, price and button;
     - the accessibility check (axe-core, WCAG 2.2 AA) passes at 14 points, in English (light and dark), Urdu (dark) and on the guest page;
     - the page breaks no Content-Security-Policy rule.
@@ -442,7 +442,7 @@ Each step is a pull request of its own. The page stays **off** for every branch 
 
 ### Step 9: pilot and guide
 - A guide for staff in English and Urdu: where web bookings appear, verifying transfers, call-back requests, turning the page off.
-- Creek in TEST, then ON for two weeks, then all branches (B-11). Watch the share of searches that become bookings ([I §I.7](channel-manager/I-financial-commission.md)), lapsed transfers, and call-back requests.
+- Boulevard in TEST, then ON for two weeks, then all branches (B-11). Watch the share of searches that become bookings ([I §I.7](channel-manager/I-financial-commission.md)), lapsed transfers, and call-back requests.
 - **Built, 27 December 2026.** The pilot itself is for people to do: **[booking-page-pilot.md](booking-page-pilot.md)** says who does what, the four
   things to finish first, each stage with what to check, what the figures mean, when to pause at once, and a record to keep.
   - **Main merged in again** (Phase 2's packages, D1). Its `0136_packages.sql` came first, and then
@@ -564,6 +564,33 @@ Next, the owner chose that each business may give its page a name under its own 
 - To know: the server must face the internet (it does on AWS), and `HOTEL_ADDRESSES=on` is to be added to staging's and the live system's
   settings in `clickysoft-platform` (docs/hosting.md, "Each hotel's own address").
 
+### A page that takes no bookings, and the page's own name at / (29 December 2026)
+
+Once the page had its own name on the live system, every Sunset branch was still off, so `book.sunsetbb.com/book/sunset` said only "There is no
+booking page at this address", and `book.sunsetbb.com` was not found. The owner asked for both to change:
+
+- **A page that takes no bookings names the hotel and how to call it.** At a branch's address, or the page of all branches, of a business
+  that is there, when no page there takes bookings (off, in test or paused; the page does not say which), the API answers `NOT_ONLINE` (404)
+  with the business's name, each open branch's name, city and numbers (at a branch's address, that branch's alone; a branch with no number
+  is not named), and whether another branch takes bookings (`booking-page.service.ts`, `notOnline`). The page (`book/Away.tsx`) says
+  "Sunset BnB is not taking bookings online at the moment. To book, call the hotel." with a call and a WhatsApp button for each branch, and,
+  where another branch takes bookings, a button to the page of all branches. Since 31 December 2026 a branch with a mobile and a landline
+  has a call button for each (`book/flow.ts`, `callNumbers`): the owner asked for it on seeing the live page, where ringing is the only way
+  to book. The other screens still show one number, the mobile, or the landline where there is no mobile. An unknown or closed business, the searches, holds and
+  bookings still answer `NOT_FOUND`, and the page's HTML is still a 404 with `noindex`. Security review: T12.
+- **`BOOK_HOME` opens one business's page at the page's own name.** With `BOOK_HOME=sunset`, `https://book.sunsetbb.com/` goes to
+  `/book/sunset` with what the link carried (302, `no-store`: which business it opens may change). Without it, or with a value that is not an
+  address name, `/` there is the page's own "not found" (404, `noindex`); the web server now sends `/` on that name to the API
+  (`deploy/Caddyfile`). The staff app's name is not changed: `/` there is the staff app.
+- **Tests:** `booking-page` (the branch's answer in each state, another business's branch, a closed business), `booking-business` (the
+  page of all branches with no branch open), `booking-isolation` (another business's branch under this business's address), `booking-site`
+  (`/` with and without `BOOK_HOME`). The browser test (`e2e/bookingpage.mjs`) opens Ramna's page while it is off (the hotel's name, the
+  button to the branches that take bookings, a call button for its mobile and one for its landline, the accessibility check) and asks for
+  `/` on the page's own name. Words: three new texts in
+  English and Urdu; the Urdu review sheet has them (412 texts).
+- To know: on the live system `BOOK_HOME` goes in SSM (`/platform/production/stay360/BOOK_HOME`) and in the stay360 compose files in
+  `clickysoft-platform`, whose smoke check `book / 404` must then expect 302 (docs/hosting.md, "The booking page's own address").
+
 ---
 
 ## Rules that always hold
@@ -595,14 +622,14 @@ Hours as in [K §K.1](channel-manager/K-roadmap.md): experienced engineers who k
 
 K estimated 704 hours for the same tasks (P1-07, 08, 09, 11, 12, 13, 14). Reusing the server pieces saves time. That is spent on what K did not count: the manager's screen, link previews, and the page's own small download.
 
-With K's recommended team, this is about 8 to 10 weeks of building, then two weeks at Creek. With one engineer on the server and one on the web page, it is about 14 to 16 weeks.
+With K's recommended team, this is about 8 to 10 weeks of building, then two weeks at the first branch. With one engineer on the server and one on the web page, it is about 14 to 16 weeks.
 
 ## Going live
 
 - **The test system first.** A release reaches the live system only with your code (#235).
 - **The page's own address first:** one DNS record for staging and one for the live system, and `BOOK_ADDRESS` in each one's settings (docs/hosting.md, "The booking page's own address"). Check that an old `/book/` link moves to it.
 - **Hotels' own addresses when wanted:** `HOTEL_ADDRESSES=on` in each one's settings, staging first, then a hotel's name tried there before the live system (docs/hosting.md, "Each hotel's own address").
-- **Creek first.** TEST, then ON for two weeks, then Boulevard and Ramna.
+- **Boulevard first** (the owner, 1 January 2027). TEST, then ON for two weeks, then Creek and Ramna.
 - **Way back:** set the page to OFF. Bookings already made stay as they are.
 
 ## Later

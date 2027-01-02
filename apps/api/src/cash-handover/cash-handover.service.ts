@@ -22,6 +22,8 @@ export const Handover = z.object({
   safeBefore: money,
   /** Where the cash goes: the branch's cash account, or null for head office. Left out, it goes where the branch's cash normally goes. */
   cashAccountId: z.string().uuid().nullish(),
+  /** Where the screen said the branch's cash goes: its cash account, or null for none. If that has changed since, the handover is refused, so cash is never booked to head office because the screen did not know of the account yet. */
+  goesTo: z.string().uuid().nullish(),
 });
 
 /**
@@ -69,7 +71,10 @@ export class CashHandoverService {
       const p = await this.folios.property(trx, propertyId); const c = p.currency;
       await sql`SELECT 1 FROM property WHERE tenant_id = ${currentTenant().tenantId} AND id = ${propertyId} FOR UPDATE`.execute(trx);     // one handover at a time per property
       const own = await this.keeps(trx, propertyId); const to = i.cashAccountId === undefined ? own?.id ?? null : i.cashAccountId;
+      if (i.goesTo !== undefined && (i.goesTo ?? null) !== (own?.id ?? null)) throw fail(409, 'CASH_PLACE_CHANGED', 'Where this branch hands its cash over has changed since you looked. Check it and choose again.', { goesTo: own ? { id: own.id, name: own.name } : null });
       if (to && to !== own?.id) throw fail(422, 'CASH_ACCOUNT_NOT_OURS', 'This branch does not hand its cash over to that cash account. Reload the page and choose again.');
+      // held until the handover is in: the account cannot be closed meanwhile, and one closed a moment ago is not used
+      if (to && (await trx.selectFrom('cash_account').select('status').where('id', '=', to).forKeyShare().executeTakeFirst())?.status !== 'ACTIVE') throw fail(409, 'CASH_PLACE_CHANGED', 'Where this branch hands its cash over has changed since you looked. Check it and choose again.', { goesTo: null });
       const f = await this.figures(trx, propertyId);
       const amount = Money.parse(i.amount, c).minor, seen = Money.parse(i.safeBefore, c).minor;
       if (seen !== f.inSafe) throw fail(409, 'SAFE_CHANGED', 'The safe balance has changed since you looked. Check the new balance and try again.', { balance: fmt(f.inSafe, c) });

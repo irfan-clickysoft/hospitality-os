@@ -153,3 +153,15 @@ fieldset.plan { min-width: 0; }   /* a fieldset grows to fit its table by defaul
 /* Setup check: a branch's Selling online items, set under the branch they belong to */
 .rd-online { margin-inline-start: 1rem; padding-inline-start: .85rem; border-inline-start: 3px solid var(--line); }
 .rd-online > h4 { margin: .2em 0 0; font-size: .9rem; color: var(--muted); font-weight: 600; }
+/* the attendance sheet: one narrow column a day */
+.att-wrap { overflow-x: auto; max-width: 100%; }
+.att-sheet thead th { font-size: 0.75rem; }
+.att-sheet tbody th, .att-sheet thead th:first-child { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--bg); }
+.att-sheet th, .att-sheet td { padding: 2px 3px; text-align: center; }
+.att-sheet tbody th, .att-sheet thead th:first-child { text-align: start; white-space: nowrap; }
+.att-sheet .today { background: var(--inspected-bg); }
+.att-cell { display: inline-block; min-width: 1.5em; padding: 0 2px; border-radius: 4px; font-weight: 600; text-decoration: none; }
+.att-PRESENT { color: var(--clean); background: var(--clean-bg); } .att-ABSENT { color: var(--dirty); background: var(--dirty-bg); }
+.att-HALF_DAY, .att-UNPAID_LEAVE { color: var(--cleaning); background: var(--cleaning-bg); } .att-PAID_LEAVE { color: var(--inspected); background: var(--inspected-bg); }
+.att-OFF, .att-HOLIDAY { color: var(--muted); }
+.att-leave { outline: 1px solid currentColor; outline-offset: -1px; }

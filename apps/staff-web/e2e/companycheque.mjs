@@ -7,7 +7,7 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
-import { BASE, PASSWORD, addDays, session, setLang } from './lib.mjs';
+import { BASE, PASSWORD, addDays, authenticator, session, setLang } from './lib.mjs';
 
 const shots = process.argv[2] ?? process.env.SHOTS;
 const fail = []; const ok = (c, m) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m}`); if (!c) fail.push(m); };
@@ -19,7 +19,7 @@ const NAME = `Orchid Traders ${stamp}`, NO = `4567${stamp}`, NO2 = `8899${stamp}
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAFklEQVR4nGP4z8CAB+GTG8HSDCNVGgD0Y2OdQ1bGPwAAAABJRU5ErkJggg==', 'base64');
 const pic = (name) => ({ name, mimeType: 'image/png', buffer: png });
 
-const mgr = await session('manager@sunset.local'); const owner = await session('owner@sunset.local');
+const mgr = await session('manager@sunset.local'); const owner = await session('owner@sunset.local'); await authenticator(owner);   // adding a bank account needs a fresh code; taken away again at the end
 const bd = (await mgr.get('/v1/me/properties')).items.find((p) => /Boulevard/.test(p.name)).businessDate;
 const co = await mgr.post('/v1/companies', { name: NAME }); const owed = async () => (await mgr.get(`/v1/companies/${co.id}`)).owed.amount;
 const BANK = `Al Habib ${stamp}`; const account = await owner.post('/v1/payment-accounts', { kind: 'BANK', name: BANK, bankName: 'Bank Al Habib', last4: '1122', ownerType: 'COMPANY' });
@@ -89,9 +89,14 @@ await row.getByLabel('Day the money arrived').fill(bd); await row.getByRole('but
 ok(await owed() === '-50000.00', 'now it counts on the company\'s account');
 const lines = (await owner.get(`/v1/books/bank?accountId=${account.id}&from=${bd}&to=${bd}`)).lines; ok(lines.length === 1 && lines[0].in.amount === '50000.00' && lines[0].party === NAME, 'and is in the Bank Book on that day');
 
-// 4. the pay order is paid in from that page, and the bank sends it back
+// 4. the pay order is paid in from that page; whoever paid it in does not also say what the bank did, so the manager takes the deposit over and the accountant says it came back
 const r2 = hand.locator('li').filter({ hasText: NO2 }); await r2.getByRole('button', { name: 'Mark as paid in' }).click(); await r2.getByLabel(/^Account/).selectOption(account.id); await r2.getByRole('button', { name: 'Save' }).click();
-const in2 = bank.locator('li').filter({ hasText: NO2 }); await in2.getByRole('button', { name: 'Returned unpaid' }).click(); await in2.getByLabel('Reason the bank gave').fill('Not enough funds'); await in2.getByRole('button', { name: 'Mark as returned' }).click(); await in2.waitFor({ state: 'detached' });
+let in2 = bank.locator('li').filter({ hasText: NO2 }); await in2.waitFor();
+ok(await in2.getByRole('button', { name: 'Returned unpaid' }).count() === 0 && await in2.getByRole('button', { name: 'Money has arrived' }).count() === 0 && await in2.getByText('You paid this in, so someone else confirms').count() === 1, 'who paid it in is not offered the bank\'s answer, and is told why');
+await page.reload(); await page.getByRole('navigation', { name: 'Main navigation' }).first().waitFor(); const sheet1 = await openCompany(page); const mine2 = sheet1.getByRole('region', { name: 'Payments received' }).locator('li').filter({ hasText: NO2 });
+await mine2.getByRole('button', { name: 'Change the deposit' }).click(); await mine2.getByLabel(/^Account/).selectOption(account.id); await mine2.getByRole('button', { name: 'Save' }).click(); await mine2.getByRole('button', { name: 'Change the deposit' }).waitFor();
+await go(fin, '/finance?tab=bankbook'); await go(fin, '/finance?tab=transfers'); in2 = fin.getByRole('region', { name: 'Bank Al Habib 1122' }).locator('li').filter({ hasText: NO2 }); await in2.waitFor();
+await in2.getByRole('button', { name: 'Returned unpaid' }).click(); await in2.getByLabel('Reason the bank gave').fill('Not enough funds'); await in2.getByRole('button', { name: 'Mark as returned' }).click(); await in2.waitFor({ state: 'detached' });
 await page.reload(); await page.getByRole('navigation', { name: 'Main navigation' }).first().waitFor(); const sheet2 = await openCompany(page); const back = sheet2.getByRole('region', { name: 'Payments received' }).locator('li').filter({ hasText: NO2 }); await back.waitFor();
 text = flat(await back.innerText()); ok(/Returned unpaid/.test(text) && /Not enough funds/.test(text), `the company's payments say that it came back, and why (${text})`); ok(await owed() === '-50000.00', 'a returned cheque never counts'); await shot(page, 'cheque-returned');
 

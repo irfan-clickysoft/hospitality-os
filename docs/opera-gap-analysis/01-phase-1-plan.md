@@ -1,6 +1,6 @@
 # Phase 1 plan: complete the core PMS and open distribution
 
-**Status, 27 December 2026:** a plan to work from, built from the gap register ([00-index](00-index.md), [register.csv](register.csv)). Phase 1 started on 26 December 2026. **Track A (A1–A8) is done:** merged into main in [PR 251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) on 27 December 2026, and live on staging and production since the same day (release `afb4e70936c2`; see [Progress](#progress)). Nothing in Track B or Track C starts before its gate below is passed.
+**Status, 27 December 2026:** a plan to work from, built from the gap register ([00-index](00-index.md), [register.csv](register.csv)). Phase 1 started on 26 December 2026. **Track A (A1–A8) is done:** merged into main in [PR 251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) on 27 December 2026, and live on staging and production since the same day (release `afb4e70936c2`; see [Progress](#progress)). Nothing in Track B or Track C starts before its gate below is passed. **Update, 29 December 2026:** B2, the booking page, is built on main under its own plan ([booking page](../booking-page.md)), after the founder answered N-03 and N-05 through its decisions B-1 and B-2 on 26 December 2026; it is not yet live at a property (see [B2](#b2)).
 
 **Window:** January to June 2027 for Track A. Track B follows the channel-manager blueprint, whose own timing runs past June (below).
 
@@ -28,6 +28,8 @@ The score is the one in the register: each feature counts 100 when completed, 75
 | After Track A | 70% | 82% |
 | After Tracks A and C | 71% | 82% |
 | After all of Phase 1 | **74%** | **87%** |
+| Now, 29 December 2026: Track A, Phase 2's Track D and F1, and the booking page (B2) built | 86% | 90% |
+| After the rest of Phase 1 (B1, B3, B4, C1, C2), from now | 89% | 94% |
 
 Measured over 538 features. On 26 December 2026 the [review of Oracle's data sheet](02-property-management-datasheet-review.md) added 25, so the percentages are lower although nothing got worse; four of them then joined Phase 1. Over the earlier 513 features the same steps read 67% and 76% at the start, and 76% and 89% after Phase 1.
 
@@ -40,7 +42,7 @@ Track A alone moves the Priority 1 areas from 74% to 82%. The last five points d
 | Gate | Holds | Who | Status, 26 December 2026 |
 |---|---|---|---|
 | N-01 How to reach the OTAs, N-07 queue technology, N-15 where guest data is stored | B1, B3, B4 | Founder | Open |
-| N-03 order of work, N-04 team and budget, N-05 payment on the booking page | B2 | Founder | Open |
+| N-03 order of work, N-04 team and budget, N-05 payment on the booking page | B2 | Founder | N-03 and N-05 answered on 26 December 2026 through the booking page's decisions B-1 and B-2, and B2 built; N-04 still open |
 | Signed contract with the connectivity provider | B4 | Founder | Not started |
 | PayFast testing signed off | C1 | Owner | Testing continues; **PayFast stays on staging until the owner says it is complete** |
 | Meta business verification for the WhatsApp Business API | C2 | Company | Not started |
@@ -249,12 +251,14 @@ The weeks of Track A count from 4 January 2027 for a team of two backend enginee
 
 | Register | Feature | Today | Size | Gap to close |
 |---|---|---|---|---|
-| 10.04 | Direct booking channel connectivity | Missing | XL | Booking engine (K Phase 1: 1,180 h) |
-| 30.03 | Booking engines | Missing | XL | Own booking engine (K Phase 1) |
+| 10.04 | Direct booking channel connectivity | Completed | XL | Booking engine (K Phase 1: 1,180 h) |
+| 30.03 | Booking engines | Completed | XL | Own booking engine (K Phase 1) |
 
 **Done when:**
 
 - The direct booking page of blueprint K Phase 1 is live at one property, with pay at hotel and bank transfer as decided in N-05.
+
+**Built, 28 December 2026, not yet live.** Main built the booking page under its own plan ([booking page](../booking-page.md)) in PRs [258](https://github.com/irfan-clickysoft/hospitality-os/pull/258), [259](https://github.com/irfan-clickysoft/hospitality-os/pull/259) and [260](https://github.com/irfan-clickysoft/hospitality-os/pull/260): a page for each branch and one for all branches, a hold, pay at the hotel or bank transfer by a deadline, emails, the manager's screen with how the page is doing, the page on an address of its own, and each hotel's own address. 10.04 and 30.03 are completed in the register. The page is off for every branch until a manager turns it on. What is left of *done when* is the pilot at Creek ([pilot](../booking-page-pilot.md)): a native speaker's review of the Urdu, then the page on test, then open to everyone for two weeks, each stage with the owner's yes.
 
 ### B3
 
@@ -362,7 +366,8 @@ A feature counts as completed in the register only when all of these hold:
 | A7 | Done | [251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) | Waiting list, sell limits, promotion codes, rooms held while booking (04.13, 05.10, 08.07, 05.18); migration 0134 |
 | A8 | Done | [251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) | Housekeeping share-out by credits, floor and skill; room discrepancies (12.05, 12.14); migration 0135 |
 | M (01.01) | Done, closed with A1–A8 | [251](https://github.com/irfan-clickysoft/hospitality-os/pull/251) | Stay360 PMS roll-up |
-| B1–B4 | Waiting for gate | – | Founder's channel decisions (N-01, N-07, N-15) and a signed provider contract |
+| B2 | Built; not yet live | [258](https://github.com/irfan-clickysoft/hospitality-os/pull/258), [259](https://github.com/irfan-clickysoft/hospitality-os/pull/259), [260](https://github.com/irfan-clickysoft/hospitality-os/pull/260) | The booking page, built on main under its own plan (docs/booking-page.md) after N-03 and N-05 were answered: 10.04 and 30.03 completed. Off for every branch until a manager turns it on; live at one property once the pilot at Creek has passed (docs/booking-page-pilot.md) |
+| B1, B3, B4 | Waiting for gate | – | Founder's channel decisions (N-01, N-07, N-15) and a signed provider contract |
 | C1 | Waiting for gate | – | Owner signs off PayFast testing |
 | C2 | Waiting for gate | – | Meta business verification |
 

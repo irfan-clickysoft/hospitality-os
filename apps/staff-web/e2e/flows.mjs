@@ -218,6 +218,9 @@ await page.screenshot({ path: `${OUT}/f06-departures.png` });
 await page.getByRole('link', { name: new RegExp(`Imran Siddiqui ${stamp}`) }).click();
 await page.getByRole('heading', { name: 'Check out', level: 2 }).waitFor();
 const out = page.getByRole('region', { name: 'Check out' });
+// the heading is there before the bill has loaded: wait for the bill, then look at it
+await page.getByRole('cell', { name: /2,500/ }).first().waitFor().catch(() => undefined);
+await rail.getByText(/Owes/).first().waitFor().catch(() => undefined);
 check('check-out page: the bill lists the charges, the balance is in the rail', await page.getByRole('cell', { name: /2,500/ }).count() >= 1 && await rail.getByText(/Owes/).count() >= 1);
 check('one primary action: settle the bill; Check out is not offered yet', await out.locator('.primary').count() === 1 && await out.getByRole('button', { name: /Settle/ }).count() === 1 && await out.getByRole('button', { name: 'Check out' }).isDisabled());
 check('the way out for a manager is named, and who can use it', await page.getByText('Other ways to close this bill').count() === 1);

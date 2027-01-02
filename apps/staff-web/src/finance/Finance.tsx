@@ -170,7 +170,8 @@ interface Per { month: string; status: string; reason: string | null }
 export function FinPeriods() {
   const { t } = useT(); const { property, can } = useAuth(); const withStepUp = useStepUp(); const { busy, problem, run } = useAction();
   const [rows, setRows] = useState<Per[] | null>(null); const [limit, setLimit] = useState(''); const [saved, setSaved] = useState(false);
-  const load = () => { void api<{ items: Per[] }>('GET', '/v1/finance/periods').then((r) => setRows(r.items)); void api<{ selfApproveLimit: string }>('GET', '/v1/finance/settings').then((s) => setLimit(s.selfApproveLimit)); };
+  const [poLimit, setPoLimit] = useState(''); const [poSaved, setPoSaved] = useState(false);
+  const load = () => { void api<{ items: Per[] }>('GET', '/v1/finance/periods').then((r) => setRows(r.items)); void api<{ selfApproveLimit: string; purchaseLimit: string }>('GET', '/v1/finance/settings').then((s) => { setLimit(s.selfApproveLimit); setPoLimit(s.purchaseLimit); }); };
   useEffect(load, []);
   if (!rows) return <Spinner />;
   const cur = property!.businessDate.slice(0, 7); const closed = new Map(rows.map((r) => [r.month, r]));
@@ -190,6 +191,10 @@ export function FinPeriods() {
         <div className="card inner stack"><h3>{t('fin.selfLimit')}</h3><p className="muted small">{t('fin.selfLimitHelp')}</p>
           <label>{t('fin.amount')}<input inputMode="decimal" value={limit} onChange={(e) => { setSaved(false); setLimit(clean(e.target.value)); }} dir="ltr" /></label>
           <div className="actions"><button disabled={busy || !limit} onClick={async () => { if (await run(() => withStepUp(() => api('PUT', '/v1/finance/settings', { selfApproveLimit: limit })))) setSaved(true); }}>{saved ? `✓ ${t('bg.saved')}` : t('common.save')}</button></div></div>)}
+      {can('finance.setup') && (
+        <div className="card inner stack"><h3>{t('pur.limit')}</h3><p className="muted small">{t('pur.limitHelp')}</p>
+          <label>{t('fin.amount')}<input inputMode="decimal" value={poLimit} onChange={(e) => { setPoSaved(false); setPoLimit(clean(e.target.value)); }} dir="ltr" /></label>
+          <div className="actions"><button disabled={busy || !poLimit} onClick={async () => { if (await run(() => withStepUp(() => api('PUT', '/v1/finance/settings', { purchaseLimit: poLimit })))) setPoSaved(true); }}>{poSaved ? `✓ ${t('bg.saved')}` : t('common.save')}</button></div></div>)}
     </section>
   );
 }
@@ -614,13 +619,13 @@ export function FinStatements() {
 }
 
 interface Supp { id: string; name: string; ntn: string | null; termsDays: number; status: string; owed: string; contactName: string | null; phone: string | null; iban: string | null; accountNumber: string | null }
-interface SBill { id: string; branch: string; billNo: string; billDate: string; dueDate: string; total: string; paid: string; outstanding: string; available: string; status: string; overdueDays: number; voucherId: string; supplierId: string; supplier: string }
+interface SBill { id: string; branch: string; billNo: string; billDate: string; dueDate: string; total: string; paid: string; outstanding: string; available: string; status: string; overdueDays: number; voucherId: string; supplierId: string; supplier: string; order: { id: string; number: string; state: 'MATCHED' | 'DIFFERENT' | 'ACCEPTED' } | null }
 const SB_TONE: Record<string, 'neutral' | 'warn' | 'clean' | 'urgent'> = { OPEN: 'warn', PART_PAID: 'warn', PAID: 'clean', DRAFT: 'neutral', SUBMITTED: 'neutral', REJECTED: 'urgent', REVERSED: 'neutral' };
 
 /** The people the hotels buy from, what is owed to each, and the bills and payments that make it up. */
 export function FinSuppliers() {
   const { t } = useT(); const { can } = useAuth(); const { busy, problem, run } = useAction();
-  const [rows, setRows] = useState<Supp[] | null>(null); const [open, setOpen] = useState<Supp | null>(null); const [f, setF] = useState({ name: '', ntn: '', terms: '30' });
+  const [rows, setRows] = useState<Supp[] | null>(null); const [open, setOpen] = useState<Supp | null>(null); const [f, setF] = useState({ name: '', ntn: '', terms: '30', phone: '', email: '' });
   const load = () => api<{ items: Supp[] }>('GET', '/v1/finance/suppliers').then((r) => setRows(r.items));
   useEffect(() => { void load(); }, []);
   if (!rows) return <Spinner />;
@@ -631,9 +636,10 @@ export function FinSuppliers() {
       <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('fin.accountName')}</th><th scope="col">{t('fin.terms')}</th><th scope="col">{t('fin.owedNow')}</th><th scope="col">{t('fin.status')}</th></tr></thead>
         <tbody>{rows.length === 0 && <tr><td colSpan={4} className="muted">{t('fin.none')}</td></tr>}{rows.map((s) => <tr key={s.id}><th scope="row"><button className="link" onClick={() => setOpen(s)}>{s.name}</button></th><td>{t('fin.days', { n: s.termsDays })}</td><td dir="ltr">{fmt(s.owed)}</td><td>{s.status === 'ACTIVE' ? t('fin.active') : t('fin.off')}</td></tr>)}</tbody></table></div>
       {can('finance.prepare') && (
-        <form className="card inner stack" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('POST', '/v1/finance/suppliers', { name: f.name, ...(f.ntn ? { ntn: f.ntn } : {}), paymentTermsDays: Number(f.terms) || 0 }))) { setF({ name: '', ntn: '', terms: '30' }); void load(); } }}>
+        <form className="card inner stack" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('POST', '/v1/finance/suppliers', { name: f.name, ...(f.ntn ? { ntn: f.ntn } : {}), ...(f.phone.trim() ? { phone: f.phone.trim() } : {}), ...(f.email.trim() ? { email: f.email.trim() } : {}), paymentTermsDays: Number(f.terms) || 0 }))) { setF({ name: '', ntn: '', terms: '30', phone: '', email: '' }); void load(); } }}>
           <h3>{t('fin.addSupplier')}</h3>
           <div className="grid2"><label>{t('fin.accountName')}<input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={120} /></label><label>NTN<input value={f.ntn} onChange={(e) => setF({ ...f, ntn: e.target.value })} maxLength={30} dir="ltr" /></label></div>
+          <div className="grid2"><label>{t('pur.phone')} ({t('common.optional')})<input type="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} maxLength={40} dir="ltr" /></label><label>{t('pur.email')} ({t('common.optional')})<input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} maxLength={160} dir="ltr" /></label></div>
           <label>{t('fin.terms')} ({t('fin.daysUnit')})<input inputMode="numeric" value={f.terms} onChange={(e) => setF({ ...f, terms: e.target.value.replace(/\D/g, '') })} dir="ltr" /></label>
           <div className="actions"><button className="primary" type="submit" disabled={busy || f.name.trim().length < 2}>{t('fin.addSupplier')}</button></div>
         </form>)}
@@ -658,7 +664,7 @@ function SupplierSheet({ supplier, onClose }: { supplier: Supp; onClose: () => v
       </div>
       <h3>{t('fin.bills')}</h3>
       {!bills ? <Spinner /> : <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('fin.billNo')}</th><th scope="col">{t('fin.branch')}</th><th scope="col">{t('fin.dueDate')}</th><th scope="col">{t('fin.total')}</th><th scope="col">{t('fin.outstanding')}</th><th scope="col">{t('fin.status')}</th></tr></thead>
-        <tbody>{bills.length === 0 && <tr><td colSpan={6} className="muted">{t('fin.none')}</td></tr>}{bills.map((b) => <tr key={b.id}><th scope="row">{b.billNo} <button className="link" onClick={() => setPaperFor(b)}>{t('fin.papers')}</button></th><td>{b.branch}</td><td dir="ltr">{b.dueDate}{b.overdueDays > 0 && <Badge tone="urgent">{t('fin.days', { n: b.overdueDays })}</Badge>}</td><td dir="ltr">{fmt(b.total)}</td><td dir="ltr">{fmt(b.outstanding)}</td><td><Badge tone={SB_TONE[b.status] ?? 'neutral'}>{t(`fin.sb.${b.status}` as never)}</Badge></td></tr>)}</tbody></table></div>}
+        <tbody>{bills.length === 0 && <tr><td colSpan={6} className="muted">{t('fin.none')}</td></tr>}{bills.map((b) => <tr key={b.id}><th scope="row">{b.billNo} <button className="link" onClick={() => setPaperFor(b)}>{t('fin.papers')}</button></th><td>{b.branch}</td><td dir="ltr">{b.dueDate}{b.overdueDays > 0 && <Badge tone="urgent">{t('fin.days', { n: b.overdueDays })}</Badge>}</td><td dir="ltr">{fmt(b.total)}</td><td dir="ltr">{fmt(b.outstanding)}</td><td><Badge tone={SB_TONE[b.status] ?? 'neutral'}>{t(`fin.sb.${b.status}` as never)}</Badge>{b.order?.state === 'DIFFERENT' && <> <Badge tone="urgent">{t('pur.cannotPay', { n: `\u2066${b.order.number}\u2069` })}</Badge></>}</td></tr>)}</tbody></table></div>}
       <h3>{t('fin.supplierLedger')}</h3>
       {ledger && <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col">{t('fin.date')}</th><th scope="col">{t('fin.no')}</th><th scope="col">{t('fin.narration')}</th><th scope="col">{t('fin.billed')}</th><th scope="col">{t('fin.paidCol')}</th><th scope="col">{t('fin.balance')}</th></tr></thead>
         <tbody>{ledger.rows.length === 0 && <tr><td colSpan={6} className="muted">{t('fin.none')}</td></tr>}{ledger.rows.map((r, i) => <tr key={i}><td dir="ltr">{r.date}</td><td dir="ltr">{r.voucherNo}</td><td>{r.narration}</td><td dir="ltr">{r.billed === '0.00' ? '' : fmt(r.billed)}</td><td dir="ltr">{r.paid === '0.00' ? '' : fmt(r.paid)}</td><td dir="ltr">{fmt(r.balance)}</td></tr>)}</tbody></table></div>}
@@ -673,9 +679,12 @@ function BillForm({ supplier, onClose, onSaved }: { supplier: Supp; onClose: () 
   const { t } = useT(); const { property } = useAuth(); const { busy, problem, run } = useAction(); const branches = useBranches(); const [accts, setAccts] = useState<Account[]>([]);
   const bd = property!.businessDate; const [f, setF] = useState({ billNo: '', billDate: bd, dueDate: '', narration: '', branchId: property!.id }); const [lines, setLines] = useState([{ account: '', amount: '' }]);
   useEffect(() => { void api<{ items: Account[] }>('GET', '/v1/finance/accounts').then((r) => setAccts(r.items.filter((a) => !a.isGroup && a.active && (a.type === 'EXPENSE' || a.type === 'ASSET') && !a.control))); }, []);
+  const [orders, setOrders] = useState<string[]>([]); const { can } = useAuth();
+  useEffect(() => { setOrders([]); if (can('purchase.view')) void api<{ items: Array<{ number: string; status: string }> }>('GET', `/v1/properties/${f.branchId}/purchase-orders?supplierId=${supplier.id}`).then((r) => setOrders(r.items.filter((x) => ['SENT', 'RECEIVED', 'CLOSED'].includes(x.status)).map((x) => x.number))).catch(() => undefined); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [f.branchId]);
   const total = lines.reduce((s, l) => s + (Number(l.amount) || 0), 0);
   return (
     <Sheet title={`${t('fin.newBill')}: ${supplier.name}`} onClose={onClose}>
+      {orders.length > 0 && <p className="warnbox">{t('pur.onOrders', { list: `\u2066${orders.join(', ')}\u2069` })}</p>}
       <div className="grid2"><label>{t('fin.billNo')}<input value={f.billNo} onChange={(e) => setF({ ...f, billNo: e.target.value })} maxLength={60} dir="ltr" /></label><label>{t('fin.branch')}<select value={f.branchId} onChange={(e) => setF({ ...f, branchId: e.target.value })}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label></div>
       <div className="grid2"><label>{t('fin.billDate')}<input type="date" value={f.billDate} onChange={(e) => setF({ ...f, billDate: e.target.value })} dir="ltr" /></label><label>{t('fin.dueDate')} ({t('common.optional')})<input type="date" value={f.dueDate} onChange={(e) => setF({ ...f, dueDate: e.target.value })} dir="ltr" /></label></div>
       <label>{t('fin.narration')}<input value={f.narration} onChange={(e) => setF({ ...f, narration: e.target.value })} maxLength={500} /></label>
@@ -697,7 +706,7 @@ function PayForm({ supplier, bills, onClose, onSaved }: { supplier: Supp; bills:
     <Sheet title={`${t('fin.paySupplier')}: ${supplier.name}`} onClose={onClose} wide>
       <p className="muted small">{t('fin.payHelp')}</p>
       <div className="tablewrap"><table className="nighttable small"><thead><tr><th scope="col" /><th scope="col">{t('fin.billNo')}</th><th scope="col">{t('fin.branch')}</th><th scope="col">{t('fin.dueDate')}</th><th scope="col">{t('fin.outstanding')}</th><th scope="col">{t('fin.payNow')}</th></tr></thead>
-        <tbody>{bills.length === 0 && <tr><td colSpan={6} className="muted">{t('fin.nothingToPay')}</td></tr>}{bills.map((b) => <tr key={b.id}><td><input type="checkbox" aria-label={b.billNo} checked={b.id in sel} onChange={(e) => { const n = { ...sel }; if (e.target.checked) n[b.id] = b.available; else delete n[b.id]; setSel(n); }} /></td><th scope="row">{b.billNo}</th><td>{b.branch}</td><td dir="ltr">{b.dueDate}</td><td dir="ltr">{fmt(b.available)}</td><td>{b.id in sel && <input aria-label={`${b.billNo}: ${t('fin.payNow')}`} inputMode="decimal" value={sel[b.id]} onChange={(e) => setSel({ ...sel, [b.id]: clean(e.target.value) })} dir="ltr" />}</td></tr>)}</tbody></table></div>
+        <tbody>{bills.length === 0 && <tr><td colSpan={6} className="muted">{t('fin.nothingToPay')}</td></tr>}{bills.map((b) => <tr key={b.id}><td><input type="checkbox" aria-label={b.billNo} disabled={b.order?.state === 'DIFFERENT'} checked={b.id in sel} onChange={(e) => { const n = { ...sel }; if (e.target.checked) n[b.id] = b.available; else delete n[b.id]; setSel(n); }} /></td><th scope="row">{b.billNo}{b.order?.state === 'DIFFERENT' && <><br /><Badge tone="urgent">{t('pur.cannotPay', { n: `\u2066${b.order.number}\u2069` })}</Badge></>}</th><td>{b.branch}</td><td dir="ltr">{b.dueDate}</td><td dir="ltr">{fmt(b.available)}</td><td>{b.id in sel && <input aria-label={`${b.billNo}: ${t('fin.payNow')}`} inputMode="decimal" value={sel[b.id]} onChange={(e) => setSel({ ...sel, [b.id]: clean(e.target.value) })} dir="ltr" />}</td></tr>)}</tbody></table></div>
       <div className="grid2"><label>{t('fin.date')}<input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} dir="ltr" /></label><label>{t('fin.branch')}<select value={f.branchId} onChange={(e) => setF({ ...f, branchId: e.target.value })}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label></div>
       <div className="grid2"><label>{t('fin.paidFrom')}<select value={f.money} onChange={(e) => setF({ ...f, money: e.target.value })}><option value="CASH">{t('fin.cashDrawer')}</option><option value="PETTY">{t('fin.petty')}</option>{banks.map((b) => <option key={b.id} value={`BANK:${b.id}`}>{b.name}</option>)}</select></label><label>{t('fin.chequeRef')}<input value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} maxLength={120} dir="ltr" /></label></div>
       <p className="muted small" dir="ltr">{t('fin.total')}: {total.toFixed(2)}</p>

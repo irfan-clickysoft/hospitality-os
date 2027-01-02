@@ -205,8 +205,16 @@ async function toDetails(page, { arrival, nights = 2, lang = 'en' }) {
   await page.getByRole('button', { name: 'Search again' }).click();
   await page.getByRole('heading', { name: /^Rooms for/ }).waitFor();
   check('one press searches again with the same dates', await page.getByLabel('Check-in date').inputValue() === addDays(first, 40));
-  await page.goto(`${BOOK}/book/sunset/ramna`); await page.getByText(/There is no booking page at this address/).waitFor();
-  check('a branch whose page is OFF looks like no page at all', true);
+  // the demo's branches have no numbers: Ramna gets a mobile and a landline for this step, taken away again after it
+  psql(`UPDATE property SET phone = '+92 300 5550101', landline = '+92 21 5550102' WHERE id = '${ramna}'`);
+  await page.goto(`${BOOK}/book/sunset/ramna`); await page.getByRole('heading', { name: 'Sunset Hospitality is not taking bookings online at the moment.' }).waitFor();
+  check('a branch whose page is OFF names the hotel, never its state, and leads to the branches that take bookings',
+    await page.getByRole('link', { name: 'Book at our other branches' }).getAttribute('href') === '/book/sunset' && !/\b(OFF|TEST|PAUSED)\b/.test(await page.locator('main').innerText()));
+  check('…with a button to ring its mobile, one for its landline, and WhatsApp on the mobile',
+    (await page.locator('main a[href^="tel:"]').evaluateAll((a) => a.map((x) => x.getAttribute('href')))).join() === 'tel:+923005550101,tel:+92215550102'
+    && await page.getByRole('link', { name: 'Call +92 21 5550102' }).isVisible() && await page.getByRole('link', { name: 'WhatsApp' }).getAttribute('href') === 'https://wa.me/923005550101');
+  await audit(page, 'English · not taking bookings');
+  psql(`UPDATE property SET phone = NULL, landline = NULL WHERE id = '${ramna}'`);
   await page.goto(`${BOOK}/book/nobody/nowhere`); await page.getByText(/There is no booking page at this address/).waitFor();
   check('an unknown address says the same', true);
   await audit(page, 'English · no page');
@@ -303,6 +311,10 @@ if (process.env.MAIL_DEV_OUTBOX) {
     const there = await Promise.all(['/', '/index.html', '/today', '/v1/me', `/v1/properties/${pid}/booking-page`].map((p) => fetch(`${BOOK}${p}`).then((r) => r.status)));
     const login = await fetch(`${BOOK}/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BOOK }, body: '{}' });
     check('…where there is no staff app and no staff route', there.every((x) => x === 404) && login.status === 404, `${there} ${login.status}`);
+    // / there is the API's (BOOK_HOME, unset here, would open one business's page): the page's own "not found", kept out of search engines
+    const home = await fetch(`${BOOK}/`, { redirect: 'manual' });
+    check('…and its / is the page’s own “not found”, with no business named for it', home.status === 404 && /text\/html/.test(home.headers.get('content-type') ?? '') && home.headers.get('x-robots-tag') === 'noindex',
+      `${home.status} ${home.headers.get('content-type')} ${home.headers.get('x-robots-tag')}`);
     const jar = async (at) => (await page.context().cookies(at)).map((c) => c.name);
     check('…and the staff’s sign-in is never sent there', (await jar(BASE)).some((c) => /hos_session/.test(c)) && !(await jar(BOOK)).some((c) => /hos_/.test(c)), `${await jar(BASE)} / ${await jar(BOOK)}`);
   }

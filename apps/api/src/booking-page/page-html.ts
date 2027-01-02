@@ -8,7 +8,7 @@ import { RateLimiter } from '../identity/rate-limiter.js';
 import { mediaUrl } from '../media/media.service.js';
 import { BookingPageService, type Place, type Trx } from './booking-page.service.js';
 import { hotelHosts, pageLinks, type HotelHost } from './hotel-address.js';
-import { bookHost, bookSite } from './site.js';
+import { bookHome, bookHost, bookSite } from './site.js';
 import { visitorAddress } from './visitor.js';
 
 /**
@@ -153,6 +153,8 @@ const isPreview = (v: unknown) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f
 /** The query a request carried, to keep on a redirect. */
 const queryOf = (url: string) => { const i = url.indexOf('?'); return i < 0 ? '' : url.slice(i); };
 const goOn = (reply: FastifyReply, to: string) => reply.header('Cache-Control', 'no-cache').header('Referrer-Policy', 'no-referrer').redirect(to, 308);
+/** For now, not for good: which business the page's own address opens may change (BOOK_HOME). */
+const goNow = (reply: FastifyReply, to: string) => reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer').redirect(to, 302);
 /** Tells the page's code which business a hotel's own address is (apps/staff-web/src/book/flow.ts, pageOf): its addresses are short there. */
 const hotelMeta = (h: HotelHost) => `<meta name="hos-business" content="${h.slug.replace(/[^a-z0-9-]/g, '')}" />`;
 
@@ -253,6 +255,12 @@ export class HotelPagesController {
   }
   @Public() @Get()
   async all(@Query() q: Record<string, unknown>, @Req() req: FastifyRequest, @Res() reply: FastifyReply) {
+    // The page's own address (BOOK_ADDRESS) at /: the page of one business, where BOOK_HOME names it, with what the link carried; else no page.
+    const own = bookHost();
+    if (own && own === String(req.headers.host ?? '').toLowerCase()) {
+      const home = bookHome();
+      return home ? goNow(reply, `/book/${home}${queryOf(req.url)}`) : this.writer.write({ kind: 'none' }, null, q, req, reply);
+    }
     const h = await this.hotel(req);
     return this.writer.write({ kind: 'business', business: h.slug }, h, q, req, reply);
   }

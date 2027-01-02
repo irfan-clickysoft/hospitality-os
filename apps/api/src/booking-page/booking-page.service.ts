@@ -37,8 +37,20 @@ export interface PilotDay {
   transfers: { made: number; paid: number; lapsed: number; waiting: number; cancelled: number };
 }
 const pct = (a: number, b: number) => (b > 0 ? Math.round((a * 1000) / b) / 10 : null);
-/** One answer for every address that has no open page: an unknown business or branch, a page that is OFF, in TEST or PAUSED, a branch not yet live. */
+/**
+ * One answer for every address that has no open page: an unknown business or branch, a page that is OFF, in TEST or PAUSED, a branch not yet
+ * live. The two page addresses of a business that is there then say whose it is and how to call it instead (notOnline).
+ */
 export const NO_PAGE = () => new NotFoundException({ code: 'NOT_FOUND', message: 'There is no booking page at this address.' });
+/** The answer NO_PAGE gives: a page address that takes no bookings, for whatever reason. */
+export const isNoPage = (e: unknown) => e instanceof NotFoundException && (e.getResponse() as { code?: string }).code === 'NOT_FOUND';
+/** How to reach a hotel whose page does not take bookings: its name, and each branch's numbers (docs/booking-page-security.md, T12). */
+export interface NotOnline {
+  business: string;
+  branches: Array<{ name: string; city: string | null; phone: string | null; landline: string | null; whatsapp: string | null }>;
+  /** Another of its branches takes bookings online: the page of all branches has it. */
+  elsewhere: boolean;
+}
 const CACHE_MS = 30_000, CACHE_MAX = 2_000, BOOK_AHEAD_DAYS = 365;
 const SOLD_OUT = { code: 'SOLD_OUT', message: 'Nothing is free for these dates and guests. Try other dates, or call us.' };
 
@@ -336,6 +348,32 @@ export class BookingPageService {
       if (!open.length) throw NO_PAGE();
       return fn(trx, open);
     }));
+  }
+  /**
+   * Why a page address of an open business takes no bookings (its page is off, in test or paused, or the branch is not there), with how to
+   * call the hotel instead: the business's name, which the guest app's front door already gives for its code, and the name and numbers of
+   * each of its open branches that has a number; at a branch's address, that branch's alone. Which state a page is in is not said. Null for
+   * a business that is unknown or closed: those answer exactly as an address that never existed. Only the two page addresses ask; searches,
+   * holds and bookings still say "not found".
+   */
+  async notOnline(business: string, branch: string | null): Promise<NotOnline | null> {
+    const t = await resolveTenantBySlug(this.db, business.toLowerCase());
+    if (!t || CLOSED_BUSINESS.includes(t.status)) return null;
+    return runWithTenant({ tenantId: t.id }, () => this.tdb.tx(async (trx) => {
+      const name = (await trx.selectFrom('tenant').select('name').where('id', '=', t.id).executeTakeFirstOrThrow()).name;
+      const ps = await trx.selectFrom('property').select(['id', 'code', 'name', 'city', 'phone', 'landline', 'guest_info']).where('status', '=', 'LIVE').orderBy('name').orderBy('code').execute();
+      const asked = branch === null ? [] : ps.filter((p) => p.code.toLowerCase() === branch.toLowerCase());
+      let elsewhere = false;
+      for (const p of ps) if (!asked.some((x) => x.id === p.id) && (await this.settingsOf(trx, p.id)).state === 'ON') { elsewhere = true; break; }
+      const branches = (asked.length ? asked : ps).map((p) => ({ name: p.name, city: p.city, phone: p.phone, landline: p.landline, whatsapp: readGuestInfo(p.guest_info).whatsapp }))
+        .filter((b) => b.phone || b.landline || b.whatsapp);              // a branch with no number to call is not named
+      return { business: name, branches, elsewhere };
+    }));
+  }
+  /** The answer to a page address of an open business whose page takes no bookings; NO_PAGE for any other. */
+  async notOnlineError(business: string, branch: string | null) {
+    const n = await this.notOnline(business, branch);
+    return n ? new NotFoundException({ code: 'NOT_ONLINE', message: `${n.business} is not taking bookings online at the moment. Call the hotel to book.`, hotel: n }) : NO_PAGE();
   }
   /** The page of all branches: the business, and each branch's own page as /book/<business>/<branch> shows it. */
   async businessPage(trx: Trx, at: Place[]) {

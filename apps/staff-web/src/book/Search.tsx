@@ -4,7 +4,7 @@ import { whatsappNumber } from '../lib/format.js';
 import { mapLink } from '../lib/maps.js';
 import { GIcon, type GuestIcon } from '../pages/guest/icons.js';
 import type { BranchPage, Offer, Offers, Search } from './api.js';
-import { addDays, byRoom, nightsBetween, roomChoices, searchProblem } from './flow.js';
+import { addDays, byRoom, callNumbers, nightsBetween, roomChoices, searchProblem } from './flow.js';
 import { useWords } from './locale.js';
 import { Amount, Note, rich, smallSrcSet, useDates, useTrouble } from './ui.js';
 import type { Key } from './words.js';
@@ -123,13 +123,13 @@ export function Policy({ p, locale }: { p: { cancellation: string; noShow: strin
   return <div className="bp-policy">{locale === 'ur' && <p className="bp-muted">{t('rulesInEnglish')}</p>}<ul lang="en" dir="ltr"><li>{p.cancellation}</li><li>{p.noShow}</li><li>{p.deposit}</li></ul></div>;
 }
 
-/** Call and WhatsApp the branch, where it has them. */
-export function CallButtons({ page }: { page: BranchPage }) {
-  const { t } = useWords(); const b = page.branch; const phone = b.phone ?? b.landline; const wa = whatsappNumber(b.whatsapp ?? b.phone);
-  if (!phone && !wa) return null;
+/** Call and WhatsApp the branch, where it has them. `both` gives the landline its own button beside the mobile (the page that takes no bookings: ringing is the only way). */
+export function CallButtons({ page, both }: { page: { branch: Pick<BranchPage['branch'], 'phone' | 'landline' | 'whatsapp'> }; both?: boolean }) {
+  const { t } = useWords(); const b = page.branch; const phones = callNumbers(b, both); const wa = whatsappNumber(b.whatsapp ?? b.phone);
+  if (!phones.length && !wa) return null;
   return (
     <p className="bp-calls">
-      {phone && <a className="bp-button" href={`tel:${phone.replace(/[^\d+]/g, '')}`}><GIcon name="call" size={20} />{t('call')} <bdi dir="ltr">{phone}</bdi></a>}
+      {phones.map((phone) => <a key={phone} className="bp-button" href={`tel:${phone.replace(/[^\d+]/g, '')}`}><GIcon name="call" size={20} />{t('call')} <bdi dir="ltr">{phone}</bdi></a>)}
       {wa && <a className="bp-button" href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer"><GIcon name="chat" size={20} />{t('whatsapp')}</a>}
     </p>
   );

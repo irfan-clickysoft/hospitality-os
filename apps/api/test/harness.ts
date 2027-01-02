@@ -16,6 +16,8 @@ import { URLS } from './env.js';
 
 /** Test clock: follows real time until `set()` freezes it at an exact instant (cancellation windows, option expiry, deposit deadlines). */
 export const testClock = { fixed: null as number | null, now() { return this.fixed ?? Date.now(); }, set(ms: number) { this.fixed = ms; }, reset() { this.fixed = null; } };
+/** Report dates around the real day, in the hotel's zone: cancellations, room moves and cases are stamped with the real time, which the test clock does not move. */
+export const aroundNow = (tz = 'Asia/Karachi') => { const day = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms)); return `from=${day(Date.now() - 86_400_000)}&to=${day(Date.now() + 86_400_000)}`; };
 
 /** TEST-ONLY principal resolver: trusts headers. Production uses the identity module; this never ships. */
 class HeaderPrincipalResolver implements PrincipalResolver {

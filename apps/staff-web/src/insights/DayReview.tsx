@@ -1,8 +1,7 @@
-import { useState } from 'react';
 import { useT, intlTag } from '../i18n/index.js';
 import type { Key } from '../i18n/en.js';
 import { addDays, money, shortDate } from '../lib/format.js';
-import { Link } from '../shell/router.js';
+import { Link, useRoute, useSetQuery } from '../shell/router.js';
 import { useAuth, useLive } from '../state.js';
 import { ErrorLine, Spinner } from '../ui/kit.js';
 import type { Amount } from '../desk/types.js';
@@ -22,7 +21,8 @@ interface Day extends Sales {
 export function DayReview() {
   const { t, locale } = useT(); const { property } = useAuth();
   const bd = property!.businessDate;
-  const [date, setDate] = useState(addDays(bd, -1));
+  const asked = useRoute().query.get('date'); const setQuery = useSetQuery();                       // the day is in the address, so a link can open a given one
+  const date = asked && /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : addDays(bd, -1); const setDate = (x: string) => setQuery({ date: x });
   const d = useLive<Day>(`/v1/properties/${property!.id}/day-review?date=${date}`, 120_000);
   const day = (x: string) => new Intl.DateTimeFormat(intlTag(locale), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${x}T00:00:00Z`));
   const list = (title: string, rows: Line[], extra?: (l: Line) => string | null) => (

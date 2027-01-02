@@ -10,7 +10,7 @@ import { Badge, ErrorLine, Sheet, Spinner } from '../ui/kit.js';
 
 interface Employee {
   id: string; number: string; fullName: string; jobTitle: string; branchId: string; branch: string; joinedOn: string; leftOn: string | null; left: boolean; phone: string | null;
-  payMethod: 'CASH' | 'BANK'; bankName: string | null; accountTitle: string | null; accountLast4: string | null; note: string | null; department: string | null; employmentType: Employment; contractEndsOn: string | null; cardExpired: boolean; photo: boolean; salary: string | null; next: { fromMonth: string; amount: string } | null;
+  payMethod: 'CASH' | 'BANK'; bankName: string | null; accountTitle: string | null; accountLast4: string | null; note: string | null; userId: string | null; login: string | null; department: string | null; employmentType: Employment; contractEndsOn: string | null; cardExpired: boolean; photo: boolean; salary: string | null; next: { fromMonth: string; amount: string } | null;
 }
 type Employment = 'PERMANENT' | 'CONTRACT' | 'PROBATION' | 'DAILY_WAGE';
 const KINDS = ['PHOTO', 'CNIC_FRONT', 'CNIC_BACK'] as const; type Kind = (typeof KINDS)[number];
@@ -92,9 +92,11 @@ function Picture({ label, kind, id, has, value, onChange }: { label: string; kin
 function EmployeeSheet({ of, currency, onClose, onDone }: { of: Employee | null; currency: string; onClose: () => void; onDone: () => void }) {
   const { t } = useT(); const { property, properties } = useAuth(); const { busy, problem, run } = useAction();
   const [f, setF] = useState({
-    fullName: of?.fullName ?? '', jobTitle: of?.jobTitle ?? '', branchId: of?.branchId ?? property!.id, joinedOn: of?.joinedOn ?? property!.businessDate, leftOn: of?.leftOn ?? '', phone: of?.phone ?? '', payMethod: of?.payMethod ?? 'CASH', bankName: of?.bankName ?? '', accountTitle: of?.accountTitle ?? '', accountNumber: '', note: of?.note ?? '', salary: '',
+    fullName: of?.fullName ?? '', jobTitle: of?.jobTitle ?? '', branchId: of?.branchId ?? property!.id, joinedOn: of?.joinedOn ?? property!.businessDate, leftOn: of?.leftOn ?? '', phone: of?.phone ?? '', payMethod: of?.payMethod ?? 'CASH', bankName: of?.bankName ?? '', accountTitle: of?.accountTitle ?? '', accountNumber: '', note: of?.note ?? '', userId: of?.userId ?? '', salary: '',
     fatherName: '', dateOfBirth: '', gender: '', maritalStatus: '', bloodGroup: '', cnic: '', cnicExpiry: '', email: '', address: '', city: '', district: '', village: '', department: of?.department ?? '', employmentType: of?.employmentType ?? 'PERMANENT' as Employment, contractEndsOn: of?.contractEndsOn ?? '', workingDays: '',
   });
+  const [logins, setLogins] = useState<Array<{ id: string; name: string; employeeId: string | null }> | null>(null);
+  useEffect(() => { void api<{ items: Array<{ id: string; name: string; employeeId: string | null }> }>('GET', '/v1/payroll/logins').then((r) => setLogins(r.items), () => undefined); }, []);
   const [contacts, setContacts] = useState<Contact[]>([blank()]); const [has, setHas] = useState<Kind[]>([]); const [pics, setPics] = useState<Record<Kind, File | 'remove' | null>>({ PHOTO: null, CNIC_FRONT: null, CNIC_BACK: null });
   const [ready, setReady] = useState(!of); const [made, setMade] = useState<string | null>(null);        // a new person whose record is saved but whose pictures are not yet
   useEffect(() => {
@@ -115,8 +117,8 @@ function EmployeeSheet({ of, currency, onClose, onDone }: { of: Employee | null;
   const badCard = !!f.cnic.trim() && !/^[A-Za-z0-9]{5,20}$/.test(f.cnic.replace(/[\s-]/g, '')); const badBirth = !!f.dateOfBirth && !!f.joinedOn && f.dateOfBirth >= f.joinedOn;
   const ok = f.fullName.trim().length >= 2 && f.jobTitle.trim().length >= 2 && !!f.joinedOn && (id || Number(f.salary) > 0) && (!bank || (f.bankName.trim() && (f.accountNumber.trim() || of?.accountLast4 || made) && !badIban)) && !badContact && !badCard && !badBirth;
   const save = async () => {
-    const { salary, leftOn, accountNumber, workingDays, contractEndsOn, ...rest } = f;
-    const body = { ...rest, ...(bank && accountNumber.trim() ? { accountNumber } : {}), workingDays: workingDays ? Number(workingDays) : null, contractEndsOn: ends ? contractEndsOn : '', emergencyContacts: called.map((c) => ({ name: c.name.trim(), relationship: c.relationship.trim() || null, phone: c.phone.trim() })) };
+    const { salary, leftOn, accountNumber, userId, workingDays, contractEndsOn, ...rest } = f;
+    const body = { ...rest, ...(logins ? { userId: userId || null } : {}), ...(bank && accountNumber.trim() ? { accountNumber } : {}), workingDays: workingDays ? Number(workingDays) : null, contractEndsOn: ends ? contractEndsOn : '', emergencyContacts: called.map((c) => ({ name: c.name.trim(), relationship: c.relationship.trim() || null, phone: c.phone.trim() })) };
     let to = id;
     if (to) { if (!(await run(() => api('PUT', `/v1/payroll/employees/${to}`, { ...body, leftOn: leftOn || null })))) return; }
     else { const r = await run(() => api<{ id: string }>('POST', '/v1/payroll/employees', { ...body, salary })); if (!r) return; to = r.id; setMade(r.id); }
@@ -175,6 +177,7 @@ function EmployeeSheet({ of, currency, onClose, onDone }: { of: Employee | null;
             {ends ? <label>{t(f.employmentType === 'CONTRACT' ? 'pr.contractEnds' : 'pr.probationEnds')}<input type="date" value={f.contractEndsOn} min={f.joinedOn} onChange={set('contractEndsOn')} dir="ltr" /></label>
               : <label>{t('pr.workDays')}<select value={f.workingDays} onChange={set('workingDays')} dir="ltr"><option value="">—</option>{[1, 2, 3, 4, 5, 6, 7].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}</div>
           {ends && <label>{t('pr.workDays')}<select value={f.workingDays} onChange={set('workingDays')} dir="ltr"><option value="">—</option>{[1, 2, 3, 4, 5, 6, 7].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}
+          {logins && <><label>{t('pr.login')}<select value={f.userId} onChange={set('userId')}><option value="">{t('pr.noLogin')}</option>{logins.map((u) => { const other = !!u.employeeId && u.employeeId !== id; return <option key={u.id} value={u.id} disabled={other}>{other ? t('pr.loginOf', { n: u.name }) : u.name}</option>; })}</select></label><p className="muted small">{t('pr.loginHelp')}</p></>}
           {of && <><label>{t('pr.lastDay')}<input type="date" value={f.leftOn} min={f.joinedOn} onChange={set('leftOn')} dir="ltr" /></label><p className="muted small">{t('pr.lastDayHelp')}</p></>}
         </fieldset>
         <fieldset className="guestcard"><legend>{t('pr.sec.pay')}</legend>
@@ -233,6 +236,30 @@ export function PayrollAccounts() {
           <tbody>{d.items.map((a) => <tr key={a.code}><th scope="row" dir="ltr">{a.code}</th><td><bdi>{a.name}</bdi></td><td><Badge tone={a.status === 'READY' ? 'clean' : a.status === 'MISSING' ? 'warn' : 'urgent'}>{t(`pr.as.${a.status}`)}</Badge></td></tr>)}</tbody></table></div>
         {missing && (can('finance.setup') ? <div className="actions"><button className="primary" disabled={busy} onClick={async () => { if (await run(() => withStepUp(() => api('POST', '/v1/payroll/accounts')))) void load(); }}>{t('pr.addAccounts')}</button></div> : <p className="muted">{t('pr.askSetup')}</p>)}
       </>}
+      <PayrollRules />
     </section>
+  );
+}
+
+/** The owner's rules for turning attendance into pay: the normal working day and the overtime rate. Empty: overtime is counted, not paid. */
+function PayrollRules() {
+  const { t } = useT(); const { can } = useAuth(); const { busy, problem, run } = useAction(); const withStepUp = useStepUp(); const edit = can('payroll.approve');
+  const [f, setF] = useState<{ hours: string; percent: string } | null>(null); const [saved, setSaved] = useState(false);
+  useEffect(() => { void run(() => api<{ workDayMinutes: number | null; overtimePercent: number | null }>('GET', '/v1/payroll/settings')).then((r) => { if (r) setF({ hours: r.workDayMinutes ? String(r.workDayMinutes / 60) : '', percent: r.overtimePercent ? String(r.overtimePercent) : '' }); }); /* eslint-disable-line react-hooks/exhaustive-deps */ }, []);
+  if (!f) return null;
+  const h = f.hours.trim() === '' ? null : Number(f.hours); const p = f.percent.trim() === '' ? null : Number(f.percent);
+  const ok = (h === null || (h >= 1 && h <= 16 && Number.isInteger(h * 4))) && (p === null || (Number.isInteger(p) && p >= 50 && p <= 400));
+  const save = async () => { setSaved(false); if (await run(() => withStepUp(() => api('PUT', '/v1/payroll/settings', { workDayMinutes: h === null ? null : Math.round(h * 60), overtimePercent: p })))) setSaved(true); };
+  return (
+    <>
+      <h3>{t('pr.rules')}</h3><p className="muted">{t('pr.rulesHelp')}</p>
+      <div className="grid2">
+        <label>{t('pr.workDay')}<input inputMode="decimal" value={f.hours} placeholder="8" disabled={!edit} onChange={(e) => { setSaved(false); setF({ ...f, hours: clean(e.target.value) }); }} dir="ltr" /></label>
+        <label>{t('pr.otRate')}<input inputMode="numeric" value={f.percent} placeholder="200" disabled={!edit} onChange={(e) => { setSaved(false); setF({ ...f, percent: e.target.value.replace(/\D/g, '') }); }} dir="ltr" /><span className="muted small">{t('pr.otExample')}</span></label>
+      </div>
+      {h !== null && p === null && <p className="muted small">{t('pr.otNotPaid')}</p>}
+      <ErrorLine code={problem?.code} detail={problem?.detail} />
+      {edit ? <div className="actions"><button className="primary" disabled={busy || !ok} onClick={() => void save()}>{saved ? `✓ ${t('bg.saved')}` : t('pr.rulesSave')}</button></div> : <p className="muted small">{t('pr.rulesOnlyApprover')}</p>}
+    </>
   );
 }
